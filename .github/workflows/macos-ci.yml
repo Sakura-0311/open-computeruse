@@ -22,7 +22,7 @@ jobs:
 
       - name: Run cross-platform and macOS Vision OCR tests
         run: |
-          uv run --with pytest python -m pytest \
+          uv run --with pytest --with pyyaml python -m pytest \
             tests/test_cross_platform_compat.py \
             tests/test_macos_backend.py \
             tests/test_multi_agent_coordination.py \

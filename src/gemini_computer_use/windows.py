@@ -106,6 +106,12 @@ class _MonitorInfo(ctypes.Structure):
 
 
 def _winapi(dll, name, result, *arguments):
+    if dll is None:
+        # Off Windows the DLLs above are None; binding must still succeed so the
+        # cross-platform modules that import this one keep loading.
+        def unavailable(*_args, **_kwargs):
+            raise WindowsObservationError("platform_unavailable", f"{name} is only available on Windows.")
+        return unavailable
     function = getattr(dll, name)
     function.restype = result
     function.argtypes = arguments

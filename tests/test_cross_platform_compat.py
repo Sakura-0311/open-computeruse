@@ -311,3 +311,14 @@ def test_macos_zsh_runner_and_controls_dispatch(tmp_path: Path) -> None:
                 m.assert_called_once()
     finally:
         controls.stop()
+
+
+def test_winapi_binding_survives_a_missing_windows_dll() -> None:
+    """Off Windows the DLL handles are None; binding must not raise at import time."""
+    from gemini_computer_use import windows
+
+    stub = windows._winapi(None, "GetClipboardSequenceNumber", windows.wintypes.DWORD)
+    with pytest.raises(windows.WindowsObservationError) as caught:
+        stub()
+    assert caught.value.code == "platform_unavailable"
+    assert "GetClipboardSequenceNumber" in str(caught.value)
