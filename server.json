@@ -39,19 +39,5 @@
         }
       ]
     }
-  ],
-  "remotes": [
-    {
-      "type": "streamable-http",
-      "url": "http://127.0.0.1:8001/mcp",
-      "headers": [
-        {
-          "name": "Authorization",
-          "description": "Bearer token (OAuth 2.1 PKCE access token or local DPAPI credential).",
-          "isRequired": true,
-          "isSecret": true
-        }
-      ]
-    }
   ]
 }

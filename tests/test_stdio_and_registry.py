@@ -120,7 +120,9 @@ class StdioAndRegistryTests(unittest.TestCase):
         self.assertEqual(pkg["version"], version)
         self.assertEqual(pkg["runtimeHint"], "uvx")
         self.assertEqual(pkg["transport"]["type"], "stdio")
-        self.assertEqual(server_json["remotes"][0]["type"], "streamable-http")
+        # The remote entry was a loopback URL, which the Official MCP Registry
+        # rejects (invalid-remote-url); the package entry is the published surface.
+        self.assertNotIn("remotes", server_json)
 
         # README ownership marker for Official MCP Registry PyPI verification
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
