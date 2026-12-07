@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Sakura-0311/open-computeruse",
   "title": "Open Computer Use MCP",
-  "description": "Cross-platform Computer Use MCP (Windows & macOS) with Lean 11-tool UIA/DOM DSL, background UIA control, local WinRT/Vision OCR, zero-token Playbooks, OpenCV icon anchors, CDP browser attach, and OAuth 2.1.",
+  "description": "Cross-platform Windows & macOS Computer Use MCP: lean UIA DSL, local OCR, Playbooks, OAuth 2.1.",
   "version": "3.0.1",
   "repository": {
     "url": "https://github.com/Sakura-0311/open-computeruse",
