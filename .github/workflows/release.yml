@@ -195,6 +195,8 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist
+          # A re-run of the same tag must not fail because 3.0.1 is already up.
+          skip-existing: true
 
   publish-mcp-registry:
     needs: [publish-github-release, publish-pypi]
