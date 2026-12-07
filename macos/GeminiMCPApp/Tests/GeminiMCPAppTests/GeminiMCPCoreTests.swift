@@ -20,7 +20,7 @@ final class GeminiMCPCoreTests: XCTestCase {
         let store = LocalizationStore(localesDirectory: dir, preferredLocale: "ja-JP")
         XCTAssertEqual(store.loadedLocaleCodes.count, 9)
         XCTAssertEqual(store.currentLocale, "ja-JP")
-        XCTAssertEqual(store.string("mac.brand_name"), "Gemini Computer Use")
+        XCTAssertEqual(store.string("mac.brand_name"), "Open Computer Use")
         XCTAssertTrue(store.string("mac.status.running", args: ["8001"]).contains("8001"))
 
         XCTAssertEqual(LocalizationStore.resolvePreferredLocale(from: ["zh-Hant-TW", "en-US"]), "zh-TW")
@@ -33,9 +33,9 @@ final class GeminiMCPCoreTests: XCTestCase {
         try FileManager.default.createDirectory(at: partialDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: partialDir) }
 
-        try Data(#"{"mac.brand_name":"Gemini Computer Use","mac.action.start":"Start"}"#.utf8)
+        try Data(#"{"mac.brand_name":"Open Computer Use","mac.action.start":"Start"}"#.utf8)
             .write(to: partialDir.appendingPathComponent("en-US.json"))
-        try Data(#"{"mac.brand_name":"Gemini Computer Use"}"#.utf8)
+        try Data(#"{"mac.brand_name":"Open Computer Use"}"#.utf8)
             .write(to: partialDir.appendingPathComponent("fr-FR.json"))
 
         let fallbackStore = LocalizationStore(localesDirectory: partialDir, preferredLocale: "fr-FR")
