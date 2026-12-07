@@ -1,6 +1,6 @@
 <div align="center">
 
-# Gemini-computeruse
+# open-computeruse
 
 **Let Gemini operate your Windows desktop — file navigation, app control, UI interaction and QA testing, through one MCP endpoint.**
 **让 Gemini 通过一个 MCP 入口操控你的 Windows 桌面：文件、应用、界面交互与自动化测试。**
@@ -8,9 +8,9 @@
 **Also available for macOS (Beta) — see Downloads below. / 另有 macOS Beta 版，见下方下载区。**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/Sakura-0311/Gemini-computeruse)](https://github.com/Sakura-0311/Gemini-computeruse/releases/latest)
+[![Release](https://img.shields.io/github/v/release/Sakura-0311/open-computeruse)](https://github.com/Sakura-0311/open-computeruse/releases/latest)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010--11-blue)
-[![macOS Beta](https://img.shields.io/badge/macOS-Beta-lightgrey)](https://github.com/Sakura-0311/Gemini-computeruse/releases/latest)
+[![macOS Beta](https://img.shields.io/badge/macOS-Beta-lightgrey)](https://github.com/Sakura-0311/open-computeruse/releases/latest)
 ![Python](https://img.shields.io/badge/python-3.13-blue)
 
 [简体中文](docs/locales/README.zh-CN.md) | [繁體中文](docs/locales/README.zh-TW.md) | [English](docs/locales/README.en-US.md) | [日本語](docs/locales/README.ja-JP.md) | [한국어](docs/locales/README.ko-KR.md) | [Français](docs/locales/README.fr-FR.md) | [Deutsch](docs/locales/README.de-DE.md) | [Italiano](docs/locales/README.it-IT.md) | [Русский](docs/locales/README.ru-RU.md)
@@ -25,19 +25,19 @@
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/Gemini-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/Gemini-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
-| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/Gemini-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
-| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/Gemini-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/Gemini-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/Gemini-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/Gemini-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/Gemini-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/Gemini-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
-| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/Gemini-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64.zip) | — |
-| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/Gemini-computeruse/releases/download/v2.0.0/Gemini-Computer-Use-v2.0.0-macOS-Beta.zip) | — |
+| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
+| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
+| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
+| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.0/Gemini-Computer-Use-MCP-v3.0.0-win64.zip) | — |
+| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v2.0.0/Gemini-Computer-Use-v2.0.0-macOS-Beta.zip) | — |
 
-- **最新版本 / Latest Release**：<https://github.com/Sakura-0311/Gemini-computeruse/releases/latest>
+- **最新版本 / Latest Release**：<https://github.com/Sakura-0311/open-computeruse/releases/latest>
 - **PyPI / `--stdio` CLI**：`pip install gemini-computer-use-mcp` → `gemini-computer-use-mcp --stdio`
 
 ## 📑 目录
