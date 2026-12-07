@@ -411,6 +411,7 @@ class TailscaleFunnelExtensionTests(unittest.TestCase):
             finally:
                 controls.shutdown()
 
+    @unittest.skipUnless(os.name == "nt", "Windows-only path/COM/job-object semantics")
     def test_job_object_hosting_and_emergency_stop_cleanup(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

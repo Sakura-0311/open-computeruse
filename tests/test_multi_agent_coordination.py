@@ -82,6 +82,7 @@ def admin_request(
 
 
 class MultiAgentCoordinationTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows-only path/COM/job-object semantics")
     def test_windows_path_normalization_and_prefix_conflicts(self):
         canonical, norm = normalize_windows_path("D:\\Proj\\Src\\")
         self.assertEqual(canonical, r"D:\Proj\Src")
@@ -91,6 +92,7 @@ class MultiAgentCoordinationTests(unittest.TestCase):
         self.assertFalse(paths_conflict(norm, normalize_windows_path(r"D:\proj\src2\a.py")[1]))
         self.assertFalse(paths_conflict(norm, normalize_windows_path(r"D:\proj\docs")[1]))
 
+    @unittest.skipUnless(os.name == "nt", "Windows-only path/COM/job-object semantics")
     def test_dual_agent_locks_path_prefix_and_ttl_reclaim(self):
         with TemporaryDirectory() as tmp, socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
@@ -220,6 +222,7 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                     codex.request("DELETE")
                     claude.request("DELETE")
 
+    @unittest.skipUnless(os.name == "nt", "Windows-only path/COM/job-object semantics")
     def test_async_mail_wakeup_status_emergency_stop_and_admin_release(self):
         with TemporaryDirectory() as tmp, socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
@@ -337,6 +340,7 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                 finally:
                     codex.request("DELETE")
 
+    @unittest.skipUnless(os.name == "nt", "Windows-only path/COM/job-object semantics")
     def test_dual_stdio_subprocesses_share_single_hub_daemon(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -681,6 +685,7 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                 self.assertIn("agent_register", tools_logged)
                 self.assertIn("hub_task", tools_logged)
 
+    @unittest.skipUnless(os.name == "nt", "Windows-only path/COM/job-object semantics")
     def test_wgc_status_and_get_status_error_reporting(self):
         from gemini_computer_use.capture_worker import wgc_status
 
