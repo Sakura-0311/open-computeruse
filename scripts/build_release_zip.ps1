@@ -83,6 +83,18 @@ $ExcludedExtensions = @(
     '.pyc', '.pyo', '.log', '.dpapi', '.key', '.pem', '.sqlite', '.sqlite3', '.db', '.db-wal', '.db-shm', '.tmp'
 )
 
+function Get-Sha256([string]$Path) {
+    # .NET hashing instead of Get-FileHash: Windows PowerShell 5.1 can lose its
+    # module path when spawned from pwsh, and this must work in either host.
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($Path)
+        try {
+            return ([System.BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '').ToLowerInvariant()
+        } finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
+
 function Test-ExcludedFile([System.IO.FileInfo]$File) {
     if ($ExcludedFileNames -contains $File.Name) { return $true }
     if ($File.Name -like 'id_ed25519*' -or $File.Name -like 'id_rsa*') { return $true }
@@ -158,7 +170,7 @@ try {
 
         Compress-Archive -Path $packageDir -DestinationPath $zipPath -CompressionLevel Optimal -Force
 
-        $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $hash = Get-Sha256 $zipPath
         $shaLine = "$hash  $zipName"
         [System.IO.File]::WriteAllText($shaPath, "$shaLine`n", $Utf8NoBom)
         $BuiltArchives.Add($zipName)
@@ -199,7 +211,7 @@ try {
     } | Sort-Object Name
 
     foreach ($artifact in $sumTargets) {
-        $artifactHash = (Get-FileHash -LiteralPath $artifact.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        $artifactHash = Get-Sha256 $artifact.FullName
         $sumLines.Add("$artifactHash  $($artifact.Name)")
     }
 
