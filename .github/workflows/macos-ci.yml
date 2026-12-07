@@ -37,5 +37,5 @@ jobs:
       - name: Run SwiftPM unit tests (GeminiMCPCore)
         run: swift test --package-path macos/GeminiMCPApp
 
-      - name: Build, Ad-hoc sign, and archive Gemini MCP.app
+      - name: Build, Ad-hoc sign, and archive Open Computer Use.app
         run: bash macos/build_app.sh --version dev-ci --output-dir dist/macos-ci
