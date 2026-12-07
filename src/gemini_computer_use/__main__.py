@@ -14,8 +14,9 @@ import threading
 
 import uvicorn
 
-from . import SERVER_NAME, VERSION
+from . import BRAND_NAME, SERVER_NAME, VERSION
 from .approval import FULL_ACCESS_STOP_HOTKEY_LABEL, STOP_HOTKEY_LABEL, StopHotkey, confirm
+from .capture_worker import wgc_status
 from .core import Controls
 from .endpoint import ENDPOINT
 from .full_access import FullAccess, load_settings, make_state_directory
@@ -27,7 +28,9 @@ from .hub_daemon import (
     write_hub_runtime,
 )
 from .local_policy import initialize_policy, service_policy_path
+from .macos_backend import MacOSEscapeMonitor, build_mac_doctor_report, format_mac_doctor_report
 from .oauth import default_user_data_dir
+from .platform_compat import is_macos, is_windows
 from .server import create_app, create_stdio_server
 from .state import CLIENT_CREDENTIALS, LocalState
 from .stdio_bridge import run_stdio_bridge
@@ -56,7 +59,10 @@ def default_state_dir() -> Path:
 def listen(endpoint: tuple[str, int] = ENDPOINT.loopback) -> socket.socket:
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        if is_windows() and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(endpoint)
         listener.listen()
         return listener
@@ -105,7 +111,7 @@ def show_full_access_credential(activation: FullAccess) -> bool:
     text = "仅用于本次完全访问服务。请保存凭据后选择确定，取消则不启动。\n\n" + activation.local_credential()
     ok_cancel_default_cancel = 0x0001 | 0x0100
     topmost_information = 0x40000 | 0x0040
-    return message(None, text, "Gemini-computeruse 本机凭据", ok_cancel_default_cancel | topmost_information) == 1
+    return message(None, text, f"{BRAND_NAME} 本机凭据", ok_cancel_default_cancel | topmost_information) == 1
 
 
 def serve_full_access(settings_path: Path | None) -> int:
@@ -119,11 +125,13 @@ def serve_full_access(settings_path: Path | None) -> int:
         raise ValueError("Full access requires a visible Windows Console Host control console.")
     settings_path = settings_path.resolve(strict=True) if settings_path is not None else None
     settings = load_settings(settings_path, default_state_dir())
-    if not confirm("启动完全访问实例", "Gemini-computeruse",
+    if not confirm("启动完全访问实例", BRAND_NAME,
                    f"共享回环端口 {ENDPOINT.bind_host}:{ENDPOINT.bind_port} · 窗口控制 · 非提权 Shell · {len(settings['data_roots'])} 个文件数据根", "L3"):
         raise ValueError("Full access was not confirmed locally.")
     activation = FullAccess.issue(console_hwnd=console_hwnd, settings_path=settings_path)
-    folder = make_state_directory(Path(os.environ["LOCALAPPDATA"]) / "GeminiComputerUse-FullAccess",
+    from .platform_compat import get_app_state_dir
+
+    folder = make_state_directory(get_app_state_dir("GeminiComputerUse-FullAccess"),
                                   activation, default_state_dir())
     state = LocalState(folder, startup_config=settings)
     controls = Controls(state, full_access=activation, enable_update_monitor=True)
@@ -156,7 +164,7 @@ def serve_full_access(settings_path: Path | None) -> int:
             print(f"{SERVER_NAME} · {ENDPOINT.local_url} · {hotkey.label}", flush=True)
             server = uvicorn.Server(uvicorn.Config(
                 app, host=ENDPOINT.bind_host, port=actual_port, proxy_headers=False, access_log=False,
-                server_header=False, timeout_keep_alive=5, timeout_graceful_shutdown=8,
+                server_header=False, timeout_keep_alive=75, timeout_graceful_shutdown=8,
             ))
             server.run(sockets=[listener])
     finally:
@@ -191,7 +199,11 @@ def serve_stdio(*, no_bridge: bool = False, hub_port: int | None = None) -> int:
     initialize_policy(policy_path)
     controls = Controls(state, enable_update_monitor=True)
     controls.desktop.local_policy_path = policy_path
-    hotkey = StopHotkey(lambda: (controls.stop(), state.audit("local_hotkey_stop", "L0", "success", 0)))
+    hotkey = (
+        MacOSEscapeMonitor(lambda: (controls.stop(), state.audit("local_hotkey_stop", "L0", "success", 0)))
+        if is_macos()
+        else StopHotkey(lambda: (controls.stop(), state.audit("local_hotkey_stop", "L0", "success", 0)))
+    )
     try:
         controls.hotkey_registered = hotkey.start()
         create_stdio_server(state, controls).run("stdio")
@@ -211,6 +223,7 @@ def main() -> int:
         choices=("serve", "doctor", "token", "client-token", "revoke-client", "check-update", "update"),
     )
     parser.add_argument("--stdio", action="store_true", help="Run local MCP server over stdio instead of HTTP.")
+    parser.add_argument("--mac-doctor", action="store_true", help="Run macOS permission, Retina, OCR, and Tailscale diagnostics.")
     parser.add_argument("--no-bridge", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--hub-daemon", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--hub-port", type=int, default=None, help=argparse.SUPPRESS)
@@ -227,6 +240,11 @@ def main() -> int:
     parser.add_argument("--control-activity", default="idle", help=argparse.SUPPRESS)
     parser.add_argument("--yes", action="store_true", help="Apply update without interactive prompt.")
     args = parser.parse_args()
+    if args.mac_doctor:
+        report = build_mac_doctor_report()
+        print(format_mac_doctor_report(report))
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
     if args.stdio:
         if (
             args.command != "serve"
@@ -344,11 +362,23 @@ def main() -> int:
         controls = Controls(state, enable_update_monitor=True)
         controls.desktop.local_policy_path = policy_path
         controls.warm_capture()
+        if is_windows():
+            wgc_ok, wgc_err = wgc_status()
+            if not wgc_ok and wgc_err:
+                logging.getLogger(__name__).warning("WGC background capture unavailable: %s", wgc_err)
         controls.warm_ocr()
-        hotkey = StopHotkey(lambda: (controls.stop(), state.audit("local_hotkey_stop", "L0", "success", 0)))
+        hotkey = (
+            MacOSEscapeMonitor(lambda: (controls.stop(), state.audit("local_hotkey_stop", "L0", "success", 0)))
+            if is_macos()
+            else StopHotkey(lambda: (controls.stop(), state.audit("local_hotkey_stop", "L0", "success", 0)))
+        )
         try:
             controls.hotkey_registered = hotkey.start()
-            status = STOP_HOTKEY_LABEL if controls.hotkey_registered else "unavailable (use Ctrl+C)"
+            status = (
+                STOP_HOTKEY_LABEL
+                if (is_windows() and controls.hotkey_registered)
+                else ("Esc (CGEventTap)" if (is_macos() and controls.hotkey_registered) else "unavailable (use Ctrl+C)")
+            )
             app = create_app(state, controls, port=actual_port, hub_local_token=hub_local_token)
             info = build_hub_runtime_info(
                 port=actual_port,
@@ -362,7 +392,7 @@ def main() -> int:
             server = uvicorn.Server(uvicorn.Config(
                 app,
                 host=ENDPOINT.bind_host, port=actual_port, proxy_headers=False, access_log=False,
-                server_header=False, timeout_keep_alive=5, timeout_graceful_shutdown=8,
+                server_header=False, timeout_keep_alive=75, timeout_graceful_shutdown=8,
             ))
             if args.stop_on_stdin:
                 threading.Thread(target=report_control_activity, args=(controls,), daemon=True).start()
@@ -376,6 +406,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    if os.name != "nt":
-        sys.exit(f"{SERVER_NAME} requires Windows.")
+    if sys.platform not in {"win32", "darwin"}:
+        sys.exit(f"{SERVER_NAME} requires Windows or macOS.")
     sys.exit(main())

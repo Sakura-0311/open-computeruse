@@ -2,19 +2,10 @@
 
 import ctypes as ct
 from ctypes import wintypes as wt
+import os
 from pathlib import PureWindowsPath
 
 from .windows import _kernel, _winapi
-
-
-_security = ct.WinDLL("advapi32", use_last_error=True)
-_open_process = _winapi(_kernel, "OpenProcess", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
-_query_image = _winapi(_kernel, "QueryFullProcessImageNameW", wt.BOOL, wt.HANDLE, wt.DWORD,
-                      wt.LPWSTR, ct.POINTER(wt.DWORD))
-_close = _winapi(_kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
-_open_manager = _winapi(_security, "OpenSCManagerW", wt.HANDLE, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD)
-_open_service = _winapi(_security, "OpenServiceW", wt.HANDLE, wt.HANDLE, wt.LPCWSTR, wt.DWORD)
-_close_service = _winapi(_security, "CloseServiceHandle", wt.BOOL, wt.HANDLE)
 
 
 class _ServiceStatus(ct.Structure):
@@ -24,7 +15,20 @@ class _ServiceStatus(ct.Structure):
     )]
 
 
-_query_service = _winapi(_security, "QueryServiceStatus", wt.BOOL, wt.HANDLE, ct.POINTER(_ServiceStatus))
+if os.name == "nt" and _kernel is not None:
+    _security = ct.WinDLL("advapi32", use_last_error=True)
+    _open_process = _winapi(_kernel, "OpenProcess", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
+    _query_image = _winapi(_kernel, "QueryFullProcessImageNameW", wt.BOOL, wt.HANDLE, wt.DWORD,
+                          wt.LPWSTR, ct.POINTER(wt.DWORD))
+    _close = _winapi(_kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
+    _open_manager = _winapi(_security, "OpenSCManagerW", wt.HANDLE, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD)
+    _open_service = _winapi(_security, "OpenServiceW", wt.HANDLE, wt.HANDLE, wt.LPCWSTR, wt.DWORD)
+    _close_service = _winapi(_security, "CloseServiceHandle", wt.BOOL, wt.HANDLE)
+    _query_service = _winapi(_security, "QueryServiceStatus", wt.BOOL, wt.HANDLE, ct.POINTER(_ServiceStatus))
+else:
+    _security = None
+    _open_process = _query_image = _close = None
+    _open_manager = _open_service = _close_service = _query_service = None
 _SERVICE_STATES = {1: "Stopped", 2: "StartPending", 3: "StopPending", 4: "Running", 5: "ContinuePending",
                    6: "PausePending", 7: "Paused"}
 

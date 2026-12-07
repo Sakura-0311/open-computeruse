@@ -1,11 +1,11 @@
 {
   "get_status": {
     "group": "desktop_core",
-    "description": "Report whether V2 is ready, stopped, or attached to an interactive Windows desktop."
+    "description": "Check service status, active profile, desktop availability, WGC/OCR health, and coordination summary."
   },
   "select_foreground": {
     "group": "desktop_core",
-    "description": "Bind the current foreground window to this task, requesting local approval when needed."
+    "description": "Bind the current foreground window to this task (defaults to background-capable lease when background=true), requesting local approval when needed."
   },
   "list_windows": {
     "group": "desktop_core",
@@ -13,7 +13,11 @@
   },
   "select_window": {
     "group": "desktop_core",
-    "description": "Select a supported window. A full task grant covers later windows; background mode preserves foreground by default."
+    "description": "Select a supported window (prefer background=true to avoid stealing focus/mouse). A full task grant covers later windows."
+  },
+  "select_and_observe": {
+    "group": "desktop_core",
+    "description": "Default entry to bind a window (defaults to background=true so focus and mouse stay untouched when target='match') and return compact UIA DSL (WebP only on weak UIA or need_vision=true)."
   },
   "focus_window": {
     "group": "desktop_core",
@@ -21,7 +25,7 @@
   },
   "end_desktop_session": {
     "group": "desktop_core",
-    "description": "End a valid task owned by this caller, releasing its window leases and closing its isolated browser in one call. To close only the browser and keep the task, use browser_isolated_close."
+    "description": "End a caller-owned desktop session, releasing its leases, UIA delta caches, and isolated browser."
   },
   "get_screen_state": {
     "group": "desktop_core",
@@ -57,7 +61,7 @@
   },
   "batch_actions": {
     "group": "desktop_core",
-    "description": "Run at most eight approved steps within one foreground window lease. Use an exact selector for click_element or verify_action, wait_for for an expected title or selector, and read_window_ocr only as the last step. Stops on failure or local takeover. Inspect the receipt before repeating any action."
+    "description": "Prefer for multi-step desktop control: supports background UIA steps without moving mouse (background_invoke, background_toggle, background_expand_collapse, background_set_value, background_scroll, background click_element) and foreground fallbacks (click, click_text, click_icon, fill_field, type_text, press_keys, scroll, wait, wait_text) with compact uia_delta output."
   },
   "interact_and_wait": {
     "group": "desktop_core",
@@ -253,7 +257,7 @@
   },
   "agent_register": {
     "group": "desktop_core",
-    "description": "Register, renew heartbeat, unregister, or list concurrent AI agents sharing this local Gemini Computer Use hub."
+    "description": "Register, renew heartbeat, unregister, or list concurrent AI agents sharing this local Open Computer Use hub."
   },
   "hub_lock": {
     "group": "desktop_core",
@@ -270,5 +274,29 @@
   "hub_dispatch": {
     "group": "desktop_core",
     "description": "Spawn, inspect, list, stream logs from, or cancel controlled local CLI agent adapters (codex, claude, agy, gemini) inside isolated Job Objects."
+  },
+  "click_text": {
+    "group": "desktop_core",
+    "description": "Click visible text in the leased window using local OCR (no image uploaded), returning uia_delta."
+  },
+  "wait_text": {
+    "group": "desktop_core",
+    "description": "Poll local OCR until target text appears or disappears in the leased window, checking Esc emergency stop."
+  },
+  "browser_batch": {
+    "group": "browser_isolated",
+    "description": "Prefer for web tasks: supports mode='isolated' (default sandbox) or 'cdp_attach' (local real browser CDP when policy-enabled, with tab_hint matching), runs 1-10 steps (goto, click, fill, press, wait, scroll, extract, close), and returns compact DOM DSL."
+  },
+  "call_extended_tool": {
+    "group": "desktop_core",
+    "description": "Invoke any hidden tool via tool_name + arguments_json. Groups: [coord] agent_register, hub_lock, hub_mail, hub_task, hub_dispatch [background] inspect_background_window, background_invoke, background_toggle, background_expand_collapse, background_set_value, background_scroll [desktop] list_windows, select_window, select_foreground, focus_window, get_screen_state, observe_window, observe_compact, click_element, click, capture_icon_anchor, drag, scroll, type_text, press_keys, fill_field, select_menu_item, read_window_ocr, match_template, match_screen, read_clipboard, write_clipboard, paste_text [browser] browser_run, browser_isolated_start, browser_isolated_navigate, browser_isolated_snapshot, browser_isolated_screenshot, browser_isolated_click, browser_isolated_type, browser_isolated_select, browser_isolated_scroll, browser_isolated_batch_actions, browser_isolated_download, browser_isolated_handoff, browser_isolated_close [system] begin_desktop_session, get_audit_log, emergency_stop, read_workspace_file, create_workspace_file, workspace_read, workspace_write, move_workspace_file, run_powershell, set_application_policy, add_trusted_app, remove_trusted_app."
+  },
+  "capture_icon_anchor": {
+    "group": "desktop_core",
+    "description": "Capture a reusable visual icon anchor slice around (x, y) in the current window for click_icon replay."
+  },
+  "playbook": {
+    "group": "desktop_core",
+    "description": "Prefer for repeated multi-step desktop/browser workflows: run parameterized local playbooks (up to 50 steps, zero intermediate tokens), save/compile from recent session trace or steps_json ([{\"action\":\"click_text\"|\"click_icon\"|\"background_invoke\"|\"fill_field\",...}]), or patch_step and resume_from on failure."
   }
 }

@@ -1,18 +1,18 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.Sakura-0311/gemini-computer-use-mcp",
-  "title": "Gemini Computer Use MCP",
-  "description": "Windows Computer Use MCP server with window-scoped desktop automation, isolated Chromium, WinRT/RapidOCR, pure-.NET NCC template matching, OAuth 2.1 Streamable HTTP, and stdio transport.",
-  "version": "1.8.0",
+  "name": "io.github.Sakura-0311/open-computeruse",
+  "title": "Open Computer Use MCP",
+  "description": "Cross-platform Computer Use MCP (Windows & macOS) with Lean 11-tool UIA/DOM DSL, background UIA control, local WinRT/Vision OCR, zero-token Playbooks, OpenCV icon anchors, CDP browser attach, and OAuth 2.1.",
+  "version": "3.0.1",
   "repository": {
-    "url": "https://github.com/Sakura-0311/Gemini-computeruse",
+    "url": "https://github.com/Sakura-0311/open-computeruse",
     "source": "github"
   },
   "packages": [
     {
       "registryType": "pypi",
-      "identifier": "gemini-computer-use-mcp",
-      "version": "1.8.0",
+      "identifier": "open-computeruse",
+      "version": "3.0.1",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

@@ -2,7 +2,7 @@
 
 ## 简体中文
 
-安全日常与完全访问现在共用唯一 MCP 地址：本机 `127.0.0.1:8001/mcp`，以及既有 V2 SSH 转发 `VPS 127.0.0.1:18001 → 本机 127.0.0.1:8001`。两个模式互斥；完全访问不再启动 `19451` 服务，也不再使用独立公网路径或隧道脚本。仓库根目录的 `mcp-endpoint.json` 是本机监听、MCP 路径和 V2 转发映射的单一配置源。Caddy 配置不在仓库中；沿用已部署的主 HTTPS 路由与该 V2 转发。
+安全日常与完全访问现在共用唯一 MCP 地址：本机 `127.0.0.1:8001/mcp`，以及既有 V2 SSH 转发 `VPS 127.0.0.1:18001 → 本机 127.0.0.1:8001`。两个模式互斥；完全访问不再启动 `19451` 服务，也不再使用独立公网路径或隧道脚本。仓库根目录的 `mcp-endpoint.json` 是本机监听、MCP 路径和 V2 转发映射的单一配置源（首次运行会自动生成，也可参考 `mcp-endpoint.example.json`）。Caddy 配置不在仓库中；沿用已部署的主 HTTPS 路由与该 V2 转发。
 
 ### 切换模式
 
@@ -59,7 +59,7 @@ if (($result -join "`n") -notmatch 'HTTP=401' -or ($result -join "`n") -notmatch
 
 ## English
 
-Safe Daily and Full Access now share one MCP endpoint: local `127.0.0.1:8001/mcp` and the existing V2 reverse forward `VPS 127.0.0.1:18001 → local 127.0.0.1:8001`. The modes are mutually exclusive. Full Access no longer starts a service on `19451` and has no separate public path or tunnel script. The repository-root `mcp-endpoint.json` is the single source for the local listener, MCP path, and V2 forward. The Caddy configuration is outside this repository; the existing primary HTTPS route and V2 forward are reused.
+Safe Daily and Full Access now share one MCP endpoint: local `127.0.0.1:8001/mcp` and the existing V2 reverse forward `VPS 127.0.0.1:18001 → local 127.0.0.1:8001`. The modes are mutually exclusive. Full Access no longer starts a service on `19451` and has no separate public path or tunnel script. The repository-root `mcp-endpoint.json` is the single source for the local listener, MCP path, and V2 forward (auto-generated on first run; see `mcp-endpoint.example.json` as a safe reference template). The Caddy configuration is outside this repository; the existing primary HTTPS route and V2 forward are reused.
 
 ### Switch modes
 

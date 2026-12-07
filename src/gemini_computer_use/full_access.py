@@ -129,9 +129,12 @@ def load_settings(path: Path | None, legacy_state: Path) -> dict:
     return settings
 
 
+from .platform_compat import get_app_state_dir
+
+
 def protected_paths(activation: FullAccess, instance_folder: Path) -> tuple[Path, ...]:
     project = Path(__file__).absolute().parents[2]
-    local_state = Path(os.environ["LOCALAPPDATA"])
+    local_state = get_app_state_dir().parent
     paths = [project, local_state / "GeminiComputerUse-FullAccess", instance_folder,
              local_state / "GeminiComputerUse", local_state / "GeminiComputerUseMCP",
              local_state / "GeminiComputerUseV2"]

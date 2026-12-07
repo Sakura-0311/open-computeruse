@@ -9,7 +9,10 @@ import re
 import stat
 import struct
 import unicodedata
-import winreg
+if os.name == "nt":
+    import winreg
+else:
+    winreg = None  # type: ignore[assignment]
 
 from .application_policy import _version_identity, launch_executable_identity
 
@@ -47,17 +50,20 @@ _LAUNCHER_METADATA = (
     "windowsinstaller", "installshield", "innosetup", "uninstaller",
 )
 
-_shell = ctypes.WinDLL("shell32", use_last_error=True)
-_folder_path = _shell.SHGetFolderPathW
-_folder_path.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR]
-_folder_path.restype = ctypes.c_long
-_kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-_drive_type = _kernel.GetDriveTypeW
-_drive_type.argtypes = [wintypes.LPCWSTR]
-_drive_type.restype = wintypes.UINT
-_windows_directory = _kernel.GetWindowsDirectoryW
-_windows_directory.argtypes = [wintypes.LPWSTR, wintypes.UINT]
-_windows_directory.restype = wintypes.UINT
+if os.name == "nt":
+    _shell = ctypes.WinDLL("shell32", use_last_error=True)
+    _folder_path = _shell.SHGetFolderPathW
+    _folder_path.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR]
+    _folder_path.restype = ctypes.c_long
+    _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    _drive_type = _kernel.GetDriveTypeW
+    _drive_type.argtypes = [wintypes.LPCWSTR]
+    _drive_type.restype = wintypes.UINT
+    _windows_directory = _kernel.GetWindowsDirectoryW
+    _windows_directory.argtypes = [wintypes.LPWSTR, wintypes.UINT]
+    _windows_directory.restype = wintypes.UINT
+else:
+    _shell = _folder_path = _kernel = _drive_type = _windows_directory = None
 
 
 @dataclass(frozen=True)

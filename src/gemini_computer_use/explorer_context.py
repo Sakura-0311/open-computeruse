@@ -11,8 +11,13 @@ from .windows import _read_window, _user, _winapi, _window_class, WindowsObserve
 from .worker_job import start_python_worker
 
 
-_CALLBACK = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
-_enum_children = _winapi(_user, "EnumChildWindows", wt.BOOL, wt.HWND, _CALLBACK, wt.LPARAM)
+import os
+if os.name == "nt":
+    _CALLBACK = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    _enum_children = _winapi(_user, "EnumChildWindows", wt.BOOL, wt.HWND, _CALLBACK, wt.LPARAM)
+else:
+    _CALLBACK = None
+    _enum_children = None
 _MAX_SELECTED = 20
 EXPLORER_WINDOW_CLASSES = frozenset({"CabinetWClass", "ExploreWClass"})
 

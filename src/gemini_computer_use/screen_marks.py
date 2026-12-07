@@ -13,10 +13,30 @@ _CONTROLS = {
 _MAX_MARKS = 24
 
 
+_SYSTEM_CHROME_NAMES = frozenset({
+    "minimize", "maximize", "restore", "close",
+    "最小化", "最大化", "恢复", "向下还原", "关闭",
+})
+_SYSTEM_CHROME_IDS = frozenset({
+    "minimize", "maximize", "restore", "close",
+    "minimizebutton", "maximizebutton", "restorebutton", "closebutton",
+    "part_minimize", "part_maximize", "part_close",
+})
+
+
+def _is_system_chrome_button(element: dict) -> bool:
+    if element.get("control_type") != "Button":
+        return False
+    name = str(element.get("name") or "").strip().casefold()
+    auto_id = str(element.get("automation_id") or "").strip().casefold()
+    return name in _SYSTEM_CHROME_NAMES or auto_id in _SYSTEM_CHROME_IDS
+
+
 def _is_effective_control(element: dict) -> bool:
     """True for an on-screen, enabled, non-password control uia_marks would also keep."""
     return (
         not element.get("offscreen") and not element.get("password") and element.get("enabled", True)
+        and not _is_system_chrome_button(element)
         and bool(element.get("runtime_id"))
         and (element.get("control_type") in _CONTROLS or bool(element.get("editable")))
     )

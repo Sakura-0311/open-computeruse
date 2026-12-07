@@ -1,4 +1,4 @@
-# Gemini Computer Use MCP (v1.7.5) — Краткое руководство
+# Open Computer Use MCP (v3.0.1) — Краткое руководство
 
 > Язык интерфейса по умолчанию для этого архива: **Русский (`ru-RU`)** (файл `package-locale.json`). Вы можете в любой момент переключить язык в верхнем меню `Gemini MCP.exe`; выбор сохраняется в `%LOCALAPPDATA%\GeminiComputerUseMCP\`.
 
@@ -15,7 +15,7 @@
 {
   "mcpServers": {
     "gemini-computer-use": {
-      "command": "gemini-computer-use-mcp",
+      "command": "open-computeruse",
       "args": ["--stdio"]
     }
   }
@@ -36,3 +36,11 @@
 
 - **Порт занят**: убедитесь, что не запущен другой экземпляр `Gemini MCP.exe`.
 - **Журнал обновлений**: `%LOCALAPPDATA%\GeminiComputerUseMCP\update.log`.
+
+## Режим расширения без домена (Tailscale Funnel)
+
+Без собственного домена и VPS можно получить постоянный публичный HTTPS-адрес (`https://<node>.<tailnet>.ts.net/mcp`) через Tailscale Funnel:
+
+1. Установите Tailscale и войдите в аккаунт на этом ПК.
+2. Включите HTTPS и Funnel для этого узла в панели управления Tailscale.
+3. Запустите локальный сервис в `Gemini MCP.exe`, включите **Режим расширения без домена (Tailscale Funnel)** и скопируйте адрес.

@@ -1,8 +1,11 @@
 """Read local, versioned selector cards for a verified application identity."""
 
 import json
-import msvcrt
 import os
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 from pathlib import Path
 import re
 import stat

@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-import ctypes
-from ctypes import wintypes
-import hashlib
 import http.client
 import json
 import os
@@ -18,21 +15,9 @@ from typing import Any
 
 from . import SERVER_NAME, VERSION
 from .oauth import default_user_data_dir
+from .platform_compat import LocalHubMutex, subprocess_creation_kwargs
 
 _RUNTIME_FILENAME = "hub-runtime.json"
-_KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
-_WAIT_OBJECT_0 = 0x00000000
-_WAIT_ABANDONED = 0x00000080
-
-if _KERNEL32 is not None:
-    _KERNEL32.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
-    _KERNEL32.CreateMutexW.restype = wintypes.HANDLE
-    _KERNEL32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
-    _KERNEL32.WaitForSingleObject.restype = wintypes.DWORD
-    _KERNEL32.ReleaseMutex.argtypes = (wintypes.HANDLE,)
-    _KERNEL32.ReleaseMutex.restype = wintypes.BOOL
-    _KERNEL32.CloseHandle.argtypes = (wintypes.HANDLE,)
-    _KERNEL32.CloseHandle.restype = wintypes.BOOL
 
 
 def default_hub_runtime_path() -> Path:
@@ -40,57 +25,6 @@ def default_hub_runtime_path() -> Path:
     if override:
         return Path(override).expanduser().resolve()
     return default_user_data_dir() / _RUNTIME_FILENAME
-
-
-def _mutex_name_for_path(runtime_path: Path) -> str:
-    digest = hashlib.sha256(str(runtime_path.resolve()).encode("utf-8", errors="replace")).hexdigest()[:16]
-    return f"Local\\GeminiComputerUseMCPHub_{digest}"
-
-
-class LocalHubMutex:
-    """Cross-process Windows named mutex scoped to a runtime descriptor path."""
-
-    def __init__(self, runtime_path: Path | None = None, *, timeout_s: float = 15.0) -> None:
-        self.runtime_path = (runtime_path or default_hub_runtime_path()).resolve()
-        self.timeout_s = max(0.5, float(timeout_s))
-        self.name = _mutex_name_for_path(self.runtime_path)
-        self._handle: wintypes.HANDLE | None = None
-        self._acquired = False
-        self._fallback_lock = threading.Lock()
-
-    def __enter__(self) -> LocalHubMutex:
-        if _KERNEL32 is None:
-            self._fallback_lock.acquire()
-            self._acquired = True
-            return self
-        handle = _KERNEL32.CreateMutexW(None, False, self.name)
-        if not handle:
-            err = ctypes.get_last_error()
-            raise OSError(err, f"CreateMutexW failed for {self.name}")
-        self._handle = handle
-        wait_ms = max(1, int(self.timeout_s * 1000))
-        rc = _KERNEL32.WaitForSingleObject(handle, wait_ms)
-        if rc not in (_WAIT_OBJECT_0, _WAIT_ABANDONED):
-            _KERNEL32.CloseHandle(handle)
-            self._handle = None
-            raise TimeoutError(f"Timed out waiting for local hub mutex ({self.name}, rc={rc}).")
-        self._acquired = True
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if _KERNEL32 is None:
-            if self._acquired:
-                self._acquired = False
-                self._fallback_lock.release()
-            return
-        if self._handle:
-            try:
-                if self._acquired:
-                    _KERNEL32.ReleaseMutex(self._handle)
-            finally:
-                self._acquired = False
-                _KERNEL32.CloseHandle(self._handle)
-                self._handle = None
 
 
 def read_hub_runtime(runtime_path: Path | None = None) -> dict[str, Any] | None:
@@ -247,12 +181,6 @@ def ensure_hub_daemon(
         env = os.environ.copy()
         env["GEMINI_MCP_HUB_RUNTIME_PATH"] = str(resolved_runtime)
         env.setdefault("PYTHONUTF8", "1")
-        creationflags = 0
-        if os.name == "nt":
-            creationflags = (
-                getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-                | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-            )
         proc = subprocess.Popen(
             cmd,
             env=env,
@@ -260,7 +188,7 @@ def ensure_hub_daemon(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             close_fds=True,
-            creationflags=creationflags,
+            **subprocess_creation_kwargs(),
         )
         deadline = time.monotonic() + max(2.0, float(timeout_s))
         while time.monotonic() < deadline:

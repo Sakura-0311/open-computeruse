@@ -32,7 +32,7 @@ namespace GeminiMcpDesktop
 
     internal sealed class UpdateManager
     {
-        private const string DefaultRepo = "Sakura-0311/Gemini-computeruse";
+        private const string DefaultRepo = "Sakura-0311/open-computeruse";
         private const string UserAgent = "Gemini-ComputerUse-MCP-Updater/1.0";
         private const int CheckTimeoutMs = 4000;
         private const int DownloadTimeoutMs = 120000;
@@ -561,7 +561,7 @@ namespace GeminiMcpDesktop
             sb.AppendLine("$LogPath = '" + logPath.Replace("'", "''") + "'");
             sb.AppendLine("$RestartExe = '" + restartExe.Replace("'", "''") + "'");
             sb.AppendLine("$PreservedDirs = @('.state', '.venv', '.venv-external-attempt', 'dist', 'work')");
-            sb.AppendLine("$PreservedFiles = @('policy.json', 'mcp-endpoint.json', 'oauth-clients.json', '.env')");
+            sb.AppendLine("$PreservedFiles = @('policy.json', 'mcp-endpoint.json', 'oauth-clients.json', 'oauth-access-tokens.json', 'tunnel-extension.json', '.env')");
             sb.AppendLine("$PreservedSuffixes = @('.dpapi', '.log', '.key', '.pem', '.sqlite', '.sqlite3', '.db')");
             sb.AppendLine("New-Item -ItemType Directory -Force -Path (Split-Path -Parent $LogPath) | Out-Null");
             sb.AppendLine("function Write-Log([string]$Msg) { Add-Content -LiteralPath $LogPath -Value \"[$((Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK'))] $Msg\" -Encoding UTF8 }");

@@ -1,0 +1,41 @@
+name: macOS CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  macos-verify:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.13
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies (macOS environment)
+        run: uv sync --frozen
+
+      - name: Run cross-platform and macOS Vision OCR tests
+        run: |
+          uv run --with pytest python -m pytest \
+            tests/test_cross_platform_compat.py \
+            tests/test_macos_backend.py \
+            tests/test_multi_agent_coordination.py \
+            tests/test_phase_b_tasks_dispatch.py \
+            tests/test_tailscale_funnel_extension.py \
+            tests/test_oauth.py \
+            -v
+
+      - name: Verify --mac-doctor CLI diagnostics
+        run: uv run python -m gemini_computer_use --mac-doctor
+
+      - name: Run SwiftPM unit tests (GeminiMCPCore)
+        run: swift test --package-path macos/GeminiMCPApp
+
+      - name: Build, Ad-hoc sign, and archive Gemini MCP.app
+        run: bash macos/build_app.sh --version dev-ci --output-dir dist/macos-ci

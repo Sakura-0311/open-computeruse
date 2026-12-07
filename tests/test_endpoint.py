@@ -29,6 +29,17 @@ class EndpointTests(unittest.TestCase):
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                     load_endpoint(config)
 
+    def test_missing_endpoint_auto_generates_default_file(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "mcp-endpoint.json"
+            self.assertFalse(target.exists())
+            ep = load_endpoint(target)
+            self.assertTrue(target.is_file())
+            self.assertEqual(ep.loopback, ("127.0.0.1", 8001))
+            self.assertEqual(ep.forward, "127.0.0.1:18001:127.0.0.1:8001")
+            self.assertEqual(ep.local_url, "http://127.0.0.1:8001/mcp")
+
     def test_full_access_environment_is_explicit_and_invalid_values_fail_safe(self):
         with patch.object(launcher.os, "environ", {"GEMINI_MCP_ACCESS_MODE": "full"}):
             self.assertEqual(launcher.default_access_mode(), "full")

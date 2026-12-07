@@ -1,10 +1,12 @@
 """Foreground-window grants and narrowly scoped Windows input."""
 
+import base64
 import hashlib
 import hmac
 from contextlib import nullcontext
 from functools import partial
 from io import BytesIO
+import json
 import math
 from pathlib import Path
 import os
@@ -35,8 +37,12 @@ from .input_devices import (
 )
 from .installed_apps import resolve_installed_app, validate_installed_app
 from .full_access import MODE, TASK_MINUTES, FullAccess
+from .image_encoding import encode_capture
 from .local_policy import LocalPolicy, load_local_policy
+from .macos_permissions import MacOSPermissionError
 from .phase_timing import timed
+from .platform_compat import is_macos
+from .playbooks import ActionTraceBuffer
 from .policy_loader import redact_text
 from .recovery import no_visual_change_recovery
 from .roi_diff import no_visual_change, point_roi
@@ -46,7 +52,12 @@ from .risk import (
 )
 from .windows import WindowsObservationError, WindowsObserver, weak_uia_window
 from .window_security import unelevated_operator
+from .screen_marks import count_effective_controls
 from .template_match import validate_template_path
+from .uia_dsl import UIADeltaCache
+from .visual_anchors import (
+    VisualAnchorError, VisualAnchorStore, crop_icon_slice, match_icon, validate_icon_id,
+)
 
 
 BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe"}
@@ -128,6 +139,20 @@ def point_pixels(png: bytes, rect: list[int], x: int, y: int) -> tuple:
         return image.size, image.crop(bounds).tobytes()
 
 
+def _is_password_target(target_path: list[dict] | None) -> bool:
+    for item in target_path or ():
+        if not isinstance(item, dict):
+            continue
+        if item.get("password") or item.get("is_password"):
+            return True
+        if item.get("control_type") == "AXSecureTextField":
+            return True
+        hint = f"{item.get('name') or ''} {item.get('automation_id') or ''}".casefold()
+        if "password" in hint or "密码" in hint:
+            return True
+    return False
+
+
 def _capture_point(image_size: tuple[int, int], rect: list[int], x: int, y: int) -> tuple[int, int]:
     """Map a screen pixel to the native capture's own pixel space.
 
@@ -176,6 +201,9 @@ class Desktop:
         self._approval_lock = threading.Lock()
         self.reference_key = secrets.token_bytes(32)
         self.hub = None
+        self.uia_delta_cache = UIADeltaCache()
+        self.trace_buffer = ActionTraceBuffer()
+        self.visual_anchors = VisualAnchorStore(policy_path.parent)
 
     @property
     def transport(self) -> DesktopTransport:
@@ -208,22 +236,55 @@ class Desktop:
             aid = self.hub.resolve_agent_id(skey) if self.hub is not None else "local"
         return aid, skey
 
+    def release_agent_leases(self, agent_id: str) -> int:
+        """Release all window leases owned by agent_id and clear their UIA delta caches."""
+        if not agent_id:
+            return 0
+        released_tokens: list[str] = []
+        with self.authorizations.lock:
+            for token, grant in list(self.authorizations.grants.items()):
+                if (grant.owner_agent_id or "local") == agent_id:
+                    self.authorizations.grants.pop(token, None)
+                    released_tokens.append(token)
+        if released_tokens:
+            self.uia_delta_cache.clear_leases(released_tokens)
+        return len(released_tokens)
+
+    def reap_expired_agent_leases(self) -> int:
+        """Release the window leases of every agent whose heartbeat expired."""
+        if self.hub is None:
+            return 0
+        return sum(self.release_agent_leases(agent_id) for agent_id in self.hub.take_reaped_agents())
+
     def _check_window_lease_conflict(self, hwnd: int, lease_mode: str, owner_agent_id: str) -> None:
         now = time.monotonic()
+        stale_tokens: list[str] = []
         with self.authorizations.lock:
-            for grant in self.authorizations.grants.values():
+            for token, grant in list(self.authorizations.grants.items()):
                 if grant.window.get("hwnd") != hwnd:
                     continue
                 if grant.expires_at is not None and now >= grant.expires_at:
+                    stale_tokens.append(token)
                     continue
                 other_owner = grant.owner_agent_id or "local"
                 if other_owner == owner_agent_id:
                     continue
+                if self.hub is not None and other_owner != "local" and not self.hub.is_agent_active(other_owner):
+                    stale_tokens.append(token)
+                    continue
                 if lease_mode == "exclusive" or grant.lease_mode == "exclusive":
+                    for stale in stale_tokens:
+                        self.authorizations.grants.pop(stale, None)
+                    if stale_tokens:
+                        self.uia_delta_cache.clear_leases(stale_tokens)
                     raise ActionRejected(
                         f"Window {hwnd} is currently locked ({grant.lease_mode}) by agent '{other_owner}'.",
                         code="LOCK_HELD",
                     )
+            for stale in stale_tokens:
+                self.authorizations.grants.pop(stale, None)
+        if stale_tokens:
+            self.uia_delta_cache.clear_leases(stale_tokens)
 
     def _require_writable_grant(self, lease: str, *, window: dict | None = None) -> WindowGrant | None:
         if window is None:
@@ -282,7 +343,7 @@ class Desktop:
             raise ActionRejected("Emergency stop is active. Restart V2 locally to resume.", code="emergency_stop")
         if self.paused is not None and self.paused.is_set():
             raise ActionRejected(
-                "Computer control is paused. Resume it in the local Gemini MCP console.", code="control_paused",
+                "Computer control is paused. Resume it in the local Open Computer Use console.", code="control_paused",
             )
         if self.cancelled.is_set():
             raise ActionRejected("The calling client cancelled the operation.", code="operation_cancelled")
@@ -306,7 +367,7 @@ class Desktop:
         settings = self.approval_settings
         if settings.scope_only and scope not in settings.scopes:
             raise ActionRejected(
-                f"Select '{scope}' in the Gemini MCP console and restart the service.",
+                f"Select '{scope}' in the Open Computer Use console and restart the service.",
                 code="scope_not_granted",
             )
 
@@ -548,6 +609,91 @@ class Desktop:
                 )
         raise ActionRejected("Window is unavailable. List windows again or select the foreground window.", code="window_unavailable")
 
+    def select_and_observe(
+        self,
+        desktop_session: str | None = None,
+        target: str = "foreground",
+        window_hint: str | None = None,
+        background: bool = False,
+        lease_mode: str = "exclusive",
+    ) -> dict:
+        """Select a foreground or unambiguously matched window and return its authorized lease metadata."""
+        if target == "foreground":
+            return self.select(desktop_session, background=background, lease_mode=lease_mode)
+        if target != "match":
+            raise ActionRejected("target must be 'foreground' or 'match'.")
+        hint = (window_hint or "").strip().casefold()
+        if not hint:
+            raise ActionRejected("window_hint is required when target='match'.")
+
+        self.require_running()
+        self.require_scope("window_grants")
+        fg = self.observer.foreground_window()
+        supported: list[dict] = []
+        candidates: list[dict] = []
+        for win in self.observer.list_windows():
+            if self._window_app(win, fingerprint=False) is None:
+                continue
+            supported.append(win)
+            candidates.append({
+                "window": self._reference(win),
+                "title": redact_text(str(win.get("title") or ""))[:120],
+                "process": str(win.get("process") or ""),
+                "foreground": bool(fg and window_identity(fg) == window_identity(win)),
+            })
+
+        matched: list[dict] = []
+        matched_candidates: list[dict] = []
+        for win, cand in zip(supported, candidates):
+            title_val = str(win.get("title") or "").casefold()
+            proc_val = str(win.get("process") or "").casefold()
+            if hint in title_val or hint in proc_val:
+                matched.append(win)
+                matched_candidates.append(cand)
+
+        if not matched:
+            raise ActionRejected(
+                json.dumps({
+                    "code": "WINDOW_NOT_FOUND",
+                    "message": f"No visible window matched {window_hint!r}.",
+                    "candidates": candidates[:12],
+                }, ensure_ascii=False),
+                code="WINDOW_NOT_FOUND",
+            )
+        if len(matched) > 1:
+            raise ActionRejected(
+                json.dumps({
+                    "code": "AMBIGUOUS_WINDOW",
+                    "message": f"Multiple windows ({len(matched)}) matched {window_hint!r}.",
+                    "candidates": matched_candidates[:12],
+                }, ensure_ascii=False),
+                code="AMBIGUOUS_WINDOW",
+            )
+        return self._authorize(
+            matched[0],
+            desktop_session,
+            foreground=False,
+            focus=not background,
+            background=background,
+            lease_mode=lease_mode,
+        )
+
+    def _verify_batch_foreground_lock(self) -> None:
+        if self.stopped.is_set():
+            raise ActionRejected("Emergency stop is active.", code="emergency_stop")
+        if self.hub is None:
+            return
+        if getattr(self.hub, "_emergency_stopped", False):
+            raise ActionRejected("Emergency stop is active.", code="emergency_stop")
+        caller_id, _ = self._caller_identity()
+        status = self.hub.lock_status(resource="foreground_input")
+        locks = status.get("locks") or []
+        if not locks or locks[0].get("holder_agent_id") != caller_id:
+            raise ActionRejected(
+                "Foreground input lock is no longer held by this agent.",
+                code="LOCK_HELD",
+            )
+
     def _authorize(
         self, window: dict | None, desktop_session: str | None, *, foreground: bool, focus: bool, background: bool,
         lease_mode: str = "exclusive",
@@ -761,27 +907,46 @@ class Desktop:
             return selected if selected in self.authorizations.task_grants else None
 
     def end_session(self, desktop_session: str) -> dict:
-        return {"revoked_windows": self.authorizations.end(desktop_session, self.transport)}
+        with self.authorizations.lock:
+            session_leases = {
+                lease_id
+                for lease_id, grant in self.authorizations.grants.items()
+                if grant.desktop_session == desktop_session
+            }
+        revoked = self.authorizations.end(desktop_session, self.transport)
+        with self.authorizations.lock:
+            active_leases = set(self.authorizations.grants.keys())
+        stale_leases = [k for k in list(self.uia_delta_cache._leases) if k not in active_leases]
+        self.uia_delta_cache.clear_leases(session_leases | set(stale_leases))
+        self.trace_buffer.clear_session(desktop_session)
+        return {"revoked_windows": revoked}
 
     @timed("policy_ms")
     def _grant(self, lease: str) -> WindowGrant:
         self.require_running()
         self.require_scope("window_grants")
-        grant = self.authorizations.valid(lease, self.transport)
+        try:
+            grant = self.authorizations.valid(lease, self.transport)
+        except Exception:
+            self.uia_delta_cache.clear_lease(lease)
+            raise
         if grant.display_topology is not None and grant.display_topology != self._display_topology():
             with self.authorizations.lock:
                 self.authorizations.grants.pop(lease, None)
+            self.uia_delta_cache.clear_lease(lease)
             raise WindowsObservationError("display_topology_changed", "The display layout changed. Select the window again.")
         current = self.observer.window_info(grant.window["hwnd"])
         if not current or window_identity(current) != window_identity(grant.window):
             if self.full_access is not None:
                 with self.authorizations.lock:
                     self.authorizations.grants.pop(lease, None)
+                self.uia_delta_cache.clear_lease(lease)
             raise WindowsObservationError("window_unavailable", "The approved window closed or changed. Use list_windows.")
         if self._window_app(current) != grant.application or grant.application is None:
             if self.full_access is not None:
                 with self.authorizations.lock:
                     self.authorizations.grants.pop(lease, None)
+                self.uia_delta_cache.clear_lease(lease)
             raise ActionRejected("The local application or its approval changed. Select the window again.")
         if self.control_target is not None:
             self.control_target(grant.window["process"])
@@ -908,6 +1073,20 @@ class Desktop:
             raise ActionRejected("The window title changed before input. Observe the new state again.", code="window_changed")
         return after
 
+    def current_readonly(self, lease: str) -> dict:
+        """Return the authorized window for read-only queries, tolerating a background lease."""
+        try:
+            return self.current(lease)
+        except WindowsObservationError as error:
+            if error.code != "foreground_changed":
+                raise
+            if not self._grant(lease).background:
+                raise WindowsObservationError(
+                    "foreground_changed",
+                    "Read-only UI inspection requires a foreground lease or a background=true lease.",
+                ) from None
+            return self._background_window(lease)
+
     def delta_state(self, lease: str) -> dict:
         grant = self._grant(lease)
         window = self.observer.window_info(grant.window["hwnd"])
@@ -949,27 +1128,315 @@ class Desktop:
             after = {}
         return {**result, "delta": action_delta(before, after)}
 
-    def with_receipt(self, lease, action, args, mode, settle_ms, region) -> dict:
-        before = self.current(lease)
-        previous = self._read_receipt(lease, before, "summary", None) if mode == "uia_delta" else None
-        result = action(lease, *args)
-        if mode == "none" or result.get("failed_index") is not None:
-            return result
-        time.sleep(settle_ms / 1000)
-        receipt = self._read_receipt(lease, before, mode, region)
-        if previous is not None and receipt["status"] == previous["status"] == "ok":
-            receipt["changed"] = [key for key in ("title", "focused_element", "document_text_head")
-                                  if receipt.get(key) != previous.get(key)]
-        return {**result, "post_observation": receipt}
-
-    def _read_receipt(self, lease, before, mode, region) -> dict:
+    def uia_element_ready(
+        self,
+        lease: str,
+        *,
+        name: str | None = None,
+        automation_id: str | None = None,
+        control_type: str | None = None,
+        element_ref: str | None = None,
+        runtime_id: list[int] | None = None,
+    ) -> bool:
+        """Lightweight readiness probe for UIA-targeted steps in adaptive wait mode."""
         try:
             window = self.current(lease)
+            state = self.observer.inspect_state(
+                window["hwnd"], max_nodes=48, max_depth=6, include_offscreen=False,
+                cancelled=self.require_running,
+            )
+        except (ActionRejected, DesktopAuthorizationError, WindowsObservationError, MacOSPermissionError, OSError):
+            return False
+        elements = state.get("elements") or ()
+        if runtime_id is not None:
+            return any(el.get("runtime_id") == runtime_id for el in elements)
+        if element_ref is not None:
+            grant = self._grant(lease)
+            saved = grant.observation or grant.semantic_observation or {}
+            expected = (saved.get("element_refs") or {}).get(element_ref)
+            if not expected:
+                return False
+            return any(
+                el.get("runtime_id") == expected.get("runtime_id")
+                or (el.get("name") == expected.get("name") and el.get("control_type") == expected.get("control_type"))
+                for el in elements
+            )
+        for el in elements:
+            if name and str(el.get("name") or "") != name:
+                continue
+            if automation_id and str(el.get("automation_id") or "") != automation_id:
+                continue
+            if control_type and str(el.get("control_type") or "") != control_type:
+                continue
+            return True
+        return False
+
+    def ocr_text_ready(
+        self,
+        lease: str,
+        text: str,
+        *,
+        match: str = "contains",
+        case_sensitive: bool = False,
+        ocr_region: list[int] | None = None,
+    ) -> bool:
+        """Readiness probe for OCR-targeted steps using coarser intervals."""
+        try:
+            window = self.current(lease)
+            ocr_result = self.observer.ocr_window(
+                window["hwnd"], region=ocr_region, cancelled=self._approval_interrupted,
+            )
+            matches, _ = self._match_ocr_words(ocr_result, text, match=match, case_sensitive=case_sensitive)
+            return bool(matches)
+        except (ActionRejected, DesktopAuthorizationError, WindowsObservationError, MacOSPermissionError, OSError):
+            return False
+
+    def with_receipt(
+        self, lease, action, args, mode, settle_ms, region, *, max_edge: int = 960, quality: int = 75,
+        need_vision: bool = False, full_tree: bool = False, wait_mode: str = "fixed",
+        include_screenshot: bool = True,
+    ) -> dict:
+        started = time.perf_counter()
+        grant = self._grant(lease)
+        try:
+            before = self.current(lease)
+        except WindowsObservationError as err:
+            if not grant.background or err.code != "foreground_changed":
+                raise
+            before = self._background_window(lease)
+        normalized_mode = "uia_delta" if mode in {"delta", None} else mode
+        if need_vision and normalized_mode != "none":
+            normalized_mode = "compact"
+        if not include_screenshot and normalized_mode == "compact":
+            normalized_mode = "uia_delta"
+        result = action(lease, *args)
+        failed = isinstance(result, dict) and result.get("failed_index") is not None
+        if self.stopped.is_set():
+            return {
+                **result,
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
+                "post_observation": {
+                    "status": "aborted",
+                    "post_observation_skipped": True,
+                    "reason": "emergency_stop",
+                },
+            }
+        if normalized_mode == "none":
+            if isinstance(result, dict) and "elapsed_ms" not in result:
+                return {**result, "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
+            return result
+        if not failed and settle_ms > 0:
+            if wait_mode == "adaptive":
+                # Adaptive post-action stabilization window: brief 50-80ms check instead of fixed 300ms sleep.
+                cap_s = min(settle_ms, 60) / 1000.0
+                time.sleep(cap_s)
+            else:
+                time.sleep(settle_ms / 1000)
+        if normalized_mode == "compact":
+            receipt = self._read_compact_receipt(lease, max_edge=max_edge, quality=quality)
+            if need_vision and receipt.get("status") == "ok":
+                receipt["vision_fallback"] = True
+                receipt["vision_fallback_reason"] = "explicit_need_vision"
+            return {**result, "elapsed_ms": round((time.perf_counter() - started) * 1000, 1), "post_observation": receipt}
+        receipt = self._read_receipt(
+            lease, before, normalized_mode, region,
+            max_edge=max_edge, quality=quality, full_tree=full_tree, include_screenshot=include_screenshot,
+        )
+        return {**result, "elapsed_ms": round((time.perf_counter() - started) * 1000, 1), "post_observation": receipt}
+
+    def _compact_element_summary(self, element: dict) -> dict:
+        summary: dict = {}
+        for key in ("name", "control_type", "automation_id", "element_ref", "rect", "enabled", "editable"):
+            if key in element and element[key] not in ("", None):
+                val = element[key]
+                summary[key] = redact_text(val)[:120] if key == "name" and isinstance(val, str) else val
+        if element.get("password"):
+            summary["password"] = True
+        return summary
+
+    def _read_compact_receipt(self, lease: str, *, max_edge: int = 960, quality: int = 75) -> dict:
+        if self.stopped.is_set():
+            return {"status": "aborted", "post_observation_skipped": True, "reason": "emergency_stop"}
+        try:
+            window = self.current(lease)
+            raw_image, meta = self.screenshot(lease)
+            clamped_edge = max(256, min(960, int(max_edge)))
+            clamped_quality = max(30, min(75, int(quality)))
+            encoded, (width, height) = encode_capture(raw_image, "webp", clamped_quality, clamped_edge)
+            obs_token = meta.get("observation")
+            receipt: dict = {
+                "status": "ok",
+                "mode": "compact",
+                "observation": obs_token,
+                "title": redact_text(str(window.get("title") or ""))[:160],
+                "foreground": True,
+                "image_format": "webp",
+                "width": width,
+                "height": height,
+                "image_base64": base64.b64encode(encoded).decode("ascii"),
+            }
+            try:
+                focus = self.observer.focused_element(window["hwnd"], readback=True)
+                if focus and not focus.get("password"):
+                    receipt["focused_element"] = {
+                        "name": redact_text(focus.get("name") or "")[:160],
+                        "control_type": focus.get("control_type"),
+                    }
+            except Exception:
+                pass
+            try:
+                state = self.observer.inspect_state(
+                    window["hwnd"], max_nodes=32, max_depth=6, include_offscreen=False,
+                    cancelled=self.require_running,
+                )
+                elements = state.get("elements") or []
+                compact_elems = [self._compact_element_summary(el) for el in elements[:32]]
+                receipt["elements"] = compact_elems
+                if obs_token:
+                    with self.authorizations.lock:
+                        grant = self.authorizations.grants.get(lease)
+                        if grant is not None and isinstance(grant.observation, dict) and grant.observation.get("id") == obs_token:
+                            grant.observation["elements"] = tuple(elements)
+            except Exception:
+                pass
+            return receipt
+        except (ActionRejected, DesktopAuthorizationError, WindowsObservationError, MacOSPermissionError, OSError, ValueError) as error:
+            return {
+                "status": "skipped",
+                "post_observation_skipped": True,
+                "reason": getattr(error, "code", None) or "post_observation_unavailable",
+                "message": str(error)[:160],
+            }
+
+    def _read_receipt(
+        self, lease, before, mode, region, *, max_edge: int = 960, quality: int = 75, full_tree: bool = False,
+        include_screenshot: bool = True,
+    ) -> dict:
+        try:
+            grant = self._grant(lease)
+            in_background = False
+            try:
+                window = self.current(lease)
+            except WindowsObservationError as err:
+                if not grant.background or err.code != "foreground_changed":
+                    raise
+                window = self._background_window(lease)
+                in_background = True
             self._same_geometry(before, window)
+            if in_background:
+                if mode == "uia_delta":
+                    try:
+                        state = self.inspect_background(lease, max_nodes=48, max_depth=6, include_offscreen=False)
+                    except BackgroundError as bg_err:
+                        return {
+                            "status": "skipped",
+                            "post_observation_skipped": True,
+                            "reason": bg_err.code or "background_uia_unavailable",
+                            "message": str(bg_err)[:160],
+                        }
+                    elements = state.get("elements") or []
+                    effective_count = count_effective_controls(elements)
+                    encoded = self.uia_delta_cache.encode(
+                        lease, state, window_meta=window, full_tree=full_tree,
+                    )
+                    return {
+                        "status": "ok",
+                        "mode": "uia_delta",
+                        "title": redact_text(str(window.get("title") or ""))[:160],
+                        "foreground": False,
+                        "background": True,
+                        "uia_dsl": encoded["dsl"],
+                        "uia_mode": encoded["mode"],
+                        "unchanged": encoded["unchanged"],
+                        "node_count": encoded["node_count"],
+                        "effective_controls": effective_count,
+                        "vision_fallback": False,
+                    }
+                return {
+                    "status": "ok",
+                    "mode": "background",
+                    "title": redact_text(str(window.get("title") or ""))[:160],
+                    "foreground": False,
+                    "background": True,
+                }
             if mode == "ocr_region":
                 result = self.ocr(lease, region)
                 return {"status": "ok", "title": redact_text(window["title"]), "foreground": True,
                         "ocr_words": result["words"], "coordinate_space": result["coordinate_space"]}
+            if mode == "uia_only":
+                state = self.observer.inspect_state(
+                    window["hwnd"], max_nodes=40, max_depth=6, include_offscreen=False,
+                    cancelled=self.require_running,
+                )
+                return {
+                    "status": "ok",
+                    "mode": "uia_only",
+                    "title": redact_text(window["title"])[:160],
+                    "foreground": True,
+                    "elements": [self._compact_element_summary(el) for el in (state.get("elements") or [])[:40]],
+                }
+            if mode == "uia_delta":
+                try:
+                    state = self.observer.inspect_state(
+                        window["hwnd"], max_nodes=48, max_depth=6, include_offscreen=False,
+                        cancelled=self.require_running,
+                    )
+                except WindowsObservationError as uia_err:
+                    if uia_err.code not in {"uia_timeout", "uia_unavailable"}:
+                        raise
+                    if not include_screenshot:
+                        return {
+                            "status": "skipped",
+                            "post_observation_skipped": True,
+                            "reason": f"uia_error={uia_err.code}",
+                            "vision_fallback": True,
+                            "vision_fallback_reason": f"uia_error={uia_err.code}",
+                        }
+                    compact = self._read_compact_receipt(lease, max_edge=max_edge, quality=quality)
+                    if compact.get("status") == "ok":
+                        compact["vision_fallback"] = True
+                        compact["vision_fallback_reason"] = f"uia_error={uia_err.code}"
+                    return compact
+                elements = state.get("elements") or []
+                effective_count = count_effective_controls(elements)
+                encoded = self.uia_delta_cache.encode(
+                    lease, state, window_meta=window, full_tree=full_tree,
+                )
+                if effective_count <= 2:
+                    if not include_screenshot:
+                        return {
+                            "status": "ok",
+                            "mode": "uia_delta",
+                            "title": redact_text(str(window["title"]))[:160],
+                            "foreground": True,
+                            "uia_dsl": encoded["dsl"],
+                            "uia_mode": encoded["mode"],
+                            "unchanged": encoded["unchanged"],
+                            "node_count": encoded["node_count"],
+                            "effective_controls": effective_count,
+                            "vision_fallback": True,
+                            "vision_fallback_reason": f"weak_uia_nodes={effective_count}",
+                        }
+                    compact = self._read_compact_receipt(lease, max_edge=max_edge, quality=quality)
+                    if compact.get("status") == "ok":
+                        compact["uia_dsl"] = encoded["dsl"]
+                        compact["uia_mode"] = encoded["mode"]
+                        compact["effective_controls"] = effective_count
+                        compact["vision_fallback"] = True
+                        compact["vision_fallback_reason"] = f"weak_uia_nodes={effective_count}"
+                    return compact
+                return {
+                    "status": "ok",
+                    "mode": "uia_delta",
+                    "title": redact_text(str(window.get("title") or ""))[:160],
+                    "foreground": True,
+                    "uia_dsl": encoded["dsl"],
+                    "uia_mode": encoded["mode"],
+                    "unchanged": encoded["unchanged"],
+                    "node_count": encoded["node_count"],
+                    "effective_controls": effective_count,
+                    "vision_fallback": False,
+                }
             focus = self.observer.focused_element(window["hwnd"], readback=True)
             self._same_target(lease, window)
             result = {"status": "ok", "title": redact_text(window["title"]), "foreground": True}
@@ -979,8 +1446,13 @@ class Desktop:
                 if focus.get("control_type") == "Document" and focus.get("readback"):
                     result["document_text_head"] = redact_text(focus["readback"])[:160]
             return result
-        except (ActionRejected, DesktopAuthorizationError, WindowsObservationError, OSError) as error:
-            return {"status": "unavailable", "code": getattr(error, "code", None) or "observation_unavailable"}
+        except (ActionRejected, DesktopAuthorizationError, WindowsObservationError, MacOSPermissionError, OSError) as error:
+            return {
+                "status": "skipped",
+                "post_observation_skipped": True,
+                "reason": getattr(error, "code", None) or "observation_unavailable",
+                "code": getattr(error, "code", None) or "observation_unavailable",
+            }
 
     def screenshot(self, lease: str, allow_background: bool = False) -> tuple[bytes, dict]:
         try:
@@ -1108,10 +1580,24 @@ class Desktop:
         if batch is not None:
             deadline = min(deadline, batch.deadline)
         while True:
-            window = self.current(lease)
-            state = self.observer.find_exact(window["hwnd"], name, automation_id, top_level_only=True,
-                                             control_type=control_type)
-            self._same_target(lease, window)
+            grant = self._grant(lease)
+            try:
+                window = self.current(lease)
+                state = self.observer.find_exact(window["hwnd"], name, automation_id, top_level_only=True,
+                                                 control_type=control_type)
+                self._same_target(lease, window)
+            except WindowsObservationError as err:
+                if err.code != "foreground_changed":
+                    raise
+                if not grant.background:
+                    raise WindowsObservationError(
+                        "foreground_changed",
+                        "Read-only UI inspection requires a foreground lease or a background=true lease.",
+                    ) from None
+                window = self._background_window(lease)
+                state = self.inspect_background(lease, max_nodes=120, max_depth=10, include_offscreen=False)
+                state.setdefault("truncated", False)
+                self._background_window(lease, window["title"])
             visible = any(
                 (name is None or item.get("name") == name)
                 and (automation_id is None or item.get("automation_id") == automation_id)
@@ -1176,6 +1662,8 @@ class Desktop:
         if foreground:
             self._same_target(lease, window)
         else:
+            if result.get("status") == "ok" and result.get("coordinate_space") != "screen_physical_pixels":
+                result["coordinate_space"] = "capture_pixels"
             self._same_geometry(window, self._background_window(lease, window["title"]))
         return result
 
@@ -1193,6 +1681,8 @@ class Desktop:
         if foreground:
             self._same_target(lease, window)
         else:
+            if result.get("status") == "ok" and result.get("coordinate_space") != "screen_physical_pixels":
+                result["coordinate_space"] = "capture_pixels"
             self._same_geometry(window, self._background_window(lease, window["title"]))
         return {"status": "ok", **result}
 
@@ -1202,12 +1692,24 @@ class Desktop:
     ) -> dict:
         if not name and not automation_id and control_type is None:
             raise ActionRejected("Specify an exact UIA name, automation ID, or control type.")
-        window = self.current(lease)
-        result = self.observer.find_exact(window["hwnd"], name, automation_id,
-                                          top_level_only=structured, control_type=control_type)
-        self._same_target(lease, window)
-        if result["truncated"]:
-            raise ActionRejected("The UIA scan was incomplete. Use a fresh screenshot for a scoped click.", code="uia_unavailable")
+        grant = self._grant(lease)
+        try:
+            window = self.current(lease)
+            result = self.observer.find_exact(window["hwnd"], name, automation_id,
+                                              top_level_only=structured, control_type=control_type)
+            self._same_target(lease, window)
+        except WindowsObservationError as err:
+            if err.code != "foreground_changed":
+                raise
+            if not grant.background:
+                raise WindowsObservationError(
+                    "foreground_changed",
+                    "Read-only UI inspection requires a foreground lease or a background=true lease.",
+                ) from None
+            window = self._background_window(lease)
+            result = self.inspect_background(lease, max_nodes=120, max_depth=10, include_offscreen=False)
+            result.setdefault("truncated", False)
+            self._background_window(lease, window["title"])
         matches = [
             element for element in result["elements"]
             if (not name or element.get("name") == name)
@@ -1215,9 +1717,11 @@ class Desktop:
             and (control_type is None or element.get("control_type") == control_type)
             and element.get("enabled") and not element.get("offscreen") and not element.get("password")
         ]
-        if len(matches) != 1 or not matches[0].get("runtime_id"):
-            raise ActionRejected("The UIA selector must match exactly one visible, enabled element.", code="control_unavailable")
-        return matches[0]
+        if len(matches) == 1 and matches[0].get("runtime_id"):
+            return {**matches[0], "scan_truncated": True} if result["truncated"] else matches[0]
+        if result["truncated"] and not matches:
+            raise ActionRejected("The UIA scan was incomplete. Use a fresh screenshot for a scoped click.", code="uia_unavailable")
+        raise ActionRejected("The UIA selector must match exactly one visible, enabled element.", code="control_unavailable")
 
     def match_adapter(self, lease: str, key: str) -> dict:
         window = self.current(lease)
@@ -1232,12 +1736,77 @@ class Desktop:
         self._same_target(lease, window)
         return self.match(lease, *selector, structured=True)
 
+    def _click_element_background(
+        self,
+        lease: str,
+        name: str | None,
+        automation_id: str | None,
+        runtime_id: list[int] | None,
+        observation: str | None,
+        element_ref: str | None,
+        control_type: str | None,
+    ) -> dict:
+        if observation is not None:
+            raise ActionRejected(
+                "Background UIA element clicks do not use screenshot observations.",
+                code="background_authorization_required",
+            )
+        window = self._background_window(lease)
+        grant = self._grant(lease)
+        matched_control: dict | None = None
+        if element_ref is not None:
+            if any(value is not None for value in (name, automation_id, runtime_id, control_type)):
+                raise ActionRejected("Use an element reference without other selectors.")
+            saved = grant.semantic_observation
+            refs = (saved or {}).get("element_refs", {})
+            matched_control = refs.get(element_ref)
+            if matched_control is None:
+                raise ActionRejected("Choose a reference from the latest observation for this lease.", code="stale_observation")
+            runtime_id = matched_control.get("runtime_id")
+        if runtime_id is None:
+            bg_state = self.inspect_background(lease, max_nodes=120, max_depth=10, include_offscreen=False)
+            matches = [
+                el for el in bg_state.get("elements") or ()
+                if (name is None or el.get("name") == name)
+                and (automation_id is None or el.get("automation_id") == automation_id)
+                and (control_type is None or el.get("control_type") == control_type)
+                and el.get("runtime_id")
+                and el.get("enabled", True)
+                and not el.get("offscreen", False)
+            ]
+            if not matches:
+                raise ActionRejected("No matching background UIA control was found.", code="control_not_found")
+            if len(matches) > 1:
+                raise ActionRejected(f"Multiple ({len(matches)}) background UIA controls matched.", code="ambiguous_control")
+            matched_control = matches[0]
+            runtime_id = matched_control["runtime_id"]
+        elif any(value is not None for value in (name, automation_id, control_type)):
+            raise ActionRejected("Use a runtime ID without other selectors.")
+
+        ctype = (control_type or (matched_control or {}).get("control_type") or "")
+        if ctype == "CheckBox":
+            kind, args = "toggle", {}
+        elif ctype == "ComboBox":
+            kind, args = "expand_collapse", {"state": "expanded"}
+        else:
+            kind, args = "invoke", {}
+        res = self.control_background(lease, runtime_id, kind, args)
+        return {**res, "background": True, "window": window}
+
     def click_element(
         self, lease: str, name: str | None, automation_id: str | None,
         runtime_id: list[int] | None = None, observation: str | None = None, element_ref: str | None = None,
         control_type: str | None = None,
     ) -> dict:
-        window = self.current(lease)
+        grant = self._grant(lease)
+        try:
+            window = self.current(lease)
+        except WindowsObservationError as err:
+            if not grant.background or err.code != "foreground_changed":
+                raise
+            return self._click_element_background(
+                lease, name, automation_id, runtime_id, observation, element_ref, control_type,
+            )
         self._require_foreground_input_lock(lease, window=window)
         expected = None
         if element_ref is not None:
@@ -1318,6 +1887,7 @@ class Desktop:
         self._mouse(
             lease, window, *point, button_events("left", 1),
             lambda: self.observer.elements_at_point(window["hwnd"], *point) == hit,
+            mac_action=("click", "left", 1),
         )
         return {"delivered": True, "method": "physical_click"}
 
@@ -1364,7 +1934,7 @@ class Desktop:
         def same_point_target() -> bool:
             return self.observer.elements_at_point(window["hwnd"], x, y) == hit
 
-        self._mouse(lease, window, x, y, button_events("left", 1), same_point_target)
+        self._mouse(lease, window, x, y, button_events("left", 1), same_point_target, mac_action=("click", "left", 1))
         return {"delivered": True, "verification": "Inspect the result before continuing."}
 
     def _observation(self, lease: str, observation: str, window: dict) -> tuple[WindowGrant, dict]:
@@ -1485,8 +2055,28 @@ class Desktop:
             return [focus_identity(item) for item in current_path] == expected_path
 
         roi_baseline = self._capture_roi_baseline(window, x, y) if saved.get("weak_uia") is True else None
-        self._mouse(lease, window, x, y, events, same_point_target)
+        is_pwd = _is_password_target(target_path)
+        auto_icon = None
+        if not is_pwd and isinstance(saved.get("image"), (bytes, bytearray)) and isinstance(saved.get("rect"), (list, tuple)):
+            try:
+                with Image.open(BytesIO(saved["image"])) as cap_img:
+                    cap_size = cap_img.size
+                cx, cy = _capture_point(cap_size, saved["rect"], x, y)
+                sliced = crop_icon_slice(bytes(saved["image"]), cx, cy, size=40, skip_low_texture=True)
+                if sliced is not None:
+                    short_hash = hashlib.sha256(sliced["png_bytes"]).hexdigest()[:10]
+                    auto_icon = {
+                        "icon_id": f"auto_icon_{short_hash}",
+                        **sliced,
+                    }
+            except Exception:
+                auto_icon = None
+        self._mouse(lease, window, x, y, events, same_point_target, mac_action=("click", button, count))
         result = {"delivered": True, "verification": "Capture a new observation before continuing."}
+        if is_pwd:
+            result["_is_password"] = True
+        elif auto_icon is not None:
+            result["_auto_icon"] = auto_icon
         if roi_baseline is not None:
             visual_change = self._verify_roi_after_action(window, roi_baseline)
             if visual_change is not None:
@@ -1494,6 +2084,394 @@ class Desktop:
             if visual_change is False:
                 result.update(warning_code="no_visual_change", **no_visual_change_recovery())
         return result
+
+    @staticmethod
+    def _ocr_word_screen_center(word: dict, ocr_result: dict, window: dict) -> tuple[int, int]:
+        rect = word.get("rect")
+        if not isinstance(rect, (list, tuple)) or len(rect) != 4:
+            raise ActionRejected("OCR result did not include a valid bounding box.", code="invalid_ocr_rect")
+        cx = (float(rect[0]) + float(rect[2])) / 2.0
+        cy = (float(rect[1]) + float(rect[3])) / 2.0
+        if ocr_result.get("coordinate_space") == "screen_physical_pixels":
+            return int(round(cx)), int(round(cy))
+        capture = ocr_result.get("capture") or {}
+        win_rect = capture.get("rect") or window.get("rect")
+        if not isinstance(win_rect, (list, tuple)) or len(win_rect) != 4:
+            return int(round(cx)), int(round(cy))
+        cap_w = capture.get("width")
+        cap_h = capture.get("height")
+        if cap_w and cap_h and float(cap_w) > 0 and float(cap_h) > 0:
+            sx = (float(win_rect[2]) - float(win_rect[0])) / float(cap_w)
+            sy = (float(win_rect[3]) - float(win_rect[1])) / float(cap_h)
+            return int(round(float(win_rect[0]) + cx * sx)), int(round(float(win_rect[1]) + cy * sy))
+        return int(round(float(win_rect[0]) + cx)), int(round(float(win_rect[1]) + cy))
+
+    @staticmethod
+    def _capture_point_to_screen(
+        cx: float, cy: float, metadata: dict, window: dict, capture_size: tuple[int, int] | list[int] | None = None,
+    ) -> tuple[int, int]:
+        win_rect = metadata.get("rect") or window.get("rect")
+        if not isinstance(win_rect, (list, tuple)) or len(win_rect) != 4:
+            return int(round(cx)), int(round(cy))
+        cap_w = metadata.get("width") or (capture_size[0] if capture_size else None)
+        cap_h = metadata.get("height") or (capture_size[1] if capture_size else None)
+        if cap_w and cap_h and float(cap_w) > 0 and float(cap_h) > 0:
+            sx = (float(win_rect[2]) - float(win_rect[0])) / float(cap_w)
+            sy = (float(win_rect[3]) - float(win_rect[1])) / float(cap_h)
+            return int(round(float(win_rect[0]) + float(cx) * sx)), int(round(float(win_rect[1]) + float(cy) * sy))
+        return int(round(float(win_rect[0]) + float(cx))), int(round(float(win_rect[1]) + float(cy)))
+
+    def capture_icon_anchor(self, lease: str, icon_id: str, x: int, y: int, size: int = 40) -> dict:
+        try:
+            validate_icon_id(icon_id)
+        except VisualAnchorError as err:
+            raise ActionRejected(str(err), code=err.code) from None
+        window = self.current(lease)
+        self._check_point(window, x, y)
+        target_path = self.observer.elements_at_point(window["hwnd"], x, y)
+        if _is_password_target(target_path):
+            raise ActionRejected("Cannot capture icon anchor from a password field.", code="PASSWORD_FIELD_PROTECTED")
+        image_bytes, metadata = self.observer.screenshot(window["hwnd"])
+        self._same_target(lease, window)
+        rect = metadata.get("rect") or window.get("rect")
+        if not isinstance(rect, (list, tuple)) or len(rect) != 4:
+            raise ActionRejected("Window capture did not include a valid rect.", code="INVALID_ICON_SLICE")
+        with Image.open(BytesIO(image_bytes)) as img:
+            cap_w, cap_h = img.size
+        cx, cy = _capture_point((int(cap_w), int(cap_h)), list(rect), x, y)
+        try:
+            sliced = crop_icon_slice(image_bytes, cx, cy, size=size, skip_low_texture=False)
+            assert sliced is not None
+            saved = self.visual_anchors.save(
+                icon_id,
+                sliced["png_bytes"],
+                metadata={
+                    "width": sliced["width"],
+                    "height": sliced["height"],
+                    "offset_x": sliced["offset_x"],
+                    "offset_y": sliced["offset_y"],
+                    "gray_std": sliced["gray_std"],
+                    "source_title": window.get("title", ""),
+                },
+                raise_on_io_error=True,
+            )
+        except VisualAnchorError as err:
+            raise ActionRejected(str(err), code=err.code) from None
+        return {
+            "ok": True,
+            "icon_id": icon_id,
+            "width": sliced["width"],
+            "height": sliced["height"],
+            "offset_x": sliced["offset_x"],
+            "offset_y": sliced["offset_y"],
+            "gray_std": sliced["gray_std"],
+            "path": saved["path"] if saved else "",
+        }
+
+    def icon_ready(self, lease: str, icon_id: str, *, threshold: float = 0.85, occurrence: int = 1) -> bool:
+        try:
+            validate_icon_id(icon_id)
+            template_bytes, meta = self.visual_anchors.load(icon_id)
+        except VisualAnchorError as err:
+            raise ActionRejected(str(err), code=err.code) from None
+        window = self.current(lease)
+        image_bytes, _ = self.observer.screenshot(window["hwnd"])
+        try:
+            matched = match_icon(
+                image_bytes,
+                template_bytes,
+                threshold=threshold,
+                offset_x=float(meta.get("offset_x", 0.0)),
+                offset_y=float(meta.get("offset_y", 0.0)),
+            )
+        except VisualAnchorError as err:
+            if err.code == "ICON_NOT_FOUND":
+                return False
+            raise ActionRejected(str(err), code=err.code) from None
+        return len(matched["matches"]) >= occurrence
+
+    def click_icon(
+        self,
+        lease: str,
+        icon_id: str,
+        *,
+        threshold: float = 0.85,
+        occurrence: int = 1,
+        button: str = "left",
+        clicks: int = 1,
+    ) -> dict:
+        try:
+            validate_icon_id(icon_id)
+        except VisualAnchorError as err:
+            raise ActionRejected(str(err), code=err.code) from None
+        if button not in {"left", "right", "middle"}:
+            raise ActionRejected("button must be 'left', 'right', or 'middle'.")
+        if clicks not in {1, 2}:
+            raise ActionRejected("clicks must be 1 or 2.")
+        if occurrence < 1:
+            raise ActionRejected("occurrence must be >= 1.")
+
+        window = self.current(lease)
+        self._require_foreground_input_lock(lease, window=window)
+        try:
+            template_bytes, meta = self.visual_anchors.load(icon_id)
+        except VisualAnchorError as err:
+            raise ActionRejected(str(err), code=err.code) from None
+
+        image_bytes, metadata = self.observer.screenshot(window["hwnd"])
+        self._same_target(lease, window)
+        try:
+            matched = match_icon(
+                image_bytes,
+                template_bytes,
+                threshold=threshold,
+                offset_x=float(meta.get("offset_x", 0.0)),
+                offset_y=float(meta.get("offset_y", 0.0)),
+            )
+        except VisualAnchorError as err:
+            raise ActionRejected(str(err), code=err.code) from None
+
+        matches = matched["matches"]
+        if occurrence > len(matches):
+            raise ActionRejected(
+                json.dumps(
+                    {
+                        "code": "AMBIGUOUS_ICON_MATCH",
+                        "message": f"Requested occurrence {occurrence} but only {len(matches)} matches found for {icon_id!r}.",
+                        "matches": [
+                            {"index": i + 1, "score": m["score"], "scale": m["scale"]}
+                            for i, m in enumerate(matches[:10])
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                code="AMBIGUOUS_ICON_MATCH",
+            )
+        chosen = matches[occurrence - 1]
+        x, y = self._capture_point_to_screen(
+            chosen["x"], chosen["y"], metadata, window, matched.get("capture_size"),
+        )
+        self._check_point(window, x, y)
+
+        target_path = self.observer.elements_at_point(window["hwnd"], x, y)
+        sensitive_control = confirmation_control(target_path)
+        high_risk_scope = None
+        path_labels = " ".join(
+            f"{item.get('name') or ''} {item.get('automation_id') or ''}"
+            for item in (target_path or ())
+            if isinstance(item, dict)
+        )
+        if is_high_risk_delete_action(path_labels, icon_id) or re.search(
+            r"\bformat\b|格式化", f"{path_labels} {icon_id}", re.IGNORECASE,
+        ):
+            high_risk_scope = "destructive_delete"
+        elif sensitive_control:
+            high_risk_scope = control_approval_scope(
+                sensitive_control.get("name"), sensitive_control.get("automation_id"),
+            )
+            if high_risk_scope == "sensitive_actions" and not self.approval_settings.scope_only:
+                high_risk_scope = None
+
+        buttons = {"left": "左键", "middle": "中键", "right": "右键"}
+        details = f"{buttons[button]} · {clicks} 次 · 图标锚点={icon_id!r} · X={x}, Y={y}"
+        self._approve_window_action(
+            lease, "click", window, "按视觉图标锚点点击", details, high_risk_scope=high_risk_scope,
+        )
+        expected_path = [focus_identity(item) for item in target_path]
+
+        def same_point_target() -> bool:
+            current_path = self.observer.elements_at_point(window["hwnd"], x, y)
+            return [focus_identity(item) for item in current_path] == expected_path
+
+        self._mouse(
+            lease, window, x, y, button_events(button, clicks), same_point_target,
+            mac_action=("click", button, clicks),
+        )
+        return {
+            "delivered": True,
+            "icon_id": icon_id,
+            "score": chosen["score"],
+            "scale": chosen["scale"],
+            "matched_point": {"x": x, "y": y},
+        }
+
+    @staticmethod
+    def _match_ocr_words(
+        ocr_result: dict,
+        text: str,
+        *,
+        match: str = "contains",
+        case_sensitive: bool = False,
+    ) -> tuple[list[dict], list[str]]:
+        needle = text.strip()
+        if not needle:
+            raise ActionRejected("OCR search text must not be empty.")
+        cmp_needle = needle if case_sensitive else needle.casefold()
+        matches: list[dict] = []
+        candidates: list[str] = []
+        seen_candidates: set[str] = set()
+        for word in ocr_result.get("words") or ():
+            raw_text = str(word.get("text") or "").strip()
+            if not raw_text:
+                continue
+            if raw_text not in seen_candidates and len(candidates) < 15:
+                seen_candidates.add(raw_text)
+                candidates.append(raw_text)
+            cmp_hay = raw_text if case_sensitive else raw_text.casefold()
+            if (cmp_hay == cmp_needle) if match == "exact" else (cmp_needle in cmp_hay):
+                matches.append(word)
+        return matches, candidates
+
+    def click_text(
+        self,
+        lease: str,
+        text: str,
+        match: str = "contains",
+        case_sensitive: bool = False,
+        occurrence: int = 1,
+        button: str = "left",
+        clicks: int = 1,
+        ocr_region: list[int] | None = None,
+    ) -> dict:
+        if match not in {"contains", "exact"}:
+            raise ActionRejected("match must be 'contains' or 'exact'.")
+        if button not in {"left", "right", "middle"}:
+            raise ActionRejected("button must be 'left', 'right', or 'middle'.")
+        if clicks not in {1, 2}:
+            raise ActionRejected("clicks must be 1 or 2.")
+        if occurrence < 1:
+            raise ActionRejected("occurrence must be >= 1.")
+
+        window = self.current(lease)
+        self._require_foreground_input_lock(lease, window=window)
+        ocr_result = self.observer.ocr_window(
+            window["hwnd"], region=ocr_region, cancelled=self._approval_interrupted,
+        )
+        self._same_target(lease, window)
+        matches, candidates = self._match_ocr_words(
+            ocr_result, text, match=match, case_sensitive=case_sensitive,
+        )
+        if not matches:
+            raise ActionRejected(
+                json.dumps({
+                    "code": "TEXT_NOT_FOUND",
+                    "message": f"No OCR text matched {text!r}.",
+                    "ocr_candidates": candidates,
+                }, ensure_ascii=False),
+                code="TEXT_NOT_FOUND",
+            )
+        if occurrence > len(matches):
+            raise ActionRejected(
+                json.dumps({
+                    "code": "AMBIGUOUS_TEXT_MATCH",
+                    "message": f"Requested occurrence {occurrence} but only {len(matches)} matches found for {text!r}.",
+                    "matches": [{"index": i + 1, "text": m.get("text", "")} for i, m in enumerate(matches[:15])],
+                }, ensure_ascii=False),
+                code="AMBIGUOUS_TEXT_MATCH",
+            )
+        target = matches[occurrence - 1]
+        matched_label = str(target.get("text") or "")
+        x, y = self._ocr_word_screen_center(target, ocr_result, window)
+        self._check_point(window, x, y)
+
+        target_path = self.observer.elements_at_point(window["hwnd"], x, y)
+        sensitive_control = confirmation_control(target_path)
+        high_risk_scope = None
+        if is_high_risk_delete_action(matched_label, text) or re.search(
+            r"\bformat\b|格式化", f"{matched_label} {text}", re.IGNORECASE,
+        ):
+            high_risk_scope = "destructive_delete"
+        elif sensitive_control:
+            high_risk_scope = control_approval_scope(
+                sensitive_control.get("name"), sensitive_control.get("automation_id"),
+            )
+            if high_risk_scope == "sensitive_actions" and not self.approval_settings.scope_only:
+                high_risk_scope = None
+
+        buttons = {"left": "左键", "middle": "中键", "right": "右键"}
+        details = f"{buttons[button]} · {clicks} 次 · OCR文本={matched_label!r} · X={x}, Y={y}"
+        self._approve_window_action(
+            lease, "click", window, "按本地OCR文本点击", details, high_risk_scope=high_risk_scope,
+        )
+        expected_path = [focus_identity(item) for item in target_path]
+
+        def same_point_target() -> bool:
+            current_path = self.observer.elements_at_point(window["hwnd"], x, y)
+            return [focus_identity(item) for item in current_path] == expected_path
+
+        self._mouse(
+            lease, window, x, y, button_events(button, clicks), same_point_target,
+            mac_action=("click", button, clicks),
+        )
+        return {
+            "delivered": True,
+            "matched_text": matched_label,
+            "x": x,
+            "y": y,
+            "occurrence": occurrence,
+            "total_matches": len(matches),
+        }
+
+    def wait_text(
+        self,
+        lease: str,
+        text: str,
+        match: str = "contains",
+        state: str = "appear",
+        timeout_s: float = 5.0,
+        poll_ms: int = 150,
+        ocr_region: list[int] | None = None,
+        case_sensitive: bool = False,
+    ) -> dict:
+        if match not in {"contains", "exact"}:
+            raise ActionRejected("match must be 'contains' or 'exact'.")
+        if state not in {"appear", "disappear"}:
+            raise ActionRejected("state must be 'appear' or 'disappear'.")
+        budget_s = max(0.1, min(10.0, float(timeout_s)))
+        interval_s = max(50, min(500, int(poll_ms))) / 1000.0
+        started = time.monotonic()
+        deadline = started + budget_s
+        last_candidates: list[str] = []
+
+        while True:
+            self.require_running()
+            window = self.current(lease)
+            ocr_result = self.observer.ocr_window(
+                window["hwnd"], region=ocr_region, cancelled=self._approval_interrupted,
+            )
+            matches, last_candidates = self._match_ocr_words(
+                ocr_result, text, match=match, case_sensitive=case_sensitive,
+            )
+            elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+            if state == "appear" and matches:
+                x, y = self._ocr_word_screen_center(matches[0], ocr_result, window)
+                return {
+                    "matched": True,
+                    "state": "appear",
+                    "matched_text": str(matches[0].get("text") or ""),
+                    "x": x,
+                    "y": y,
+                    "elapsed_ms": elapsed_ms,
+                }
+            if state == "disappear" and not matches:
+                return {
+                    "matched": True,
+                    "state": "disappear",
+                    "elapsed_ms": elapsed_ms,
+                }
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(interval_s, remaining))
+
+        raise ActionRejected(
+            json.dumps({
+                "code": "WAIT_TEXT_TIMEOUT",
+                "message": f"Timed out after {budget_s:.1f}s waiting for {text!r} to {state}.",
+                "ocr_candidates": last_candidates,
+            }, ensure_ascii=False),
+            code="WAIT_TEXT_TIMEOUT",
+        )
 
     def drag(
         self, lease: str, observation: str, points: list[tuple[int, int]], coord_space: str = "pixel",
@@ -1537,7 +2515,7 @@ class Desktop:
             if [focus_identity(item) for item in destination] != [focus_identity(item) for item in destination_path]:
                 raise ActionRejected("The drag destination changed during input.", code="control_changed")
 
-        self._send_foreground(lease, window, drag_events(points, bounds), chunk="drag", verify=verify_drag)
+        self._send_foreground(lease, window, drag_events(points, bounds), chunk="drag", verify=verify_drag, mac_action=("drag", points))
         return {"delivered": True, "verification": "Capture a new observation before continuing."}
 
     def scroll(self, lease: str, steps: int, horizontal: int = 0, x: int | None = None, y: int | None = None,
@@ -1552,7 +2530,7 @@ class Desktop:
             self._check_point(window, x, y)
             self._approve_pointer(lease, window, observation, [(x, y)], "scroll", "滚动窗口",
                                   f"横向 {horizontal} · 纵向 {steps}")
-            self._mouse(lease, window, x, y, events)
+            self._mouse(lease, window, x, y, events, mac_action=("scroll", horizontal, steps))
             return {"delivered": True}
         if x is None and y is None and observation is None:
             left, top, right, bottom = window["rect"]
@@ -1563,7 +2541,7 @@ class Desktop:
             _, saved = self._observation(lease, observation, window)
             point_pixels(saved["image"], saved["rect"], x, y)
         self._approve_window_action(lease, "scroll", window, "滚动窗口", f"横向 {horizontal} · 纵向 {steps}")
-        self._mouse(lease, window, x, y, events)
+        self._mouse(lease, window, x, y, events, mac_action=("scroll", horizontal, steps))
         return {"delivered": True}
 
     def _same_geometry(self, before: dict, after: dict) -> None:
@@ -1580,13 +2558,32 @@ class Desktop:
         ):
             raise WindowsObservationError("sensitive_window", "The screen point targets a protected field.")
 
-    def _send_foreground(self, lease: str, window: dict, events: list, *, chunk=None, verify=None, commit=None) -> None:
+    def _send_foreground(
+        self,
+        lease: str,
+        window: dict,
+        events: list,
+        *,
+        chunk=None,
+        verify=None,
+        commit=None,
+        mac_action: tuple | None = None,
+        mac_point: tuple[int, int] | None = None,
+    ) -> None:
         self._require_foreground_input_lock(lease, window=window)
 
         def validate() -> None:
             self._same_target(lease, window)
             if verify is not None:
                 verify()
+
+        if is_macos() and hasattr(self.observer, "dispatch_macos_action") and mac_action is not None:
+            validate()
+            x_pt, y_pt = mac_point if mac_point is not None else (None, None)
+            self.observer.dispatch_macos_action(mac_action, x=x_pt, y=y_pt)
+            if commit is not None:
+                commit()
+            return
 
         token = input_target.set(InputTarget(tuple(window["rect"]), validate, chunk, commit))
         try:
@@ -1648,7 +2645,18 @@ class Desktop:
             raise ActionRejected("The fixture viewport could not be verified.", code="viewport_unverified") from None
         return {"delivered": True}
 
-    def _mouse(self, lease: str, window: dict, x: int, y: int, events: list, confirm_point=None, *, commit=None) -> None:
+    def _mouse(
+        self,
+        lease: str,
+        window: dict,
+        x: int,
+        y: int,
+        events: list,
+        confirm_point=None,
+        *,
+        commit=None,
+        mac_action: tuple | None = None,
+    ) -> None:
         self._require_foreground_input_lock(lease, window=window)
         self._check_point(self._same_target(lease, window), x, y)
         if confirm_point is not None and not confirm_point():
@@ -1658,6 +2666,12 @@ class Desktop:
             batch.check()
             if batch.monitor is not None:
                 batch.monitor.takeover.origin = (x, y)
+        if is_macos() and hasattr(self.observer, "dispatch_macos_action") and mac_action is not None:
+            self._send_foreground(
+                lease, window, events, verify=confirm_point, commit=commit,
+                mac_action=mac_action, mac_point=(x, y),
+            )
+            return
         if not user32.SetPhysicalCursorPos(x, y):
             raise ActionRejected("Windows rejected the mouse position.", code="input_not_delivered")
         if confirm_point is not None and not confirm_point():
@@ -1701,7 +2715,7 @@ class Desktop:
                     or focus_identity(latest) != focus_identity(after)):
                 raise ActionRejected("The editable focus changed during input.", code="focus_changed")
 
-        self._send_foreground(lease, window, events, chunk="text", verify=verify_focus)
+        self._send_foreground(lease, window, events, chunk="text", verify=verify_focus, mac_action=("text", value))
         return {"delivered": True, "characters": len(value)}
 
     def fill_field(
@@ -1959,7 +2973,7 @@ class Desktop:
             if not latest or latest.get("password") or focus_identity(latest) != focus_identity(after):
                 raise ActionRejected("Keyboard focus changed before guarded input.", code="focus_changed")
 
-        self._send_foreground(lease, window, events, verify=verify_focus)
+        self._send_foreground(lease, window, events, verify=verify_focus, mac_action=("key", key))
         return {"delivered": True}
 
     def launch_app(self, app: str, desktop_session: str | None = None) -> dict:

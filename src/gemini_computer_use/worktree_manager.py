@@ -15,6 +15,12 @@ import time
 from typing import Any
 
 from .oauth import default_user_data_dir
+from .platform_compat import (
+    is_protected_directory,
+    is_windows,
+    protected_system_roots,
+    subprocess_creation_kwargs,
+)
 
 _GIT_REF_RE = re.compile(r"^(?!-)[A-Za-z0-9][A-Za-z0-9._/@^{}~-]{0,127}$")
 _SAFE_SLUG_RE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -43,25 +49,7 @@ def _git_env() -> dict[str, str]:
 
 
 def _protected_roots(worktrees_root: Path) -> tuple[Path, ...]:
-    roots: list[Path] = [worktrees_root]
-    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
-    if local_app_data:
-        lad = Path(local_app_data).resolve()
-        for name in (
-            "GeminiComputerUseMCP",
-            "GeminiComputerUse-FullAccess",
-            "GeminiComputerUse",
-            "GeminiComputerUseV2",
-        ):
-            roots.append((lad / name).resolve())
-    for env_key in ("SystemRoot", "WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"):
-        val = os.environ.get(env_key, "").strip()
-        if val:
-            roots.append(Path(val).resolve())
-    policy_home = os.environ.get("GEMINI_CU_HOME", "").strip()
-    if policy_home and Path(policy_home).is_absolute():
-        roots.append(Path(policy_home).resolve())
-    return tuple(roots)
+    return protected_system_roots(worktrees_root)
 
 
 def _has_reparse_point(path: Path) -> bool:
@@ -92,9 +80,8 @@ def validate_repo_path(raw_path: str, *, worktrees_root: Path | None = None) -> 
     if len(resolved.parts) <= 1:
         raise ValueError("Filesystem drive roots cannot be used as repo_path.")
     wt_root = (worktrees_root or default_worktrees_root()).resolve()
-    for protected in _protected_roots(wt_root):
-        if resolved == protected or resolved.is_relative_to(protected):
-            raise ValueError(f"Protected directory cannot be used as repo_path: {resolved}")
+    if is_protected_directory(resolved, worktrees_root=wt_root):
+        raise ValueError(f"Protected directory cannot be used as repo_path: {resolved}")
 
     proc = _run_git_sync(["rev-parse", "--show-toplevel"], cwd=resolved)
     if proc.returncode != 0 or not proc.stdout.strip():
@@ -116,7 +103,8 @@ def validate_base_ref(base_ref: str | None) -> str | None:
 
 def _repo_slug(repo_path: Path) -> str:
     stem = _SAFE_SLUG_RE.sub("-", repo_path.name).strip("-.") or "repo"
-    digest = sha256(str(repo_path).lower().encode("utf-8", errors="replace")).hexdigest()[:8]
+    key = str(repo_path).lower() if is_windows() else str(repo_path)
+    digest = sha256(key.encode("utf-8", errors="replace")).hexdigest()[:8]
     return f"{stem[:36]}-{digest}"
 
 
@@ -132,7 +120,7 @@ def _run_git_sync(args: list[str], *, cwd: Path, timeout_s: float = _GIT_TIMEOUT
         errors="replace",
         timeout=timeout_s,
         shell=False,
-        creationflags=_creation_flags(),
+        **subprocess_creation_kwargs(),
     )
 
 

@@ -4,6 +4,7 @@ from contextvars import ContextVar
 import ctypes as ct
 from ctypes import wintypes as wt
 from dataclasses import dataclass
+import os
 from threading import Event, Thread
 from typing import Callable
 
@@ -50,11 +51,6 @@ class _KeyHook(ct.Structure):
     ]
 
 
-_HOOK = ct.WINFUNCTYPE(ct.c_ssize_t, ct.c_int, wt.WPARAM, wt.LPARAM)
-_user = ct.WinDLL("user32", use_last_error=True)
-_kernel = ct.WinDLL("kernel32", use_last_error=True)
-
-
 def _api(dll, name, result, *args):
     function = getattr(dll, name)
     function.restype = result
@@ -62,24 +58,32 @@ def _api(dll, name, result, *args):
     return function
 
 
-_install = _api(_user, "SetWindowsHookExW", wt.HANDLE, ct.c_int, _HOOK, wt.HINSTANCE, wt.DWORD)
-_unhook = _api(_user, "UnhookWindowsHookEx", wt.BOOL, wt.HANDLE)
-_next = _api(_user, "CallNextHookEx", ct.c_ssize_t, wt.HANDLE, ct.c_int, wt.WPARAM, wt.LPARAM)
-_peek = _api(_user, "PeekMessageW", wt.BOOL, ct.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT, wt.UINT)
-_get = _api(_user, "GetMessageW", ct.c_int, ct.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT)
-_dispatch = _api(_user, "DispatchMessageW", ct.c_ssize_t, ct.POINTER(wt.MSG))
-_post = _api(_user, "PostThreadMessageW", wt.BOOL, wt.DWORD, wt.UINT, wt.WPARAM, wt.LPARAM)
-_quit = _api(_user, "PostQuitMessage", None, ct.c_int)
-_create = _api(_user, "CreateWindowExW", wt.HWND, wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD,
-               ct.c_int, ct.c_int, ct.c_int, ct.c_int, wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID)
-_layer = _api(_user, "SetLayeredWindowAttributes", wt.BOOL, wt.HWND, wt.DWORD, wt.BYTE, wt.DWORD)
-_position = _api(_user, "SetWindowPos", wt.BOOL, wt.HWND, wt.HWND, ct.c_int, ct.c_int,
-                 ct.c_int, ct.c_int, wt.UINT)
-_destroy = _api(_user, "DestroyWindow", wt.BOOL, wt.HWND)
-_cursor = _api(_user, "GetPhysicalCursorPos", wt.BOOL, ct.POINTER(wt.POINT))
-_dpi = _api(_user, "SetThreadDpiAwarenessContext", wt.HANDLE, wt.HANDLE)
-_thread_id = _api(_kernel, "GetCurrentThreadId", wt.DWORD)
-_module = _api(_kernel, "GetModuleHandleW", wt.HINSTANCE, wt.LPCWSTR)
+if os.name == "nt":
+    _HOOK = ct.WINFUNCTYPE(ct.c_ssize_t, ct.c_int, wt.WPARAM, wt.LPARAM)
+    _user = ct.WinDLL("user32", use_last_error=True)
+    _kernel = ct.WinDLL("kernel32", use_last_error=True)
+    _install = _api(_user, "SetWindowsHookExW", wt.HANDLE, ct.c_int, _HOOK, wt.HINSTANCE, wt.DWORD)
+    _unhook = _api(_user, "UnhookWindowsHookEx", wt.BOOL, wt.HANDLE)
+    _next = _api(_user, "CallNextHookEx", ct.c_ssize_t, wt.HANDLE, ct.c_int, wt.WPARAM, wt.LPARAM)
+    _peek = _api(_user, "PeekMessageW", wt.BOOL, ct.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT, wt.UINT)
+    _get = _api(_user, "GetMessageW", ct.c_int, ct.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT)
+    _dispatch = _api(_user, "DispatchMessageW", ct.c_ssize_t, ct.POINTER(wt.MSG))
+    _post = _api(_user, "PostThreadMessageW", wt.BOOL, wt.DWORD, wt.UINT, wt.WPARAM, wt.LPARAM)
+    _quit = _api(_user, "PostQuitMessage", None, ct.c_int)
+    _create = _api(_user, "CreateWindowExW", wt.HWND, wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD,
+                   ct.c_int, ct.c_int, ct.c_int, ct.c_int, wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID)
+    _layer = _api(_user, "SetLayeredWindowAttributes", wt.BOOL, wt.HWND, wt.DWORD, wt.BYTE, wt.DWORD)
+    _position = _api(_user, "SetWindowPos", wt.BOOL, wt.HWND, wt.HWND, ct.c_int, ct.c_int,
+                     ct.c_int, ct.c_int, wt.UINT)
+    _destroy = _api(_user, "DestroyWindow", wt.BOOL, wt.HWND)
+    _cursor = _api(_user, "GetPhysicalCursorPos", wt.BOOL, ct.POINTER(wt.POINT))
+    _dpi = _api(_user, "SetThreadDpiAwarenessContext", wt.HANDLE, wt.HANDLE)
+    _thread_id = _api(_kernel, "GetCurrentThreadId", wt.DWORD)
+    _module = _api(_kernel, "GetModuleHandleW", wt.HINSTANCE, wt.LPCWSTR)
+else:
+    _HOOK = _user = _kernel = None
+    _install = _unhook = _next = _peek = _get = _dispatch = _post = _quit = _create = _layer = None
+    _position = _destroy = _cursor = _dpi = _thread_id = _module = None
 
 
 def pointer_at(x: int, y: int) -> bool:

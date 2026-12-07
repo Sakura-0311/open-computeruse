@@ -1,6 +1,7 @@
 """v1.4.1 GAP regressions: path boundary, private clipboard, UIA gates, delta tree and OCR reuse."""
 
 import json
+import os
 import socket
 import stat
 from contextlib import contextmanager
@@ -150,6 +151,7 @@ class OcrObservationTests(TestCase):
             listener.listen()
 
             with (
+                patch.dict(os.environ, {"GEMINI_MCP_TOOL_PROFILE": "full"}),
                 patch.object(FixtureObserver, "ocr_image", ocr_image, create=True),
                 patch("desktop_smoke.FixtureObserver", return_value=fixture),
                 patch("gemini_computer_use.desktop.confirm_application"),

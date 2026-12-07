@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from base64 import urlsafe_b64encode
 from hashlib import sha256
+import json
+import os
 from pathlib import Path
 import re
 import secrets
 from tempfile import TemporaryDirectory
+import time
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from starlette.testclient import TestClient
@@ -20,6 +24,7 @@ from gemini_computer_use.oauth import (
     OAuthEndpoints,
     OAuthServer,
     PendingAuthorization,
+    default_oauth_access_tokens_path,
     default_oauth_clients_path,
 )
 from gemini_computer_use.server import create_app
@@ -523,6 +528,84 @@ class OAuthFlowTests(unittest.TestCase):
             self.assertEqual(bad_redir.status_code, 400)
             self.assertIn("invalid_redirect_uri", bad_redir.text)
             self.assertTrue(any("invalid_redirect_uri" in line and "first_diff_at=" in line for line in cm_redir.output))
+
+    def test_access_token_hashed_persistence_across_restarts_and_revocation(self):
+        with TemporaryDirectory() as tmp:
+            local_appdata = Path(tmp) / "localappdata"
+            with patch.dict(os.environ, {"LOCALAPPDATA": str(local_appdata)}):
+                expected_store = default_oauth_access_tokens_path()
+                self.assertEqual(expected_store.parent.name, "GeminiComputerUseMCP")
+
+                # 1. Safe mode issues access_token and persists only SHA-256 hash
+                std_ep = OAuthEndpoints.from_public_url(self.PUBLIC_URL)
+                safe_1 = OAuthServer(std_ep, state=self.state, access_mode="safe", persist_tokens=True)
+                pair_1 = json.loads(safe_1._issue_token_pair("c-safe", MCP_SCOPE, std_ep.resource, "fam-safe").body)
+                tok_safe = pair_1["access_token"]
+                rt_safe = pair_1["refresh_token"]
+
+                self.assertTrue(expected_store.is_file())
+                raw_disk = expected_store.read_text(encoding="utf-8")
+                self.assertNotIn(tok_safe, raw_disk)
+                stored = json.loads(raw_disk)
+                expected_hash = sha256(tok_safe.encode("ascii")).hexdigest()
+                self.assertEqual(stored["tokens"][0]["token_hash"], expected_hash)
+                self.assertEqual(stored["tokens"][0]["issuer"], std_ep.issuer)
+                self.assertEqual(stored["tokens"][0]["client_id"], "c-safe")
+                self.assertEqual(stored["tokens"][0]["scope"], MCP_SCOPE)
+
+                # Simulate expired token record on disk alongside live record
+                expired_hash = sha256(b"gcu-oa.expired-token").hexdigest()
+                stored["tokens"].append({
+                    "token_hash": expired_hash,
+                    "client_id": "c-expired",
+                    "scope": MCP_SCOPE,
+                    "issuer": std_ep.issuer,
+                    "audience": std_ep.resource,
+                    "family_id": "fam-expired",
+                    "access_mode": "safe",
+                    "expires_at": time.time() - 60,
+                })
+                expected_store.write_text(json.dumps(stored), encoding="utf-8")
+
+                # 2. Restart OAuthServer in safe mode -> old unexpired token works, expired token pruned
+                safe_2 = OAuthServer(std_ep, state=self.state, access_mode="safe", persist_tokens=True)
+                self.assertIsNotNone(safe_2.authenticate_bearer(f"Bearer {tok_safe}".encode("ascii")))
+                self.assertIsNone(safe_2.authenticate_bearer(b"Bearer gcu-oa.expired-token"))
+                pruned_hashes = {item["token_hash"] for item in json.loads(expected_store.read_text(encoding="utf-8"))["tokens"]}
+                self.assertEqual(pruned_hashes, {expected_hash})
+
+                # 3. Cross-issuer isolation (Standard vs Tailscale Funnel) + preserves existing records
+                ts_ep = OAuthEndpoints.from_public_url("https://demo-pc.tail1234.ts.net/mcp")
+                ts_server = OAuthServer(ts_ep, state=self.state, access_mode="safe", persist_tokens=True)
+                self.assertIsNone(ts_server.authenticate_bearer(f"Bearer {tok_safe}".encode("ascii")))
+                pair_ts = json.loads(ts_server._issue_token_pair("c-ts", MCP_SCOPE, ts_ep.resource, "fam-ts").body)
+                tok_ts = pair_ts["access_token"]
+                ts_restarted = OAuthServer(ts_ep, state=self.state, access_mode="safe", persist_tokens=True)
+                self.assertIsNotNone(ts_restarted.authenticate_bearer(f"Bearer {tok_ts}".encode("ascii")))
+                safe_after_ts = OAuthServer(std_ep, state=self.state, access_mode="safe", persist_tokens=True)
+                self.assertIsNotNone(safe_after_ts.authenticate_bearer(f"Bearer {tok_safe}".encode("ascii")))
+
+                # 4. Full access mode (persist_tokens=False) also persists hashed access_token across restart,
+                #    and remains isolated from safe mode tokens
+                full_1 = OAuthServer(std_ep, state=self.state, access_mode="full", persist_tokens=False)
+                self.assertIsNone(full_1.authenticate_bearer(f"Bearer {tok_safe}".encode("ascii")))
+                tok_full = json.loads(full_1._issue_token_pair("c-full", MCP_SCOPE, std_ep.resource, "fam-full").body)["access_token"]
+                full_2 = OAuthServer(std_ep, state=self.state, access_mode="full", persist_tokens=False)
+                self.assertIsNotNone(full_2.authenticate_bearer(f"Bearer {tok_full}".encode("ascii")))
+                self.assertNotIn(tok_full, expected_store.read_text(encoding="utf-8"))
+
+                # 5. Revocation (refresh token reuse) deletes access_token both in memory and on disk
+                res_rotate = safe_after_ts._exchange_refresh_token({"refresh_token": rt_safe, "client_id": "c-safe"})
+                self.assertEqual(res_rotate.status_code, 200)
+                tok_rotated = json.loads(res_rotate.body)["access_token"]
+                res_reuse = safe_after_ts._exchange_refresh_token({"refresh_token": rt_safe, "client_id": "c-safe"})
+                self.assertEqual(res_reuse.status_code, 400)
+                safe_after_revoke = OAuthServer(std_ep, state=self.state, access_mode="safe", persist_tokens=True)
+                self.assertIsNone(safe_after_revoke.authenticate_bearer(f"Bearer {tok_safe}".encode("ascii")))
+                self.assertIsNone(safe_after_revoke.authenticate_bearer(f"Bearer {tok_rotated}".encode("ascii")))
+                remaining_hashes = {item["token_hash"] for item in json.loads(expected_store.read_text(encoding="utf-8"))["tokens"]}
+                self.assertNotIn(expected_hash, remaining_hashes)
+                self.assertNotIn(sha256(tok_rotated.encode("ascii")).hexdigest(), remaining_hashes)
 
 
 if __name__ == "__main__":

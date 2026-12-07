@@ -25,6 +25,18 @@ namespace GeminiMcpDesktop
 
     internal static class McpEndpoint
     {
+        private const string DefaultJson =
+            "{\r\n  \"bind_host\": \"127.0.0.1\",\r\n  \"bind_port\": 8001,\r\n  \"tunnel_host\": \"127.0.0.1\",\r\n  \"tunnel_port\": 18001,\r\n  \"path\": \"/mcp\"\r\n}\r\n";
+
+        private static void EnsureConfigFile(string root, string file)
+        {
+            if (File.Exists(file))
+                return;
+            var example = Path.Combine(root, "mcp-endpoint.example.json");
+            var content = File.Exists(example) ? File.ReadAllText(example) : DefaultJson;
+            File.WriteAllText(file, content);
+        }
+
         internal static bool TryLoad(string root, out McpEndpointSettings endpoint)
         {
             endpoint = null;
@@ -34,6 +46,18 @@ namespace GeminiMcpDesktop
             try
             {
                 var file = Path.Combine(root, "mcp-endpoint.json");
+                if (!File.Exists(file))
+                {
+                    try
+                    {
+                        EnsureConfigFile(root, file);
+                    }
+                    catch (Exception)
+                    {
+                        endpoint = new McpEndpointSettings("127.0.0.1", 8001, "127.0.0.1", 18001, "/mcp");
+                        return true;
+                    }
+                }
                 var info = new FileInfo(file);
                 if (!info.Exists || info.Length <= 0 || info.Length > 4096)
                     return false;

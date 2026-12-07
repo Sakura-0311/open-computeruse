@@ -273,8 +273,8 @@ class IndependentInstanceTests(TestCase):
                  "title": "owned credential prompt", "class_name": "#32770"},
                 {**baseline, "hwnd": 405, "process": "app.exe", "class_name": "Credential Dialog Xaml Host"},
                 {**baseline, "hwnd": 406, "process": "app.exe", "title": "Enter network credentials"},
-                {**baseline, "hwnd": 407, "process": "Gemini MCP.exe", "title": "Gemini MCP · 连接控制台"},
-                {**baseline, "hwnd": 408, "process": "launcher.exe", "title": "Gemini-computeruse — 本机授权"},
+                {**baseline, "hwnd": 407, "process": "Gemini MCP.exe", "title": "Open Computer Use · 连接控制台"},
+                {**baseline, "hwnd": 408, "process": "launcher.exe", "title": "Open Computer Use — 本机授权"},
             ]
             client = Client(runtime.port, runtime.credential)
             try:
@@ -343,7 +343,7 @@ class IndependentInstanceTests(TestCase):
             client = Client(auto.port, auto.credential)
             try:
                 tools = {entry["name"] for entry in client.result("tools/list", {})["tools"]}
-                self.assertEqual(len(tools), 60)
+                self.assertEqual(len(tools), 67)
                 self.assertNotIn("begin_desktop_session", tools)
                 client.tool("begin_desktop_session", denied=True, policy_mode="policy_full_access")
                 self.assertNotEqual(client.tool("get_status")["policy_mode"], "policy_full_access")

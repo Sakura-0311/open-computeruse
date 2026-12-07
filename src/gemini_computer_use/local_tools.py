@@ -5,8 +5,11 @@ from contextlib import ExitStack, contextmanager
 import ctypes as ct
 from ctypes import wintypes as wt
 from dataclasses import dataclass
-import msvcrt
 import os
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 from pathlib import Path
 import re
 import stat
@@ -27,13 +30,16 @@ PS_COMMANDS = {
 }
 PS_READ_OPERATIONS = {"process_status", "service_status"}
 SERVICE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,39}\Z", re.ASCII)
-_open_delete = _winapi(_kernel, "CreateFileW", wt.HANDLE, wt.LPCWSTR, wt.DWORD, wt.DWORD, ct.c_void_p,
-                      wt.DWORD, wt.DWORD, wt.HANDLE)
-_set_file_info = _winapi(_kernel, "SetFileInformationByHandle", wt.BOOL, wt.HANDLE, ct.c_int,
-                         ct.c_void_p, wt.DWORD)
-_close_file = _winapi(_kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
-_get_file_path = _winapi(_kernel, "GetFinalPathNameByHandleW", wt.DWORD, wt.HANDLE, wt.LPWSTR, wt.DWORD, wt.DWORD)
-_drive_type = _winapi(_kernel, "GetDriveTypeW", wt.UINT, wt.LPCWSTR)
+if os.name == "nt" and _kernel is not None:
+    _open_delete = _winapi(_kernel, "CreateFileW", wt.HANDLE, wt.LPCWSTR, wt.DWORD, wt.DWORD, ct.c_void_p,
+                          wt.DWORD, wt.DWORD, wt.HANDLE)
+    _set_file_info = _winapi(_kernel, "SetFileInformationByHandle", wt.BOOL, wt.HANDLE, ct.c_int,
+                             ct.c_void_p, wt.DWORD)
+    _close_file = _winapi(_kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
+    _get_file_path = _winapi(_kernel, "GetFinalPathNameByHandleW", wt.DWORD, wt.HANDLE, wt.LPWSTR, wt.DWORD, wt.DWORD)
+    _drive_type = _winapi(_kernel, "GetDriveTypeW", wt.UINT, wt.LPCWSTR)
+else:
+    _open_delete = _set_file_info = _close_file = _get_file_path = _drive_type = None
 
 
 def _verify_opened_path(handle: int, expected: Path) -> None:

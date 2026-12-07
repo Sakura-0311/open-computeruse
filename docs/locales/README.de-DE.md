@@ -1,4 +1,4 @@
-# Gemini Computer Use MCP (v1.7.5) — Schnellstartanleitung
+# Open Computer Use MCP (v3.0.1) — Schnellstartanleitung
 
 > Standardsprache dieses Pakets: **Deutsch (`de-DE`)** über `package-locale.json`. Sie können die Sprache jederzeit oben rechts in `Gemini MCP.exe` wechseln; Ihre Auswahl wird unter `%LOCALAPPDATA%\GeminiComputerUseMCP\` gespeichert.
 
@@ -15,7 +15,7 @@
 {
   "mcpServers": {
     "gemini-computer-use": {
-      "command": "gemini-computer-use-mcp",
+      "command": "open-computeruse",
       "args": ["--stdio"]
     }
   }
@@ -36,3 +36,11 @@
 
 - **Port belegt**: Beenden Sie vorab laufende `Gemini MCP.exe`- oder Python-Prozesse.
 - **Update-Protokoll**: Siehe `%LOCALAPPDATA%\GeminiComputerUseMCP\update.log`.
+
+## Domainloser Erweiterungsmodus (Tailscale Funnel)
+
+Ohne eigene Domain oder VPS erhalten Sie über Tailscale Funnel eine feste öffentliche HTTPS-URL (`https://<node>.<tailnet>.ts.net/mcp`):
+
+1. Installieren und melden Sie Tailscale auf diesem PC an.
+2. Aktivieren Sie HTTPS und Funnel für diesen Knoten in der Tailscale-Adminkonsole.
+3. Starten Sie den lokalen Dienst in `Gemini MCP.exe`, aktivieren Sie **Domainloser Erweiterungsmodus (Tailscale Funnel)** und kopieren Sie die URL.

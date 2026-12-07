@@ -1,4 +1,4 @@
-# Gemini Computer Use MCP (v1.7.5) — 简体中文使用指南
+# Open Computer Use MCP (v3.0.1) — 简体中文使用指南
 
 > 本压缩包默认界面语言为 **简体中文 (`zh-CN`)**（由同目录 `package-locale.json` 指定）。你也可随时在 `Gemini MCP.exe` 顶部语言下拉框中切换其他 8 种语言，设置会持久保存在 `%LOCALAPPDATA%\GeminiComputerUseMCP\`。
 
@@ -15,7 +15,7 @@
 {
   "mcpServers": {
     "gemini-computer-use": {
-      "command": "gemini-computer-use-mcp",
+      "command": "open-computeruse",
       "args": ["--stdio"]
     }
   }
@@ -25,6 +25,8 @@
 ## 2. 公网隧道与 OAuth 2.1 配置
 
 - 隧道与加密 URL 配置保存在本目录 `.state/`；**OAuth 2.1 动态客户端注册记录（`oauth-clients.json`）、界面语言偏好与更新状态统一持久化在 `%LOCALAPPDATA%\GeminiComputerUseMCP\`**。
+- 首次运行时若缺少 `mcp-endpoint.json` 会自动安全生成，也可参考同目录的 `mcp-endpoint.example.json` 按需自定义监听端口与公网路径。
+- **v3.0.1 极速省流默认配置**：默认启用 11 工具 `gemini_v1_lean`、默认后台无鼠标 UIA 调用、零截图 UIA/DOM DSL、本机 OCR `click_text`/`wait_text`、Playbook 50 步零 Token 重放与 OpenCV 端侧图标锚点 `click_icon`。
 - 执行热更新时，安全更新器会自动跳过并保留所有用户配置与 OAuth 凭证，升级后无需删除或重连 MCP 客户端。
 
 ## 3. 安全护栏提示
@@ -37,3 +39,11 @@
 - **端口占用 / 无法启动**：确认本机没有另一个 `Gemini MCP.exe` 或 Python 后端实例占用了配置端口。
 - **OAuth 授权失败或连接断开**：查看 `%LOCALAPPDATA%\GeminiComputerUseMCP\oauth-clients.json` 是否存在；确保隧道服务端 `/authorize` 与 `/mcp` 指向同一公网域名。
 - **自动更新日志**：排查更新问题可查看 `%LOCALAPPDATA%\GeminiComputerUseMCP\update.log`（支持 `SHA256SUMS.txt` 校验及失败自动回滚）。
+
+## 无域名扩展模式（Tailscale Funnel）
+
+没有自备域名和 VPS 时，可通过 Tailscale Funnel 获取固定 HTTPS 公网地址（`https://<node>.<tailnet>.ts.net/mcp`）：
+
+1. 在本机安装并登录 Tailscale 客户端。
+2. 在 Tailscale 管理控制台为当前节点开启 HTTPS 与 Funnel 权限。
+3. 启动 `Gemini MCP.exe` 本地服务后，在「无域名扩展模式（Tailscale Funnel）」卡片点击开启并复制接入地址。

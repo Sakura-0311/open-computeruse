@@ -1,6 +1,7 @@
 """Local policy, execution, auditing and cancellation, independent of MCP transport."""
 
 import asyncio
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
@@ -19,25 +20,31 @@ from urllib.parse import urlsplit
 
 from .approval_settings import ApprovalSettings
 from .background_worker import BackgroundError
-from .browser import BrowserError, IsolatedBrowser
+from .browser import BrowserError, CdpAttachedBrowser, IsolatedBrowser, cdp_attach_allowed, validate_cdp_url
 from .browser_host_client import HostedBrowser, select_browser
 from .browser_executor import BrowserExecutors, IsolatedLease
 from .browser_routing import BrowserRoutes
 from .cli_dispatcher import CliDispatcher
 from .coordination import CoordinationHub
+from .endpoint import load_tunnel_extension_config
 from .oauth import default_user_data_dir
 from .tab_leases import TabError
 from .desktop import ActionRejected, Desktop, action_delta
 from .desktop_auth import ClientScope, DesktopAuthorizationError, DesktopTransport
+from .desktop_backend import WindowsBackend, create_desktop_backend
 from .full_access import FullAccess, SHELL_LIMITS, protected_paths
 from .full_access_files import FullAccessFiles, fixed_path
-from .full_access_shell import ShellPool
+from .full_access_shell import ShellPool, run_macos_zsh
+from .platform_compat import is_macos, is_windows
+from .playbooks import PlaybookStore
 from .image_encoding import DEFAULT_IMAGE_MAX_EDGE, ScreenshotFormat, encode_capture, encode_capture_auto
 from .local_tools import WorkspaceFiles
+from .macos_permissions import MacOSPermissionError
 from .phase_timing import PhaseTiming, current_timing
 from .recovery import recovery_text
 from .risk import is_high_risk_delete_action, is_sensitive_web_action
 from .state import LocalState
+from .tailscale_funnel import TailscaleFunnelManager
 from .updater import UpdateMonitor
 from .worker_job import WorkerJob, current_job
 from .windows import WindowsObservationError, WindowsObserver
@@ -98,17 +105,31 @@ class Controls:
                     coordination_db_path = state.folder / "coordination.db"
         self.hub = CoordinationHub(db_path=coordination_db_path)
         self.dispatcher = CliDispatcher(self.hub)
+        self.tailscale_funnel = TailscaleFunnelManager()
+        self._active_public_base_url: str | None = None
+        self._funnel_owned: bool = False
+        self._public_url_listener = None
         self._session_aliases: dict[str, str] = {}
         approval_settings = ApprovalSettings.from_config(state.config)
-        self.observer = WindowsObserver(state.optional_path("tesseract_path"))
+        self.desktop_backend = create_desktop_backend(tesseract_path=state.optional_path("tesseract_path"))
+        self.observer = (
+            self.desktop_backend.observer
+            if isinstance(self.desktop_backend, WindowsBackend)
+            else self.desktop_backend
+        )
         self.observer.full_access = full_access is not None
-        self._close_ocr = self.observer.close_ocr
-        self._close_template_worker = self.observer.close_template_worker
+        self._close_ocr = (self.observer.close_ocr if hasattr(self.observer, "close_ocr") else self.desktop_backend.close)
+        self._close_template_worker = (
+            self.observer.close_template_worker
+            if hasattr(self.observer, "close_template_worker")
+            else (lambda: None)
+        )
         self.stopped = threading.Event()
         self.paused = threading.Event()
         self.cancelled = Cancellation()
-        self._capture_worker = self.observer.capture_worker
-        self._capture_worker.cancelled = lambda: self.stopped.is_set() or self.paused.is_set() or self.cancelled.is_set()
+        self._capture_worker = getattr(self.observer, "capture_worker", None)
+        if self._capture_worker is not None:
+            self._capture_worker.cancelled = lambda: self.stopped.is_set() or self.paused.is_set() or self.cancelled.is_set()
         self.desktop = Desktop(
             self.observer, self.stopped, self.cancelled, state.folder / "desktop-authorization.json",
             paused=self.paused, control_target=self._set_control_target, verify_client=self.verify_client,
@@ -178,6 +199,13 @@ class Controls:
             state_path=update_state_path,
         )
         self.update_monitor.start()
+        self.playbooks = PlaybookStore(state.folder)
+        self._cdp_browser: CdpAttachedBrowser | None = None
+        self._cdp_grant: str | None = None
+        self._cdp_session: str | None = None
+        self._cdp_transport: DesktopTransport = None
+        self._cdp_url: str | None = None
+        self._cdp_tab_hint: str | None = None
 
     def update_status(self) -> dict:
         return self.update_monitor.status_snapshot()
@@ -279,10 +307,11 @@ class Controls:
         above; this only clears this process's own bookkeeping so a later local
         restart starts from a clean state instead of stale handles.
         """
-        try:
-            self._capture_worker.close()
-        except Exception:
-            logger.warning("Emergency stop: capture worker cleanup did not confirm.")
+        if self._capture_worker is not None:
+            try:
+                self._capture_worker.close()
+            except Exception:
+                logger.warning("Emergency stop: capture worker cleanup did not confirm.")
         try:
             self._close_ocr()
         except Exception:
@@ -315,6 +344,8 @@ class Controls:
             loop = self.loop
             self._control_changed.notify_all()
         if first_stop:
+            with suppress(Exception):
+                self.tailscale_funnel.stop(on_public_url=self.set_active_public_url)
             killed = self.dispatcher.stop_all(reason="emergency_stop")
             if killed:
                 with suppress(OSError):
@@ -325,7 +356,39 @@ class Controls:
             with suppress(RuntimeError):
                 self.worker.submit(self._confirm_idle_worker_cleanup)
 
+    def set_public_url_listener(self, listener) -> None:
+        self._public_url_listener = listener
+
+    def set_active_public_url(self, public_base_url: str | None, *, from_funnel: bool = False) -> dict[str, Any]:
+        self._active_public_base_url = public_base_url
+        self._funnel_owned = bool(public_base_url) and from_funnel
+        if self._public_url_listener is not None:
+            self._public_url_listener(public_base_url)
+        return self.tunnel_extension_status()
+
+    def tunnel_extension_status(self) -> dict[str, Any]:
+        cfg = load_tunnel_extension_config()
+        funnel_state = self.tailscale_funnel.status()
+        if self._funnel_owned and not funnel_state.get("running"):
+            self._funnel_owned = False
+            self.tailscale_funnel.stop(on_public_url=lambda _u: self.set_active_public_url(None))
+            funnel_state = self.tailscale_funnel.status()
+        active_url = self._active_public_base_url
+        if active_url is None and funnel_state.get("running") and funnel_state.get("public_url"):
+            active_url = funnel_state["public_url"]
+        active = bool(active_url)
+        mode = "tailscale_funnel" if active or cfg.get("mode") == "tailscale_funnel" else "standard"
+        return {
+            "mode": mode,
+            "active": active,
+            "public_url": active_url,
+            "mcp_url": f"{active_url}/mcp" if active_url else None,
+            "funnel_running": bool(funnel_state.get("running")),
+        }
+
     def warm_capture(self) -> None:
+        if not is_windows():
+            return
         token = current_job.set(self._worker_job)
         try:
             self._capture_worker.warm()
@@ -333,6 +396,8 @@ class Controls:
             current_job.reset(token)
 
     def warm_ocr(self) -> None:
+        if not is_windows():
+            return
         from .winrt_ocr import _engine
 
         self.worker.submit(_engine)
@@ -407,7 +472,8 @@ class Controls:
             self.worker.shutdown(wait=True, cancel_futures=False)
         finally:
             try:
-                self._capture_worker.close()
+                if self._capture_worker is not None:
+                    self._capture_worker.close()
             finally:
                 try:
                     self._close_ocr()
@@ -419,12 +485,15 @@ class Controls:
                             self._worker_job.stop()
                         finally:
                             try:
-                                self.dispatcher.stop_all(reason="shutdown")
+                                self.tailscale_funnel.stop(on_public_url=self.set_active_public_url)
                             finally:
                                 try:
-                                    self.hub.set_emergency_stopped(True)
+                                    self.dispatcher.stop_all(reason="shutdown")
                                 finally:
-                                    self.hub.close()
+                                    try:
+                                        self.hub.set_emergency_stopped(True)
+                                    finally:
+                                        self.hub.close()
 
     async def run(self, name: str, risk: str, function, *args, transport: DesktopTransport = None,
                   connector_tool: ExecutionReceipt | None = None, background: bool = False,
@@ -436,7 +505,7 @@ class Controls:
                 raise ExecutionError(recovery_text("emergency_stop", "Emergency stop is active. Restart V2 locally to resume.", tool=name))
             if self.paused.is_set():
                 raise ExecutionError(recovery_text(
-                    "control_paused", "Computer control is paused. Resume it in the local Gemini MCP console.", tool=name,
+                    "control_paused", "Computer control is paused. Resume it in the local Open Computer Use console.", tool=name,
                 ))
             hwnd = self._background_hwnd(args, transport, name) if background else None
             front_busy = self.active is not None and not self.active.done()
@@ -560,7 +629,7 @@ class Controls:
             if getattr(error, "code", None) == "LEASE_EXPIRED":
                 raise ExecutionError(recovery_text(error.code, str(error), tool=name)) from None
             raise ExecutionError(str(error)) from None
-        except WindowsObservationError as error:
+        except (WindowsObservationError, MacOSPermissionError) as error:
             raise ExecutionError(recovery_text(error.code, str(error), tool=name)) from None
         except BackgroundError as error:
             unknown = error.code in {"background_action_unknown", "background_action_failed"}
@@ -730,8 +799,33 @@ class Controls:
             if url is not None and not complete:
                 rollback()
 
+    def _active_browser_session(self, lease: str) -> str | None:
+        if self._cdp_grant and lease == self._cdp_grant:
+            return self._cdp_session
+        return self.browser_session
+
+    def _release_cdp_browser(self) -> None:
+        browser = self._cdp_browser
+        self._cdp_browser = None
+        self._cdp_grant = None
+        self._cdp_session = None
+        self._cdp_transport = None
+        self._cdp_url = None
+        self._cdp_tab_hint = None
+        if browser is not None:
+            with suppress(Exception):
+                browser.close()
+
     def scoped_browser(self, lease: str, *, allow_expired_task: bool = False, allow_closed: bool = False) -> IsolatedBrowser:
         self.desktop.require_scope("browser")
+        if self._cdp_grant and lease == self._cdp_grant and self._cdp_browser is not None:
+            if self._cdp_transport != self.desktop.transport:
+                raise ActionRejected("There is no active CDP browser session for this authorization.")
+            if not allow_expired_task:
+                self.desktop.authorizations.valid_session(self._cdp_session, self.desktop.transport)
+            if not allow_closed and not self._cdp_browser.running:
+                raise BrowserError.disconnected()
+            return self._cdp_browser  # type: ignore[return-value]
         record = (IsolatedLease(self.browser_grant, self.browser_session, self.browser_transport)
                   if self.browser_grant and self.browser_session else None)
         browser = BrowserExecutors(self.browser, self.tab_bridge).resolve(record, lease, self.desktop.transport)
@@ -755,6 +849,8 @@ class Controls:
             self.shell.end_task(desktop_session)
         if self.browser and desktop_session == self.browser_session and self.desktop.transport == self.browser_transport:
             self._release_browser()
+        if self._cdp_browser is not None and desktop_session == self._cdp_session and self.desktop.transport == self._cdp_transport:
+            self._release_cdp_browser()
         return result
 
     def offer_fixture_tab(self, task, window_lease):
@@ -894,6 +990,13 @@ class Controls:
             raise ActionRejected("The operation was cancelled.", code="operation_cancelled")
 
     def shell_run(self, task: str, engine: str, command: str, cwd: str | None, timeout_s: int | None) -> dict:
+        if is_macos():
+            if engine != "zsh":
+                raise ActionRejected("macOS shell_run requires engine='zsh'.", code="shell_input_invalid")
+            folder = Path(cwd).expanduser().resolve(strict=True) if cwd is not None else Path.home()
+            return run_macos_zsh(command, folder, timeout_s=float(timeout_s or 30))
+        if engine == "zsh":
+            raise ActionRejected("engine='zsh' is only available on macOS.", code="shell_input_invalid")
         self.desktop.require_scope("shell")
         if self.full_access is None or self.shell is None:
             raise ActionRejected("Shell requires the locally activated full-access instance.", code="full_access_required")
@@ -934,7 +1037,7 @@ class Controls:
         browser = self.scoped_browser(lease)
         browser.validate_navigation(url)
         self.desktop.authorize_mcp_action(
-            self.browser_session, "browser_navigation", "打开网页",
+            self._active_browser_session(lease), "browser_navigation", "打开网页",
             urlsplit(url).hostname or "无效目标", url,
         )
         self.desktop.require_running()
@@ -1110,7 +1213,7 @@ class Controls:
                                      scope="sensitive_actions")
             elif capability is not None:
                 self.desktop.authorize_mcp_action(
-                    self.browser_session, capability, action, target, details,
+                    self._active_browser_session(lease), capability, action, target, details,
                 )
             else:
                 raise ActionRejected("The isolated browser action is unsupported.")
@@ -1249,6 +1352,341 @@ class Controls:
         except (BrowserError, ActionRejected) as error:
             fresh = {"error": getattr(error, "code", None) or "browser_snapshot_failed", "message": str(error)[:240]}
         return {**result, "paused": False, "snapshot": fresh}
+
+    @staticmethod
+    def _format_browser_dom_dsl(snap: dict[str, Any], *, max_text_chars: int = 3000) -> tuple[str, int, str]:
+        role_map = {
+            "button": "btn",
+            "textbox": "inp",
+            "searchbox": "inp",
+            "combobox": "cmb",
+            "spinbutton": "inp",
+            "link": "lnk",
+            "checkbox": "chk",
+            "switch": "chk",
+            "radio": "rad",
+            "tab": "tab",
+            "menuitem": "mnu",
+            "option": "opt",
+        }
+
+        def clean_field(val: Any, limit: int = 80) -> str:
+            txt = str(val or "").replace("\r", " ").replace("\n", " ").replace("|", "/").strip()
+            return (txt[: limit - 1] + "…") if len(txt) > limit else txt
+
+        title = clean_field(snap.get("title") or "")
+        url = clean_field(snap.get("url") or "", 160)
+        lines = [f"PAGE:{title}|{url}"]
+        interactive_count = 0
+        for idx, el in enumerate(snap.get("elements") or (), 1):
+            role = str(el.get("role") or "")
+            short_t = role_map.get(role, "el")
+            if short_t != "el":
+                interactive_count += 1
+            name = clean_field(el.get("name") or "")
+            if el.get("password"):
+                lines.append(f"b{idx}|{short_t}|{name}|[REDACTED]")
+            else:
+                lines.append(f"b{idx}|{short_t}|{name}")
+
+        raw_text = str(snap.get("accessibility_tree") or snap.get("text") or "").strip()
+        summary = "\n".join(line.strip() for line in raw_text.splitlines() if line.strip())
+        if len(summary) > max_text_chars:
+            summary = summary[: max(0, max_text_chars - 1)] + "…"
+        if summary:
+            lines.append("---")
+            lines.append(summary)
+        return "\n".join(lines), interactive_count, summary
+
+    def browser_session_batch(
+        self,
+        desktop_session: str | None,
+        steps: list[dict[str, Any]],
+        *,
+        need_vision: bool = False,
+        max_text_chars: int = 3000,
+        max_steps: int = 10,
+        record_trace: bool = True,
+        mode: str = "isolated",
+        cdp_url: str = "http://127.0.0.1:9222",
+        tab_hint: str | None = None,
+    ) -> dict[str, Any]:
+        """Run browser steps in isolated sandbox or cdp_attach mode with compact DOM DSL."""
+        started_clock = time.perf_counter()
+        self.desktop.require_running()
+        self.desktop.require_scope("browser")
+        if mode not in {"isolated", "cdp_attach"}:
+            raise BrowserError("mode must be 'isolated' or 'cdp_attach'.", code="browser_batch_invalid")
+        if not 1 <= len(steps) <= max_steps:
+            raise BrowserError(f"browser_batch accepts between 1 and {max_steps} steps.", code="browser_batch_invalid")
+
+        if mode == "cdp_attach":
+            if not cdp_attach_allowed():
+                raise BrowserError(
+                    "CDP attach is disabled by policy. Set browser_policy.allow_cdp_attach=true or GEMINI_MCP_ALLOW_CDP_ATTACH=1.",
+                    code="CDP_ATTACH_DISABLED",
+                )
+            safe_cdp_url = validate_cdp_url(cdp_url)
+            if (
+                self._cdp_browser is not None
+                and self._cdp_browser.running
+                and self._cdp_transport == self.desktop.transport
+                and self._cdp_url == safe_cdp_url
+                and (tab_hint is None or tab_hint == self._cdp_tab_hint)
+                and (desktop_session is None or desktop_session == self._cdp_session)
+            ):
+                lease = self._cdp_grant
+                session_id = self._cdp_session
+                self.desktop.authorizations.valid_session(session_id, self.desktop.transport)
+            else:
+                if self._cdp_browser is not None:
+                    self._release_cdp_browser()
+                session_id = self.desktop.authorize_mcp_action(
+                    desktop_session,
+                    "browser_start",
+                    "连接本地浏览器 CDP",
+                    safe_cdp_url,
+                    f"mode=cdp_attach · tab_hint={tab_hint or 'active'}",
+                )
+                cdp_client = CdpAttachedBrowser(allowed_hosts=self.browser_hosts)
+                cdp_client.connect(safe_cdp_url, tab_hint=tab_hint)
+                self._cdp_browser = cdp_client
+                self._cdp_grant = lease = secrets.token_urlsafe(24)
+                self._cdp_session = session_id
+                self._cdp_transport = self.desktop.transport
+                self._cdp_url = safe_cdp_url
+                self._cdp_tab_hint = tab_hint
+            self.state.audit("browser_batch", "L2", "success", 0, detail=f"mode=cdp_attach:{safe_cdp_url}")
+        else:
+            if not self.browser:
+                raise ActionRejected("Configure browser_allowed_hosts locally to enable the isolated browser.")
+            running = self.browser.check_running() if isinstance(self.browser, HostedBrowser) else self.browser.running
+            if (
+                self.browser_grant
+                and running
+                and self.browser_transport == self.desktop.transport
+                and (desktop_session is None or desktop_session == self.browser_session)
+            ):
+                lease = self.browser_grant
+                session_id = self.browser_session
+                self.desktop.authorizations.valid_session(session_id, self.desktop.transport)
+            else:
+                started = self.start_browser(desktop_session=desktop_session)
+                lease = started["lease"]
+                session_id = started["desktop_session"]
+
+        completed: list[dict[str, Any]] = []
+        stopped_at_index: int | None = None
+        stop_reason: dict[str, Any] | None = None
+        latest_snap: dict[str, Any] | None = None
+        closed = False
+
+        def ensure_snapshot() -> dict[str, Any]:
+            nonlocal latest_snap
+            if latest_snap is None or not latest_snap.get("snapshot_id"):
+                latest_snap = self.browser_snapshot(lease, False, None)
+            return latest_snap
+
+        def resolve_element(snap: dict[str, Any], selector: str | None, text: str | None) -> dict[str, Any]:
+            elements = snap.get("elements") or []
+            if selector:
+                for el in elements:
+                    if el.get("element_ref") == selector or el.get("selector") == selector:
+                        return el
+            needle = (text or selector or "").strip().casefold()
+            if not needle:
+                raise BrowserError("Supply selector or text to locate the target element.", code="browser_batch_invalid")
+            exact = [el for el in elements if str(el.get("name") or "").strip().casefold() == needle]
+            if exact:
+                return exact[0]
+            partial = [el for el in elements if needle in str(el.get("name") or "").casefold()]
+            if partial:
+                return partial[0]
+            raise BrowserError(f"No browser element matched {text or selector!r}.", code="browser_target_missing")
+
+        def guard_password(el: dict[str, Any] | None, selector: str | None) -> None:
+            if (el and el.get("password")) or (selector and "password" in selector.casefold()):
+                raise BrowserError(
+                    "Password input fields are protected and cannot be exposed or auto-filled.",
+                    code="browser_password_protected",
+                )
+
+        for index, step in enumerate(steps):
+            action = step.get("action")
+            try:
+                self.desktop.require_running()
+                browser = self.scoped_browser(lease)
+                if action == "goto":
+                    url = step.get("url")
+                    if not url:
+                        raise BrowserError("goto requires url.", code="browser_batch_invalid")
+                    res = self.browser_action(lease, self.browser_url, (url,), False)
+                    latest_snap = None
+                    completed.append({"action": "goto", "url": res.get("url", url), "title": res.get("title", "")})
+                elif action == "click":
+                    sel, txt = step.get("selector"), step.get("text")
+                    if not sel and not txt:
+                        raise BrowserError("click requires selector or text.", code="browser_batch_invalid")
+                    snap = ensure_snapshot()
+                    el = resolve_element(snap, sel, txt)
+                    guard_password(el, sel)
+                    ref = el["element_ref"]
+                    res = self.browser_action(
+                        lease, self.browser_write,
+                        ("click_ref", "点击网页控件", f"ref {ref}", snap["snapshot_id"], ref),
+                        False,
+                    )
+                    latest_snap = None
+                    completed.append({"action": "click", "target": el.get("name") or ref, "url": res.get("url", "")})
+                elif action == "fill":
+                    sel, txt, value = step.get("selector"), step.get("text"), step.get("value")
+                    if value is None or (not sel and not txt):
+                        raise BrowserError("fill requires value and selector or text.", code="browser_batch_invalid")
+                    snap = ensure_snapshot()
+                    el = resolve_element(snap, sel, txt)
+                    guard_password(el, sel)
+                    ref = el["element_ref"]
+                    res = self.browser_action(
+                        lease, self.browser_write,
+                        ("type_ref", "填写网页输入框", f"ref {ref}", snap["snapshot_id"], ref, str(value)),
+                        False,
+                    )
+                    latest_snap = None
+                    completed.append({"action": "fill", "target": el.get("name") or ref, "verified": res.get("verified", True)})
+                elif action == "press":
+                    key = step.get("key")
+                    if not key:
+                        raise BrowserError("press requires key.", code="browser_batch_invalid")
+                    if hasattr(browser, "press_key"):
+                        browser.press_key(key)
+                    elif hasattr(browser, "_active_page"):
+                        browser._active_page().keyboard.press(key)
+                    else:
+                        raise BrowserError("press is not supported by this browser instance.", code="browser_batch_invalid")
+                    latest_snap = None
+                    completed.append({"action": "press", "key": key})
+                elif action == "wait":
+                    sel, txt = step.get("selector"), step.get("text")
+                    expected = step.get("expected", "appear")
+                    timeout_s = max(0.1, min(10.0, float(step.get("timeout_s") or 5.0)))
+                    if not sel and not txt:
+                        raise BrowserError("wait requires selector or text.", code="browser_batch_invalid")
+                    deadline = time.monotonic() + timeout_s
+                    matched = False
+                    while True:
+                        self.desktop.require_running()
+                        snap = self.browser_snapshot(lease, False, None)
+                        latest_snap = snap
+                        hay_tree = str(snap.get("accessibility_tree") or "").casefold()
+                        needle = (txt or sel or "").strip().casefold()
+                        found = (needle in hay_tree) or any(
+                            needle in str(el.get("name") or "").casefold() or el.get("element_ref") == sel or el.get("selector") == sel
+                            for el in (snap.get("elements") or ())
+                        )
+                        if (expected == "appear" and found) or (expected == "disappear" and not found):
+                            matched = True
+                            break
+                        rem = deadline - time.monotonic()
+                        if rem <= 0:
+                            break
+                        time.sleep(min(0.1, rem))
+                    if not matched:
+                        raise BrowserError(f"Timed out waiting for {txt or sel!r} to {expected}.", code="browser_batch_timeout")
+                    completed.append({"action": "wait", "target": txt or sel, "expected": expected})
+                elif action == "scroll":
+                    delta_y = int(step.get("delta_y") or 500)
+                    if delta_y == 0:
+                        delta_y = 500
+                    self.browser_action(lease, self.browser_write, ("scroll", "滚动网页", str(delta_y), delta_y), False)
+                    latest_snap = None
+                    completed.append({"action": "scroll", "delta_y": delta_y})
+                elif action == "extract":
+                    latest_snap = self.browser_snapshot(lease, False, None)
+                    completed.append({"action": "extract", "url": latest_snap.get("url", "")})
+                elif action == "close":
+                    if mode == "cdp_attach":
+                        self._release_cdp_browser()
+                    else:
+                        self._release_browser()
+                    closed = True
+                    latest_snap = None
+                    completed.append({"action": "close"})
+                    break
+                else:
+                    raise BrowserError(f"Unsupported browser_batch action: {action!r}.", code="browser_batch_invalid")
+                if record_trace and action != "close":
+                    self.desktop.trace_buffer.record(
+                        session_id,
+                        target="browser",
+                        step=step,
+                        mode=mode,
+                        cdp_url=cdp_url if mode == "cdp_attach" else None,
+                        tab_hint=tab_hint if mode == "cdp_attach" else None,
+                        is_password=False,
+                    )
+            except (BrowserError, ActionRejected, DesktopAuthorizationError) as error:
+                if getattr(error, "code", None) == "browser_password_protected":
+                    self.desktop.trace_buffer.record(
+                        session_id, target="browser", step=step, is_password=True,
+                    )
+                stopped_at_index = index
+                stop_reason = {
+                    "code": getattr(error, "code", None) or "browser_batch_failed",
+                    "message": str(error)[:240],
+                }
+                break
+
+        dom_dsl = ""
+        interactive_count = 0
+        body_summary = ""
+        vision_payload: dict[str, Any] = {"vision_fallback": False}
+
+        if not closed:
+            try:
+                if latest_snap is None:
+                    latest_snap = self.browser_snapshot(lease, False, None)
+                dom_dsl, interactive_count, body_summary = self._format_browser_dom_dsl(
+                    latest_snap, max_text_chars=max(200, min(12000, int(max_text_chars))),
+                )
+                fallback_reason = None
+                if need_vision:
+                    fallback_reason = "explicit_need_vision"
+                elif interactive_count <= 1 and len(body_summary.strip()) < 40:
+                    fallback_reason = f"weak_dom_elements={interactive_count}"
+                if fallback_reason is not None:
+                    png = self.scoped_browser(lease).screenshot()
+                    webp_bytes, (w, h) = encode_capture(png, "webp", 75, 960)
+                    vision_payload = {
+                        "vision_fallback": True,
+                        "vision_fallback_reason": fallback_reason,
+                        "image_format": "webp",
+                        "width": w,
+                        "height": h,
+                        "image_base64": base64.b64encode(webp_bytes).decode("ascii"),
+                    }
+            except (BrowserError, ActionRejected, DesktopAuthorizationError, OSError, ValueError):
+                pass
+        else:
+            dom_dsl = "PAGE:closed|"
+
+        hint = (
+            self.desktop.trace_buffer.consume_playbook_hint(session_id)
+            if record_trace and stopped_at_index is None
+            else None
+        )
+        return {
+            "ok": stopped_at_index is None,
+            "mode": mode,
+            "desktop_session": session_id,
+            "closed": closed,
+            "completed_steps": completed,
+            "elapsed_ms": round((time.perf_counter() - started_clock) * 1000, 1),
+            **({"stopped_at_index": stopped_at_index, "stop_reason": stop_reason} if stopped_at_index is not None else {}),
+            "dom_dsl": dom_dsl,
+            "interactive_elements": interactive_count,
+            **({"playbook_hint": hint} if hint else {}),
+            **vision_payload,
+        }
 
 
 def prepare_desktop_screenshot(

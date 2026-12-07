@@ -12,8 +12,13 @@ import pywintypes
 import win32api
 import win32con
 import win32file
-import win32pipe
-import win32security
+import os
+if os.name == "nt":
+    import win32con
+    import win32pipe
+    import win32security
+else:
+    win32con = win32pipe = win32security = None
 
 from .tab_bridge import MAX_FRAME, decode, encode
 from .tab_leases import TabError
@@ -25,9 +30,12 @@ class _ProcessBasicInformation(ctypes.Structure):
                 ("status", "peb", "affinity", "priority", "pid", "parent")]
 
 
-_query_process = ctypes.WinDLL("ntdll").NtQueryInformationProcess
-_query_process.argtypes = (ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p)
-_query_process.restype = ctypes.c_long
+if os.name == "nt":
+    _query_process = ctypes.WinDLL("ntdll").NtQueryInformationProcess
+    _query_process.argtypes = (ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p)
+    _query_process.restype = ctypes.c_long
+else:
+    _query_process = None
 
 
 def _parent(process):

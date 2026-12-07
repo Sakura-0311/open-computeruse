@@ -1,7 +1,7 @@
 {
   "schema_version": "1.1.1",
   "target_mcp_version": "v1.0-frozen",
-  "description": "Gemini-computeruse v1.0 冻结版安全策略配置（已完成两轮交叉审计修复，零策略回归）",
+  "description": "Open Computer Use v1.0 冻结版安全策略配置（已完成两轮交叉审计修复，零策略回归）",
   "policy_precedence": "most_restrictive_wins",
   "global_guardrails": {
     "emergency_stop_hotkey": "Ctrl+Alt+F11",
@@ -297,6 +297,7 @@
     }
   },
   "browser_policy": {
+    "allow_cdp_attach": false,
     "forbid_unsolicited_channel_or_login_switch": true,
     "current_browser": {
       "mode": "regression_only_keep_existing_route"
@@ -343,8 +344,12 @@
     }
   },
   "tool_profiles": {
-    "active_profile": "gemini_v1_compact",
+    "active_profile": "gemini_v1_lean",
     "profiles": {
+      "gemini_v1_lean": [
+        "desktop_core",
+        "browser_isolated"
+      ],
       "gemini_v1_compact": [
         "desktop_core"
       ],

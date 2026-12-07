@@ -4,8 +4,11 @@ from contextlib import ExitStack, contextmanager
 import ctypes as ct
 from ctypes import wintypes as wt
 from hashlib import sha256
-import msvcrt
 import os
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 from pathlib import Path
 import re
 import secrets

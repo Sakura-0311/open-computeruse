@@ -253,7 +253,7 @@ def verify(state, port, controls, observer, sent):
         assert inspect.call_args.kwargs["max_depth"] == 18
         assert inspect.call_args.kwargs["include_offscreen"] is False
         reconnected.tool("inspect_window_state", denied=True, lease=lease, max_depth=19)
-        compact = reconnected.tool("observe_compact", lease=lease)["content"]
+        compact = reconnected.tool("observe_compact", lease=lease, full_tree=True)["content"]
         assert inspect.call_args.kwargs["max_depth"] == 6 and inspect.call_args.kwargs["max_nodes"] == 48
         assert json.loads(compact[0]["text"])["accessibility"]["document_text"] == "synthetic"
         assert compact[1]["mimeType"] in {"image/png", "image/webp"}

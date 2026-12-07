@@ -3,6 +3,7 @@
 import ctypes as ct
 from ctypes import wintypes as wt
 from dataclasses import dataclass
+import os
 
 from .foreground_guard import ForegroundGuard, input_target
 from .phase_timing import timed
@@ -39,15 +40,18 @@ class Input(ct.Structure):
     _fields_ = [("type", wt.DWORD), ("data", InputData)]
 
 
-user32 = ct.WinDLL("user32", use_last_error=True)
-user32.GetAsyncKeyState.argtypes = [ct.c_int]
-user32.GetAsyncKeyState.restype = wt.SHORT
-user32.SetPhysicalCursorPos.argtypes = [ct.c_int, ct.c_int]
-user32.SetPhysicalCursorPos.restype = wt.BOOL
-user32.ShowWindowAsync.argtypes = [wt.HWND, ct.c_int]
-user32.ShowWindowAsync.restype = wt.BOOL
-user32.SendInput.argtypes = [wt.UINT, ct.POINTER(Input), ct.c_int]
-user32.SendInput.restype = wt.UINT
+if os.name == "nt":
+    user32 = ct.WinDLL("user32", use_last_error=True)
+    user32.GetAsyncKeyState.argtypes = [ct.c_int]
+    user32.GetAsyncKeyState.restype = wt.SHORT
+    user32.SetPhysicalCursorPos.argtypes = [ct.c_int, ct.c_int]
+    user32.SetPhysicalCursorPos.restype = wt.BOOL
+    user32.ShowWindowAsync.argtypes = [wt.HWND, ct.c_int]
+    user32.ShowWindowAsync.restype = wt.BOOL
+    user32.SendInput.argtypes = [wt.UINT, ct.POINTER(Input), ct.c_int]
+    user32.SendInput.restype = wt.UINT
+else:
+    user32 = None
 
 INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1

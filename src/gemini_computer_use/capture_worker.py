@@ -1,6 +1,7 @@
 """Capture an authorized HWND in a bounded private helper."""
 
 from contextlib import redirect_stdout, suppress
+import importlib
 from importlib.util import find_spec
 from io import BytesIO
 import json
@@ -30,8 +31,34 @@ _WGC_UNSUPPORTED = (
 )
 
 
+def wgc_status() -> tuple[bool, str | None]:
+    """Return whether Windows Graphics Capture is available plus a concise failure reason when not."""
+    if sys.platform != "win32":
+        return False, "UnsupportedPlatform: WGC requires Windows."
+    try:
+        build = sys.getwindowsversion().build
+    except Exception as exc:
+        detail = f"{type(exc).__name__}: {str(exc)[:160]}"
+        _LOGGER.warning("WGC version probe failed: %s", detail)
+        return False, detail
+    if build < 18362:
+        return False, f"UnsupportedWindowsBuild: build {build} < 18362"
+    if find_spec("windows_capture") is None:
+        detail = "ModuleNotFoundError: windows-capture package is not installed in active environment"
+        _LOGGER.warning("WGC unavailable: %s", detail)
+        return False, detail
+    try:
+        importlib.import_module("windows_capture")
+        return True, None
+    except Exception as exc:
+        detail = f"{type(exc).__name__}: {str(exc)[:180]}"
+        _LOGGER.warning("WGC import/init failed: %s", detail)
+        return False, detail
+
+
 def wgc_available() -> bool:
-    return sys.getwindowsversion().build >= 18362 and find_spec("windows_capture") is not None
+    available, _ = wgc_status()
+    return available
 
 
 def request_capture(window: dict, *, wgc: bool, client_only: bool = False) -> tuple[bytes, dict]:

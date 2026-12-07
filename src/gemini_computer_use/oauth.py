@@ -24,6 +24,7 @@ from starlette.datastructures import Headers
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from .endpoint import ENDPOINT
+from .platform_compat import get_app_state_dir
 from .state import LocalState, dpapi
 
 
@@ -40,20 +41,28 @@ MAX_ACTIVE_TOKENS = 512
 
 _CODE_CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
 _CODE_VERIFIER_RE = re.compile(r"^[A-Za-z0-9\-._~]{43,128}$")
+_TOKEN_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _logger = logging.getLogger(__name__)
 
 
+def _hash_token(token: str) -> str:
+    return sha256(token.encode("ascii")).hexdigest()
+
+
 def default_user_data_dir() -> Path:
     """Return the fixed user data directory isolated from program binaries."""
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    base = Path(local_app_data) if local_app_data else (Path.home() / "AppData" / "Local")
-    return (base / "GeminiComputerUseMCP").resolve()
+    return get_app_state_dir()
 
 
 def default_oauth_clients_path() -> Path:
     """Return a fixed absolute path for persisted DCR client registrations."""
     return (default_user_data_dir() / "oauth-clients.json").resolve()
+
+
+def default_oauth_access_tokens_path() -> Path:
+    """Return a fixed absolute path for persisted SHA-256 hashed access tokens."""
+    return (default_user_data_dir() / "oauth-access-tokens.json").resolve()
 
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
@@ -278,6 +287,7 @@ class OAuthClient:
     grant_types: tuple[str, ...] = ("authorization_code", "refresh_token")
     response_types: tuple[str, ...] = ("code",)
     client_id_issued_at: int = 0
+    issuer: str | None = None
 
 
 @dataclass
@@ -307,13 +317,14 @@ class AuthorizationCode:
 
 @dataclass(frozen=True)
 class AccessTokenRecord:
-    token: str
+    token_hash: str
     client_id: str
     scope: str
     issuer: str
     audience: str
     family_id: str
     expires_at: float
+    access_mode: str = "safe"
 
 
 @dataclass(frozen=True)
@@ -360,7 +371,9 @@ class OAuthServer:
         state: LocalState | None = None,
         access_mode: str = "safe",
         persist_tokens: bool = True,
+        persist_access_tokens: bool = True,
         clients_path: Path | None = None,
+        access_tokens_path: Path | None = None,
         cimd_fetcher: Callable[[str], dict] | None = None,
         on_pending_code: Callable[[PendingAuthorization], None] | None = None,
     ) -> None:
@@ -368,7 +381,14 @@ class OAuthServer:
         self.state = state
         self.access_mode = access_mode
         self.persist_tokens = persist_tokens and state is not None
+        self.persist_access_tokens = persist_access_tokens
         self._clients_path = (clients_path or default_oauth_clients_path()).resolve()
+        if access_tokens_path is not None:
+            self._access_tokens_path = access_tokens_path.resolve()
+        elif clients_path is not None:
+            self._access_tokens_path = (self._clients_path.parent / "oauth-access-tokens.json").resolve()
+        else:
+            self._access_tokens_path = default_oauth_access_tokens_path()
         self.cimd_fetcher = cimd_fetcher or default_cimd_fetcher
         self.on_pending_code = on_pending_code
         self._lock = threading.Lock()
@@ -377,11 +397,20 @@ class OAuthServer:
         self._pending: dict[str, PendingAuthorization] = {}
         self._codes: dict[str, AuthorizationCode] = {}
         self._access_tokens: OrderedDict[str, AccessTokenRecord] = OrderedDict()
+        self._revoked_token_hashes: set[str] = set()
+        self._revoked_families: set[str] = set()
         self._refresh_tokens: OrderedDict[str, RefreshTokenRecord] = OrderedDict()
         self._used_refresh_tokens: OrderedDict[str, str] = OrderedDict()
         self._load_persisted_clients()
+        if self.persist_access_tokens:
+            self._load_persisted_access_tokens()
         if self.persist_tokens:
             self._load_persisted_refresh_tokens()
+
+    def update_endpoints(self, endpoints: OAuthEndpoints) -> OAuthEndpoints:
+        with self._lock:
+            self.endpoints = endpoints
+            return self.endpoints
 
     def www_authenticate_header(self) -> str:
         return f'Bearer resource_metadata="{self.endpoints.resource_metadata_url}", scope="{MCP_SCOPE}"'
@@ -416,15 +445,25 @@ class OAuthServer:
             token = presented[7:].decode("ascii")
         except UnicodeDecodeError:
             return None
+        token_hash = _hash_token(token)
         now = time.time()
         with self._lock:
-            record = self._access_tokens.get(token)
+            record = self._access_tokens.get(token_hash)
             if record is None:
                 return None
             if record.expires_at <= now:
-                self._access_tokens.pop(token, None)
+                self._access_tokens.pop(token_hash, None)
+                self._revoked_token_hashes.add(token_hash)
+                if self.persist_access_tokens:
+                    self._save_persisted_access_tokens_locked()
                 return None
-            if record.issuer != self.endpoints.issuer or record.audience != self.endpoints.resource:
+            if not secrets.compare_digest(record.token_hash, token_hash):
+                return None
+            if (
+                record.issuer != self.endpoints.issuer
+                or record.audience != self.endpoints.resource
+                or record.access_mode != self.access_mode
+            ):
                 return None
             return record
 
@@ -513,7 +552,10 @@ class OAuthServer:
             return None
         with self._lock:
             existing = self._clients.get(client_id)
+            current_issuer = self.endpoints.issuer
             if existing is not None:
+                if existing.issuer is not None and existing.issuer != current_issuer:
+                    return None
                 return existing
             cached = self._cimd_cache.get(client_id)
             if cached is not None and cached[0] > time.time():
@@ -588,17 +630,19 @@ class OAuthServer:
             secret_hash = sha256(client_secret.encode("ascii")).hexdigest()
 
         issued_at = int(time.time())
-        client = OAuthClient(
-            client_id=client_id,
-            redirect_uris=redirect_uris,
-            client_name=client_name,
-            token_endpoint_auth_method=auth_method,
-            client_secret_hash=secret_hash,
-            grant_types=tuple(grant_types),
-            response_types=tuple(response_types),
-            client_id_issued_at=issued_at,
-        )
         with self._lock:
+            active_issuer = self.endpoints.issuer
+            client = OAuthClient(
+                client_id=client_id,
+                redirect_uris=redirect_uris,
+                client_name=client_name,
+                token_endpoint_auth_method=auth_method,
+                client_secret_hash=secret_hash,
+                grant_types=tuple(grant_types),
+                response_types=tuple(response_types),
+                client_id_issued_at=issued_at,
+                issuer=active_issuer,
+            )
             if len(self._clients) >= MAX_REGISTERED_CLIENTS:
                 self._clients.popitem(last=False)
             self._clients[client_id] = client
@@ -607,6 +651,7 @@ class OAuthServer:
         response_body: dict = {
             "client_id": client_id,
             "client_id_issued_at": issued_at,
+            "issuer": active_issuer,
             "redirect_uris": list(redirect_uris),
             "grant_types": grant_types,
             "response_types": response_types,
@@ -849,6 +894,8 @@ class OAuthServer:
             replayed_family = self._used_refresh_tokens.get(refresh_value)
             if replayed_family is not None:
                 self._revoke_family_locked(replayed_family)
+                if self.persist_access_tokens:
+                    self._save_persisted_access_tokens_locked()
                 if self.persist_tokens:
                     self._save_persisted_refresh_tokens_locked()
                 return _oauth_error("invalid_grant", "Refresh token reuse detected; session revoked.")
@@ -861,6 +908,8 @@ class OAuthServer:
 
         if record is None or record.expires_at <= time.time():
             return _oauth_error("invalid_grant", "Refresh token is invalid or expired.")
+        if record.issuer != self.endpoints.issuer:
+            return _oauth_error("invalid_grant", "issuer mismatch.")
         if client_id and client_id != record.client_id:
             return _oauth_error("invalid_grant", "client_id mismatch.")
         if resource and resource != record.audience:
@@ -873,40 +922,50 @@ class OAuthServer:
         return self._issue_token_pair(record.client_id, record.scope, record.audience, record.family_id)
 
     def _revoke_family_locked(self, family_id: str) -> None:
-        for tok in [k for k, v in self._access_tokens.items() if v.family_id == family_id]:
-            self._access_tokens.pop(tok, None)
+        self._revoked_families.add(family_id)
+        for tok_hash in [k for k, v in self._access_tokens.items() if v.family_id == family_id]:
+            self._access_tokens.pop(tok_hash, None)
+            self._revoked_token_hashes.add(tok_hash)
         for tok in [k for k, v in self._refresh_tokens.items() if v.family_id == family_id]:
             self._refresh_tokens.pop(tok, None)
 
     def _issue_token_pair(self, client_id: str, scope: str, audience: str, family_id: str) -> Response:
         now = time.time()
         access_token = f"gcu-oa.{secrets.token_urlsafe(32)}"
+        access_token_hash = _hash_token(access_token)
         refresh_token = f"gcu-rt.{secrets.token_urlsafe(32)}"
-        access_rec = AccessTokenRecord(
-            token=access_token,
-            client_id=client_id,
-            scope=scope,
-            issuer=self.endpoints.issuer,
-            audience=audience,
-            family_id=family_id,
-            expires_at=now + ACCESS_TOKEN_TTL_SECONDS,
-        )
-        refresh_rec = RefreshTokenRecord(
-            token=refresh_token,
-            client_id=client_id,
-            scope=scope,
-            issuer=self.endpoints.issuer,
-            audience=audience,
-            family_id=family_id,
-            expires_at=now + REFRESH_TOKEN_TTL_SECONDS,
-        )
         with self._lock:
-            if len(self._access_tokens) >= MAX_ACTIVE_TOKENS:
+            issuer = self.endpoints.issuer
+            access_rec = AccessTokenRecord(
+                token_hash=access_token_hash,
+                client_id=client_id,
+                scope=scope,
+                issuer=issuer,
+                audience=audience,
+                family_id=family_id,
+                expires_at=now + ACCESS_TOKEN_TTL_SECONDS,
+                access_mode=self.access_mode,
+            )
+            refresh_rec = RefreshTokenRecord(
+                token=refresh_token,
+                client_id=client_id,
+                scope=scope,
+                issuer=issuer,
+                audience=audience,
+                family_id=family_id,
+                expires_at=now + REFRESH_TOKEN_TTL_SECONDS,
+            )
+            for expired_key in [k for k, v in self._access_tokens.items() if v.expires_at <= now]:
+                self._access_tokens.pop(expired_key, None)
+            while len(self._access_tokens) >= MAX_ACTIVE_TOKENS:
                 self._access_tokens.popitem(last=False)
-            if len(self._refresh_tokens) >= MAX_ACTIVE_TOKENS:
+            while len(self._refresh_tokens) >= MAX_ACTIVE_TOKENS:
                 self._refresh_tokens.popitem(last=False)
-            self._access_tokens[access_token] = access_rec
+            self._revoked_token_hashes.discard(access_token_hash)
+            self._access_tokens[access_token_hash] = access_rec
             self._refresh_tokens[refresh_token] = refresh_rec
+            if self.persist_access_tokens:
+                self._save_persisted_access_tokens_locked()
             if self.persist_tokens:
                 self._save_persisted_refresh_tokens_locked()
 
@@ -930,6 +989,7 @@ class OAuthServer:
                     "grant_types": list(rec.grant_types),
                     "response_types": list(rec.response_types),
                     "client_id_issued_at": rec.client_id_issued_at,
+                    **({"issuer": rec.issuer} if rec.issuer else {}),
                 }
                 for rec in self._clients.values()
                 if not rec.is_cimd
@@ -994,6 +1054,7 @@ class OAuthServer:
                             grant_types=tuple(grant_types) if isinstance(grant_types, list) else ("authorization_code", "refresh_token"),
                             response_types=tuple(response_types) if isinstance(response_types, list) else ("code",),
                             client_id_issued_at=int(item.get("client_id_issued_at", 0) or 0),
+                            issuer=item.get("issuer") if isinstance(item.get("issuer"), str) and item.get("issuer") else None,
                         )
                         if len(self._clients) >= MAX_REGISTERED_CLIENTS and client_id not in self._clients:
                             self._clients.popitem(last=False)
@@ -1005,6 +1066,116 @@ class OAuthServer:
         if migrated:
             with self._lock:
                 self._save_persisted_clients_locked()
+
+    @staticmethod
+    def _parse_access_token_item(item: object, now: float) -> AccessTokenRecord | None:
+        if not isinstance(item, dict):
+            return None
+        token_hash = item.get("token_hash")
+        client_id = item.get("client_id")
+        scope = item.get("scope")
+        issuer = item.get("issuer")
+        audience = item.get("audience")
+        family_id = item.get("family_id")
+        access_mode = item.get("access_mode", "safe")
+        try:
+            expires_at = float(item.get("expires_at", 0) or 0)
+        except (TypeError, ValueError):
+            return None
+        if (
+            not isinstance(token_hash, str)
+            or not _TOKEN_HASH_RE.fullmatch(token_hash)
+            or not isinstance(client_id, str)
+            or not client_id
+            or not isinstance(scope, str)
+            or not scope
+            or not isinstance(issuer, str)
+            or not issuer
+            or not isinstance(audience, str)
+            or not audience
+            or not isinstance(family_id, str)
+            or not family_id
+            or access_mode not in {"safe", "full"}
+            or expires_at <= now
+        ):
+            return None
+        return AccessTokenRecord(
+            token_hash=token_hash,
+            client_id=client_id,
+            scope=scope,
+            issuer=issuer,
+            audience=audience,
+            family_id=family_id,
+            expires_at=expires_at,
+            access_mode=access_mode,
+        )
+
+    def _save_persisted_access_tokens_locked(self) -> None:
+        try:
+            now = time.time()
+            merged: OrderedDict[str, AccessTokenRecord] = OrderedDict()
+            if self._access_tokens_path.is_file():
+                try:
+                    existing_data = json.loads(self._access_tokens_path.read_text(encoding="utf-8"))
+                    existing_items = existing_data.get("tokens", []) if isinstance(existing_data, dict) else []
+                    if isinstance(existing_items, list):
+                        for item in existing_items:
+                            rec = self._parse_access_token_item(item, now)
+                            if (
+                                rec is not None
+                                and rec.token_hash not in self._revoked_token_hashes
+                                and rec.family_id not in self._revoked_families
+                            ):
+                                merged[rec.token_hash] = rec
+                except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                    pass
+            for tok_hash, rec in self._access_tokens.items():
+                if rec.expires_at > now and tok_hash not in self._revoked_token_hashes:
+                    merged[tok_hash] = rec
+            while len(merged) > MAX_ACTIVE_TOKENS:
+                merged.popitem(last=False)
+            items = [
+                {
+                    "token_hash": rec.token_hash,
+                    "client_id": rec.client_id,
+                    "scope": rec.scope,
+                    "issuer": rec.issuer,
+                    "audience": rec.audience,
+                    "family_id": rec.family_id,
+                    "access_mode": rec.access_mode,
+                    "expires_at": rec.expires_at,
+                }
+                for rec in merged.values()
+            ]
+            payload = {"schema_version": 1, "tokens": items}
+            raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+            _atomic_write_bytes(self._access_tokens_path, raw)
+        except OSError as exc:
+            _logger.warning("[OAuth] 保存 access_token 哈希持久化文件失败 (%s): %s", self._access_tokens_path, exc)
+
+    def _load_persisted_access_tokens(self) -> None:
+        if not self._access_tokens_path.is_file():
+            return
+        needs_prune = False
+        try:
+            data = json.loads(self._access_tokens_path.read_text(encoding="utf-8"))
+            items = data.get("tokens", []) if isinstance(data, dict) else []
+            if not isinstance(items, list):
+                return
+            now = time.time()
+            with self._lock:
+                for item in items:
+                    rec = self._parse_access_token_item(item, now)
+                    if rec is None:
+                        needs_prune = True
+                        continue
+                    if len(self._access_tokens) >= MAX_ACTIVE_TOKENS and rec.token_hash not in self._access_tokens:
+                        self._access_tokens.popitem(last=False)
+                    self._access_tokens[rec.token_hash] = rec
+                if needs_prune:
+                    self._save_persisted_access_tokens_locked()
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            _logger.warning("[OAuth] 读取 access_token 哈希持久化文件失败 (%s): %s", self._access_tokens_path, exc)
 
     def _persist_path(self) -> Path | None:
         return self.state.folder / "oauth-refresh.dpapi" if self.state is not None else None
@@ -1041,7 +1212,7 @@ class OAuthServer:
             items = json.loads(dpapi(path.read_bytes(), protect=False).decode("utf-8"))
             now = time.time()
             for item in items:
-                if item.get("issuer") == self.endpoints.issuer and item.get("expires_at", 0) > now:
+                if item.get("expires_at", 0) > now:
                     rec = RefreshTokenRecord(
                         token=item["token"],
                         client_id=item["client_id"],
@@ -1072,7 +1243,7 @@ class OAuthServer:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Gemini-computeruse OAuth 授权确认</title>
+<title>Open Computer Use OAuth 授权确认</title>
 <style>
   body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:#0f172a; color:#e2e8f0; margin:0; padding:24px; display:flex; justify-content:center; align-items:center; min-height:100vh; }}
   .card {{ background:#1e293b; border:1px solid #334155; border-radius:12px; max-width:460px; width:100%; padding:24px; box-shadow:0 10px 30px rgba(0,0,0,.4); }}
@@ -1090,7 +1261,7 @@ class OAuthServer:
 </head>
 <body>
 <div class="card">
-  <h1>Gemini-computeruse 授权确认</h1>
+  <h1>Open Computer Use 授权确认</h1>
   <div class="badge">{html.escape(mode_label)}</div>
   {err_html}
   <div class="meta">

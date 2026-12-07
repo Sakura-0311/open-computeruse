@@ -1,4 +1,4 @@
-# Gemini Computer Use MCP (v1.7.5) — Guide de démarrage rapide
+# Open Computer Use MCP (v3.0.1) — Guide de démarrage rapide
 
 > Langue par défaut de cette archive : **Français (`fr-FR`)** via `package-locale.json`. Vous pouvez changer de langue à tout moment depuis le menu déroulant en haut à droite de `Gemini MCP.exe` ; la préférence est conservée dans `%LOCALAPPDATA%\GeminiComputerUseMCP\`.
 
@@ -15,7 +15,7 @@
 {
   "mcpServers": {
     "gemini-computer-use": {
-      "command": "gemini-computer-use-mcp",
+      "command": "open-computeruse",
       "args": ["--stdio"]
     }
   }
@@ -36,3 +36,11 @@
 
 - **Port occupé** : Vérifiez qu'aucune autre instance de `Gemini MCP.exe` ne tourne déjà en arrière-plan.
 - **Journaux de mise à jour** : Consultez `%LOCALAPPDATA%\GeminiComputerUseMCP\update.log`.
+
+## Mode extension sans domaine (Tailscale Funnel)
+
+Sans domaine ni VPS, Tailscale Funnel fournit une URL HTTPS publique fixe (`https://<node>.<tailnet>.ts.net/mcp`) :
+
+1. Installez et connectez Tailscale sur ce PC.
+2. Activez HTTPS et Funnel pour ce nœud dans la console Tailscale.
+3. Démarrez le service local dans `Gemini MCP.exe`, activez **Mode extension sans domaine (Tailscale Funnel)** puis copiez l’URL.

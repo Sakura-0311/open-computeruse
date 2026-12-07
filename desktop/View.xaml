@@ -1,7 +1,7 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="Gemini MCP · 连接控制台" Width="1040" Height="800" MinWidth="540" MinHeight="560"
+        Title="Open Computer Use · 连接控制台" Width="1040" Height="800" MinWidth="540" MinHeight="560"
         WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize"
         Background="#F4F2EA" Foreground="#1E322B"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"
@@ -357,7 +357,7 @@
                     </Grid>
                 </Border>
                 <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="Gemini MCP" FontFamily="Segoe UI Variable Display, Segoe UI"
+                    <TextBlock Text="Open Computer Use" FontFamily="Segoe UI Variable Display, Segoe UI"
                                FontSize="15" FontWeight="Bold"/>
                     <TextBlock x:Name="HeaderSubtitle" Text="连接控制台" FontSize="10.5" Margin="0,2,0,0" Foreground="{StaticResource Muted}"/>
                 </StackPanel>
@@ -683,6 +683,51 @@
                                 </Button>
                             </StackPanel>
                         </Grid>
+                    </Border>
+
+                    <Border x:Name="TailscaleExtensionCard" Margin="0,12,0,0"
+                            BorderBrush="{StaticResource Line}" BorderThickness="1"
+                            CornerRadius="13" Background="{StaticResource Surface}" Padding="16,12,16,12">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Width="32" Height="32" CornerRadius="9" Background="#E8EDE0" Margin="0,0,12,0" VerticalAlignment="Top">
+                                    <Path Data="M 7,1.5 A 5.5,5.5 0 1 0 12.5,7 A 5.5,5.5 0 1 0 7,1.5 Z M 2,7 H 12 M 7,1.5 C 9,3.5 9,10.5 7,12.5 M 7,1.5 C 5,3.5 5,10.5 7,12.5"
+                                          Width="14" Height="14" Stretch="Uniform"
+                                          Stroke="#365747" StrokeThickness="1.15"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                                    <TextBlock x:Name="TailscaleTitle" Text="无域名扩展模式（Tailscale Funnel）" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="TailscaleStatus" Text="未开启 · 保持标准自有域名模式" FontSize="11" Margin="0,3,0,0"
+                                               Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <Button x:Name="TailscaleToggleButton" Grid.Column="2" Style="{StaticResource SecondaryButton}"
+                                        MinWidth="0" MinHeight="30" Padding="12,4,12,4" VerticalAlignment="Center"
+                                        IsEnabled="False" AutomationProperties.Name="开关 Tailscale Funnel 无域名扩展模式">
+                                    <TextBlock x:Name="TailscaleToggleLabel" Text="开启扩展" FontSize="11"/>
+                                </Button>
+                            </Grid>
+                            <Grid x:Name="TailscaleAddressRow" Margin="44,8,0,0" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="TailscaleUrlText" Grid.Column="0" IsReadOnly="True"
+                                         FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="11.5"
+                                         Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                         Padding="8,5,8,5" VerticalContentAlignment="Center" Margin="0,0,8,0"/>
+                                <Button x:Name="TailscaleCopyButton" Grid.Column="1" Style="{StaticResource SecondaryButton}"
+                                        MinWidth="0" MinHeight="28" Padding="10,4,10,4"
+                                        AutomationProperties.Name="复制 Tailscale 公网接入地址">
+                                    <TextBlock x:Name="TailscaleCopyLabel" Text="复制" FontSize="11"/>
+                                </Button>
+                            </Grid>
+                        </StackPanel>
                     </Border>
                     </StackPanel>
 

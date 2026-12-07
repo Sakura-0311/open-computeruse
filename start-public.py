@@ -32,6 +32,11 @@ from gemini_computer_use.endpoint import ENDPOINT
 FORWARD = ENDPOINT.forward
 LOOPBACK = ENDPOINT.loopback
 TUNNEL_MUTEX = r"Local\GeminiComputerUseV2Tunnel"
+# A lock holder that answers the public entry is trusted; one that does not gets
+# this long to release before the launcher reports tunnel-blocked and exits.
+TUNNEL_RECLAIM_SECONDS = 90.0
+TUNNEL_RECHECK_SECONDS = 3.0
+TUNNEL_RETRY_SECONDS = 2.0
 _CONTROL_ACTIVITY = {"idle", "active", "pausing", "paused", "emergency"}
 _CONTROL_TARGET = re.compile(r"[a-z0-9][a-z0-9._ -]{0,59}\.exe", re.ASCII)
 _GUI_OUTPUT_LOCK = threading.Lock()
@@ -599,32 +604,53 @@ def main() -> int:
     if args.gui:
         threading.Thread(target=watch_gui_input, args=(stop, lambda: backend), daemon=True).start()
     kernel = ct.WinDLL("kernel32", use_last_error=True)
-    try:
-        with single_launcher(kernel):
-            attach_cleanup_job(kernel)
-            try:
-                if not args.tunnel_only and not stop.is_set():
-                    if port_is_open():
-                        raise LauncherError(
-                            f"Stop the existing {ENDPOINT.bind_host}:{ENDPOINT.bind_port} listener before using this launcher.",
-                            "port-busy",
-                        )
-                    backend = start_backend(args.gui)
-                    if args.gui:
-                        threading.Thread(target=observe_backend_activity, args=(backend,), daemon=True).start()
-                wait_for_backend(backend, stop)
-                if not stop.is_set():
-                    report(args.gui, "local-ready")
-                    supervise_tunnel(gateway, backend, stop, endpoint, access_mode=args.access_mode)
-            finally:
-                if stop.is_set():
-                    report(args.gui, "stopping")
-                if backend is not None:
-                    stop_process(backend, graceful=True, pipe_control=args.gui)
-    except LauncherError as error:
-        if not (args.gui and error.reason == "already-running" and backend_is_ready()):
-            raise
-        observe_existing_service(endpoint, stop, args.access_mode)
+    attach_cleanup_job(kernel)
+    reclaim_deadline = time.monotonic() + TUNNEL_RECLAIM_SECONDS
+    while True:
+        try:
+            with single_launcher(kernel):
+                try:
+                    if not args.tunnel_only and not stop.is_set():
+                        if port_is_open():
+                            raise LauncherError(
+                                f"Stop the existing {ENDPOINT.bind_host}:{ENDPOINT.bind_port} listener before using this launcher.",
+                                "port-busy",
+                            )
+                        backend = start_backend(args.gui)
+                        if args.gui:
+                            threading.Thread(target=observe_backend_activity, args=(backend,), daemon=True).start()
+                    wait_for_backend(backend, stop)
+                    if not stop.is_set():
+                        report(args.gui, "local-ready")
+                        supervise_tunnel(gateway, backend, stop, endpoint, access_mode=args.access_mode)
+                finally:
+                    if stop.is_set():
+                        report(args.gui, "stopping")
+                    if backend is not None:
+                        stop_process(backend, graceful=True, pipe_control=args.gui)
+            break
+        except LauncherError as error:
+            if error.reason != "already-running" or not args.gui or not backend_is_ready():
+                raise
+            # Another supervisor owns the lock. Trust it only while its public
+            # entry actually answers; a lock holder with a dead tunnel must not
+            # leave this launcher silently observing forever.
+            serving = gateway_is_ready(endpoint, args.access_mode)
+            if not serving and not stop.is_set():
+                stop.wait(TUNNEL_RECHECK_SECONDS)
+                serving = gateway_is_ready(endpoint, args.access_mode)
+            if serving:
+                observe_existing_service(endpoint, stop, args.access_mode)
+                break
+            report(True, "reclaiming")
+            if time.monotonic() >= reclaim_deadline:
+                report(True, "error", "tunnel-blocked")
+                raise LauncherError(
+                    "Another tunnel supervisor holds the lock but its public entry is down.",
+                    "tunnel-blocked",
+                ) from error
+            if stop.wait(TUNNEL_RETRY_SECONDS):
+                break
     report(args.gui, "stopped")
     return 0
 

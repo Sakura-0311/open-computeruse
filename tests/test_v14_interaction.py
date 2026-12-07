@@ -1,6 +1,7 @@
 """Private MCP checks for the compact profile's native interaction flow."""
 
 import json
+import os
 from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
@@ -45,6 +46,7 @@ class InteractionTests(unittest.TestCase):
                 return {"words": [{"text": "MCP-OCR-140"}], "coordinate_space": "screen_physical_pixels"}
 
             with (
+                patch.dict(os.environ, {"GEMINI_MCP_TOOL_PROFILE": "full"}),
                 patch.object(FixtureObserver, "ocr_window", ocr, create=True),
                 patch.object(BatchControl, "start"),
                 patch("desktop_smoke.FixtureObserver", return_value=fixture),

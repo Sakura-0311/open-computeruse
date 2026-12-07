@@ -1,6 +1,6 @@
 param(
     [string]$Version,
-    [string]$ProjectName = 'Gemini-Computer-Use-MCP',
+    [string]$ProjectName = 'Open-Computer-Use',
     [string]$OutputDir,
     [string[]]$Locales = @('zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'fr-FR', 'de-DE', 'it-IT', 'ru-RU')
 )
@@ -62,6 +62,8 @@ $IncludeFiles = @(
     'tunnel.ps1',
     'policy_loader.py',
     'config.example.toml',
+    'mcp-endpoint.example.json',
+    'README_EN.md',
     'server.json',
     'glama.json',
     'smithery.yaml',
@@ -75,10 +77,10 @@ $ExcludedDirNames = @(
     '__pycache__', 'dist', 'work', 'bin', 'obj', 'node_modules'
 )
 $ExcludedFileNames = @(
-    '.env', 'policy.json', 'mcp-endpoint.json', 'oauth-clients.json', 'known_hosts'
+    '.env', 'policy.json', 'mcp-endpoint.json', 'oauth-clients.json', 'oauth-access-tokens.json', 'tunnel-extension.json', 'known_hosts'
 )
 $ExcludedExtensions = @(
-    '.pyc', '.pyo', '.log', '.dpapi', '.key', '.pem', '.sqlite', '.sqlite3', '.db', '.tmp'
+    '.pyc', '.pyo', '.log', '.dpapi', '.key', '.pem', '.sqlite', '.sqlite3', '.db', '.db-wal', '.db-shm', '.tmp'
 )
 
 function Test-ExcludedFile([System.IO.FileInfo]$File) {
@@ -138,16 +140,8 @@ try {
     }
 
     $BuiltArchives = New-Object System.Collections.Generic.List[string]
-    foreach ($locale in $ResolvedLocales) {
-        $localeDocPath = Join-Path $RepoRoot (Join-Path 'docs\locales' "README.$locale.md")
-        if (-not (Test-Path -LiteralPath $localeDocPath)) {
-            throw "Missing localized doc for '$locale' at $localeDocPath"
-        }
-        $readmeText = [System.IO.File]::ReadAllText($localeDocPath, $Utf8NoBom)
-        $readmeText = [regex]::Replace($readmeText, '\(v\d+\.\d+\.\d+(?:[-+][^)]+)?\)', "(v$SafeVersion)")
-        $quickStartText = Convert-MarkdownToQuickStart $readmeText
 
-        $packageFolderName = "$ProjectName-v$SafeVersion-win64-$locale"
+    function New-ReleasePackage([string]$packageFolderName, [string]$zipName, [string]$locale, [string]$readmeText, [string]$quickStartText) {
         $packageDir = Join-Path $StagingRoot $packageFolderName
         New-Item -ItemType Directory -Force -Path $packageDir | Out-Null
         Copy-Item -Path (Join-Path $BaseDir '*') -Destination $packageDir -Recurse -Force
@@ -157,7 +151,6 @@ try {
         [System.IO.File]::WriteAllText((Join-Path $packageDir 'README.md'), $readmeText, $Utf8NoBom)
         [System.IO.File]::WriteAllText((Join-Path $packageDir 'QuickStart.txt'), $quickStartText, $Utf8Bom)
 
-        $zipName = "$ProjectName-v$SafeVersion-win64-$locale.zip"
         $zipPath = Join-Path $OutputDir $zipName
         $shaPath = "$zipPath.sha256"
         if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
@@ -174,10 +167,33 @@ try {
         Remove-Item -LiteralPath $packageDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 
+    foreach ($locale in $ResolvedLocales) {
+        $localeDocPath = Join-Path $RepoRoot (Join-Path 'docs\locales' "README.$locale.md")
+        if (-not (Test-Path -LiteralPath $localeDocPath)) {
+            throw "Missing localized doc for '$locale' at $localeDocPath"
+        }
+        $readmeText = [System.IO.File]::ReadAllText($localeDocPath, $Utf8NoBom)
+        $readmeText = [regex]::Replace($readmeText, '\(v\d+\.\d+\.\d+(?:[-+][^)]+)?\)', "(v$SafeVersion)")
+        $quickStartText = Convert-MarkdownToQuickStart $readmeText
+
+        New-ReleasePackage "$ProjectName-v$SafeVersion-win64-$locale" "$ProjectName-v$SafeVersion-win64-$locale.zip" `
+            $locale $readmeText $quickStartText
+    }
+
+    # The default archive mirrors the Simplified Chinese package under a locale-free name.
+    if ($ResolvedLocales -contains 'zh-CN') {
+        $zhDocPath = Join-Path $RepoRoot 'docs\locales\README.zh-CN.md'
+        $zhReadme = [System.IO.File]::ReadAllText($zhDocPath, $Utf8NoBom)
+        $zhReadme = [regex]::Replace($zhReadme, '\(v\d+\.\d+\.\d+(?:[-+][^)]+)?\)', "(v$SafeVersion)")
+        New-ReleasePackage "$ProjectName-v$SafeVersion-win64" "$ProjectName-v$SafeVersion-win64.zip" `
+            'zh-CN' $zhReadme (Convert-MarkdownToQuickStart $zhReadme)
+    }
+
     # Build unified SHA256SUMS.txt covering all built locale ZIPs + Python packages in OutputDir
     $sumLines = New-Object System.Collections.Generic.List[string]
     $sumTargets = Get-ChildItem -LiteralPath $OutputDir -File | Where-Object {
         ($_.Name -like "$ProjectName-v$SafeVersion-win64-*.zip") -or
+        ($_.Name -eq "$ProjectName-v$SafeVersion-win64.zip") -or
         ($_.Extension -eq '.whl') -or
         ($_.Name -like '*.tar.gz')
     } | Sort-Object Name

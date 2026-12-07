@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -24,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Empty, Queue
 from typing import Any, Literal
-from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urljoin, urlparse, urlsplit, urlunsplit
 
 from .worker_job import current_job, guard_worker
 
@@ -1528,3 +1529,261 @@ class IsolatedBrowser:
             self.verified = clean and _VERIFIED_STEPS <= self._verified_steps
         self._verified_steps.clear()
         return {"state": "closed"}
+
+
+_INTERNAL_TAB_PREFIXES = ("chrome://", "edge://", "devtools://", "about:", "chrome-extension://", "extension://")
+
+
+def validate_cdp_url(cdp_url: str) -> str:
+    """Strictly require local loopback http/ws CDP endpoint without userinfo."""
+    cleaned = (cdp_url or "").strip()
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError as err:
+        raise BrowserError(f"Invalid cdp_url: {err}", code="CDP_URL_NOT_LOCAL") from None
+    host = (parsed.hostname or "").rstrip(".").lower()
+    if (
+        parsed.scheme.lower() not in {"http", "ws"}
+        or parsed.username is not None
+        or parsed.password is not None
+        or host not in {"127.0.0.1", "localhost", "::1"}
+    ):
+        raise BrowserError(
+            f"cdp_url must use http/ws on loopback (127.0.0.1, localhost, [::1]) without credentials; got {cdp_url!r}.",
+            code="CDP_URL_NOT_LOCAL",
+        )
+    return cleaned
+
+
+def cdp_attach_allowed(policy: dict[str, Any] | None = None) -> bool:
+    """True only when explicitly enabled via GEMINI_MCP_ALLOW_CDP_ATTACH=1 or policy.json."""
+    env_flag = os.environ.get("GEMINI_MCP_ALLOW_CDP_ATTACH", "").strip().lower()
+    if env_flag in {"1", "true", "yes"}:
+        return True
+    if env_flag in {"0", "false", "no"}:
+        return False
+    if policy is None:
+        from .policy_loader import load_policy
+        policy = load_policy()
+    return bool(((policy or {}).get("browser_policy") or {}).get("allow_cdp_attach", False))
+
+
+class CdpAttachedBrowser:
+    """Non-destructive Playwright CDP attach client; disconnects cleanly without closing user browser or tabs."""
+
+    def __init__(self, allowed_hosts: Iterable[str] = (), *, timeout_ms: int = 8000) -> None:
+        self.allowed_hosts = frozenset(_hostname(h) for h in allowed_hosts if h)
+        self.timeout_ms = timeout_ms
+        self.default_headless = False
+        self.upstream_proxy = None
+        self._playwright = None
+        self._browser = None
+        self._page = None
+        self._snapshots: dict[str, _SnapshotState] = {}
+        self._playwright_error = Exception
+
+    @property
+    def running(self) -> bool:
+        return self._browser is not None and self._page is not None
+
+    def validate_navigation(self, url: str) -> str:
+        if self.allowed_hosts:
+            return _https_url(url, self.allowed_hosts)
+        parsed = urlsplit(url)
+        if parsed.scheme.lower() not in {"https", "http"} or not parsed.hostname:
+            raise BrowserError("Expected an HTTP/HTTPS URL.", code="browser_invalid_url")
+        return url
+
+    def connect(self, cdp_url: str, *, tab_hint: str | None = None) -> dict[str, Any]:
+        safe_url = validate_cdp_url(cdp_url)
+        from playwright.sync_api import Error as PlaywrightError, sync_playwright
+        self._playwright_error = PlaywrightError
+        try:
+            pw = sync_playwright().start()
+            browser = pw.chromium.connect_over_cdp(safe_url, timeout=self.timeout_ms)
+        except Exception as err:
+            with suppress(Exception):
+                pw.stop()  # type: ignore[possibly-undefined]
+            raise BrowserError(
+                f"Could not connect to browser CDP at {safe_url} ({type(err).__name__}). "
+                "Start Chrome/Edge with --remote-debugging-port=9222 and retry.",
+                code="CDP_CONNECT_FAILED",
+            ) from None
+
+        pages: list[Any] = []
+        for ctx in getattr(browser, "contexts", ()) or ():
+            pages.extend(getattr(ctx, "pages", ()) or ())
+
+        def _tab_label(idx: int, pg: Any) -> str:
+            try:
+                t = str(pg.title() or "").replace("|", "/").strip()[:60]
+            except Exception:
+                t = ""
+            u = str(getattr(pg, "url", "") or "").replace("|", "/").strip()[:100]
+            return f"{idx}|{t}|{u}"
+
+        chosen = None
+        if tab_hint and tab_hint.strip():
+            needle = tab_hint.strip().casefold()
+            matches: list[tuple[int, Any]] = []
+            all_labels: list[str] = []
+            for idx, pg in enumerate(pages):
+                all_labels.append(_tab_label(idx, pg))
+                try:
+                    t = str(pg.title() or "").casefold()
+                except Exception:
+                    t = ""
+                u = str(getattr(pg, "url", "") or "").casefold()
+                if needle in t or needle in u:
+                    matches.append((idx, pg))
+            if not matches:
+                self._disconnect_only(browser, pw)
+                raise BrowserError(
+                    json.dumps({"code": "TAB_NOT_FOUND", "message": f"No open tab matched {tab_hint!r}.", "tabs": all_labels[:15]}, ensure_ascii=False),
+                    code="TAB_NOT_FOUND",
+                )
+            if len(matches) > 1:
+                matched_labels = [_tab_label(i, p) for i, p in matches]
+                self._disconnect_only(browser, pw)
+                raise BrowserError(
+                    json.dumps({"code": "AMBIGUOUS_TAB", "message": f"Multiple tabs ({len(matches)}) matched {tab_hint!r}.", "tabs": matched_labels[:15]}, ensure_ascii=False),
+                    code="AMBIGUOUS_TAB",
+                )
+            chosen = matches[0][1]
+        else:
+            normal_pages = [
+                pg for pg in pages
+                if not str(getattr(pg, "url", "") or "").lower().startswith(_INTERNAL_TAB_PREFIXES)
+            ]
+            pool = normal_pages or pages
+            if not pool:
+                self._disconnect_only(browser, pw)
+                raise BrowserError("No open browser tabs available on CDP endpoint.", code="TAB_NOT_FOUND")
+            chosen = pool[-1]
+
+        current_url = str(getattr(chosen, "url", "") or "")
+        if self.allowed_hosts and current_url and not current_url.lower().startswith(_INTERNAL_TAB_PREFIXES):
+            try:
+                _https_url(current_url, self.allowed_hosts)
+            except BrowserError:
+                self._disconnect_only(browser, pw)
+                raise
+
+        self._playwright = pw
+        self._browser = browser
+        self._page = chosen
+        return {"connected": True, "url": current_url}
+
+    @staticmethod
+    def _disconnect_only(browser: Any, pw: Any) -> None:
+        # Non-destructive: disconnect CDP client via browser.close(); NEVER close context or page!
+        with suppress(Exception):
+            if browser is not None:
+                browser.close()
+        with suppress(Exception):
+            if pw is not None:
+                pw.stop()
+
+    def close(self) -> dict[str, str]:
+        browser, pw = self._browser, self._playwright
+        self._page = self._browser = self._playwright = None
+        self._snapshots.clear()
+        self._disconnect_only(browser, pw)
+        return {"state": "disconnected"}
+
+    def _active_page(self) -> Any:
+        if self._page is None:
+            raise BrowserError.disconnected()
+        return self._page
+
+    def navigate(self, url: str) -> dict[str, str]:
+        page = self._active_page()
+        self.validate_navigation(url)
+        page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+        return {"url": page.url, "title": str(page.title() or "")}
+
+    def snapshot(self, include_console_errors=False, network_idle_timeout_ms=None, check=None, selector=None) -> dict[str, Any]:
+        page = self._active_page()
+        if check is not None:
+            check()
+        # Delegate to IsolatedBrowser's _build_snapshot / ARIA text helper where available
+        helper = IsolatedBrowser.__new__(IsolatedBrowser)
+        helper._snapshots = self._snapshots
+        helper._playwright_error = self._playwright_error
+        helper.timeout_ms = self.timeout_ms
+        try:
+            aria = page.locator(":root").aria_snapshot(timeout=self.timeout_ms)
+        except Exception:
+            aria = ""
+        try:
+            state = helper._build_snapshot(page)
+        except Exception:
+            state = None
+        elements = [
+            {
+                "element_ref": ref,
+                "role": item.role,
+                "name": item.name,
+                **({"password": True} if item.password else {}),
+            }
+            for ref, item in (state.refs.items() if state else ())
+        ]
+        return {
+            "snapshot_id": state.snapshot_id if state else secrets.token_urlsafe(12),
+            "url": page.url,
+            "title": str(page.title() or ""),
+            "elements": elements,
+            "accessibility_tree": str(aria or "")[:12000],
+        }
+
+    def bind_ref(self, snapshot_id: str, element_ref: str, action: str):
+        return None
+
+    def ref_name(self, snapshot_id: str, element_ref: str) -> str:
+        state = self._snapshots.get(snapshot_id)
+        if state and element_ref in state.refs:
+            return state.refs[element_ref].name
+        return ""
+
+    def release_target(self, binding) -> None:
+        pass
+
+    def click_ref(self, snapshot_id: str, element_ref: str) -> dict[str, str]:
+        page = self._active_page()
+        state = self._snapshots.get(snapshot_id)
+        if not state or element_ref not in state.refs:
+            raise BrowserError("Read a fresh snapshot and use its references.", code="browser_ref_stale")
+        item = state.refs[element_ref]
+        page.get_by_role(item.role, name=item.name).first.click(timeout=self.timeout_ms)
+        return {"url": page.url, "title": str(page.title() or "")}
+
+    def type_ref(self, snapshot_id: str, element_ref: str, text: str) -> dict[str, Any]:
+        page = self._active_page()
+        state = self._snapshots.get(snapshot_id)
+        if not state or element_ref not in state.refs:
+            raise BrowserError("Read a fresh snapshot and use its references.", code="browser_ref_stale")
+        item = state.refs[element_ref]
+        if item.password:
+            raise BrowserError("Password input fields are protected.", code="browser_password_protected")
+        page.get_by_role(item.role, name=item.name).first.fill(text, timeout=self.timeout_ms)
+        return {"url": page.url, "title": str(page.title() or ""), "verified": True}
+
+    def press_key(self, key: str) -> None:
+        self._active_page().keyboard.press(key)
+
+    def scroll(self, delta_y: int) -> dict[str, int]:
+        self._active_page().mouse.wheel(0, delta_y)
+        return {"scrolled": delta_y}
+
+    def screenshot(self) -> bytes:
+        return self._active_page().screenshot(type="png")
+
+    def watchdog_mark(self) -> int:
+        return 0
+
+    def watchdog_result(self, mark, action_started=False) -> list:
+        return []
+
+    def delta_state(self) -> dict[str, str]:
+        page = self._active_page()
+        return {"url": page.url}

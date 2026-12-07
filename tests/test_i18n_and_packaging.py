@@ -74,7 +74,7 @@ class I18nAndPackagingTests(unittest.TestCase):
             self.assertIn(f"-win64-{loc}.zip", release_body)
 
         readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("<!-- mcp-name: io.github.Sakura-0311/gemini-computer-use-mcp -->", readme_text)
+        self.assertIn("<!-- mcp-name: io.github.Sakura-0311/open-computeruse -->", readme_text)
         for loc in LOCALES:
             self.assertIn(loc, readme_text)
             self.assertIn(f"docs/locales/README.{loc}.md", readme_text)
@@ -182,20 +182,27 @@ Write-Output 'OK'
             sums_text = sums_path.read_text(encoding="utf-8")
 
             for loc, expected_marker in (("en-US", "English Quick Start"), ("ru-RU", "Краткое руководство")):
-                zip_name = f"Gemini-Computer-Use-MCP-v9.9.9-win64-{loc}.zip"
+                zip_name = f"Open-Computer-Use-v9.9.9-win64-{loc}.zip"
                 zip_path = out_dir / zip_name
                 self.assertTrue(zip_path.is_file())
                 digest = sha256(zip_path.read_bytes()).hexdigest().lower()
                 self.assertIn(f"{digest}  {zip_name}", sums_text)
 
-                prefix = f"Gemini-Computer-Use-MCP-v9.9.9-win64-{loc}/"
+                prefix = f"Open-Computer-Use-v9.9.9-win64-{loc}/"
                 with zipfile.ZipFile(zip_path, "r") as zf:
                     names = set(zf.namelist())
                     self.assertIn(f"{prefix}Gemini MCP.exe", names)
                     self.assertIn(f"{prefix}package-locale.json", names)
                     self.assertIn(f"{prefix}README.md", names)
                     self.assertIn(f"{prefix}QuickStart.txt", names)
-                    self.assertFalse(any(n.endswith("/.env") or "/.state/" in n or "oauth-clients.json" in n for n in names))
+                    self.assertFalse(any(
+                        n.endswith("/.env")
+                        or "/.state/" in n
+                        or "oauth-clients.json" in n
+                        or "oauth-access-tokens.json" in n
+                        or "tunnel-extension.json" in n
+                        for n in names
+                    ))
 
                     pkg_loc = json.loads(zf.read(f"{prefix}package-locale.json").decode("utf-8"))
                     self.assertEqual(pkg_loc["locale"], loc)

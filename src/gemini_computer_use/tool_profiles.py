@@ -1,6 +1,7 @@
 """Validate startup registration against the local policy and tool catalog."""
 
 import json
+import os
 from pathlib import Path
 import re
 
@@ -15,9 +16,18 @@ _ESSENTIAL = frozenset({
     "get_status", "get_audit_log", "emergency_stop", "end_desktop_session",
     "agent_register", "hub_lock", "hub_mail", "hub_task", "hub_dispatch",
 })
+_LEAN = frozenset({
+    "select_and_observe", "batch_actions", "click_text", "wait_text", "end_desktop_session",
+    "browser_batch", "playbook", "get_status", "call_extended_tool",
+})
+_PROFILE_ALIASES = {
+    "lean": "gemini_v1_lean",
+    "compact": "gemini_v1_compact",
+    "full": "gemini_v1_full",
+}
 _COMPACT = frozenset({
-    "get_status", "list_windows", "select_window", "observe_window", "read_window_ocr",
-    "click_element", "click", "batch_actions", "end_desktop_session",
+    "get_status", "list_windows", "select_window", "select_and_observe", "observe_window", "read_window_ocr",
+    "click_element", "click", "batch_actions", "playbook", "end_desktop_session",
     "agent_register", "hub_lock", "hub_mail", "hub_task", "hub_dispatch",
 })
 _OPTIONAL = frozenset({"browser_run", "paste_text", "workspace_read", "workspace_write"})
@@ -51,7 +61,13 @@ class ToolProfile:
         if normalized.get("gemini_v1_full") != _GROUPS:
             raise PolicyError("gemini_v1_full must contain the four frozen tool groups.")
         normalized[REAL_TAB_PROFILE] = _GROUPS | {REAL_TAB_GROUP}
-        name = state.config.get("tool_profile", default)
+        env_profile = (os.environ.get("GEMINI_MCP_TOOL_PROFILE") or "").strip()
+        if env_profile:
+            name = _PROFILE_ALIASES.get(env_profile.lower(), env_profile)
+        else:
+            name = state.config.get("tool_profile", default)
+            if isinstance(name, str):
+                name = _PROFILE_ALIASES.get(name.lower(), name)
         if not isinstance(name, str) or name not in normalized:
             raise PolicyError("The local tool_profile must name a profile declared in policy.json.")
         try:
@@ -80,7 +96,8 @@ class ToolProfile:
             except (OSError, ValueError) as error:
                 raise PolicyError(f"The local tool description template {template!r} could not be loaded.") from error
             required = {key for key, entry in catalog.items() if entry["group"] != REAL_TAB_GROUP}
-            if (not isinstance(override, dict) or not required - _OPTIONAL - {"batch_actions"} <= override.keys()
+            if (not isinstance(override, dict)
+                    or not required - _OPTIONAL - {"batch_actions", "select_and_observe", "click_text", "wait_text", "browser_batch", "playbook", "call_extended_tool"} <= override.keys()
                     or not override.keys() <= catalog.keys()
                     or any(not isinstance(value, str) or not value.strip() or len(value) > 4096
                            for value in override.values())):
@@ -104,6 +121,8 @@ class ToolProfile:
         return self.catalog[tool]
 
     def enabled(self, tool: str) -> bool:
+        if self.name == "gemini_v1_lean":
+            return tool in _LEAN
         if tool in _OPTIONAL:
             return tool in self.optional
         if self.name == "gemini_v1_compact":

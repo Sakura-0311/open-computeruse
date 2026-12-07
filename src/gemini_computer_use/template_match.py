@@ -5,8 +5,11 @@ from __future__ import annotations
 from contextlib import ExitStack, suppress
 import json
 import logging
-import msvcrt
 import os
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 from pathlib import Path
 import stat
 from struct import Struct

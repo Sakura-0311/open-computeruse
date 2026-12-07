@@ -461,7 +461,7 @@ class PrivateMcpPhaseTwoTests(TestCase):
             client = Client(runtime.port, runtime.credential)
             try:
                 names = {item["name"] for item in client.result("tools/list", {})["tools"]}
-                self.assertEqual(len(names), 60)
+                self.assertEqual(len(names), 67)
                 self.assertTrue({"shell_run", "filesystem"}.isdisjoint(names))
                 with self.assertRaisesRegex(ActionRejected, "full-access"):
                     runtime.controls.shell_run("task", "cmd", "echo denied", None, None)

@@ -1,8 +1,11 @@
 """MCP transport and authorized control tools."""
 
+import asyncio
 from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
+import difflib
 from functools import partial
+import inspect
 import json
 import logging
 import os
@@ -17,10 +20,10 @@ from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import TextContent, ToolAnnotations
+from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 from mcp.server.mcpserver.utilities.types import Image
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, create_model
 from starlette.applications import Starlette
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse, Response
@@ -30,25 +33,36 @@ from .adapter_registry import ADAPTER_KEY
 from .approval import FULL_ACCESS_STOP_HOTKEY_LABEL, STOP_HOTKEY_LABEL
 from .batch_control import BatchStep, require_visible, run_batch, wait_for
 from .browser import SNAPSHOT_TEXT_ROLES
-from .capture_worker import wgc_available
+from .capture_worker import wgc_available, wgc_status
 from .clipboard import clipboard_text
 from .core import BrowserProfile, Controls, ExecutionError, ExecutionReceipt, client_generation, prepare_desktop_screenshot
 from .desktop_auth import CapabilityScope, ClientScope, DesktopAuthorizationError, DesktopTransport, MCP_SESSION_TIMEOUT_SECONDS
 
-MCP_TRANSPORT_IDLE_SECONDS = 300
-"""Idle lifetime for both stateful MCP pools, independent of task authorization."""
+MCP_TRANSPORT_IDLE_SECONDS = 900
+# Fan-out clients can send parallel tool calls under one JSON-RPC id. The
+# transport keys per-request response streams by that id, so the second one is
+# queued until the twin finishes and only then answered as [operation_busy].
+MCP_DUPLICATE_ID_WAIT_SECONDS = 30.0
+"""Idle lifetime (15 minutes) for both stateful MCP pools, independent of task authorization."""
 from .gemini_compat import google_compatibility, is_google_client
 from .full_access import FullAccess
 from .full_access_files import TEXT_BYTES
-from .endpoint import ENDPOINT
+from .endpoint import (
+    ENDPOINT,
+    load_tunnel_extension_config,
+    save_tunnel_extension_config,
+    validate_tailscale_public_base_url,
+)
 from .image_encoding import DEFAULT_IMAGE_QUALITY, ScreenshotFormat
 from .input_devices import ActionRejected
 from .local_tools import PS_READ_OPERATIONS, powershell
 from .oauth import OAuthEndpoints, OAuthServer, resolve_public_mcp_url
-from .screen_marks import annotate_capture, ocr_marks, uia_marks
+from .playbooks import PlaybookError, compile_steps_with_param_map, promote_trace_icons, render_playbook_steps
+from .screen_marks import annotate_capture, count_effective_controls, ocr_marks, uia_marks
 from .state import CLIENT_CREDENTIALS, LocalState
 from .tool_profiles import REAL_TAB_PROFILE, ToolProfile
 from .transport_trace import TRACE_PROTOCOLS, IdleSessionWatcher, TransportTrace
+from .windows import WindowsObservationError
 
 
 Token = Annotated[str, Field(min_length=12, max_length=100)]
@@ -102,64 +116,108 @@ RuntimeId = Annotated[list[Annotated[int, Field(ge=-2147483648, le=2147483647)]]
 OcrRegion = Annotated[list[Annotated[int, Field(strict=True, ge=0, le=1536)]], Field(min_length=4, max_length=4)]
 
 
-class BatchClick(BatchInput):
-    action: Literal["click_element"]
+class BatchStepInput(BatchInput):
+    """Flat batch step schema (no oneOf union) covering safe sequential UI micro-actions."""
+
+    action: Literal[
+        "click",
+        "click_element",
+        "click_text",
+        "click_icon",
+        "background_invoke",
+        "background_toggle",
+        "background_expand_collapse",
+        "background_set_value",
+        "background_scroll",
+        "fill_field",
+        "type_text",
+        "press_keys",
+        "scroll",
+        "wait",
+        "wait_text",
+        "wait_until",
+        "verify_action",
+        "wait_for",
+        "read_window_ocr",
+        "paste_text",
+    ]
+    # Coordinate click / scroll
+    x: int | None = None
+    y: int | None = None
+    button: Literal["left", "right", "middle"] = "left"
+    count: Literal[1, 2] = 1
+    coord_space: Literal["pixel", "normalized_1000"] = "pixel"
+    # Wheel steps
+    steps: Annotated[int, Field(ge=-8, le=8)] = 0
+    horizontal: Annotated[int, Field(ge=-8, le=8)] = 0
+    # Element selector / ref
     name: Selector | None = None
     automation_id: AutomationId | None = None
     element_ref: ElementReference | None = None
     observation: Token | None = None
     runtime_id: RuntimeId | None = None
     selector: UIASelector | None = None
-
-
-class BatchFill(BatchInput):
-    action: Literal["fill_field"]
-    text: FillText
-    name: Selector | None = None
-    automation_id: AutomationId | None = None
-
-
-class BatchKey(BatchInput):
-    action: Literal["press_keys"]
-    key: Annotated[str, Field(min_length=1, max_length=64)]
-
-
-class BatchWait(BatchInput):
-    action: Literal["wait_until"]
-    selector: UIASelector
-    seconds: Annotated[int, Field(ge=1, le=8)] = 4
-    expected: Literal["appear", "disappear"] = "appear"
-
-
-class BatchVerify(BatchInput):
-    action: Literal["verify_action"]
-    selector: UIASelector
-    expected: Literal["appear", "disappear"] = "appear"
-
-
-class BatchWaitFor(BatchInput):
-    action: Literal["wait_for"]
-    title_contains: ShortText | None = None
-    selector: UIASelector | None = None
-    timeout_ms: Annotated[int, Field(ge=50, le=8000)] = 2000
-    settle_ms: Annotated[int, Field(ge=0, le=500)] = 100
-
-
-class BatchOcr(BatchInput):
-    action: Literal["read_window_ocr"]
-    ocr_region: OcrRegion | None = None
-
-
-class BatchPaste(BatchInput):
-    action: Literal["paste_text"]
-    text: DesktopText
+    # Text / fill / paste / OCR click_text & wait_text
+    text: DesktopText | None = None
+    match: Literal["contains", "exact"] = "contains"
+    case_sensitive: bool = False
+    occurrence: Annotated[int, Field(ge=1, le=20)] = 1
+    method: Literal["type", "paste"] = "type"
     submit: bool = False
     verify_readback: bool = True
+    # Key press
+    key: Annotated[str, Field(min_length=1, max_length=64)] | None = None
+    # Wait / wait_for / wait_until / wait_text
+    wait_ms: Annotated[int, Field(ge=50, le=2000)] | None = None
+    timeout_ms: Annotated[int, Field(ge=50, le=8000)] = 2000
+    timeout_s: Annotated[float, Field(ge=0.1, le=10.0)] = 5.0
+    poll_ms: Annotated[int, Field(ge=50, le=500)] = 150
+    settle_ms: Annotated[int, Field(ge=0, le=500)] = 100
+    seconds: Annotated[int, Field(ge=1, le=8)] = 4
+    expected: Literal["appear", "disappear"] = "appear"
+    title_contains: ShortText | None = None
+    # OCR region
+    ocr_region: OcrRegion | None = None
+    # Visual icon anchor
+    icon_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None
+    threshold: Annotated[float, Field(ge=0.6, le=0.99)] = 0.85
+    # Background UIA control options
+    state: Literal["expanded", "collapsed"] = "expanded"
+    direction: Literal["up", "down", "left", "right"] = "down"
+    amount: Literal["small", "page"] = "small"
+
+
+def _ensure_json_str(value: Any) -> Any:
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
+    return value
+
+
+JsonStr8K = Annotated[str, BeforeValidator(_ensure_json_str), Field(max_length=8192)]
+JsonStr32K = Annotated[str, BeforeValidator(_ensure_json_str), Field(max_length=32768)]
+JsonStr64K = Annotated[str, BeforeValidator(_ensure_json_str), Field(max_length=65536)]
+
+
+class BrowserBatchStepInput(BatchInput):
+    """Flat isolated-browser batch step schema (no oneOf union)."""
+
+    action: Literal["goto", "click", "fill", "press", "wait", "scroll", "extract", "close"]
+    url: Annotated[str, Field(max_length=1500)] | None = None
+    selector: Selector | None = None
+    text: DesktopText | None = None
+    value: DesktopText | None = None
+    key: Annotated[str, Field(min_length=1, max_length=64)] | None = None
+    expected: Literal["appear", "disappear"] = "appear"
+    timeout_s: Annotated[float, Field(ge=0.1, le=10.0)] = 5.0
+    delta_y: Annotated[int, Field(ge=-4000, le=4000)] = 500
+
+
+PostObservationMode = Literal["compact", "delta", "uia_only", "none", "summary", "uia_delta", "ocr_region"]
 
 
 class PostObservation(BatchInput):
-    mode: Literal["summary", "uia_delta", "ocr_region", "none"] = "summary"
-    settle_ms: Annotated[int, Field(ge=0, le=500)] = 100
+    mode: PostObservationMode = "uia_delta"
+    settle_ms: Annotated[int, Field(ge=0, le=1500)] = 250
     ocr_region: OcrRegion | None = None
 
     def options(self):
@@ -168,10 +226,22 @@ class PostObservation(BatchInput):
         return self.mode, self.settle_ms, self.ocr_region
 
 
-BatchAction = Annotated[
-    BatchClick | BatchFill | BatchKey | BatchWait | BatchVerify | BatchWaitFor | BatchOcr | BatchPaste,
-    Field(discriminator="action"),
-]
+PostObservationInput = PostObservation | PostObservationMode | bool
+
+
+def _resolve_post_observation(
+    value: PostObservationInput | None,
+    *,
+    default_mode: PostObservationMode = "uia_delta",
+    default_settle_ms: int = 250,
+) -> PostObservation:
+    if value is None:
+        return PostObservation(mode=default_mode, settle_ms=default_settle_ms)
+    if isinstance(value, PostObservation):
+        return value
+    if isinstance(value, bool):
+        return PostObservation(mode="compact" if value else "none", settle_ms=default_settle_ms)
+    return PostObservation(mode=value, settle_ms=default_settle_ms)
 
 
 WheelSteps = Annotated[int, Field(ge=-8, le=8)]
@@ -185,6 +255,7 @@ logger = logging.getLogger(__name__)
 _TRACE_METHODS = {b"server/discover", b"tools/list", b"tools/call", b"ping"}
 _TRACE_STATE_KEY = "_gemini_connector_tool"
 _CLIENT_STATE_KEY = "_gemini_authenticated_client"
+_OAUTH_CLIENT_ID_KEY = "_gemini_oauth_client_id"
 _DIRECT_CONNECTOR_TOOLS = frozenset({
     "get_status", "get_audit_log", "emergency_stop",
     "agent_register", "hub_lock", "hub_mail", "hub_task", "hub_dispatch",
@@ -193,15 +264,22 @@ _DIRECT_CONNECTOR_TOOLS = frozenset({
 
 _CONNECTOR_TOOL: ContextVar[ExecutionReceipt | None] = ContextVar("connector_tool", default=None)
 _CLIENT_SCOPE: ContextVar[ClientScope | None] = ContextVar("client_scope", default=None)
+_OAUTH_CLIENT_ID: ContextVar[str | None] = ContextVar("oauth_client_id", default=None)
 
 
 async def _bind_authenticated_client(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
     scope = getattr(ctx.request, "scope", None) or {}
-    client = (scope.get("state") or {}).get(_CLIENT_STATE_KEY)
+    state_map = scope.get("state") or {}
+    client = state_map.get(_CLIENT_STATE_KEY)
+    oauth_client_id = state_map.get(_OAUTH_CLIENT_ID_KEY)
     saved = _CLIENT_SCOPE.set(client if isinstance(client, ClientScope) else None)
+    saved_oauth = _OAUTH_CLIENT_ID.set(
+        oauth_client_id if isinstance(oauth_client_id, str) and oauth_client_id else None
+    )
     try:
         return await call_next(ctx)
     finally:
+        _OAUTH_CLIENT_ID.reset(saved_oauth)
         _CLIENT_SCOPE.reset(saved)
 
 
@@ -231,12 +309,25 @@ async def _record_connector_tool(ctx: ServerRequestContext, call_next: CallNext)
 
 
 class BearerGate:
+    _PROXY_FORWARDING_HEADERS = frozenset({
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+        "x-forwarded-port",
+        "forwarded",
+        "via",
+    })
+
     def __init__(self, app, google_app, token: str, hosts: list[str], origins: list[str],
                  close_desktop_transport, trace=None, connector_status=None, client_credentials=None,
                  trace_tools=(), full_access: FullAccess | None = None, tab_bridge=None,
                  oauth: OAuthServer | None = None, hub_local_token: str | None = None,
                  admin_status_handler=None, admin_release_locks_handler=None,
-                 admin_cancel_dispatches_handler=None):
+                 admin_cancel_dispatches_handler=None, admin_public_url_handler=None,
+                 admin_tunnel_extension_handler=None,
+                 admin_emergency_stop_handler=None,
+                 transport_security: TransportSecuritySettings | None = None,
+                 default_public_mcp_url: str | None = None):
         self.app = app
         self.google_app = google_app
         self.oauth = oauth
@@ -264,21 +355,76 @@ class BearerGate:
         self.admin_status_handler = admin_status_handler
         self.admin_release_locks_handler = admin_release_locks_handler
         self.admin_cancel_dispatches_handler = admin_cancel_dispatches_handler
+        self.admin_public_url_handler = admin_public_url_handler
+        self.admin_tunnel_extension_handler = admin_tunnel_extension_handler
+        self.admin_emergency_stop_handler = admin_emergency_stop_handler
+        self.transport_security = transport_security
+        self.default_public_mcp_url = default_public_mcp_url or (oauth.endpoints.public_mcp_url if oauth is not None else None)
         self.full_access = full_access
         self.client_credentials = client_credentials
         self.client_sessions: dict[str, ClientScope] = {}
-        self.hosts = {host.encode("ascii") for host in hosts}
+        self._id_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self.base_hosts = frozenset(host.encode("ascii") for host in hosts)
+        self.hosts = set(self.base_hosts)
+        self.base_transport_hosts = (
+            list(transport_security.allowed_hosts)
+            if transport_security is not None
+            else [host for host in hosts]
+        )
         oauth_hosts = set(self.hosts)
         if oauth is not None:
             public_netloc = oauth.endpoints.origin.split("://", 1)[-1]
             if public_netloc:
                 oauth_hosts.add(public_netloc.encode("ascii"))
-        self.oauth_hosts = frozenset(oauth_hosts)
+        self.base_oauth_hosts = frozenset(oauth_hosts)
+        self.oauth_hosts = set(self.base_oauth_hosts)
+        self.dynamic_public_host: bytes | None = None
         self.origins = {origin.encode("ascii") for origin in origins}
         self.close_desktop_transport = close_desktop_transport
         self.trace = TransportTrace(trace, trace_tools) if trace is not None else None
         self.connector_status = connector_status
         self._report(self.connector_status, {"stage": "waiting"})
+
+    @staticmethod
+    def _is_loopback_peer(scope) -> bool:
+        client = scope.get("client")
+        if not client:
+            return True
+        host = str(client[0]).split("%", 1)[0]
+        return host in {"127.0.0.1", "::1", "testclient"}
+
+    @classmethod
+    def _has_proxy_forwarding_headers(cls, headers: Headers) -> bool:
+        for name in headers.keys():
+            lowered = name.lower()
+            if lowered in cls._PROXY_FORWARDING_HEADERS or lowered.startswith("tailscale-"):
+                return True
+        return False
+
+    def set_active_public_url(self, public_base_url: str | None) -> str | None:
+        normalized = validate_tailscale_public_base_url(public_base_url)
+        if normalized is None:
+            self.dynamic_public_host = None
+            self.hosts = set(self.base_hosts)
+            self.oauth_hosts = set(self.base_oauth_hosts)
+            if self.transport_security is not None:
+                self.transport_security.allowed_hosts = list(self.base_transport_hosts)
+            if self.oauth is not None and self.default_public_mcp_url:
+                self.oauth.update_endpoints(OAuthEndpoints.from_public_url(self.default_public_mcp_url))
+                self.mcp_paths = self.oauth.endpoints.mcp_paths
+            return None
+
+        exact_host = normalized.split("://", 1)[1]
+        host_bytes = exact_host.encode("ascii")
+        self.dynamic_public_host = host_bytes
+        self.hosts = set(self.base_hosts) | {host_bytes}
+        self.oauth_hosts = set(self.base_oauth_hosts) | {host_bytes}
+        if self.transport_security is not None:
+            self.transport_security.allowed_hosts = list(self.base_transport_hosts) + [exact_host]
+        if self.oauth is not None:
+            self.oauth.update_endpoints(OAuthEndpoints.from_public_url(f"{normalized}/mcp"))
+            self.mcp_paths = self.oauth.endpoints.mcp_paths
+        return normalized
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -306,13 +452,16 @@ class BearerGate:
         values = headers.getlist("authorization")
         presented = values[0].encode("latin-1") if len(values) == 1 else b""
         is_hub_local = bool(self.hub_expected is not None and secrets.compare_digest(presented, self.hub_expected))
-        if scope["path"] in {"/_hub/admin/status", "/_hub/admin/release-all-locks", "/_hub/admin/cancel-all-dispatches"}:
+        if scope["path"] == "/_hub/admin" or scope["path"].startswith("/_hub/admin/"):
+            if not self._is_loopback_peer(scope) or self._has_proxy_forwarding_headers(headers):
+                await Response(status_code=403)(scope, receive, send)
+                return
             hosts = headers.getlist("host")
             origins = headers.getlist("origin")
             if len(hosts) > 1 or len(origins) > 1:
                 await Response(status_code=400)(scope, receive, send)
                 return
-            if not hosts or hosts[0].encode("latin-1") not in self.hosts:
+            if not hosts or hosts[0].encode("latin-1") not in self.base_hosts:
                 await Response(status_code=421)(scope, receive, send)
                 return
             if origins and origins[0].encode("latin-1") not in self.origins:
@@ -329,6 +478,17 @@ class BearerGate:
                 payload = self.admin_status_handler() if self.admin_status_handler else {"ok": True}
                 await JSONResponse(payload)(scope, receive, send)
                 return
+            if scope["path"] in {"/_hub/admin/tunnel-extension/status", "/_hub/admin/tunnel-extension/preflight"}:
+                if method != "GET":
+                    await Response(status_code=405)(scope, receive, send)
+                    return
+                action = scope["path"].rsplit("/", 1)[-1]
+                if self.admin_tunnel_extension_handler is None:
+                    await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404)(scope, receive, send)
+                    return
+                status_code, payload = self.admin_tunnel_extension_handler(action, False)
+                await JSONResponse(payload, status_code=status_code)(scope, receive, send)
+                return
             if method != "POST":
                 await Response(status_code=405)(scope, receive, send)
                 return
@@ -336,8 +496,60 @@ class BearerGate:
                 payload = self.admin_release_locks_handler() if self.admin_release_locks_handler else {"ok": True, "released": 0}
                 await JSONResponse(payload)(scope, receive, send)
                 return
-            payload = self.admin_cancel_dispatches_handler() if self.admin_cancel_dispatches_handler else {"ok": True, "canceled": 0}
-            await JSONResponse(payload)(scope, receive, send)
+            if scope["path"] == "/_hub/admin/cancel-all-dispatches":
+                payload = self.admin_cancel_dispatches_handler() if self.admin_cancel_dispatches_handler else {"ok": True, "canceled": 0}
+                await JSONResponse(payload)(scope, receive, send)
+                return
+            if scope["path"] == "/_hub/admin/emergency-stop":
+                payload = (
+                    self.admin_emergency_stop_handler()
+                    if self.admin_emergency_stop_handler
+                    else {"ok": True, "emergency_stopped": True}
+                )
+                await JSONResponse(payload)(scope, receive, send)
+                return
+            if scope["path"] in {"/_hub/admin/tunnel-extension/start", "/_hub/admin/tunnel-extension/stop"}:
+                action = scope["path"].rsplit("/", 1)[-1]
+                if self.admin_tunnel_extension_handler is None:
+                    await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404)(scope, receive, send)
+                    return
+                query = scope.get("query_string", b"").decode("latin-1")
+                keep_config = "keep_config=1" in query or "keep_config=true" in query.lower()
+                status_code, payload = self.admin_tunnel_extension_handler(action, keep_config)
+                await JSONResponse(payload, status_code=status_code)(scope, receive, send)
+                return
+            if scope["path"] == "/_hub/admin/public-url":
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    event = await receive()
+                    if event["type"] != "http.request":
+                        break
+                    body = event.get("body", b"")
+                    total += len(body)
+                    if total > 8192:
+                        await JSONResponse({"ok": False, "error": "payload_too_large"}, status_code=413)(scope, receive, send)
+                        return
+                    chunks.append(body)
+                    if not event.get("more_body", False):
+                        break
+                try:
+                    raw_obj = json.loads(b"".join(chunks).decode("utf-8")) if chunks else {}
+                    if not isinstance(raw_obj, dict):
+                        raise ValueError("Expected JSON object")
+                    raw_url = raw_obj["public_url"] if "public_url" in raw_obj else raw_obj.get("public_base_url")
+                    normalized = validate_tailscale_public_base_url(raw_url)
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                    await JSONResponse({"ok": False, "error": str(exc)}, status_code=400)(scope, receive, send)
+                    return
+                if self.admin_public_url_handler is not None:
+                    payload = self.admin_public_url_handler(normalized)
+                else:
+                    self.set_active_public_url(normalized)
+                    payload = {"ok": True, "public_url": normalized}
+                await JSONResponse(payload)(scope, receive, send)
+                return
+            await Response(status_code=404)(scope, receive, send)
             return
 
         if self.full_access is not None:
@@ -348,15 +560,19 @@ class BearerGate:
             bearer_valid = client is not None if self.client_credentials else secrets.compare_digest(presented, self.expected)
         if not bearer_valid and is_hub_local and self.full_access is None and not self.client_credentials:
             bearer_valid = True
+        oauth_client_id: str | None = None
         if not bearer_valid and self.oauth is not None:
             oauth_record = self.oauth.authenticate_bearer(presented)
             if oauth_record is not None:
                 bearer_valid = True
+                oauth_client_id = oauth_record.client_id
                 client = self.full_access.principal() if self.full_access is not None else None
         google_client = is_google_client(headers)
         response, rejection = self._gate(scope["path"], headers, bearer_valid)
         if response is None and scope["path"] != "/mcp" and scope["path"] in self.mcp_paths:
             scope = {**scope, "path": "/mcp"}
+        if response is None and oauth_client_id is not None:
+            scope = {**scope, "state": {**scope.get("state", {}), _OAUTH_CLIENT_ID_KEY: oauth_client_id}}
         if response is None and client is not None:
             sessions = headers.getlist("mcp-session-id")
             if sessions and (len(sessions) != 1
@@ -368,14 +584,108 @@ class BearerGate:
                 send = self._client_session_sender(send, client, scope["method"], sessions[0] if sessions else None)
         app = response if response is not None else self.google_app if google_client else self.app
         connector_status = self.connector_status if google_client and bearer_valid else None
-        if self.trace is not None:
-            await self.trace.request(
-                partial(self._dispatch, app, client, rejection, connector_status),
-                scope, receive, send, pool="google" if google_client else "ordinary",
-                authorized=bearer_valid, rejection=rejection,
-            )
-            return
-        await self._dispatch(app, client, rejection, connector_status, scope, receive, send)
+        guard: tuple[asyncio.Lock, tuple[str, str]] | None = None
+        if response is None and scope["method"] == "POST" and scope["path"] == "/mcp":
+            busy, scope, receive, guard = await self._serialize_duplicate_id(scope, headers, receive)
+            if busy is not None:
+                await busy(scope, receive, send)
+                return
+        try:
+            if self.trace is not None:
+                await self.trace.request(
+                    partial(self._dispatch, app, client, rejection, connector_status),
+                    scope, receive, send, pool="google" if google_client else "ordinary",
+                    authorized=bearer_valid, rejection=rejection,
+                )
+                return
+            await self._dispatch(app, client, rejection, connector_status, scope, receive, send)
+        finally:
+            if guard is not None:
+                lock, key = guard
+                lock.release()
+                if not lock.locked() and not getattr(lock, "_waiters", None):
+                    self._id_locks.pop(key, None)
+
+    @staticmethod
+    async def _buffer_request_body(receive):
+        chunks: list[bytes] = []
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                return b"".join(chunks), receive
+            chunks.append(message.get("body", b""))
+            if not message.get("more_body", False):
+                break
+        body = b"".join(chunks)
+        delivered = False
+
+        async def replay():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            # Hand the rest back to uvicorn so the SSE layer still sees real
+            # client disconnects instead of a synthetic early hang-up.
+            return await receive()
+
+        return body, replay
+
+    @staticmethod
+    def _duplicate_id_key(headers: Headers, body: bytes) -> tuple[tuple[str, str], Any] | None:
+        sessions = headers.getlist("mcp-session-id")
+        if len(sessions) != 1 or not sessions[0]:
+            return None
+        try:
+            payload = json.loads(body)
+        except (UnicodeError, ValueError, RecursionError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        request_id = payload.get("id")
+        if isinstance(request_id, bool) or not isinstance(request_id, (int, str)):
+            return None
+        return (sessions[0], str(request_id)), request_id
+
+    async def _serialize_duplicate_id(self, scope, headers: Headers, receive):
+        """Serialise POSTs that reuse one JSON-RPC id inside one MCP session.
+
+        The downstream transport keys its per-request response stream by the
+        JSON-RPC id, so a second request with the same id still in flight closes
+        the first stream -- every sibling then ends as a 500 "session terminated".
+        Fan-out clients and proxies do send parallel tool calls under one id, so
+        wait for the twin instead of letting the streams collide; a twin that
+        never clears is answered with a structured [operation_busy] error.
+        """
+        body, receive = await self._buffer_request_body(receive)
+        parsed = self._duplicate_id_key(headers, body)
+        if parsed is None:
+            return None, scope, receive, None
+        key, request_id = parsed
+        lock = self._id_locks.get(key)
+        if lock is None:
+            lock = self._id_locks[key] = asyncio.Lock()
+        if lock.locked():
+            try:
+                await asyncio.wait_for(lock.acquire(), MCP_DUPLICATE_ID_WAIT_SECONDS)
+            except asyncio.TimeoutError:
+                return (
+                    JSONResponse(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": request_id,
+                            "error": {
+                                "code": -32001,
+                                "message": "[operation_busy] Another request with this JSON-RPC id is still "
+                                           "running in this session.",
+                            },
+                        },
+                        status_code=200,
+                    ),
+                    scope, receive, None,
+                )
+        else:
+            await lock.acquire()
+        return None, scope, receive, (lock, key)
 
     async def _dispatch(self, app, client, rejection, connector_status, scope, receive, send, *, request_id=None):
         if scope["method"] == "POST" and connector_status is not None:
@@ -538,6 +848,23 @@ def image_result(data: bytes, metadata: dict, image_format: ScreenshotFormat = "
     return [TextContent(type="text", text=json.dumps(metadata, ensure_ascii=False)), Image(data=data, format=image_format)]
 
 
+def playbook_result(payload: dict[str, Any]) -> CallToolResult:
+    """Return a playbook payload as JSON text while routing any capture into image blocks."""
+    image_blocks: list[ImageContent] = []
+    for holder in (payload.get("final_observation"), payload.get("heal_context")):
+        if not isinstance(holder, dict):
+            continue
+        holder.pop("elements", None)
+        data = holder.pop("image_base64", None)
+        image_format = holder.pop("image_format", None) or "webp"
+        if isinstance(data, str) and data:
+            image_blocks.append(ImageContent(type="image", data=data, mime_type=f"image/{image_format}"))
+    return CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(payload, ensure_ascii=False)), *image_blocks],
+        structured_content=payload,
+    )
+
+
 
 def _build_mcp_server(
     state: LocalState,
@@ -572,6 +899,8 @@ def _build_mcp_server(
     def enabled(name: str) -> bool:
         if not profile.enabled(name):
             return False
+        if profile.name == "gemini_v1_lean":
+            return True
         if full_access is None:
             return True
         group = profile.catalog[name]["group"]
@@ -582,8 +911,11 @@ def _build_mcp_server(
         return name not in phase_one_excluded
 
     desktop_guidance = (
-        " Use click_element with an exact selector or element reference. Use click with a fresh screenshot observation."
-        " Use batch_actions to combine approved steps in the same leased foreground window."
+        " Prefer background UIA calls (background=True, background_invoke/background_set_value/background_toggle/"
+        "background_expand_collapse/background_scroll, click_element on background leases, and browser_batch) over "
+        "stealing foreground focus or moving the mouse. Only use click/click_text/click_icon with coordinates when "
+        "background UIA is unavailable or visual targets require pointer input."
+        " Use batch_actions to combine approved steps in the same leased window."
     )
     if profile.name != "gemini_v1_compact":
         desktop_guidance += (
@@ -613,7 +945,7 @@ def _build_mcp_server(
         )
         instructions = (
             "This service uses the permission scopes selected at startup. "
-            "Select any additional scopes in the local Gemini MCP console and restart the service. "
+            "Select any additional scopes in the local Open Computer Use console and restart the service. "
             f"{task_guidance}Use the task token and the window's own lease for subsequent tools. "
             f"{desktop_guidance} Call end_desktop_session when finished."
         )
@@ -626,9 +958,14 @@ def _build_mcp_server(
     )
     readonly = ToolAnnotations(readOnlyHint=True)
 
+    _all_handlers: dict[str, tuple[Any, bool]] = {}
+
     def register(**settings):
         def bind(function):
             entry = profile.entry(function.__name__)
+            sig = inspect.signature(function)
+            takes_ctx = "ctx" in sig.parameters
+            _all_handlers[function.__name__] = (function, takes_ctx)
             if enabled(function.__name__):
                 mcp.tool(description=entry["description"], **settings)(function)
             return function
@@ -679,14 +1016,21 @@ def _build_mcp_server(
             if mcp_session:
                 controls.bind_session_alias(mcp_session, skey)
             return skey
-        mcp_session = (headers.get("mcp-session-id") or "").strip()
-        if mcp_session:
-            return f"mcp:{mcp_session}"
+        oauth_client_id = _OAUTH_CLIENT_ID.get()
+        if oauth_client_id:
+            mcp_session = (headers.get("mcp-session-id") or "").strip()
+            skey = f"oauth:{oauth_client_id}"
+            if mcp_session:
+                controls.bind_session_alias(mcp_session, skey)
+            return skey
         client = _CLIENT_SCOPE.get()
         if isinstance(client, ClientScope):
             return f"client:{client.label}"
         if is_google_client(headers):
             return "google:connector"
+        mcp_session = (headers.get("mcp-session-id") or "").strip()
+        if mcp_session:
+            return f"mcp:{mcp_session}"
         return "http:anonymous"
 
     async def desktop_call(ctx: Context, name: str, risk: str, function, *args):
@@ -695,9 +1039,9 @@ def _build_mcp_server(
         return await execute(name, risk, function, *args, transport=transport, session_key=skey)
 
     async def desktop_action(ctx: Context, name: str, risk: str, function, lease: str, *args, return_delta=False,
-                             post_observation=None, default_receipt=False):
+                             post_observation: PostObservationInput | None = None, default_receipt=False):
         if default_receipt or post_observation is not None:
-            receipt = post_observation or PostObservation()
+            receipt = _resolve_post_observation(post_observation)
             options = receipt.options()
             if return_delta:
                 def send(window_lease, *values):
@@ -745,6 +1089,8 @@ def _build_mcp_server(
                 )),
             }
         update_info = controls.update_status()
+        wgc_ok, wgc_err = await asyncio.to_thread(wgc_status)
+        coordination_summary = await asyncio.to_thread(controls.hub.summary)
         return {
             "version": VERSION, "tool_profile": profile.name, "tool_description_template": profile.template,
             "latest_version": update_info["latest_version"],
@@ -757,7 +1103,8 @@ def _build_mcp_server(
             "mode": "local", "stopped": activity == "emergency",
             "paused": activity in {"paused", "pausing"}, "control_activity": activity,
             "background_window_control": True,
-            "background_capture_available": wgc_available(),
+            "background_capture_available": wgc_ok,
+            **({"background_capture_error": wgc_err} if wgc_err else {}),
             "interactive_desktop": interactive,
             "browser_configured": bool(controls.browser and controls.browser.verified),
             "browser_enabled": controls.browser is not None,
@@ -766,7 +1113,8 @@ def _build_mcp_server(
             "emergency_key": (
                 FULL_ACCESS_STOP_HOTKEY_LABEL if full_access is not None else STOP_HOTKEY_LABEL
             ) if controls.hotkey_registered else None,
-            "coordination": controls.hub.summary(),
+            "coordination": coordination_summary,
+            "tunnel_extension": controls.tunnel_extension_status(),
             "effective_capabilities": {
                 "desktop": capability("ordinary_user_windows" if full_access is not None else "window_scoped",
                                       approval_reason("window_grants", None if available else unavailable)),
@@ -778,13 +1126,18 @@ def _build_mcp_server(
         }
 
     if full_access is not None:
-        @mcp.tool(description="Begin a bounded task for this locally confirmed full-access instance.")
         async def begin_desktop_session(ctx: Context) -> dict[str, Any]:
             return await desktop_call(ctx, "begin_desktop_session", "L2", controls.desktop.begin_session)
 
-        @mcp.tool(description="Run a bounded PowerShell or CMD command under the local unelevated Windows token.")
+        _all_handlers["begin_desktop_session"] = (begin_desktop_session, True)
+        if profile.name != "gemini_v1_lean":
+            mcp.tool(description="Begin a bounded task for this locally confirmed full-access instance.")(
+                begin_desktop_session
+            )
+
+        @mcp.tool(description="Prefer for CLI/script tasks instead of GUI clicks. Run a bounded PowerShell, CMD, or zsh command under the local operator token.")
         async def shell_run(
-            ctx: Context, desktop_session: Token, engine: Literal["powershell", "cmd"],
+            ctx: Context, desktop_session: Token, engine: Literal["powershell", "cmd", "zsh"],
             command: Annotated[str, Field(min_length=1, max_length=131072)],
             cwd: Annotated[str, Field(max_length=768)] | None = None,
             timeout_s: Annotated[int, Field(ge=1, le=180)] | None = None,
@@ -792,7 +1145,9 @@ def _build_mcp_server(
             return await desktop_call(ctx, "shell_run", "L2", controls.shell_run, desktop_session, engine, command,
                                       cwd, timeout_s)
 
-        @mcp.tool(description="List, read, write, create a directory, move, or locally confirm deletion inside data roots.")
+        _all_handlers["shell_run"] = (shell_run, True)
+
+        @mcp.tool(description="Prefer for multi-file reads/writes instead of GUI file explorers. List, read, write, create a directory, move, or confirm deletion inside data roots.")
         async def filesystem(
             ctx: Context, desktop_session: Token, operation: Literal["list", "read", "write", "mkdir", "move", "delete"],
             path: Annotated[str, Field(min_length=1, max_length=768)],
@@ -802,6 +1157,8 @@ def _build_mcp_server(
             risk = "L0" if operation in {"list", "read"} else "L3" if operation == "delete" else "L2"
             return await desktop_call(ctx, "filesystem", risk, controls.filesystem, desktop_session, operation,
                                       path, destination, text)
+
+        _all_handlers["filesystem"] = (filesystem, True)
 
     @register()
     async def select_foreground(
@@ -826,6 +1183,141 @@ def _build_mcp_server(
             ctx, "select_window", "L2", controls.desktop.select_window, window, desktop_session, focus, background, lease_mode,
         )
 
+    @register(structured_output=False)
+    async def select_and_observe(
+        ctx: Context,
+        desktop_session: Token | None = None,
+        target: Literal["foreground", "match"] = "foreground",
+        window_hint: ShortText | None = None,
+        background: bool = True,
+        annotate: bool = True,
+        include_ocr: bool = False,
+        max_edge: ScreenshotEdge = 960,
+        need_vision: bool = False,
+        full_tree: bool = False,
+    ) -> list:
+        clamped_edge = min(960, max(256, int(max_edge)))
+
+        def run_combo():
+            selected = controls.desktop.select_and_observe(
+                desktop_session=desktop_session,
+                target=target,
+                window_hint=window_hint,
+                background=background,
+                lease_mode="exclusive",
+            )
+            lease = selected["lease"]
+            win_summary = {"title": selected["title"], "process": selected["process"]}
+            base_meta = {
+                "lease": lease,
+                "desktop_session": selected["desktop_session"],
+                "authorization": selected["authorization"],
+                "background": selected["background"],
+                "foreground": selected["foreground"],
+                "window": win_summary,
+            }
+
+            probe_acc = None
+            if not need_vision:
+                try:
+                    _, uia_meta = controls.desktop.observe_window(
+                        lease,
+                        include_screenshot=False,
+                        include_text=True,
+                        allow_background=background,
+                        max_depth=6,
+                        include_offscreen=False,
+                        max_nodes=48,
+                    )
+                    probe_acc = uia_meta.get("accessibility") or {}
+                    effective_count = count_effective_controls(probe_acc.get("elements") or ())
+                    if effective_count > 2:
+                        encoded = controls.desktop.uia_delta_cache.encode(
+                            lease, probe_acc, window_meta=win_summary, full_tree=full_tree,
+                        )
+                        fast_payload = {
+                            **base_meta,
+                            "window": {**win_summary, **(probe_acc.get("window") or {})},
+                            "uia_dsl": encoded["dsl"],
+                            "uia_mode": encoded["mode"],
+                            "unchanged": encoded["unchanged"],
+                            "node_count": encoded["node_count"],
+                            "effective_controls": effective_count,
+                            "vision_fallback": False,
+                        }
+                        if include_ocr:
+                            try:
+                                img_bytes, img_meta = controls.desktop.screenshot(lease, allow_background=background)
+                                fast_payload["ocr"] = controls.desktop.ocr_capture(lease, img_bytes, img_meta, None)
+                            except Exception as ocr_err:
+                                fast_payload["ocr"] = {"status": "unavailable", "message": str(ocr_err)[:160]}
+                        return None, fast_payload
+                    fallback_reason = f"weak_uia_nodes={effective_count}"
+                except WindowsObservationError as uia_err:
+                    if uia_err.code not in {"uia_timeout", "uia_unavailable"}:
+                        raise
+                    fallback_reason = f"uia_error={uia_err.code}"
+            else:
+                fallback_reason = "explicit_need_vision"
+
+            # Reuse the probe tree so the fallback frame needs no second UIA walk and exactly one
+            # delta encode happens per call; otherwise a fresh run diffs against its own snapshot.
+            image, metadata = controls.desktop.observe_window(
+                lease,
+                include_screenshot=True,
+                include_text=probe_acc is None,
+                allow_background=background,
+                max_depth=6,
+                include_offscreen=False,
+                max_nodes=48,
+            )
+            if probe_acc is not None:
+                metadata["accessibility"] = probe_acc
+            acc = metadata.get("accessibility") or {}
+            controls.desktop.uia_snapshot(lease, metadata, None)
+            effective_count = count_effective_controls(acc.get("elements") or ())
+            encoded = controls.desktop.uia_delta_cache.encode(
+                lease, acc, window_meta=win_summary, full_tree=full_tree,
+            )
+            merged_meta = {
+                **metadata,
+                **base_meta,
+                "window": {**win_summary, **(acc.get("window") or {})},
+                "uia_dsl": encoded["dsl"],
+                "uia_mode": encoded["mode"],
+                "unchanged": encoded["unchanged"],
+                "node_count": encoded["node_count"],
+                "effective_controls": effective_count,
+                "vision_fallback": True,
+                "vision_fallback_reason": fallback_reason,
+            }
+            if image is None:
+                merged_meta.pop("accessibility", None)
+                return None, merged_meta
+            marks = uia_marks(merged_meta) if annotate else []
+            if not full_tree:
+                merged_meta.pop("accessibility", None)
+            ocr = {}
+            if include_ocr:
+                ocr = controls.desktop.ocr_capture(lease, image, merged_meta, None)
+                merged_meta["ocr"] = ocr
+            elif annotate and not marks and hasattr(controls.observer, "ocr_image"):
+                try:
+                    ocr = controls.desktop.ocr_capture(lease, image, merged_meta, None)
+                except Exception:
+                    ocr = {}
+            if annotate:
+                source = "uia" if marks else "ocr"
+                image, merged_meta["marks"] = annotate_capture(
+                    image, merged_meta, marks or ocr_marks(merged_meta, ocr), source,
+                )
+            return prepare_desktop_screenshot(image, merged_meta, "webp", DEFAULT_IMAGE_QUALITY, clamped_edge)
+
+        data, metadata = await desktop_call(ctx, "select_and_observe", "L2", run_combo)
+        if data is None:
+            return [TextContent(type="text", text=json.dumps(metadata, ensure_ascii=False))]
+        return image_result(data, metadata, metadata["image_format"])
+
     @register()
     async def focus_window(ctx: Context, lease: Token, return_delta: bool = False) -> dict[str, Any]:
         return await desktop_action(ctx, "focus_window", "L1", controls.desktop.focus, lease, return_delta=return_delta)
@@ -837,11 +1329,11 @@ def _build_mcp_server(
     @register(annotations=readonly)
     async def get_screen_state(ctx: Context, lease: Token) -> dict[str, Any]:
         def screen_state():
-            current = controls.desktop.current(lease)
+            current = controls.desktop.current_readonly(lease)
             displays = (controls.observer.screen_state(include_dpi=True) if full_access is not None
                         else controls.observer.screen_state())
             if full_access is not None:
-                current = controls.desktop.current(lease)
+                current = controls.desktop.current_readonly(lease)
             return {**displays, "window": current}
         return await desktop_call(ctx, "get_screen_state", "L0", screen_state)
 
@@ -958,13 +1450,32 @@ def _build_mcp_server(
         ctx: Context, lease: Token, allow_background: bool = False,
         max_nodes: Annotated[int, Field(ge=5, le=120)] = 48, max_depth: UIADepth = 6,
         max_edge: ScreenshotEdge = 960, include_screenshot: bool = True,
+        full_tree: bool = False,
     ) -> list:
         def capture():
             image, metadata = controls.desktop.observe_window(lease, include_screenshot, True, allow_background,
                                                                max_depth, False, max_nodes)
+            acc = metadata.get("accessibility") or {}
+            encoded = controls.desktop.uia_delta_cache.encode(lease, acc, full_tree=full_tree)
+            payload = {
+                **{key: value for key, value in metadata.items() if key != "accessibility"},
+                "uia_dsl": encoded["dsl"],
+                "uia_mode": encoded["mode"],
+                "unchanged": encoded["unchanged"],
+                "node_count": encoded["node_count"],
+                "effective_controls": count_effective_controls(acc.get("elements") or ()),
+            }
+            focused = acc.get("focused_element")
+            if isinstance(focused, dict) and focused and not focused.get("password"):
+                payload["focused_element"] = {
+                    "name": str(focused.get("name") or "")[:160],
+                    "control_type": focused.get("control_type"),
+                }
+            if full_tree:
+                payload["accessibility"] = acc
             if image is None:
-                return None, metadata
-            return prepare_desktop_screenshot(image, metadata, None, DEFAULT_IMAGE_QUALITY, max_edge)
+                return None, payload
+            return prepare_desktop_screenshot(image, payload, None, DEFAULT_IMAGE_QUALITY, max_edge)
         data, metadata = await desktop_call(ctx, "observe_compact", "L0", capture)
         if data is None:
             return [TextContent(type="text", text=json.dumps(metadata, ensure_ascii=False))]
@@ -975,25 +1486,90 @@ def _build_mcp_server(
         ctx: Context, lease: Token, text: FillText, name: Selector | None = None,
         automation_id: Selector | None = None, method: Literal["type", "paste"] = "type",
         submit: bool = False, return_delta: bool = False,
+        post_observation: PostObservationInput | None = None,
     ) -> dict[str, Any]:
-        return await desktop_action(ctx, "fill_field", "L2", controls.desktop.fill_field, lease,
-                                    name, automation_id, text, method, submit,
-                                    state.config.get("enable_clipboard_tools") is True, return_delta=return_delta)
+        return await desktop_action(
+            ctx, "fill_field", "L2", controls.desktop.fill_field, lease,
+            name, automation_id, text, method, submit,
+            state.config.get("enable_clipboard_tools") is True,
+            return_delta=return_delta, post_observation=post_observation, default_receipt=True,
+        )
 
-    @register()
-    async def batch_actions(
-        ctx: Context, lease: Token, steps: Annotated[list[BatchAction], Field(min_length=1, max_length=8)],
-        post_observation: PostObservation | None = None,
-    ) -> dict[str, Any]:
+    def _prepare_desktop_batch_steps(
+        steps: list[BatchStepInput],
+        observation: str | None,
+    ) -> list[BatchStep]:
         desktop = controls.desktop
-        prepared = []
+        prepared: list[BatchStep] = []
         used_observations = set()
+        total_wait_ms = 0
         for index, step in enumerate(steps):
-            if isinstance(step, BatchClick):
+            action = step.action
+            ready_probe = None
+            probe_interval_ms = 25
+            is_bg_only = False
+            is_bg_capable = False
+            if action == "click":
+                if step.x is None or step.y is None:
+                    raise ToolError("A batch click coordinate step requires x and y.")
+                obs_token = step.observation or observation
+                if obs_token is None:
+                    raise ToolError("A batch coordinate click requires an initial observation token.")
+                operation = partial(
+                    desktop.click,
+                    observation=obs_token,
+                    x=step.x,
+                    y=step.y,
+                    button=step.button,
+                    count=step.count,
+                    coord_space=step.coord_space,
+                )
+            elif action == "click_icon":
+                if not step.icon_id:
+                    raise ToolError("A batch click_icon step requires icon_id.")
+                operation = partial(
+                    desktop.click_icon,
+                    icon_id=step.icon_id,
+                    threshold=step.threshold,
+                    occurrence=step.occurrence,
+                    button=step.button,
+                    clicks=step.count,
+                )
+                ready_probe = partial(
+                    desktop.icon_ready,
+                    icon_id=step.icon_id,
+                    threshold=step.threshold,
+                    occurrence=step.occurrence,
+                )
+                probe_interval_ms = 100
+            elif action in {"background_invoke", "background_toggle", "background_expand_collapse", "background_set_value", "background_scroll"}:
+                if not step.runtime_id:
+                    raise ToolError(f"A batch {action} step requires runtime_id.")
+                if action == "background_invoke":
+                    bg_kind, bg_args = "invoke", {}
+                elif action == "background_toggle":
+                    bg_kind, bg_args = "toggle", {}
+                elif action == "background_expand_collapse":
+                    bg_kind, bg_args = "expand_collapse", {"state": step.state}
+                elif action == "background_set_value":
+                    if step.text is None:
+                        raise ToolError("A batch background_set_value step requires text.")
+                    bg_kind, bg_args = "set_value", {"text": step.text}
+                else:
+                    bg_kind, bg_args = "scroll", {"direction": step.direction, "amount": step.amount}
+                operation = partial(
+                    desktop.control_background,
+                    runtime_id=step.runtime_id,
+                    kind=bg_kind,
+                    args=bg_args,
+                )
+                is_bg_only = True
+                is_bg_capable = True
+            elif action == "click_element":
                 name, automation_id, control_type = step.name, step.automation_id, None
                 if sum((bool(name or automation_id), step.selector is not None, step.runtime_id is not None,
                         step.element_ref is not None)) != 1:
-                    raise ToolError("A batch click requires exactly one target.")
+                    raise ToolError("A batch click_element requires exactly one target.")
                 if step.selector is not None:
                     name, automation_id, control_type = step.selector.criteria()
                 if step.observation is not None:
@@ -1002,40 +1578,266 @@ def _build_mcp_server(
                     if step.observation in used_observations:
                         raise ToolError("An observation can only be used once per batch.")
                     used_observations.add(step.observation)
-                operation = partial(desktop.click_element, name=name, automation_id=automation_id,
-                                    observation=step.observation, element_ref=step.element_ref,
-                                    runtime_id=step.runtime_id, control_type=control_type)
-            elif isinstance(step, BatchFill):
-                if not (step.name or step.automation_id):
-                    raise ToolError("A batch fill requires an exact name or automation ID.")
-                operation = partial(desktop.fill_field, name=step.name, automation_id=step.automation_id,
-                                    value=step.text, method="type", submit=False, clipboard_enabled=False)
-            elif isinstance(step, BatchKey):
+                operation = partial(
+                    desktop.click_element,
+                    name=name,
+                    automation_id=automation_id,
+                    observation=step.observation,
+                    element_ref=step.element_ref,
+                    runtime_id=step.runtime_id,
+                    control_type=control_type,
+                )
+                ready_probe = partial(
+                    desktop.uia_element_ready,
+                    name=name,
+                    automation_id=automation_id,
+                    control_type=control_type,
+                    element_ref=step.element_ref,
+                    runtime_id=step.runtime_id,
+                )
+                probe_interval_ms = 25
+                is_bg_capable = step.observation is None
+            elif action == "fill_field":
+                if not step.text or len(step.text) > 1500:
+                    raise ToolError("A batch fill_field requires non-empty text (<= 1500 chars).")
+                if step.selector is not None:
+                    s_name, s_auto, s_ctype = step.selector.criteria()
+                    f_name = step.name or s_name
+                    f_auto = step.automation_id or s_auto
+                else:
+                    f_name, f_auto, s_ctype = step.name, step.automation_id, None
+                if not (f_name or f_auto):
+                    raise ToolError("A batch fill_field requires an exact name or automation ID.")
+                clipboard_ok = step.method == "paste" and state.config.get("enable_clipboard_tools") is True
+                operation = partial(
+                    desktop.fill_field,
+                    name=f_name,
+                    automation_id=f_auto,
+                    value=step.text,
+                    method=step.method,
+                    submit=step.submit,
+                    clipboard_enabled=clipboard_ok,
+                )
+                ready_probe = partial(
+                    desktop.uia_element_ready,
+                    name=f_name,
+                    automation_id=f_auto,
+                    control_type=s_ctype,
+                )
+                probe_interval_ms = 25
+            elif action == "type_text":
+                if not step.text:
+                    raise ToolError("A batch type_text step requires text.")
+                operation = partial(desktop.type_text, value=step.text)
+            elif action == "press_keys":
+                if not step.key:
+                    raise ToolError("A batch press_keys step requires key.")
                 operation = partial(desktop.press, key=step.key)
-            elif isinstance(step, BatchPaste):
-                operation = partial(desktop.paste_text, value=step.text, submit=step.submit,
-                                    verify_readback=step.verify_readback,
-                                    enabled=state.config.get("enable_clipboard_tools") is True)
-            elif isinstance(step, BatchWaitFor):
+            elif action == "scroll":
+                if step.steps == 0 and step.horizontal == 0:
+                    raise ToolError("A batch scroll step requires nonzero steps or horizontal movement.")
+                obs_token = step.observation or observation
+                if (step.x is not None or step.y is not None) and obs_token is None:
+                    raise ToolError("Scrolling at explicit coordinates requires an observation token.")
+                operation = partial(
+                    desktop.scroll,
+                    steps=step.steps,
+                    horizontal=step.horizontal,
+                    x=step.x,
+                    y=step.y,
+                    observation=obs_token if (step.x is not None or step.y is not None) else None,
+                    coord_space=step.coord_space,
+                )
+            elif action == "wait":
+                ms = step.wait_ms if step.wait_ms is not None else 300
+                if not (50 <= ms <= 2000):
+                    raise ToolError("Single wait step must be between 50ms and 2000ms.")
+                total_wait_ms += ms
+                if total_wait_ms > 5000:
+                    raise ToolError("Cumulative wait duration across batch_actions cannot exceed 5000ms.")
+
+                def do_wait(_lease, duration_ms=ms):
+                    deadline = time.monotonic() + (duration_ms / 1000.0)
+                    while time.monotonic() < deadline:
+                        if desktop.stopped.is_set():
+                            raise ActionRejected("Emergency stop is active.", code="emergency_stop")
+                        time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+                    return {"waited_ms": duration_ms}
+
+                operation = do_wait
+            elif action == "paste_text":
+                if not step.text:
+                    raise ToolError("A batch paste_text step requires text.")
+                operation = partial(
+                    desktop.paste_text,
+                    value=step.text,
+                    submit=step.submit,
+                    verify_readback=step.verify_readback,
+                    enabled=state.config.get("enable_clipboard_tools") is True,
+                )
+            elif action == "wait_for":
                 if step.title_contains is None and step.selector is None:
                     raise ToolError("wait_for requires title_contains or an exact selector.")
                 criteria = step.selector.criteria() if step.selector else None
-                operation = partial(wait_for, desktop, title=step.title_contains, selector=criteria,
-                                    timeout_ms=step.timeout_ms, settle_ms=step.settle_ms)
-            elif isinstance(step, BatchOcr):
+                operation = partial(
+                    wait_for,
+                    desktop,
+                    title=step.title_contains,
+                    selector=criteria,
+                    timeout_ms=step.timeout_ms,
+                    settle_ms=step.settle_ms,
+                )
+            elif action == "click_text":
+                if not step.text:
+                    raise ToolError("A batch click_text step requires text.")
+                operation = partial(
+                    desktop.click_text,
+                    text=step.text,
+                    match=step.match,
+                    case_sensitive=step.case_sensitive,
+                    occurrence=step.occurrence,
+                    button=step.button,
+                    clicks=step.count,
+                    ocr_region=step.ocr_region,
+                )
+                ready_probe = partial(
+                    desktop.ocr_text_ready,
+                    text=step.text,
+                    match=step.match,
+                    case_sensitive=step.case_sensitive,
+                    ocr_region=step.ocr_region,
+                )
+                probe_interval_ms = max(80, min(120, int(step.poll_ms or 100)))
+            elif action == "wait_text":
+                if not step.text:
+                    raise ToolError("A batch wait_text step requires text.")
+                total_wait_ms += int(step.timeout_s * 1000)
+                if total_wait_ms > 20_000:
+                    raise ToolError("Cumulative batch wait budget exceeds 20s.")
+                operation = partial(
+                    desktop.wait_text,
+                    text=step.text,
+                    match=step.match,
+                    state=step.expected,
+                    timeout_s=step.timeout_s,
+                    poll_ms=step.poll_ms,
+                    ocr_region=step.ocr_region,
+                    case_sensitive=step.case_sensitive,
+                )
+            elif action == "read_window_ocr":
                 if index != len(steps) - 1:
                     raise ToolError("read_window_ocr must be the last batch step.")
                 operation = partial(desktop.ocr, region=step.ocr_region)
             else:
+                if step.selector is None:
+                    raise ToolError(f"{action} requires selector.")
                 name, automation_id, control_type = step.selector.criteria()
-                operation = partial(require_visible, desktop, name=name, automation_id=automation_id,
-                                    control_type=control_type, seconds=step.seconds if isinstance(step, BatchWait) else 0,
-                                    expected=step.expected == "appear")
-            prepared.append(BatchStep(step.action, operation,
-                                      not isinstance(step, (BatchWait, BatchVerify, BatchWaitFor, BatchOcr))))
-        options = (post_observation or PostObservation()).options()
-        return await desktop_call(ctx, "batch_actions", "L2", desktop.with_receipt, lease,
-                                  partial(run_batch, desktop), (prepared,), *options)
+                operation = partial(
+                    require_visible,
+                    desktop,
+                    name=name,
+                    automation_id=automation_id,
+                    control_type=control_type,
+                    seconds=step.seconds if action == "wait_until" else 0,
+                    expected=step.expected == "appear",
+                )
+                if action == "wait_until" and step.expected == "appear":
+                    ready_probe = partial(
+                        desktop.uia_element_ready,
+                        name=name,
+                        automation_id=automation_id,
+                        control_type=control_type,
+                    )
+                    probe_interval_ms = 25
+            prepared.append(
+                BatchStep(
+                    action,
+                    operation,
+                    action not in {"wait", "wait_until", "verify_action", "wait_for", "wait_text", "read_window_ocr"},
+                    ready_probe=ready_probe,
+                    probe_interval_ms=probe_interval_ms,
+                    background_only=is_bg_only,
+                    background_capable=is_bg_capable,
+                )
+            )
+        return prepared
+
+    def _record_desktop_batch_trace(
+        lease: str,
+        steps: list[BatchStepInput],
+        completed_count: int,
+        completed_steps: list[dict[str, Any]] | None = None,
+    ) -> None:
+        with controls.desktop.authorizations.lock:
+            grant = controls.desktop.authorizations.grants.get(lease)
+        if grant is None:
+            return
+        session_id = grant.desktop_session
+        win_title = str((grant.window or {}).get("title") or "") or None
+        for idx in range(min(completed_count, len(steps))):
+            step = steps[idx]
+            completed_entry = completed_steps[idx] if completed_steps and idx < len(completed_steps) else None
+            auto_icon = completed_entry.pop("_auto_icon", None) if isinstance(completed_entry, dict) else None
+            entry_is_pwd = bool(completed_entry.pop("_is_password", False)) if isinstance(completed_entry, dict) else False
+            if step.action in {"read_window_ocr", "verify_action"}:
+                continue
+            is_pwd = entry_is_pwd
+            if not is_pwd and step.action in {"type_text", "fill_field", "paste_text"}:
+                hint_str = f"{step.name or ''} {step.automation_id or ''}".casefold()
+                if "password" in hint_str or "密码" in hint_str:
+                    is_pwd = True
+                else:
+                    try:
+                        hwnd = (grant.window or {}).get("hwnd")
+                        focus = controls.observer.focused_element(hwnd, readback=False) if hwnd else None
+                        if focus and (focus.get("password") or focus.get("control_type") == "AXSecureTextField"):
+                            is_pwd = True
+                    except Exception:
+                        pass
+            controls.desktop.trace_buffer.record(
+                session_id,
+                target="desktop",
+                step=step.model_dump(exclude_none=True),
+                window_hint=win_title,
+                is_password=is_pwd,
+                auto_icon=auto_icon,
+            )
+
+    @register()
+    async def batch_actions(
+        ctx: Context,
+        lease: Token,
+        steps: Annotated[list[BatchStepInput], Field(min_length=1, max_length=8)],
+        observation: Token | None = None,
+        settle_ms: Annotated[int, Field(ge=0, le=1500)] = 300,
+        post_observation: PostObservationInput | None = None,
+        need_vision: bool = False,
+        full_tree: bool = False,
+        wait_mode: Literal["adaptive", "fixed"] = "adaptive",
+    ) -> dict[str, Any]:
+        desktop = controls.desktop
+        prepared = _prepare_desktop_batch_steps(steps, observation)
+        receipt = _resolve_post_observation(post_observation, default_mode="uia_delta", default_settle_ms=settle_ms)
+        mode, effective_settle, region = receipt.options()
+        if post_observation is not None and isinstance(post_observation, PostObservation) and "settle_ms" in post_observation.model_fields_set:
+            effective_settle = post_observation.settle_ms
+        else:
+            effective_settle = settle_ms
+        result = await desktop_call(
+            ctx, "batch_actions", "L2",
+            partial(desktop.with_receipt, need_vision=need_vision, full_tree=full_tree, wait_mode=wait_mode),
+            lease, partial(run_batch, desktop, wait_mode=wait_mode), (prepared,), mode, effective_settle, region,
+        )
+        completed_count = len(result.get("completed_steps") or ())
+        if completed_count > 0:
+            _record_desktop_batch_trace(lease, steps, completed_count, result.get("completed_steps"))
+            with controls.desktop.authorizations.lock:
+                grant = controls.desktop.authorizations.grants.get(lease)
+            if grant is not None and result.get("failed_index") is None:
+                hint = controls.desktop.trace_buffer.consume_playbook_hint(grant.desktop_session)
+                if hint:
+                    result["playbook_hint"] = hint
+        return result
 
     @register()
     async def interact_and_wait(
@@ -1135,7 +1937,7 @@ def _build_mcp_server(
         runtime_id: RuntimeId | None = None, observation: Token | None = None, return_delta: bool = False,
         element_ref: ElementReference | None = None,
         selector: UIASelector | None = None,
-        post_observation: PostObservation | None = None,
+        post_observation: PostObservationInput | None = None,
     ) -> dict[str, Any]:
         control_type = None
         if selector is not None:
@@ -1152,28 +1954,66 @@ def _build_mcp_server(
     async def click(ctx: Context, lease: Token, observation: Token, x: int, y: int,
                     button: Literal["left", "right", "middle"] = "left", count: Literal[1, 2] = 1,
                     return_delta: bool = False, coord_space: CoordinateSpace = "pixel",
-                    post_observation: PostObservation | None = None) -> dict[str, Any]:
-        return await desktop_action(ctx, "click", "L2", controls.desktop.click, lease, observation, x, y, button, count, coord_space,
-                                    return_delta=return_delta, post_observation=post_observation, default_receipt=True)
+                    post_observation: PostObservationInput | None = None) -> dict[str, Any]:
+        result = await desktop_action(ctx, "click", "L2", controls.desktop.click, lease, observation, x, y, button, count, coord_space,
+                                      return_delta=return_delta, post_observation=post_observation, default_receipt=True)
+        if isinstance(result, dict):
+            auto_icon = result.pop("_auto_icon", None)
+            is_pwd = bool(result.pop("_is_password", False))
+            with controls.desktop.authorizations.lock:
+                grant = controls.desktop.authorizations.grants.get(lease)
+            if grant is not None and grant.desktop_session:
+                win_title = str((grant.window or {}).get("title") or "") or None
+                controls.desktop.trace_buffer.record(
+                    grant.desktop_session,
+                    target="desktop",
+                    step={"action": "click", "x": x, "y": y, "button": button, "count": count, "coord_space": coord_space},
+                    window_hint=win_title,
+                    is_password=is_pwd,
+                    auto_icon=auto_icon,
+                )
+        return result
+
+    @register()
+    async def capture_icon_anchor(
+        ctx: Context,
+        lease: Token,
+        icon_id: Annotated[str, Field(min_length=1, max_length=64)],
+        x: int,
+        y: int,
+        size: Annotated[int, Field(ge=16, le=128)] = 40,
+    ) -> dict[str, Any]:
+        return await desktop_call(
+            ctx, "capture_icon_anchor", "L1", controls.desktop.capture_icon_anchor, lease, icon_id, x, y, size,
+        )
 
     @register()
     async def drag(ctx: Context, lease: Token, observation: Token, points: DragPath, return_delta: bool = False,
-                   coord_space: CoordinateSpace = "pixel") -> dict[str, Any]:
+                   coord_space: CoordinateSpace = "pixel",
+                   post_observation: PostObservationInput | None = None) -> dict[str, Any]:
         return await desktop_action(ctx, "drag", "L2", controls.desktop.drag, lease, observation, points, coord_space,
-                                    return_delta=return_delta)
+                                    return_delta=return_delta, post_observation=post_observation, default_receipt=True)
 
     @register()
     async def scroll(
         ctx: Context, lease: Token, steps: WheelSteps = 0, horizontal: WheelSteps = 0,
         x: int | None = None, y: int | None = None, observation: Token | None = None, return_delta: bool = False,
         coord_space: CoordinateSpace = "pixel",
+        post_observation: PostObservationInput | None = None,
     ) -> dict[str, Any]:
         return await desktop_action(ctx, "scroll", "L1", controls.desktop.scroll, lease, steps, horizontal, x, y,
-                                    observation, coord_space, return_delta=return_delta)
+                                    observation, coord_space, return_delta=return_delta,
+                                    post_observation=post_observation, default_receipt=True)
 
     @register()
-    async def type_text(ctx: Context, lease: Token, text: DesktopText, return_delta: bool = False) -> dict[str, Any]:
-        return await desktop_action(ctx, "type_text", "L2", controls.desktop.type_text, lease, text, return_delta=return_delta)
+    async def type_text(
+        ctx: Context, lease: Token, text: DesktopText, return_delta: bool = False,
+        post_observation: PostObservationInput | None = None,
+    ) -> dict[str, Any]:
+        return await desktop_action(
+            ctx, "type_text", "L2", controls.desktop.type_text, lease, text,
+            return_delta=return_delta, post_observation=post_observation, default_receipt=True,
+        )
 
     @register(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
     async def navigate_browser(ctx: Context, lease: Token,
@@ -1185,14 +2025,14 @@ def _build_mcp_server(
     @register()
     async def press_keys(
         ctx: Context, lease: Token, key: Annotated[str, Field(min_length=1, max_length=64)], return_delta: bool = False,
-        post_observation: PostObservation | None = None,
+        post_observation: PostObservationInput | None = None,
     ) -> dict[str, Any]:
         return await desktop_action(ctx, "press_keys", "L2", controls.desktop.press, lease, key,
                                     return_delta=return_delta, post_observation=post_observation, default_receipt=True)
 
     @register()
     async def paste_text(ctx: Context, lease: Token, text: DesktopText, submit: bool = False,
-                         verify_readback: bool = True, post_observation: PostObservation | None = None) -> dict[str, Any]:
+                         verify_readback: bool = True, post_observation: PostObservationInput | None = None) -> dict[str, Any]:
         return await desktop_action(ctx, "paste_text", "L2", controls.desktop.paste_text, lease, text, submit,
                                     verify_readback, state.config.get("enable_clipboard_tools") is True,
                                     post_observation=post_observation, default_receipt=True)
@@ -1508,7 +2348,8 @@ def _build_mcp_server(
     ) -> dict[str, Any]:
         skey = session_key_for(ctx)
         try:
-            result = controls.hub.register_agent(
+            result = await asyncio.to_thread(
+                controls.hub.register_agent,
                 action=action,
                 session_key=skey,
                 agent_id=agent_id,
@@ -1519,10 +2360,17 @@ def _build_mcp_server(
             )
         except ValueError as error:
             raise ToolError(str(error)) from None
+        if action == "unregister" and result.get("agent_id"):
+            released_leases = controls.desktop.release_agent_leases(str(result["agent_id"]))
+            result["released_leases"] = released_leases
+        expired_leases = controls.desktop.reap_expired_agent_leases()
+        if expired_leases:
+            result["expired_leases_released"] = expired_leases
         client = transport_for(ctx) if (
             full_access is not None or state.config.get("require_distinct_client_credentials") is True
         ) else None
-        state.audit(
+        await asyncio.to_thread(
+            state.audit,
             "agent_register", "L0", "success", 0,
             client_id=client.label if isinstance(client, ClientScope) else None,
             detail=f"{action}:{result.get('agent_id', '*')}",
@@ -1539,11 +2387,12 @@ def _build_mcp_server(
         wait_timeout_s: Annotated[float, Field(ge=0.0, le=30.0)] = 0.0,
     ) -> dict[str, Any]:
         skey = session_key_for(ctx)
-        caller_id = controls.hub.resolve_agent_id(skey, agent_id)
         try:
             if action == "status":
-                result = controls.hub.lock_status(resource=resource)
+                # Short-circuit read-only lock status immediately without caller resolution or wait loops.
+                result = await asyncio.to_thread(controls.hub.lock_status, resource=resource)
             else:
+                caller_id = await asyncio.to_thread(controls.hub.resolve_agent_id, skey, agent_id)
                 if not resource:
                     raise ToolError("resource is required for acquire, renew, and release.")
                 if action == "acquire":
@@ -1555,9 +2404,13 @@ def _build_mcp_server(
                         wait_timeout_s=wait_timeout_s,
                     )
                 elif action == "renew":
-                    result = controls.hub.renew_lock(resource=resource, agent_id=caller_id, ttl_s=ttl_s)
+                    result = await asyncio.to_thread(
+                        controls.hub.renew_lock, resource=resource, agent_id=caller_id, ttl_s=ttl_s,
+                    )
                 elif action == "release":
-                    result = controls.hub.release_lock(resource=resource, agent_id=caller_id)
+                    result = await asyncio.to_thread(
+                        controls.hub.release_lock, resource=resource, agent_id=caller_id,
+                    )
                 else:
                     raise ToolError(f"Unsupported hub_lock action: {action}")
         except ValueError as error:
@@ -1565,7 +2418,8 @@ def _build_mcp_server(
         client = transport_for(ctx) if (
             full_access is not None or state.config.get("require_distinct_client_credentials") is True
         ) else None
-        state.audit(
+        await asyncio.to_thread(
+            state.audit,
             "hub_lock", "L0", "success" if result.get("ok") else "denied", 0,
             client_id=client.label if isinstance(client, ClientScope) else None,
             detail=f"{action}:{resource or '*'}",
@@ -1651,12 +2505,13 @@ def _build_mcp_server(
         agent_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
     ) -> dict[str, Any]:
         skey = session_key_for(ctx)
-        caller_id = controls.hub.resolve_agent_id(skey, agent_id)
+        caller_id = await asyncio.to_thread(controls.hub.resolve_agent_id, skey, agent_id)
         try:
             if action == "create":
                 if not title:
                     raise ToolError("title is required for hub_task create.")
-                res = controls.hub.create_task(
+                res = await asyncio.to_thread(
+                    controls.hub.create_task,
                     title=title,
                     created_by=(created_by.strip() if created_by and created_by.strip() else caller_id),
                     description=description,
@@ -1667,13 +2522,14 @@ def _build_mcp_server(
                     base_ref=base_ref,
                 )
             elif action == "list":
-                res = controls.hub.list_tasks(
+                res = await asyncio.to_thread(
+                    controls.hub.list_tasks,
                     status=status, assigned_to=assigned_to, claimed_by=claimed_by, prefix=prefix, limit=limit,
                 )
             elif action == "get":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task get.")
-                res = controls.hub.get_task(task_id=task_id)
+                res = await asyncio.to_thread(controls.hub.get_task, task_id=task_id)
             elif action == "claim":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task claim.")
@@ -1681,7 +2537,8 @@ def _build_mcp_server(
             elif action == "update":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task update.")
-                res = controls.hub.update_task(
+                res = await asyncio.to_thread(
+                    controls.hub.update_task,
                     task_id=task_id,
                     agent_id=caller_id,
                     status=status,
@@ -1693,7 +2550,8 @@ def _build_mcp_server(
             elif action == "complete":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task complete.")
-                res = controls.hub.complete_task(
+                res = await asyncio.to_thread(
+                    controls.hub.complete_task,
                     task_id=task_id,
                     agent_id=caller_id,
                     status=status or "done",
@@ -1704,7 +2562,9 @@ def _build_mcp_server(
             elif action == "cancel":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task cancel.")
-                res = controls.hub.cancel_task(task_id=task_id, agent_id=caller_id, summary=summary)
+                res = await asyncio.to_thread(
+                    controls.hub.cancel_task, task_id=task_id, agent_id=caller_id, summary=summary,
+                )
             elif action == "wait":
                 if not task_ids:
                     raise ToolError("task_ids is required for hub_task wait.")
@@ -1721,7 +2581,8 @@ def _build_mcp_server(
             full_access is not None or state.config.get("require_distinct_client_credentials") is True
         ) else None
         target_label = task_id or (res.get("task", {}).get("task_id") if isinstance(res, dict) else None) or "*"
-        state.audit(
+        await asyncio.to_thread(
+            state.audit,
             "hub_task", "L0", "success" if res.get("ok") else "denied", 0,
             client_id=client.label if isinstance(client, ClientScope) else None,
             detail=f"{action}:{target_label}",
@@ -1782,12 +2643,522 @@ def _build_mcp_server(
             full_access is not None or state.config.get("require_distinct_client_credentials") is True
         ) else None
         target_label = run_id or (res.get("run_id") if isinstance(res, dict) else None) or adapter or "*"
-        state.audit(
+        await asyncio.to_thread(
+            state.audit,
             "hub_dispatch", "L2" if action == "spawn" else "L0", "success" if res.get("ok") else "denied", 0,
             client_id=client.label if isinstance(client, ClientScope) else None,
             detail=f"{action}:{target_label}",
         )
         return res
+
+    @register()
+    async def click_text(
+        ctx: Context,
+        lease: Token,
+        text: DesktopText,
+        match: Literal["contains", "exact"] = "contains",
+        case_sensitive: bool = False,
+        occurrence: Annotated[int, Field(ge=1, le=20)] = 1,
+        button: Literal["left", "right", "middle"] = "left",
+        clicks: Literal[1, 2] = 1,
+        ocr_region: OcrRegion | None = None,
+        post_observation: PostObservationInput | None = None,
+        need_vision: bool = False,
+    ) -> dict[str, Any]:
+        receipt = _resolve_post_observation(post_observation, default_mode="uia_delta")
+        mode, settle_ms, region = receipt.options()
+        return await desktop_call(
+            ctx, "click_text", "L2",
+            partial(controls.desktop.with_receipt, need_vision=need_vision),
+            lease, controls.desktop.click_text,
+            (text, match, case_sensitive, occurrence, button, clicks, ocr_region),
+            mode, settle_ms, region,
+        )
+
+    @register(annotations=readonly)
+    async def wait_text(
+        ctx: Context,
+        lease: Token,
+        text: DesktopText,
+        match: Literal["contains", "exact"] = "contains",
+        state: Literal["appear", "disappear"] = "appear",
+        timeout_s: Annotated[float, Field(ge=0.1, le=10.0)] = 5.0,
+        poll_ms: Annotated[int, Field(ge=50, le=500)] = 150,
+        ocr_region: OcrRegion | None = None,
+        case_sensitive: bool = False,
+    ) -> dict[str, Any]:
+        return await desktop_call(
+            ctx, "wait_text", "L0",
+            controls.desktop.wait_text,
+            lease, text, match, state, timeout_s, poll_ms, ocr_region, case_sensitive,
+        )
+
+    @register(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+    async def browser_batch(
+        ctx: Context,
+        steps: Annotated[list[BrowserBatchStepInput], Field(min_length=1, max_length=10)],
+        desktop_session: Token | None = None,
+        need_vision: bool = False,
+        max_text_chars: Annotated[int, Field(ge=200, le=12000)] = 3000,
+        mode: Literal["isolated", "cdp_attach"] = "isolated",
+        cdp_url: Annotated[str, Field(max_length=256)] = "http://127.0.0.1:9222",
+        tab_hint: ShortText | None = None,
+    ) -> dict[str, Any]:
+        payload = [step.model_dump(exclude_none=True) for step in steps]
+        return await desktop_call(
+            ctx, "browser_batch", "L2",
+            partial(
+                controls.browser_session_batch,
+                need_vision=need_vision,
+                max_text_chars=max_text_chars,
+                mode=mode,
+                cdp_url=cdp_url,
+                tab_hint=tab_hint,
+            ),
+            desktop_session, payload,
+        )
+
+    @register()
+    async def playbook(
+        ctx: Context,
+        action: Literal["run", "save", "list", "get", "patch_step", "delete"],
+        name: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
+        description: Annotated[str, Field(max_length=240)] = "",
+        target: Literal["desktop", "browser"] | None = None,
+        window_hint: ShortText | None = None,
+        steps_json: JsonStr64K | None = None,
+        from_recent: bool = False,
+        param_map_json: JsonStr8K | None = None,
+        params_json: JsonStr8K = "{}",
+        resume_from: Annotated[int, Field(ge=0, le=49)] = 0,
+        step_index: Annotated[int, Field(ge=0, le=49)] | None = None,
+        step_json: JsonStr8K | None = None,
+        lease: Token | None = None,
+        desktop_session: Token | None = None,
+        wait_mode: Literal["adaptive", "fixed"] = "adaptive",
+        need_vision_on_fail: bool = False,
+    ) -> dict[str, Any]:
+        store = controls.playbooks
+        try:
+            if action == "list":
+                records = await asyncio.to_thread(store.list_playbooks)
+                lines = []
+                for rec in records:
+                    param_names = ",".join(
+                        p.get("name", "") for p in (rec.get("params") or ()) if isinstance(p, dict) and p.get("name")
+                    ) or "-"
+                    desc = str(rec.get("description") or "").replace("|", "/").strip()
+                    lines.append(f"{rec['name']}|{rec.get('target', 'desktop')}|{len(rec.get('steps') or ())}|{param_names}|{desc}")
+                return {"ok": True, "count": len(lines), "playbooks": lines}
+
+            if not name:
+                raise ToolError(f"name is required for playbook action={action!r}.")
+
+            if action == "get":
+                return {"ok": True, "playbook": await asyncio.to_thread(store.get, name)}
+
+            if action == "delete":
+                out = await asyncio.to_thread(store.delete, name)
+                await asyncio.to_thread(state.audit, "playbook", "L2", "success", 0, detail=f"delete:{out['name']}")
+                return {"ok": True, **out}
+
+            if action == "save":
+                param_defs: list[dict[str, Any]] = []
+                resolved_target = target
+                resolved_hint = window_hint
+                rec_meta: dict[str, Any] = {}
+                icon_warnings: list[str] = []
+                if from_recent:
+                    rec_target, rec_hint, rec_steps, skipped_sensitive, temp_icons = (
+                        controls.desktop.trace_buffer.get_recent_for_compile(desktop_session)
+                    )
+                    rec_meta = controls.desktop.trace_buffer.get_recent_metadata(desktop_session)
+                    if not rec_steps:
+                        raise ToolError(
+                            "No recordable steps in recent session trace"
+                            + (" (password steps were redacted/skipped)." if skipped_sensitive else ".")
+                        )
+                    resolved_target = resolved_target or rec_target
+                    resolved_hint = resolved_hint or rec_hint
+                    if resolved_target == "desktop" and temp_icons:
+                        raw_steps, icon_warnings = await asyncio.to_thread(
+                            promote_trace_icons, rec_steps, temp_icons, controls.desktop.visual_anchors,
+                        )
+                    else:
+                        raw_steps = [{k: v for k, v in s.items() if k != "_auto_icon_id"} for s in rec_steps]
+                else:
+                    if not steps_json:
+                        raise ToolError("Supply steps_json or from_recent=true for playbook save.")
+                    if resolved_target not in {"desktop", "browser"}:
+                        raise ToolError("target ('desktop' or 'browser') is required when saving from steps_json.")
+                    try:
+                        raw_steps = json.loads(steps_json)
+                    except json.JSONDecodeError as err:
+                        raise ToolError(f"Invalid steps_json: {err.msg}") from None
+                    if not isinstance(raw_steps, list) or not (1 <= len(raw_steps) <= 50):
+                        raise ToolError("steps_json must be a JSON array of 1..50 steps.")
+
+                step_model = BatchStepInput if resolved_target == "desktop" else BrowserBatchStepInput
+                validated_steps = []
+                for step_idx, item in enumerate(raw_steps):
+                    try:
+                        validated_steps.append(
+                            step_model.model_validate(item).model_dump(exclude_none=True, exclude_unset=True)
+                        )
+                    except ValidationError as item_err:
+                        details = "; ".join(
+                            f"step[{step_idx}].{'.'.join(str(p) for p in e.get('loc', ())) or 'step'}: {e.get('msg')}"
+                            for e in item_err.errors()[:3]
+                        )
+                        raise ToolError(
+                            f"Playbook step validation failed: {details}. "
+                            'Expected step schema e.g. [{"action":"click_text","text":"Save"}]'
+                        ) from None
+
+                if param_map_json:
+                    try:
+                        pmap = json.loads(param_map_json)
+                    except json.JSONDecodeError as err:
+                        raise ToolError(f"Invalid param_map_json: {err.msg}") from None
+                    if not isinstance(pmap, dict):
+                        raise ToolError("param_map_json must be a JSON object mapping literal -> param_name.")
+                    validated_steps, param_defs = compile_steps_with_param_map(validated_steps, pmap)
+                else:
+                    validated_steps, param_defs = compile_steps_with_param_map(validated_steps, None)
+
+                saved = await asyncio.to_thread(
+                    store.save,
+                    name=name,
+                    target=resolved_target,
+                    steps=validated_steps,
+                    description=description,
+                    window_hint=resolved_hint,
+                    params=param_defs,
+                    mode=rec_meta.get("mode"),
+                    cdp_url=rec_meta.get("cdp_url"),
+                    tab_hint=rec_meta.get("tab_hint"),
+                )
+                await asyncio.to_thread(state.audit, "playbook", "L2", "success", 0, detail=f"save:{saved['name']}")
+                out: dict[str, Any] = {"ok": True, "playbook": saved}
+                if icon_warnings:
+                    out["warnings"] = icon_warnings
+                return out
+
+            if action == "patch_step":
+                if step_index is None or not step_json:
+                    raise ToolError("step_index and step_json are required for playbook patch_step.")
+                existing = await asyncio.to_thread(store.get, name)
+                try:
+                    raw_step = json.loads(step_json)
+                except json.JSONDecodeError as err:
+                    raise ToolError(f"Invalid step_json: {err.msg}") from None
+                step_model = BatchStepInput if existing.get("target") == "desktop" else BrowserBatchStepInput
+                validated = step_model.model_validate(raw_step).model_dump(exclude_none=True, exclude_unset=True)
+                updated = await asyncio.to_thread(store.patch_step, name, step_index, validated)
+                await asyncio.to_thread(
+                    state.audit, "playbook", "L2", "success", 0, detail=f"patch_step:{updated['name']}:{step_index}",
+                )
+                return {"ok": True, "playbook": updated}
+
+            # action == "run"
+            if controls.stopped.is_set():
+                raise ToolError("Emergency stop is active.")
+            record = await asyncio.to_thread(store.get, name)
+            total_steps = len(record.get("steps") or ())
+            if not (0 <= resume_from < total_steps):
+                raise PlaybookError(
+                    f"resume_from {resume_from} out of range (0..{total_steps - 1}).",
+                    code="PLAYBOOK_INVALID_RESUME_INDEX",
+                )
+            try:
+                run_params = json.loads(params_json) if params_json.strip() else {}
+            except json.JSONDecodeError as err:
+                raise ToolError(f"Invalid params_json: {err.msg}") from None
+            if not isinstance(run_params, dict):
+                raise ToolError("params_json must decode to a JSON object.")
+
+            rendered_steps, rendered_hint = render_playbook_steps(record, run_params)
+            slice_steps = rendered_steps[resume_from:]
+            started_clock = time.perf_counter()
+
+            if record.get("target") == "browser":
+                browser_res = await desktop_call(
+                    ctx, "playbook", "L2",
+                    partial(
+                        controls.browser_session_batch,
+                        need_vision=False,
+                        max_steps=50,
+                        record_trace=False,
+                        mode=record.get("mode", "isolated"),
+                        cdp_url=record.get("cdp_url", "http://127.0.0.1:9222"),
+                        tab_hint=record.get("tab_hint"),
+                    ),
+                    desktop_session, slice_steps,
+                )
+                elapsed_ms = round((time.perf_counter() - started_clock) * 1000, 1)
+                ok = bool(browser_res.get("ok"))
+                await asyncio.to_thread(store.record_run_stats, record["name"], success=ok, elapsed_ms=elapsed_ms)
+                if not ok:
+                    local_idx = int(browser_res.get("stopped_at_index") or 0)
+                    global_idx = resume_from + local_idx
+                    stop_info = browser_res.get("stop_reason") or {}
+                    stop_code = stop_info.get("code")
+                    if stop_code == "emergency_stop" or controls.stopped.is_set():
+                        return playbook_result({
+                            "ok": False,
+                            "playbook": record["name"],
+                            "aborted": True,
+                            "stop_reason": "emergency_stop",
+                            "elapsed_ms": elapsed_ms,
+                        })
+                    if need_vision_on_fail and not browser_res.get("image_base64"):
+                        vision_res = await desktop_call(
+                            ctx, "playbook", "L0",
+                            partial(
+                                controls.browser_session_batch,
+                                need_vision=True,
+                                max_steps=1,
+                                record_trace=False,
+                            ),
+                            browser_res.get("desktop_session"), [{"action": "extract"}],
+                        )
+                        if vision_res.get("image_base64"):
+                            browser_res["image_base64"] = vision_res["image_base64"]
+                            browser_res["image_format"] = vision_res.get("image_format", "webp")
+                            browser_res["vision_fallback"] = True
+                            browser_res["vision_fallback_reason"] = "need_vision_on_fail"
+                    return playbook_result({
+                        "ok": False,
+                        "playbook": record["name"],
+                        "desktop_session": browser_res.get("desktop_session"),
+                        "completed_steps": len(browser_res.get("completed_steps") or ()),
+                        "total_steps": total_steps,
+                        "elapsed_ms": elapsed_ms,
+                        "heal_context": {
+                            "playbook": record["name"],
+                            "failed_step_index": global_idx,
+                            "failed_step": rendered_steps[global_idx],
+                            "completed_steps": resume_from + len(browser_res.get("completed_steps") or ()),
+                            "stop_reason": stop_info,
+                            "resume_hint": f"Patch step {global_idx} via playbook(action='patch_step') and resume with resume_from={global_idx}.",
+                        },
+                        "final_observation": {
+                            "dom_dsl": browser_res.get("dom_dsl", ""),
+                            **({
+                                "image_base64": browser_res["image_base64"],
+                                "image_format": browser_res.get("image_format", "webp"),
+                                "vision_fallback": True,
+                                "vision_fallback_reason": browser_res.get("vision_fallback_reason", "weak_dom"),
+                            } if browser_res.get("image_base64") else {"vision_fallback": False}),
+                        },
+                    })
+                return playbook_result({
+                    "ok": True,
+                    "playbook": record["name"],
+                    "desktop_session": browser_res.get("desktop_session"),
+                    "completed_steps": total_steps,
+                    "total_steps": total_steps,
+                    "elapsed_ms": elapsed_ms,
+                    "final_observation": {"dom_dsl": browser_res.get("dom_dsl", "")},
+                })
+
+            # target == "desktop"
+            active_lease = lease
+            active_session = desktop_session
+            if not active_lease:
+                if not rendered_hint:
+                    raise ToolError("Supply lease or configure window_hint on the desktop playbook.")
+                selected = await desktop_call(
+                    ctx, "playbook", "L2",
+                    controls.desktop.select_and_observe,
+                    active_session, "match", rendered_hint, False, "exclusive",
+                )
+                active_lease = selected["lease"]
+                active_session = selected["desktop_session"]
+
+            step_models = [BatchStepInput.model_validate(item) for item in slice_steps]
+            prepared = _prepare_desktop_batch_steps(step_models, None)
+            desktop_res = await desktop_call(
+                ctx, "playbook", "L2",
+                partial(controls.desktop.with_receipt, need_vision=False, full_tree=False,
+                        wait_mode=wait_mode, include_screenshot=False),
+                active_lease, partial(run_batch, controls.desktop, wait_mode=wait_mode),
+                (prepared,), "uia_delta", 300, None,
+            )
+            elapsed_ms = round((time.perf_counter() - started_clock) * 1000, 1)
+            failed_local = desktop_res.get("failed_index")
+            ok = failed_local is None
+            await asyncio.to_thread(store.record_run_stats, record["name"], success=ok, elapsed_ms=elapsed_ms)
+
+            post_obs = desktop_res.get("post_observation") or {}
+            if not ok:
+                global_idx = resume_from + int(failed_local)
+                stop_code = desktop_res.get("stop_reason")
+                if stop_code == "emergency_stop" or controls.stopped.is_set():
+                    return playbook_result({
+                        "ok": False,
+                        "playbook": record["name"],
+                        "aborted": True,
+                        "stop_reason": "emergency_stop",
+                        "elapsed_ms": elapsed_ms,
+                    })
+                if need_vision_on_fail and not post_obs.get("image_base64"):
+                    try:
+                        compact_obs = await desktop_call(
+                            ctx, "playbook", "L0",
+                            controls.desktop._read_compact_receipt,
+                            active_lease,
+                        )
+                        if compact_obs.get("status") == "ok":
+                            compact_obs["vision_fallback"] = True
+                            compact_obs["vision_fallback_reason"] = "need_vision_on_fail"
+                            post_obs = {**post_obs, **compact_obs}
+                    except Exception:
+                        pass
+                return playbook_result({
+                    "ok": False,
+                    "playbook": record["name"],
+                    "lease": active_lease,
+                    "desktop_session": active_session,
+                    "completed_steps": resume_from + len(desktop_res.get("completed_steps") or ()),
+                    "total_steps": total_steps,
+                    "elapsed_ms": elapsed_ms,
+                    "heal_context": {
+                        "playbook": record["name"],
+                        "failed_step_index": global_idx,
+                        "failed_step": rendered_steps[global_idx],
+                        "completed_steps": resume_from + len(desktop_res.get("completed_steps") or ()),
+                        "stop_reason": desktop_res.get("failure") or {"code": stop_code},
+                        "resume_hint": f"Patch step {global_idx} via playbook(action='patch_step') and resume with resume_from={global_idx}.",
+                    },
+                    "final_observation": post_obs,
+                })
+
+            return playbook_result({
+                "ok": True,
+                "playbook": record["name"],
+                "lease": active_lease,
+                "desktop_session": active_session,
+                "completed_steps": total_steps,
+                "total_steps": total_steps,
+                "elapsed_ms": elapsed_ms,
+                "wait_mode": wait_mode,
+                "final_observation": post_obs,
+            })
+        except PlaybookError as err:
+            raise ToolError(f"[{err.code}] {err}") from None
+        except ValidationError as err:
+            details = "; ".join(
+                f"{'.'.join(str(p) for p in e.get('loc', ())) or 'step'}: {e.get('msg')}"
+                for e in err.errors()[:3]
+            ) or str(err)
+            raise ToolError(
+                f"Playbook step validation failed: {details}. "
+                'Expected step schema e.g. [{"action":"click_text","text":"Save"}]'
+            ) from None
+
+    _validator_cache: dict[str, Any] = {}
+    _sig_cache: dict[str, str] = {}
+
+    def _one_line_signature(fn_name: str, fn: Any) -> str:
+        cached = _sig_cache.get(fn_name)
+        if cached is not None:
+            return cached
+        sig = inspect.signature(fn)
+        parts: list[str] = []
+        for pname, param in sig.parameters.items():
+            if pname == "ctx":
+                continue
+            ann = param.annotation
+            origin = getattr(ann, "__origin__", None)
+            if origin is Literal:
+                choices = "|".join(str(x) for x in getattr(ann, "__args__", ()))
+                label = f"{pname}: {choices}" if param.default is inspect.Parameter.empty else f"{pname}?: {choices}"
+            else:
+                label = pname if param.default is inspect.Parameter.empty else f"{pname}?"
+            parts.append(label)
+            if len(parts) >= 8:
+                parts.append("…")
+                break
+        line = f"{fn_name}({', '.join(parts)})"
+        _sig_cache[fn_name] = line
+        return line
+
+    def _get_arg_validator(fn_name: str, fn: Any):
+        model = _validator_cache.get(fn_name)
+        if model is not None:
+            return model
+        sig = inspect.signature(fn)
+        fields: dict[str, Any] = {}
+        for pname, param in sig.parameters.items():
+            if pname == "ctx":
+                continue
+            ann = Any if param.annotation is inspect.Parameter.empty else param.annotation
+            default = ... if param.default is inspect.Parameter.empty else param.default
+            fields[pname] = (ann, default)
+        model = create_model(f"Ext_{fn_name}", __config__=ConfigDict(extra="forbid"), **fields)
+        _validator_cache[fn_name] = model
+        return model
+
+    @register(structured_output=False)
+    async def call_extended_tool(
+        ctx: Context,
+        tool_name: Annotated[str, Field(min_length=1, max_length=64)],
+        arguments_json: JsonStr32K = "{}",
+    ) -> list:
+        target = tool_name.strip()
+        if target == "call_extended_tool":
+            raise ToolError("Recursive invocation of call_extended_tool is forbidden.")
+        entry = _all_handlers.get(target)
+        if entry is None:
+            candidates = sorted(k for k in _all_handlers.keys() if k != "call_extended_tool")
+            matches = difflib.get_close_matches(target, candidates, n=4, cutoff=0.35)
+            hint = f" Similar tools: {', '.join(matches)}" if matches else ""
+            raise ToolError(f"Unknown extended tool {target!r}.{hint}")
+        fn, takes_ctx = entry
+        sig_line = _one_line_signature(target, fn)
+        try:
+            raw_args = json.loads(arguments_json) if arguments_json.strip() else {}
+        except json.JSONDecodeError as err:
+            raise ToolError(f"Invalid arguments_json ({err.msg}). Signature: {sig_line}") from None
+        if not isinstance(raw_args, dict):
+            raise ToolError(f"arguments_json must decode to a JSON object. Signature: {sig_line}")
+        validator = _get_arg_validator(target, fn)
+        try:
+            parsed = validator.model_validate(raw_args)
+        except ValidationError as err:
+            first_msg = err.errors()[0]["msg"] if err.errors() else str(err)
+            raise ToolError(f"Invalid arguments for {target}: {first_msg}. Signature: {sig_line}") from None
+        kwargs = {pname: getattr(parsed, pname) for pname in parsed.model_fields_set}
+
+        if controls.stopped.is_set() and target not in {"get_status", "get_audit_log", "emergency_stop"}:
+            await asyncio.to_thread(state.audit, target, "L0", "denied", 0, detail="emergency_stop:via_extended")
+            raise ToolError("Emergency stop is active.")
+
+        try:
+            result = await fn(ctx, **kwargs) if takes_ctx else await fn(**kwargs)
+        except TypeError as err:
+            raise ToolError(f"Argument mismatch for {target}: {err}. Signature: {sig_line}") from None
+        except ToolError as err:
+            msg = str(err)
+            if "Signature:" not in msg and any(tok in msg.lower() for tok in ("required", "supply", "missing")):
+                raise ToolError(f"{msg} Signature: {sig_line}") from None
+            raise
+
+        if target in {"get_status", "get_audit_log"}:
+            client = transport_for(ctx) if (
+                full_access is not None or state.config.get("require_distinct_client_credentials") is True
+            ) else None
+            await asyncio.to_thread(
+                state.audit,
+                target, "L0", "success", 0,
+                client_id=client.label if isinstance(client, ClientScope) else None,
+                detail="via:call_extended_tool",
+            )
+
+        if isinstance(result, (list, CallToolResult)):
+            return result
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
 
     profile.verify_registration()
     return mcp, profile, enabled
@@ -1809,6 +3180,7 @@ def create_app(
     oauth_on_pending_code=None,
     oauth_cimd_fetcher=None,
     oauth_clients_path: Path | None = None,
+    oauth_access_tokens_path: Path | None = None,
     hub_local_token: str | None = None,
 ):
     mcp, profile, enabled = _build_mcp_server(
@@ -1846,6 +3218,7 @@ def create_app(
         access_mode="full" if full_access is not None else "safe",
         persist_tokens=(full_access is None),
         clients_path=oauth_clients_path,
+        access_tokens_path=oauth_access_tokens_path,
         cimd_fetcher=oauth_cimd_fetcher,
         on_pending_code=oauth_on_pending_code,
     )
@@ -1857,6 +3230,7 @@ def create_app(
             "access_mode": "full" if full_access is not None else "safe",
             "control_activity": controls.activity(),
             "coordination": controls.hub.summary(),
+            "tunnel_extension": controls.tunnel_extension_status(),
         }
 
     def admin_release_locks() -> dict[str, Any]:
@@ -1869,7 +3243,103 @@ def create_app(
         state.audit("hub_cancel_all_dispatches", "L0", "success", 0, detail=f"canceled={canceled}")
         return {"ok": True, "canceled": canceled, "coordination": controls.hub.summary()}
 
-    return BearerGate(
+    def admin_emergency_stop() -> dict[str, Any]:
+        prior_locks = int(controls.hub.summary().get("lock_count", 0))
+        controls.stop()
+        after_released = controls.hub.release_all_locks()
+        released = max(prior_locks, after_released)
+        canceled = controls.dispatcher.stop_all(reason="admin_emergency_stop")
+        state.audit("hub_emergency_stop", "L0", "success", 0, detail=f"released={released},canceled={canceled}")
+        return {
+            "ok": True,
+            "emergency_stopped": True,
+            "released": released,
+            "canceled": canceled,
+            "coordination": controls.hub.summary(),
+            "tunnel_extension": controls.tunnel_extension_status(),
+        }
+
+    gate: BearerGate | None = None
+
+    def admin_public_url(normalized: str | None) -> dict[str, Any]:
+        if gate is not None:
+            gate.set_active_public_url(normalized)
+        ext_status = controls.set_active_public_url(normalized)
+        state.audit("hub_public_url_update", "L0", "success", 0, detail=f"public_url={normalized or 'standard'}")
+        return {"ok": True, "tunnel_extension": ext_status}
+
+    def admin_tunnel_extension(action: str, keep_config: bool = False) -> tuple[int, dict[str, Any]]:
+        if action == "status":
+            return 200, {
+                "ok": True,
+                "tunnel_extension": controls.tunnel_extension_status(),
+                "config": load_tunnel_extension_config(),
+            }
+        if action == "preflight":
+            check = controls.tailscale_funnel.preflight()
+            return 200, {
+                "ok": check.ok,
+                "preflight": check.to_dict(),
+                "tunnel_extension": controls.tunnel_extension_status(),
+            }
+        if action == "start":
+            check = controls.tailscale_funnel.preflight()
+            if not check.ok or not check.public_base_url:
+                state.audit("hub_tunnel_extension_start", "L0", "denied", 0, detail=check.code)
+                return 400, {
+                    "ok": False,
+                    "error": check.code,
+                    "preflight": check.to_dict(),
+                    "tunnel_extension": controls.tunnel_extension_status(),
+                }
+            cfg = load_tunnel_extension_config()
+            https_port = int(cfg.get("tailscale_funnel", {}).get("port", 443) or 443)
+            try:
+                controls.tailscale_funnel.start(
+                    port,
+                    https_port=https_port,
+                    public_base_url=check.public_base_url,
+                    on_public_url=lambda u: controls.set_active_public_url(u, from_funnel=bool(u)),
+                )
+            except Exception as exc:
+                state.audit("hub_tunnel_extension_start", "L0", "failed", 0, detail=str(exc))
+                return 500, {
+                    "ok": False,
+                    "error": str(exc),
+                    "preflight": check.to_dict(),
+                    "tunnel_extension": controls.tunnel_extension_status(),
+                }
+            saved = save_tunnel_extension_config({
+                "mode": "tailscale_funnel",
+                "tailscale_funnel": {"enabled": True, "port": https_port},
+            })
+            state.audit("hub_tunnel_extension_start", "L0", "success", 0, detail=check.public_base_url)
+            return 200, {
+                "ok": True,
+                "preflight": check.to_dict(),
+                "config": saved,
+                "tunnel_extension": controls.tunnel_extension_status(),
+            }
+        if action == "stop":
+            controls.tailscale_funnel.stop(on_public_url=controls.set_active_public_url)
+            if keep_config:
+                saved = load_tunnel_extension_config()
+            else:
+                cfg = load_tunnel_extension_config()
+                https_port = int(cfg.get("tailscale_funnel", {}).get("port", 443) or 443)
+                saved = save_tunnel_extension_config({
+                    "mode": "standard",
+                    "tailscale_funnel": {"enabled": False, "port": https_port},
+                })
+            state.audit("hub_tunnel_extension_stop", "L0", "success", 0)
+            return 200, {
+                "ok": True,
+                "config": saved,
+                "tunnel_extension": controls.tunnel_extension_status(),
+            }
+        return 404, {"ok": False, "error": "unknown_action"}
+
+    gate = BearerGate(
         transport, google_transport, state.token() if full_access is None else "", hosts, origins,
         controls.close_desktop_transport,
         trace=trace, connector_status=state.update_connector_status,
@@ -1878,4 +3348,11 @@ def create_app(
         oauth=oauth, hub_local_token=hub_local_token,
         admin_status_handler=admin_status, admin_release_locks_handler=admin_release_locks,
         admin_cancel_dispatches_handler=admin_cancel_dispatches,
+        admin_public_url_handler=admin_public_url,
+        admin_tunnel_extension_handler=admin_tunnel_extension,
+        admin_emergency_stop_handler=admin_emergency_stop,
+        transport_security=security,
+        default_public_mcp_url=resolved_public_url,
     )
+    controls.set_public_url_listener(gate.set_active_public_url)
+    return gate

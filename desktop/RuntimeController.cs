@@ -45,16 +45,18 @@ namespace GeminiMcpDesktop
             public readonly object InputLock = new object();
             public readonly DateTimeOffset StartedUtc;
             public readonly TaskCompletionSource<object> Finished = new TaskCompletionSource<object>();
+            public readonly bool LocalOnly;
             public bool StopRequested;
             public bool ReportedStopped;
             public volatile bool ForcedStop;
             public int StopSignalSent;
             public string FailureReason;
 
-            public Run(Process process, DateTimeOffset startedUtc)
+            public Run(Process process, DateTimeOffset startedUtc, bool localOnly = false)
             {
                 Process = process;
                 StartedUtc = startedUtc;
+                LocalOnly = localOnly;
             }
         }
 
@@ -91,18 +93,67 @@ namespace GeminiMcpDesktop
             }
         }
 
-        public bool CanStart
+        public bool HasSshConfig
+        {
+            get
+            {
+                return Root != null &&
+                    File.Exists(Path.Combine(Root, "start-public.py")) &&
+                    File.Exists(StatePath("gateway.json")) &&
+                    File.Exists(StatePath("known_hosts")) &&
+                    File.Exists(StatePath("id_ed25519"));
+            }
+        }
+
+        public bool HasLocalEnv
         {
             get
             {
                 McpEndpointSettings endpoint;
                 return Root != null && McpEndpoint.TryLoad(Root, out endpoint) &&
-                    File.Exists(Path.Combine(Root, "start-public.py")) &&
-                    File.Exists(Path.Combine(Root, "mcp-endpoint.json")) &&
                     File.Exists(Path.Combine(Root, ".venv", "Scripts", "python.exe")) &&
-                    File.Exists(StatePath("gateway.json")) &&
-                    File.Exists(StatePath("known_hosts")) &&
-                    File.Exists(StatePath("id_ed25519"));
+                    File.Exists(Path.Combine(Root, "src", "gemini_computer_use", "__main__.py"));
+            }
+        }
+
+        public static bool IsExtensionModeEnabled()
+        {
+            try
+            {
+                var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrEmpty(localAppData))
+                    localAppData = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                var cfgPath = Path.Combine(Path.Combine(localAppData, "GeminiComputerUseMCP"), "tunnel-extension.json");
+                if (!File.Exists(cfgPath))
+                    return false;
+                var raw = File.ReadAllText(cfgPath, Encoding.UTF8);
+                var dict = new JavaScriptSerializer().DeserializeObject(raw) as Dictionary<string, object>;
+                if (dict == null)
+                    return false;
+                object modeObj;
+                if (!dict.TryGetValue("mode", out modeObj) || !Equals(modeObj as string, "tailscale_funnel"))
+                    return false;
+                object tsObj;
+                if (dict.TryGetValue("tailscale_funnel", out tsObj))
+                {
+                    var ts = tsObj as Dictionary<string, object>;
+                    object enObj;
+                    if (ts != null && ts.TryGetValue("enabled", out enObj) && enObj is bool)
+                        return (bool)enObj;
+                }
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public bool CanStart
+        {
+            get
+            {
+                return HasLocalEnv && (HasSshConfig || IsExtensionModeEnabled());
             }
         }
 
@@ -119,7 +170,6 @@ namespace GeminiMcpDesktop
         {
             return Directory.Exists(directory) &&
                 File.Exists(Path.Combine(directory, "start-public.py")) &&
-                    File.Exists(Path.Combine(directory, "mcp-endpoint.json")) &&
                 File.Exists(Path.Combine(directory, "src", "gemini_computer_use", "__main__.py"));
         }
 
@@ -156,11 +206,37 @@ namespace GeminiMcpDesktop
                 SetState(LauncherMode.Faulted, false, "missing-config");
                 return;
             }
+            if (!HasSshConfig && IsExtensionModeEnabled())
+            {
+                StartLocalOnly();
+                return;
+            }
 
+            StartPythonProcess("-u \"start-public.py\" --gui", localOnly: false);
+        }
+
+        public void StartLocalOnly()
+        {
+            dispatcher.VerifyAccess();
+            if (disposed || current != null)
+                return;
+            if (Root == null)
+                Root = FindRoot();
+            if (!HasLocalEnv)
+            {
+                SetState(LauncherMode.Faulted, false, "missing-config");
+                return;
+            }
+
+            StartPythonProcess("-u -m gemini_computer_use serve --stop-on-stdin", localOnly: true);
+        }
+
+        private void StartPythonProcess(string arguments, bool localOnly)
+        {
             var start = new ProcessStartInfo
             {
                 FileName = Path.Combine(Root, ".venv", "Scripts", "python.exe"),
-                Arguments = "-u \"start-public.py\" --gui",
+                Arguments = arguments,
                 WorkingDirectory = Root,
                 CreateNoWindow = true,
                 UseShellExecute = false,
@@ -199,7 +275,7 @@ namespace GeminiMcpDesktop
             // Drain diagnostics without surfacing raw child output in the desktop app.
             process.ErrorDataReceived += delegate { };
             process.BeginErrorReadLine();
-            var run = new Run(process, startedUtc);
+            var run = new Run(process, startedUtc, localOnly);
             current = run;
             SetState(LauncherMode.Starting, false, "");
             Task.Run(() => Observe(run));
@@ -214,6 +290,23 @@ namespace GeminiMcpDesktop
                 string line;
                 while ((line = process.StandardOutput.ReadLine()) != null)
                 {
+                    if (run.LocalOnly && line.StartsWith("MCP_CONTROL\t", StringComparison.Ordinal))
+                    {
+                        var cfields = line.Split('\t');
+                        if (cfields.Length >= 2)
+                        {
+                            var activity = cfields[1];
+                            var target = cfields.Length >= 3 ? cfields[2] : "";
+                            Post(() => AcceptStatus(run, "control-activity", activity));
+                            Post(() => AcceptStatus(run, "control-target", target));
+                        }
+                        continue;
+                    }
+                    if (run.LocalOnly && line.IndexOf("http://127.0.0.1:", StringComparison.Ordinal) >= 0)
+                    {
+                        Post(() => AcceptStatus(run, "online", ""));
+                        continue;
+                    }
                     if (!line.StartsWith(StatusPrefix, StringComparison.Ordinal))
                         continue;
                     var fields = line.Split('\t');

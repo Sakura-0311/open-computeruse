@@ -9,6 +9,7 @@ $assemblyPaths = @(
     (Join-Path $wpf 'PresentationFramework.dll'),
     (Join-Path $framework 'System.Xaml.dll'),
     (Join-Path $framework 'System.Drawing.dll'),
+    (Join-Path $framework 'System.Windows.Forms.dll'),
     (Join-Path $framework 'System.IO.Compression.FileSystem.dll'),
     (Join-Path $framework 'System.Security.dll'),
     (Join-Path $framework 'System.Web.Extensions.dll')

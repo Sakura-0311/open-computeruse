@@ -639,7 +639,10 @@ def verify_compact_interaction(client, controls, fixture, lease):
         compact = client.tool("observe_compact", lease=lease, include_screenshot=False)["content"]
         assert len(compact) == 1 and compact[0]["type"] == "text"
         metadata = json.loads(compact[0]["text"])
-        assert metadata["accessibility"]["elements"] and "observation" not in metadata
+        assert metadata["uia_dsl"] and "accessibility" not in metadata and "observation" not in metadata
+        deeper = json.loads(client.tool(
+            "observe_compact", lease=lease, include_screenshot=False, full_tree=True)["content"][0]["text"])
+        assert deeper["accessibility"]["elements"]
         assert controls.desktop.authorizations.grants[lease].observation is previous
         capture.assert_not_called()
         assert any(item["type"] == "image" for item in client.tool("observe_compact", lease=lease)["content"])

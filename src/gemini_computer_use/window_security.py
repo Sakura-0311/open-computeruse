@@ -3,6 +3,7 @@
 import ctypes as ct
 from ctypes import wintypes as wt
 from functools import lru_cache
+import os
 
 
 def _bind(dll, name, result, *arguments):
@@ -11,17 +12,21 @@ def _bind(dll, name, result, *arguments):
     return api
 
 
-_kernel = ct.WinDLL("kernel32", use_last_error=True)
-_security = ct.WinDLL("advapi32", use_last_error=True)
-_current = _bind(_kernel, "GetCurrentProcess", wt.HANDLE)
-_process = _bind(_kernel, "OpenProcess", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
-_close = _bind(_kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
-_token = _bind(_security, "OpenProcessToken", wt.BOOL, wt.HANDLE, wt.DWORD, ct.POINTER(wt.HANDLE))
-_info = _bind(_security, "GetTokenInformation", wt.BOOL, wt.HANDLE, wt.DWORD, ct.c_void_p, wt.DWORD,
-              ct.POINTER(wt.DWORD))
-_sid_length = _bind(_security, "GetLengthSid", wt.DWORD, ct.c_void_p)
-_sub_count = _bind(_security, "GetSidSubAuthorityCount", ct.POINTER(ct.c_ubyte), ct.c_void_p)
-_sub_authority = _bind(_security, "GetSidSubAuthority", ct.POINTER(wt.DWORD), ct.c_void_p, wt.DWORD)
+if os.name == "nt":
+    _kernel = ct.WinDLL("kernel32", use_last_error=True)
+    _security = ct.WinDLL("advapi32", use_last_error=True)
+    _current = _bind(_kernel, "GetCurrentProcess", wt.HANDLE)
+    _process = _bind(_kernel, "OpenProcess", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
+    _close = _bind(_kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
+    _token = _bind(_security, "OpenProcessToken", wt.BOOL, wt.HANDLE, wt.DWORD, ct.POINTER(wt.HANDLE))
+    _info = _bind(_security, "GetTokenInformation", wt.BOOL, wt.HANDLE, wt.DWORD, ct.c_void_p, wt.DWORD,
+                  ct.POINTER(wt.DWORD))
+    _sid_length = _bind(_security, "GetLengthSid", wt.DWORD, ct.c_void_p)
+    _sub_count = _bind(_security, "GetSidSubAuthorityCount", ct.POINTER(ct.c_ubyte), ct.c_void_p)
+    _sub_authority = _bind(_security, "GetSidSubAuthority", ct.POINTER(wt.DWORD), ct.c_void_p, wt.DWORD)
+else:
+    _kernel = _security = None
+    _current = _process = _close = _token = _info = _sid_length = _sub_count = _sub_authority = None
 
 
 def _token_info(token, category):

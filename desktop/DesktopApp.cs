@@ -13,6 +13,8 @@ using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using WinForms = System.Windows.Forms;
+using Drawing = System.Drawing;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
@@ -37,13 +39,26 @@ namespace GeminiMcpDesktop
                 return TemplateMatcher.RunWorker();
 
             AppContext.SetSwitch("Switch.System.Windows.DoNotScaleForDpiChanges", false);
-            var application = new Application();
-            application.ShutdownMode = ShutdownMode.OnMainWindowClose;
+            bool createdNew;
+            Mutex instanceMutex = null;
+            EventWaitHandle showWindowEvent = null;
             try
             {
+                instanceMutex = new Mutex(true, @"Local\GeminiComputerUseMCP_Gui", out createdNew);
+                showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\GeminiComputerUseMCP_ShowWindow");
+                if (!createdNew)
+                {
+                    try { showWindowEvent.Set(); }
+                    catch { }
+                    return 0;
+                }
+
+                var application = new Application();
+                application.ShutdownMode = ShutdownMode.OnMainWindowClose;
                 var window = LoadWindow();
                 FitWorkArea(window);
-                var view = new DesktopView(window);
+                var view = new DesktopView(window, showWindowEvent);
+                application.SessionEnding += delegate { view.HandleSessionEnding(); };
                 application.MainWindow = window;
                 application.Run(window);
                 GC.KeepAlive(view);
@@ -55,6 +70,21 @@ namespace GeminiMcpDesktop
                 MessageBox.Show(I18n.T("app.load_error_body"), I18n.T("app.load_error_title"),
                     MessageBoxButton.OK, MessageBoxImage.Error);
                 return 1;
+            }
+            finally
+            {
+                if (showWindowEvent != null)
+                {
+                    try { showWindowEvent.Dispose(); }
+                    catch { }
+                }
+                if (instanceMutex != null)
+                {
+                    try { instanceMutex.ReleaseMutex(); }
+                    catch { }
+                    try { instanceMutex.Dispose(); }
+                    catch { }
+                }
             }
         }
 
@@ -164,6 +194,26 @@ namespace GeminiMcpDesktop
         private readonly Button releaseAllLocksButton;
         private readonly Button cancelAllDispatchesButton;
         private readonly DispatcherTimer coordinationTimer;
+        private readonly TextBlock tailscaleTitle;
+        private readonly TextBlock tailscaleStatus;
+        private readonly Button tailscaleToggleButton;
+        private readonly TextBlock tailscaleToggleLabel;
+        private readonly Grid tailscaleAddressRow;
+        private readonly TextBox tailscaleUrlText;
+        private readonly Button tailscaleCopyButton;
+        private readonly TextBlock tailscaleCopyLabel;
+        private bool tailscaleExtensionActive;
+        private bool tailscaleActionInProgress;
+        private string tailscaleErrorOverride;
+        private WinForms.NotifyIcon trayIcon;
+        private WinForms.ContextMenuStrip trayMenu;
+        private WinForms.ToolStripMenuItem trayOpenItem;
+        private WinForms.ToolStripMenuItem trayExitItem;
+        private Drawing.Icon trayDrawingIcon;
+        private bool explicitExitRequested;
+        private bool trayBalloonShown;
+        private readonly EventWaitHandle showWindowEvent;
+        private volatile bool wakeupListenerStopping;
         private readonly TextBlock addressFeedback;
         private readonly TextBox address;
         private readonly CheckBox scopeOnly;
@@ -211,9 +261,10 @@ namespace GeminiMcpDesktop
         private string coordinationFeedbackOverride;
         private DateTime coordinationFeedbackUntil;
 
-        internal DesktopView(Window window)
+        internal DesktopView(Window window, EventWaitHandle showWindowEvent)
         {
             this.window = window;
+            this.showWindowEvent = showWindowEvent;
             runtime = new RuntimeController(window.Dispatcher);
             fullAccess = new FullAccessController(window.Dispatcher, runtime.Root);
             fullAccessTunnelMonitor = new FullAccessTunnelMonitor();
@@ -239,6 +290,14 @@ namespace GeminiMcpDesktop
             coordinationDetails = Find<TextBlock>("CoordinationDetails");
             releaseAllLocksButton = Find<Button>("ReleaseAllLocksButton");
             cancelAllDispatchesButton = Find<Button>("CancelAllDispatchesButton");
+            tailscaleTitle = Find<TextBlock>("TailscaleTitle");
+            tailscaleStatus = Find<TextBlock>("TailscaleStatus");
+            tailscaleToggleButton = Find<Button>("TailscaleToggleButton");
+            tailscaleToggleLabel = Find<TextBlock>("TailscaleToggleLabel");
+            tailscaleAddressRow = Find<Grid>("TailscaleAddressRow");
+            tailscaleUrlText = Find<TextBox>("TailscaleUrlText");
+            tailscaleCopyButton = Find<Button>("TailscaleCopyButton");
+            tailscaleCopyLabel = Find<TextBlock>("TailscaleCopyLabel");
             addressFeedback = Find<TextBlock>("AddressFeedback");
             address = Find<TextBox>("AddressText");
             scopeOnly = Find<CheckBox>("ScopeOnlyToggle");
@@ -301,6 +360,8 @@ namespace GeminiMcpDesktop
             updateButton.Click += HandleUpdateClick;
             releaseAllLocksButton.Click += ReleaseAllHubLocks;
             cancelAllDispatchesButton.Click += CancelAllHubDispatches;
+            tailscaleToggleButton.Click += ToggleTailscaleExtension;
+            tailscaleCopyButton.Click += CopyTailscaleUrl;
             updateManager.Updated += delegate
             {
                 if (!window.Dispatcher.HasShutdownStarted && !window.Dispatcher.HasShutdownFinished)
@@ -327,6 +388,13 @@ namespace GeminiMcpDesktop
             window.Closing += OnClosing;
             window.Closed += delegate
             {
+                wakeupListenerStopping = true;
+                if (this.showWindowEvent != null)
+                {
+                    try { this.showWindowEvent.Set(); }
+                    catch { }
+                }
+                DisposeTrayIcon();
                 I18n.Changed -= OnLanguageChanged;
                 feedbackTimer.Stop();
                 connectorTimer.Stop();
@@ -344,6 +412,8 @@ namespace GeminiMcpDesktop
             fullAccess.Changed += delegate { UpdateView(); };
 
             ApplyLanguage();
+            InitializeTrayIcon();
+            StartWakeupListener();
             UpdateView();
             connectorTimer.Start();
             coordinationTimer.Start();
@@ -432,6 +502,14 @@ namespace GeminiMcpDesktop
             AutomationProperties.SetName(releaseAllLocksButton, I18n.T("coord.release_locks_name"));
             Find<TextBlock>("CancelAllDispatchesLabel").Text = I18n.T("coord.cancel_dispatches");
             AutomationProperties.SetName(cancelAllDispatchesButton, I18n.T("coord.cancel_dispatches_name"));
+            tailscaleTitle.Text = I18n.T("ts.title");
+            AutomationProperties.SetName(tailscaleToggleButton, I18n.T("ts.toggle_name"));
+            AutomationProperties.SetName(tailscaleCopyButton, I18n.T("ts.copy_name"));
+            if (!tailscaleExtensionActive && string.IsNullOrEmpty(tailscaleErrorOverride))
+                tailscaleStatus.Text = I18n.T("ts.status_inactive");
+            tailscaleToggleLabel.Text = tailscaleExtensionActive ? I18n.T("ts.btn_stop") : I18n.T("ts.btn_start");
+            tailscaleCopyLabel.Text = I18n.T("address.copy");
+            UpdateTrayTexts();
             Find<TextBlock>("ModeTitle").Text = I18n.T("mode.section_title");
             Find<TextBlock>("SafeModeLabel").Text = I18n.T("mode.safe");
             AutomationProperties.SetName(safeModeButton, I18n.T("mode.safe_name"));
@@ -700,7 +778,8 @@ namespace GeminiMcpDesktop
             var health = Find<Grid>("Health");
             var requestCard = Find<Border>("RequestCard");
             var coordinationCard = Find<Border>("CoordinationCard");
-            foreach (var element in new FrameworkElement[] { modeCard, scopeCard, addressCard, health, requestCard, coordinationCard })
+            var tailscaleCard = Find<Border>("TailscaleExtensionCard");
+            foreach (var element in new FrameworkElement[] { modeCard, scopeCard, addressCard, health, requestCard, coordinationCard, tailscaleCard })
             {
                 var parent = element.Parent as Panel;
                 if (parent != null)
@@ -711,6 +790,7 @@ namespace GeminiMcpDesktop
             health.Margin = new Thickness(0, 12, 0, 0);
             requestCard.Margin = new Thickness(0, 12, 0, 0);
             coordinationCard.Margin = new Thickness(0, 12, 0, 0);
+            tailscaleCard.Margin = new Thickness(0, 12, 0, 0);
             body.ColumnDefinitions.Clear();
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             if (twoColumn)
@@ -722,6 +802,7 @@ namespace GeminiMcpDesktop
                 right.Children.Add(health);
                 right.Children.Add(requestCard);
                 right.Children.Add(coordinationCard);
+                right.Children.Add(tailscaleCard);
                 left.Margin = new Thickness(0, 0, 8, 0);
                 right.Margin = new Thickness(8, 0, 0, 0);
                 right.Visibility = Visibility.Visible;
@@ -734,6 +815,7 @@ namespace GeminiMcpDesktop
                 left.Children.Add(health);
                 left.Children.Add(requestCard);
                 left.Children.Add(coordinationCard);
+                left.Children.Add(tailscaleCard);
                 left.Children.Add(scopeCard);
                 left.Margin = new Thickness(0);
                 right.Visibility = Visibility.Collapsed;
@@ -753,11 +835,32 @@ namespace GeminiMcpDesktop
 
             if (runtime.Mode == LauncherMode.Idle || runtime.Mode == LauncherMode.Faulted)
             {
+                if (!runtime.HasSshConfig && RuntimeController.IsExtensionModeEnabled())
+                {
+                    if (UpdateApprovalSettings(save: true))
+                        ToggleTailscaleExtension(sender, e);
+                    return;
+                }
                 if (runtime.CanStart && UpdateApprovalSettings(save: true))
                     runtime.Start();
             }
             else if (runtime.Mode != LauncherMode.Stopping)
+            {
+                if (tailscaleExtensionActive)
+                {
+                    await Task.Run(delegate
+                    {
+                        try
+                        {
+                            Dictionary<string, object> ignored;
+                            int ignoredStatus;
+                            TryCallTunnelExtensionEndpoint("/_hub/admin/tunnel-extension/stop?keep_config=1", "POST", out ignoredStatus, out ignored);
+                        }
+                        catch { }
+                    });
+                }
                 await runtime.StopAsync();
+            }
         }
 
         private void InitializeApprovalScopes()
@@ -1550,6 +1653,8 @@ namespace GeminiMcpDesktop
                 },
                 delegate
                 {
+                    explicitExitRequested = true;
+                    DisposeTrayIcon();
                     closeApproved = true;
                     window.Close();
                 });
@@ -1578,16 +1683,221 @@ namespace GeminiMcpDesktop
             }
         }
 
+        private void InitializeTrayIcon()
+        {
+            try
+            {
+                var exeLoc = Assembly.GetExecutingAssembly().Location;
+                if (!string.IsNullOrEmpty(exeLoc) && System.IO.File.Exists(exeLoc))
+                    trayDrawingIcon = Drawing.Icon.ExtractAssociatedIcon(exeLoc);
+            }
+            catch { }
+            if (trayDrawingIcon == null)
+            {
+                try
+                {
+                    using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("GeminiMcpDesktop.App.ico"))
+                    {
+                        if (stream != null)
+                            trayDrawingIcon = new Drawing.Icon(stream);
+                    }
+                }
+                catch { }
+            }
+
+            trayOpenItem = new WinForms.ToolStripMenuItem();
+            trayOpenItem.Click += delegate
+            {
+                window.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(RestoreFromTray));
+            };
+            trayExitItem = new WinForms.ToolStripMenuItem();
+            trayExitItem.Click += delegate
+            {
+                window.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(RequestExplicitExit));
+            };
+
+            trayMenu = new WinForms.ContextMenuStrip();
+            trayMenu.Items.Add(trayOpenItem);
+            trayMenu.Items.Add(new WinForms.ToolStripSeparator());
+            trayMenu.Items.Add(trayExitItem);
+
+            trayIcon = new WinForms.NotifyIcon
+            {
+                Icon = trayDrawingIcon,
+                ContextMenuStrip = trayMenu,
+                Visible = true,
+            };
+            trayIcon.MouseDoubleClick += delegate(object s, WinForms.MouseEventArgs args)
+            {
+                if (args.Button == WinForms.MouseButtons.Left)
+                    window.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(RestoreFromTray));
+            };
+            UpdateTrayTexts();
+        }
+
+        private void UpdateTrayTexts()
+        {
+            if (trayOpenItem != null)
+                trayOpenItem.Text = I18n.T("tray.open");
+            if (trayExitItem != null)
+                trayExitItem.Text = I18n.T("tray.exit");
+            if (trayIcon != null)
+            {
+                var tip = I18n.T("tray.tooltip");
+                if (string.IsNullOrEmpty(tip))
+                    tip = "Open Computer Use";
+                if (tip.Length > 63)
+                    tip = tip.Substring(0, 63);
+                trayIcon.Text = tip;
+            }
+        }
+
+        private void DisposeTrayIcon()
+        {
+            if (trayIcon != null)
+            {
+                try { trayIcon.Visible = false; }
+                catch { }
+                try { trayIcon.Dispose(); }
+                catch { }
+                trayIcon = null;
+            }
+            if (trayMenu != null)
+            {
+                try { trayMenu.Dispose(); }
+                catch { }
+                trayMenu = null;
+            }
+            if (trayDrawingIcon != null)
+            {
+                try { trayDrawingIcon.Dispose(); }
+                catch { }
+                trayDrawingIcon = null;
+            }
+        }
+
+        private void StartWakeupListener()
+        {
+            if (showWindowEvent == null)
+                return;
+            var thread = new Thread(delegate()
+            {
+                while (!wakeupListenerStopping)
+                {
+                    try
+                    {
+                        if (!showWindowEvent.WaitOne())
+                            continue;
+                    }
+                    catch
+                    {
+                        break;
+                    }
+                    if (wakeupListenerStopping)
+                        break;
+                    if (!window.Dispatcher.HasShutdownStarted && !window.Dispatcher.HasShutdownFinished)
+                        window.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(RestoreFromTray));
+                }
+            });
+            thread.IsBackground = true;
+            thread.Start();
+        }
+
+        private void HideToTray()
+        {
+            window.ShowInTaskbar = false;
+            window.Hide();
+            if (!trayBalloonShown && trayIcon != null)
+            {
+                trayBalloonShown = true;
+                try
+                {
+                    trayIcon.ShowBalloonTip(3000, I18n.T("tray.balloon_title"), I18n.T("tray.balloon_body"), WinForms.ToolTipIcon.Info);
+                }
+                catch { }
+            }
+        }
+
+        internal void RestoreFromTray()
+        {
+            if (closing || explicitExitRequested)
+                return;
+            window.ShowInTaskbar = true;
+            if (!window.IsVisible)
+                window.Show();
+            if (window.WindowState == WindowState.Minimized)
+                window.WindowState = WindowState.Normal;
+            window.Activate();
+            bool wasTopmost = window.Topmost;
+            window.Topmost = true;
+            window.Topmost = wasTopmost;
+            window.Focus();
+        }
+
+        private void RequestExplicitExit()
+        {
+            explicitExitRequested = true;
+            DisposeTrayIcon();
+            window.ShowInTaskbar = true;
+            window.Close();
+        }
+
+        internal void HandleSessionEnding()
+        {
+            explicitExitRequested = true;
+            closeApproved = true;
+            DisposeTrayIcon();
+            if (tailscaleExtensionActive)
+            {
+                try
+                {
+                    Dictionary<string, object> ignored;
+                    int ignoredStatus;
+                    TryCallTunnelExtensionEndpoint("/_hub/admin/tunnel-extension/stop?keep_config=1", "POST", out ignoredStatus, out ignored);
+                }
+                catch { }
+            }
+            try { fullAccess.Dispose(); }
+            catch { }
+            try { runtime.Dispose(); }
+            catch { }
+            try { window.Close(); }
+            catch { }
+        }
+
         private async void OnClosing(object sender, CancelEventArgs e)
         {
+            if (!explicitExitRequested && !closeApproved)
+            {
+                e.Cancel = true;
+                HideToTray();
+                return;
+            }
             var safeIdle = runtime.Mode == LauncherMode.Idle || runtime.Mode == LauncherMode.Faulted;
             if (closeApproved || (safeIdle && !fullAccess.IsRunning))
+            {
+                DisposeTrayIcon();
                 return;
+            }
             e.Cancel = true;
             if (closing)
                 return;
             closing = true;
+            DisposeTrayIcon();
             UpdateView();
+            if (tailscaleExtensionActive)
+            {
+                await Task.Run(delegate
+                {
+                    try
+                    {
+                        Dictionary<string, object> ignored;
+                        int ignoredStatus;
+                        TryCallTunnelExtensionEndpoint("/_hub/admin/tunnel-extension/stop?keep_config=1", "POST", out ignoredStatus, out ignored);
+                    }
+                    catch { }
+                });
+            }
             if (!safeIdle)
                 await runtime.StopAsync();
             if (fullAccess.IsRunning)
@@ -1605,6 +1915,8 @@ namespace GeminiMcpDesktop
             public bool EmergencyStopped;
             public string AgentsSummary;
             public string LocksSummary;
+            public bool TunnelExtensionActive;
+            public string TunnelExtensionMcpUrl;
         }
 
         private static string GetHubRuntimePath()
@@ -1719,6 +2031,20 @@ namespace GeminiMcpDesktop
                 }
             }
             snap.LocksSummary = string.Join(", ", lockLabels.ToArray());
+            object extObj;
+            if (root.TryGetValue("tunnel_extension", out extObj))
+            {
+                var ext = extObj as Dictionary<string, object>;
+                if (ext != null)
+                {
+                    object activeObj;
+                    object mcpUrlObj;
+                    if (ext.TryGetValue("active", out activeObj) && activeObj is bool)
+                        snap.TunnelExtensionActive = (bool)activeObj;
+                    if (ext.TryGetValue("mcp_url", out mcpUrlObj))
+                        snap.TunnelExtensionMcpUrl = mcpUrlObj as string;
+                }
+            }
             return snap;
         }
 
@@ -1791,6 +2117,17 @@ namespace GeminiMcpDesktop
                 coordinationDetails.Text = I18n.T("coord.agents_none");
                 releaseAllLocksButton.IsEnabled = false;
                 cancelAllDispatchesButton.IsEnabled = false;
+                tailscaleToggleButton.IsEnabled = !tailscaleActionInProgress && (FullAccess ? fullAccess.IsRunning : runtime.HasLocalEnv);
+                tailscaleExtensionActive = false;
+                tailscaleAddressRow.Visibility = Visibility.Collapsed;
+                if (!tailscaleActionInProgress && string.IsNullOrEmpty(tailscaleErrorOverride))
+                {
+                    tailscaleStatus.Text = (!FullAccess && runtime.HasLocalEnv && !runtime.HasSshConfig)
+                        ? I18n.T("ts.status_inactive")
+                        : I18n.T("ts.status_offline");
+                    tailscaleStatus.Foreground = Muted;
+                }
+                tailscaleToggleLabel.Text = I18n.T("ts.btn_start");
                 return;
             }
             if (DateTime.UtcNow < coordinationFeedbackUntil && !string.IsNullOrEmpty(coordinationFeedbackOverride))
@@ -1824,6 +2161,213 @@ namespace GeminiMcpDesktop
             coordinationDetails.Text = agentsPart + " · " + locksPart;
             releaseAllLocksButton.IsEnabled = snapshot.LockCount > 0;
             cancelAllDispatchesButton.IsEnabled = snapshot.RunningDispatches > 0;
+            ApplyTailscaleState(snapshot.TunnelExtensionActive, snapshot.TunnelExtensionMcpUrl);
+        }
+
+        private void ApplyTailscaleState(bool active, string mcpUrl)
+        {
+            tailscaleExtensionActive = active;
+            tailscaleToggleButton.IsEnabled = !tailscaleActionInProgress;
+            tailscaleToggleLabel.Text = active ? I18n.T("ts.btn_stop") : I18n.T("ts.btn_start");
+            if (active && !string.IsNullOrEmpty(mcpUrl))
+            {
+                tailscaleErrorOverride = null;
+                tailscaleStatus.Text = I18n.T("ts.status_active");
+                tailscaleStatus.Foreground = Paint.Brush("#254A39");
+                tailscaleUrlText.Text = mcpUrl;
+                tailscaleAddressRow.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                tailscaleAddressRow.Visibility = Visibility.Collapsed;
+                if (!string.IsNullOrEmpty(tailscaleErrorOverride))
+                {
+                    tailscaleStatus.Text = tailscaleErrorOverride;
+                    tailscaleStatus.Foreground = Paint.Brush("#A83A2A");
+                }
+                else
+                {
+                    tailscaleStatus.Text = I18n.T("ts.status_inactive");
+                    tailscaleStatus.Foreground = Muted;
+                }
+            }
+        }
+
+        private static bool TryCallTunnelExtensionEndpoint(
+            string routePath, string method, out int statusCode, out Dictionary<string, object> payload)
+        {
+            statusCode = 0;
+            payload = null;
+            int port;
+            string token;
+            if (!TryReadHubEndpoint(out port, out token))
+                return false;
+            var request = (HttpWebRequest)WebRequest.Create(string.Format("http://127.0.0.1:{0}{1}", port, routePath));
+            request.Method = method;
+            request.Timeout = 8000;
+            request.ReadWriteTimeout = 8000;
+            if (method == "POST")
+                request.ContentLength = 0;
+            request.Headers["Authorization"] = "Bearer " + token;
+            request.Accept = "application/json";
+            try
+            {
+                using (var response = (HttpWebResponse)request.GetResponse())
+                {
+                    statusCode = (int)response.StatusCode;
+                    using (var stream = response.GetResponseStream())
+                    {
+                        if (stream != null)
+                        {
+                            using (var reader = new System.IO.StreamReader(stream, Encoding.UTF8))
+                                payload = new JavaScriptSerializer().DeserializeObject(reader.ReadToEnd()) as Dictionary<string, object>;
+                        }
+                    }
+                    return statusCode >= 200 && statusCode < 300;
+                }
+            }
+            catch (WebException ex)
+            {
+                var errResp = ex.Response as HttpWebResponse;
+                if (errResp != null)
+                {
+                    statusCode = (int)errResp.StatusCode;
+                    try
+                    {
+                        using (var stream = errResp.GetResponseStream())
+                        {
+                            if (stream != null)
+                            {
+                                using (var reader = new System.IO.StreamReader(stream, Encoding.UTF8))
+                                    payload = new JavaScriptSerializer().DeserializeObject(reader.ReadToEnd()) as Dictionary<string, object>;
+                            }
+                        }
+                    }
+                    catch { }
+                    finally { errResp.Dispose(); }
+                }
+                return false;
+            }
+        }
+
+        private async void ToggleTailscaleExtension(object sender, RoutedEventArgs e)
+        {
+            if (tailscaleActionInProgress)
+                return;
+            tailscaleActionInProgress = true;
+            var stopping = tailscaleExtensionActive;
+            var startedLocalBackend = false;
+            tailscaleToggleButton.IsEnabled = false;
+            tailscaleErrorOverride = null;
+            tailscaleStatus.Text = stopping ? I18n.T("ts.status_stopping") : I18n.T("ts.status_checking");
+            tailscaleStatus.Foreground = Muted;
+
+            try
+            {
+                int probePort;
+                string probeToken;
+                if (!stopping && !FullAccess && !TryReadHubEndpoint(out probePort, out probeToken) && runtime.HasLocalEnv)
+                {
+                    if (runtime.Mode == LauncherMode.Idle || runtime.Mode == LauncherMode.Faulted)
+                    {
+                        UpdateApprovalSettings(save: true);
+                        runtime.StartLocalOnly();
+                        startedLocalBackend = true;
+                    }
+                    var ready = await Task.Run(delegate
+                    {
+                        for (int i = 0; i < 48; i++)
+                        {
+                            int p;
+                            string t;
+                            if (TryReadHubEndpoint(out p, out t))
+                                return true;
+                            Thread.Sleep(250);
+                        }
+                        return false;
+                    });
+                    if (!ready)
+                    {
+                        tailscaleErrorOverride = I18n.T("ts.err_generic");
+                        ApplyTailscaleState(false, null);
+                        if (startedLocalBackend)
+                            await runtime.StopAsync();
+                        return;
+                    }
+                }
+
+                var result = await Task.Run(delegate
+                {
+                    int statusCode;
+                    Dictionary<string, object> payload;
+                    var routePath = stopping ? "/_hub/admin/tunnel-extension/stop" : "/_hub/admin/tunnel-extension/start";
+                    var ok = TryCallTunnelExtensionEndpoint(routePath, "POST", out statusCode, out payload);
+                    return new object[] { ok, payload };
+                });
+
+                var callOk = (bool)result[0];
+                var callPayload = result[1] as Dictionary<string, object>;
+                if (!callOk)
+                {
+                    var errCode = callPayload != null && callPayload.ContainsKey("error") ? callPayload["error"] as string : null;
+                    if (errCode == "TAILSCALE_NOT_INSTALLED")
+                        tailscaleErrorOverride = I18n.T("ts.err_not_installed");
+                    else if (errCode == "TAILSCALE_NOT_LOGGED_IN")
+                        tailscaleErrorOverride = I18n.T("ts.err_not_logged_in");
+                    else if (errCode == "TAILSCALE_FUNNEL_DISABLED")
+                        tailscaleErrorOverride = I18n.T("ts.err_funnel_disabled");
+                    else
+                        tailscaleErrorOverride = I18n.T("ts.err_generic");
+                    ApplyTailscaleState(false, null);
+                    if (startedLocalBackend)
+                        await runtime.StopAsync();
+                }
+                else
+                {
+                    var active = false;
+                    string mcpUrl = null;
+                    if (callPayload != null && callPayload.ContainsKey("tunnel_extension"))
+                    {
+                        var ext = callPayload["tunnel_extension"] as Dictionary<string, object>;
+                        if (ext != null)
+                        {
+                            object aObj, uObj;
+                            if (ext.TryGetValue("active", out aObj) && aObj is bool)
+                                active = (bool)aObj;
+                            if (ext.TryGetValue("mcp_url", out uObj))
+                                mcpUrl = uObj as string;
+                        }
+                    }
+                    ApplyTailscaleState(active, mcpUrl);
+                }
+                RefreshCoordinationStatusAsync();
+            }
+            finally
+            {
+                tailscaleActionInProgress = false;
+                if (!closing)
+                    tailscaleToggleButton.IsEnabled = FullAccess ? fullAccess.IsRunning : (tailscaleExtensionActive || runtime.HasLocalEnv);
+            }
+        }
+
+        private void CopyTailscaleUrl(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrEmpty(tailscaleUrlText.Text))
+                return;
+            try
+            {
+                Clipboard.SetText(tailscaleUrlText.Text);
+                tailscaleCopyLabel.Text = I18n.T("ts.copied");
+                Task.Delay(1500).ContinueWith(delegate
+                {
+                    if (!window.Dispatcher.HasShutdownStarted && !window.Dispatcher.HasShutdownFinished)
+                        window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(delegate
+                        {
+                            tailscaleCopyLabel.Text = I18n.T("address.copy");
+                        }));
+                });
+            }
+            catch { }
         }
 
         private static bool TryPostHubAdminCommand(

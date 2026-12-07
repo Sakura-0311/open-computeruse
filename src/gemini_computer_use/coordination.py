@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 import json
-import ntpath
 import os
 from pathlib import Path
 import secrets
@@ -15,6 +14,7 @@ import time
 from typing import Any
 
 from .oauth import default_user_data_dir
+from .platform_compat import normalize_lock_path, paths_conflict
 from .worktree_manager import WorktreeManager, default_worktrees_root, validate_base_ref, validate_repo_path
 
 SUPPORTED_CLIENT_TYPES = frozenset({"codex", "claude", "antigravity", "gemini", "gemini_web", "cursor", "other"})
@@ -40,52 +40,8 @@ def default_coordination_db_path() -> Path:
 
 
 def normalize_windows_path(raw_path: str) -> tuple[str, str]:
-    """Resolve and normalize an absolute Windows path for collision checks.
-
-    Returns ``(display_path, normalized_comparison_key)``.
-    Raises ``ValueError`` if ``raw_path`` is relative or empty.
-    """
-    cleaned = (raw_path or "").strip().strip('"').replace("/", "\\")
-    if not cleaned:
-        raise ValueError("Lock path must not be empty.")
-    drive, tail = ntpath.splitdrive(cleaned)
-    if not drive or not tail.startswith("\\"):
-        raise ValueError(f"Lock path must be an absolute path (got {raw_path!r}).")
-
-    # Resolve symlinks/junctions along the deepest existing ancestor without requiring the leaf to exist.
-    probe = cleaned
-    suffix_parts: list[str] = []
-    while True:
-        if os.path.exists(probe):
-            try:
-                resolved_base = os.path.realpath(probe)
-            except OSError:
-                resolved_base = ntpath.normpath(probe)
-            break
-        parent, leaf = ntpath.split(probe)
-        if parent == probe:
-            resolved_base = ntpath.normpath(probe)
-            break
-        if leaf:
-            suffix_parts.append(leaf)
-        probe = parent
-
-    display = ntpath.join(resolved_base, *reversed(suffix_parts)) if suffix_parts else resolved_base
-    display = ntpath.normpath(display)
-    drive_disp, tail_disp = ntpath.splitdrive(display)
-    if tail_disp and tail_disp != "\\":
-        display = f"{drive_disp}{tail_disp.rstrip('\\')}"
-    norm_key = display.lower()
-    return display, norm_key
-
-
-def paths_conflict(norm_a: str, norm_b: str) -> bool:
-    """Return True if two normalized Windows paths are equal or ancestor/descendant of each other."""
-    if norm_a == norm_b:
-        return True
-    prefix_a = norm_a if norm_a.endswith("\\") else f"{norm_a}\\"
-    prefix_b = norm_b if norm_b.endswith("\\") else f"{norm_b}\\"
-    return prefix_a.startswith(prefix_b) or prefix_b.startswith(prefix_a)
+    """Resolve and normalize an absolute path for lock collision checks."""
+    return normalize_lock_path(raw_path)
 
 
 def parse_lock_resource(resource: str) -> tuple[str, str, str]:
@@ -157,6 +113,7 @@ class CoordinationHub:
         self._mail_waiters: list[_MailWaiter] = []
         self._task_waiters: list[_TaskWaiter] = []
         self._emergency_stopped = False
+        self._reaped_agents: set[str] = set()
 
     def _init_schema(self) -> None:
         with self._lock:
@@ -293,9 +250,20 @@ class CoordinationHub:
 
     def _cleanup_expired_locked(self, now: float) -> bool:
         """Must be called with self._lock held. Returns True if any lock was removed."""
+        expired = [row["agent_id"] for row in self._conn.execute(
+            "SELECT agent_id FROM agents WHERE expires_at <= ?", (now,),
+        ).fetchall()]
         self._conn.execute("DELETE FROM agents WHERE expires_at <= ?", (now,))
         cur = self._conn.execute("DELETE FROM locks WHERE expires_at <= ?", (now,))
         lock_removed = (cur.rowcount or 0) > 0
+        if expired:
+            placeholders = ",".join("?" * len(expired))
+            implicit = self._conn.execute(
+                f"DELETE FROM locks WHERE implicit = 1 AND holder_agent_id IN ({placeholders})",
+                expired,
+            )
+            lock_removed = lock_removed or (implicit.rowcount or 0) > 0
+            self._reaped_agents.update(expired)
         cutoff = now - MESSAGE_RETENTION_SECONDS
         self._conn.execute("DELETE FROM messages WHERE created_at < ?", (cutoff,))
         self._conn.execute(
@@ -362,6 +330,27 @@ class CoordinationHub:
                 self._conn.commit()
             self._notify_all_lock_waiters_locked()
         return released
+
+    def is_agent_active(self, agent_id: str) -> bool:
+        """Return True if agent_id is currently registered and not expired."""
+        if not agent_id:
+            return False
+        now = time.time()
+        with self._lock:
+            self._cleanup_expired_locked(now)
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT 1 FROM agents WHERE agent_id = ? AND expires_at > ?",
+                (agent_id, now),
+            ).fetchone()
+            return row is not None
+
+    def take_reaped_agents(self) -> list[str]:
+        """Return the agent ids whose heartbeat expired since the last call."""
+        with self._lock:
+            reaped = sorted(self._reaped_agents)
+            self._reaped_agents.clear()
+            return reaped
 
     def register_agent(
         self,
@@ -586,7 +575,9 @@ class CoordinationHub:
         wait_timeout_s: float = 0.0,
     ) -> dict[str, Any]:
         wait_budget = max(0.0, min(float(wait_timeout_s or 0.0), MAX_LOCK_WAIT_SECONDS))
-        result = self.try_acquire_lock(resource=resource, agent_id=agent_id, session_key=session_key, ttl_s=ttl_s)
+        result = await asyncio.to_thread(
+            self.try_acquire_lock, resource=resource, agent_id=agent_id, session_key=session_key, ttl_s=ttl_s,
+        )
         if result["ok"] or wait_budget <= 0.0 or result.get("error_code") == "EMERGENCY_STOP":
             return result
 
@@ -599,7 +590,9 @@ class CoordinationHub:
                 self._lock_waiters.append(waiter)
             try:
                 # Re-check immediately after registering waiter to prevent missed notifications.
-                result = self.try_acquire_lock(resource=resource, agent_id=agent_id, session_key=session_key, ttl_s=ttl_s)
+                result = await asyncio.to_thread(
+                    self.try_acquire_lock, resource=resource, agent_id=agent_id, session_key=session_key, ttl_s=ttl_s,
+                )
                 if result["ok"] or result.get("error_code") == "EMERGENCY_STOP":
                     return result
                 remaining = deadline - time.monotonic()
@@ -615,7 +608,9 @@ class CoordinationHub:
                 with self._lock:
                     if waiter in self._lock_waiters:
                         self._lock_waiters.remove(waiter)
-            result = self.try_acquire_lock(resource=resource, agent_id=agent_id, session_key=session_key, ttl_s=ttl_s)
+            result = await asyncio.to_thread(
+                self.try_acquire_lock, resource=resource, agent_id=agent_id, session_key=session_key, ttl_s=ttl_s,
+            )
             if result["ok"] or result.get("error_code") == "EMERGENCY_STOP" or time.monotonic() >= deadline:
                 return result
 
@@ -732,26 +727,25 @@ class CoordinationHub:
             return removed
 
     def lock_status(self, *, resource: str | None = None) -> dict[str, Any]:
+        """Return a short read-only snapshot of active non-expired locks without write contention."""
         now = time.time()
+        parsed = parse_lock_resource(resource) if resource else None
         with self._lock:
-            lock_removed = self._cleanup_expired_locked(now)
-            if resource:
-                canonical, lock_kind, norm_key = parse_lock_resource(resource)
-                rows = self._conn.execute("SELECT * FROM locks ORDER BY acquired_at ASC").fetchall()
-                matches = []
-                for row in rows:
-                    if row["resource"] == canonical or (lock_kind == "path" and row["lock_kind"] == "path" and paths_conflict(norm_key, row["norm_key"])):
-                        matches.append(self._serialize_lock(row, now))
-                self._conn.commit()
-                if lock_removed:
-                    self._notify_all_lock_waiters_locked()
-                return {"ok": True, "resource": canonical, "locks": matches, "count": len(matches)}
-            rows = self._conn.execute("SELECT * FROM locks ORDER BY acquired_at ASC").fetchall()
-            self._conn.commit()
-            if lock_removed:
-                self._notify_all_lock_waiters_locked()
-            locks = [self._serialize_lock(row, now) for row in rows]
-            return {"ok": True, "locks": locks, "count": len(locks)}
+            rows = self._conn.execute(
+                "SELECT * FROM locks WHERE expires_at > ? ORDER BY acquired_at ASC",
+                (now,),
+            ).fetchall()
+        if parsed is not None:
+            canonical, lock_kind, norm_key = parsed
+            matches = [
+                self._serialize_lock(row, now)
+                for row in rows
+                if row["resource"] == canonical
+                or (lock_kind == "path" and row["lock_kind"] == "path" and paths_conflict(norm_key, row["norm_key"]))
+            ]
+            return {"ok": True, "resource": canonical, "locks": matches, "count": len(matches)}
+        locks = [self._serialize_lock(row, now) for row in rows]
+        return {"ok": True, "locks": locks, "count": len(locks)}
 
     @staticmethod
     def _serialize_lock(row: sqlite3.Row, now: float) -> dict[str, Any]:

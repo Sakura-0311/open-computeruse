@@ -60,10 +60,19 @@ def stage_hub(folder: Path, listener: socket.socket, *, hub_local_token: str = "
             controls.shutdown()
 
 
-def admin_request(port: int, method: str, path: str, token: str | None) -> tuple[int, dict | None]:
+def admin_request(
+    port: int,
+    method: str,
+    path: str,
+    token: str | None,
+    *,
+    extra_headers: dict[str, str] | None = None,
+) -> tuple[int, dict | None]:
     headers = {"Accept": "application/json"}
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
+    if extra_headers:
+        headers.update(extra_headers)
     with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
         conn.request(method, path, body=b"" if method == "POST" else None, headers=headers)
         resp = conn.getresponse()
@@ -291,6 +300,43 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                     codex.request("DELETE")
                     claude.request("DELETE")
 
+    def test_admin_emergency_stop_endpoint_security_and_execution(self):
+        with TemporaryDirectory() as tmp, socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            with stage_hub(Path(tmp), listener, hub_local_token="secret-hub-token") as (state, controls, _obs, port):
+                codex = Client(port, state.token())
+                try:
+                    codex.tool("agent_register", action="register", agent_id="codex", client_type="codex")
+                    codex.tool("hub_lock", action="acquire", resource="foreground_input", ttl_s=60)
+
+                    # Auth, proxy header, and method guards
+                    self.assertEqual(admin_request(port, "POST", "/_hub/admin/emergency-stop", None)[0], 401)
+                    self.assertEqual(admin_request(port, "POST", "/_hub/admin/emergency-stop", "bad-token")[0], 401)
+                    self.assertEqual(
+                        admin_request(
+                            port,
+                            "POST",
+                            "/_hub/admin/emergency-stop",
+                            "secret-hub-token",
+                            extra_headers={"X-Forwarded-For": "203.0.113.5"},
+                        )[0],
+                        403,
+                    )
+                    self.assertEqual(admin_request(port, "GET", "/_hub/admin/emergency-stop", "secret-hub-token")[0], 405)
+
+                    # Valid loopback emergency stop releases locks and halts controls
+                    code, body = admin_request(port, "POST", "/_hub/admin/emergency-stop", "secret-hub-token")
+                    self.assertEqual(code, 200)
+                    self.assertTrue(body["ok"])
+                    self.assertTrue(body["emergency_stopped"])
+                    self.assertEqual(body["released"], 1)
+                    self.assertEqual(body["coordination"]["lock_count"], 0)
+                    self.assertTrue(body["coordination"]["emergency_stopped"])
+                    self.assertTrue(controls.stopped.is_set())
+                finally:
+                    codex.request("DELETE")
+
     def test_dual_stdio_subprocesses_share_single_hub_daemon(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -305,6 +351,7 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                 "GEMINI_MCP_STATE_DIR": str(state_dir),
                 "GEMINI_MCP_COORDINATION_DB": str(db_path),
                 "GEMINI_MCP_HUB_PORT": "0",
+                "GEMINI_MCP_TOOL_PROFILE": "gemini_v1_full",
                 "PYTHONUTF8": "1",
             }
             env.pop("GEMINI_MCP_NO_HUB_BRIDGE", None)
@@ -407,3 +454,260 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                         ctypes.windll.kernel32.WaitForSingleObject(handle, 5000)
                         ctypes.windll.kernel32.CloseHandle(handle)
                 runtime_path.unlink(missing_ok=True)
+
+    def test_oauth_client_switch_connections_no_self_lock_and_cross_client_mutex(self):
+        import ast
+        from starlette.testclient import TestClient
+        from gemini_computer_use.core import Controls
+        from gemini_computer_use.oauth import MCP_SCOPE
+        from gemini_computer_use.server import MCP_TRANSPORT_IDLE_SECONDS, create_app
+        from gemini_computer_use.state import LocalState
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sf = root / "state"
+            sf.mkdir()
+            (sf / "config.toml").write_text('tool_profile = "gemini_v1_full"\n', encoding="ascii")
+            state = LocalState(sf)
+            state.initialize()
+            controls = Controls(state, coordination_db_path=root / "coord.db")
+            try:
+                app = create_app(
+                    state,
+                    controls,
+                    port=8094,
+                    public_url="https://gemini.example.com/mcp",
+                    oauth_clients_path=root / "oauth-clients.json",
+                )
+                tok_a = json.loads(app.oauth._issue_token_pair("client-gemini-a", MCP_SCOPE, "https://gemini.example.com/mcp", "fam-a").body)["access_token"]
+                tok_b = json.loads(app.oauth._issue_token_pair("client-gemini-b", MCP_SCOPE, "https://gemini.example.com/mcp", "fam-b").body)["access_token"]
+
+                def init_session(client: TestClient, headers: dict[str, str]) -> str:
+                    r = client.post(
+                        "/mcp",
+                        headers={**headers, "Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
+                        json={
+                            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                            "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}},
+                        },
+                    )
+                    self.assertEqual(r.status_code, 200)
+                    sid = r.headers.get("mcp-session-id")
+                    self.assertTrue(sid)
+                    client.post(
+                        "/mcp",
+                        headers={**headers, "Mcp-Session-Id": sid, "Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
+                        json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+                    )
+                    return sid
+
+                def call_hub_lock(client: TestClient, headers: dict[str, str], sid: str, req_id: int) -> dict:
+                    r = client.post(
+                        "/mcp",
+                        headers={**headers, "Mcp-Session-Id": sid, "Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
+                        json={
+                            "jsonrpc": "2.0", "id": req_id, "method": "tools/call",
+                            "params": {"name": "hub_lock", "arguments": {"action": "acquire", "resource": "foreground_input", "ttl_s": 30}},
+                        },
+                    )
+                    self.assertEqual(r.status_code, 200)
+                    body_text = r.text
+                    for line in body_text.splitlines():
+                        if line.startswith("data:"):
+                            payload = json.loads(line[5:].strip())
+                            if "result" in payload:
+                                return json.loads(payload["result"]["content"][0]["text"])
+                    return json.loads(body_text)["result"]
+
+                with TestClient(app, base_url="http://127.0.0.1:8094") as http_client:
+                    hdr_a = {"Host": "127.0.0.1:8094", "Authorization": f"Bearer {tok_a}", "User-Agent": "Google-Connector/1.0"}
+                    hdr_b = {"Host": "127.0.0.1:8094", "Authorization": f"Bearer {tok_b}", "User-Agent": "Google-Connector/1.0"}
+                    hdr_bridge = {"Host": "127.0.0.1:8094", "Authorization": f"Bearer {state.token()}", "X-Gemini-Bridge-Id": "codex-bridge-001"}
+
+                    sid_a1 = init_session(http_client, hdr_a)
+                    res_a1 = call_hub_lock(http_client, hdr_a, sid_a1, 2)
+                    self.assertTrue(res_a1["acquired"])
+
+                    # Same OAuth client switches to a brand-new HTTP/MCP session -> must NOT self-lock!
+                    sid_a2 = init_session(http_client, hdr_a)
+                    self.assertNotEqual(sid_a1, sid_a2)
+                    res_a2 = call_hub_lock(http_client, hdr_a, sid_a2, 3)
+                    self.assertTrue(res_a2["acquired"])
+                    self.assertEqual(res_a2["holder_agent_id"], res_a1["holder_agent_id"])
+                    self.assertEqual(res_a2["holder_agent_id"], "anon:oauth:client-gemini-a")
+
+                    # Different OAuth client must still be blocked with LOCK_HELD
+                    sid_b = init_session(http_client, hdr_b)
+                    res_b = call_hub_lock(http_client, hdr_b, sid_b, 4)
+                    self.assertFalse(res_b["acquired"])
+                    self.assertEqual(res_b["error_code"], "LOCK_HELD")
+
+                    # Local stdio bridge must also be isolated and blocked with LOCK_HELD
+                    sid_br = init_session(http_client, hdr_bridge)
+                    res_br = call_hub_lock(http_client, hdr_bridge, sid_br, 5)
+                    self.assertFalse(res_br["acquired"])
+                    self.assertEqual(res_br["error_code"], "LOCK_HELD")
+            finally:
+                controls.shutdown()
+
+    def test_uvicorn_keepalive_and_caddy_transport_config(self):
+        import ast
+        from gemini_computer_use.server import MCP_TRANSPORT_IDLE_SECONDS
+
+        self.assertGreaterEqual(MCP_TRANSPORT_IDLE_SECONDS, 900)
+
+        main_src = (REPO_ROOT / "src" / "gemini_computer_use" / "__main__.py").read_text(encoding="utf-8")
+        tree = ast.parse(main_src)
+        uvicorn_calls = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "Config"
+        ]
+        self.assertGreaterEqual(len(uvicorn_calls), 2)
+        for call in uvicorn_calls:
+            kw = {k.arg: k.value for k in call.keywords if k.arg}
+            self.assertIn("timeout_keep_alive", kw)
+            val = ast.literal_eval(kw["timeout_keep_alive"])
+            self.assertGreaterEqual(val, 75)
+
+        caddy_doc = (REPO_ROOT / "docs" / "SHARED_PUBLIC_TUNNEL_SETUP.md").read_text(encoding="utf-8")
+        for directive in ("flush_interval -1", "keepalive 30s", "response_header_timeout 120s", "read_timeout 0", "write_timeout 0"):
+            self.assertIn(directive, caddy_doc)
+
+    def test_concurrent_hub_lock_status_and_coord_never_hangs(self):
+        import asyncio
+        from concurrent.futures import ThreadPoolExecutor
+
+        with TemporaryDirectory() as tmp, socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            with stage_hub(Path(tmp), listener) as (state, controls, _obs, port):
+                token = state.token()
+                root = Path(tmp)
+                seed_client = Client(port, token)
+                seed_client.tool("agent_register", action="register", agent_id="seed-agent", client_type="codex")
+                # Seed an already-expiring lock and let it expire to confirm lock_status does not write-lock to clean up.
+                seed_client.tool(
+                    "hub_lock",
+                    action="acquire",
+                    resource=f"path:{root / 'temp_expire.txt'}",
+                    agent_id="seed-agent",
+                    ttl_s=1,
+                )
+                created = seed_client.tool("hub_task", action="create", title="Concurrency check task")
+                self.assertTrue(created["ok"])
+                time.sleep(1.05)
+
+                worker_clients = [Client(port, token) for _ in range(6)]
+
+                def worker_call(worker_idx: int) -> list[tuple[str, dict]]:
+                    cli = worker_clients[worker_idx]
+                    worker_results: list[tuple[str, dict]] = []
+                    for step in range(6):
+                        idx = worker_idx * 6 + step
+                        kind = idx % 4
+                        if kind == 0:
+                            # Test both filtered (with resource & agent_id) and unfiltered status short-circuit.
+                            res_arg = "foreground_input" if idx % 8 == 0 else None
+                            agent_arg = f"agent-{idx}" if idx % 8 == 0 else None
+                            out = cli.tool("hub_lock", action="status", resource=res_arg, agent_id=agent_arg)
+                            worker_results.append(("status", out))
+                        elif kind == 1:
+                            out = cli.tool(
+                                "hub_lock",
+                                action="acquire",
+                                resource=f"path:{root / 'src' / f'mod_{idx % 3}.py'}",
+                                agent_id=f"worker-{worker_idx}",
+                                ttl_s=10,
+                                wait_timeout_s=0.0,
+                            )
+                            worker_results.append(("acquire", out))
+                        elif kind == 2:
+                            out = cli.tool("agent_register", action="list")
+                            worker_results.append(("register_list", out))
+                        else:
+                            out = cli.tool("hub_task", action="list")
+                            worker_results.append(("task_list", out))
+                    return worker_results
+
+                started = time.monotonic()
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    futures = [pool.submit(worker_call, w) for w in range(6)]
+                    results = [item for fut in futures for item in fut.result(timeout=3.0)]
+                elapsed = time.monotonic() - started
+                self.assertLess(elapsed, 3.0, f"Concurrent MCP hub calls took {elapsed:.3f}s")
+                self.assertEqual(len(results), 36)
+                for kind, out in results:
+                    if kind == "status":
+                        self.assertTrue(out["ok"])
+                        self.assertIn("locks", out)
+                        # Expired seed lock must not be reported as active.
+                        self.assertFalse(
+                            any("temp_expire.txt" in lk.get("resource", "") for lk in out["locks"])
+                        )
+                    elif kind == "register_list":
+                        self.assertTrue(out["ok"])
+                        self.assertIn("agents", out)
+                    elif kind == "task_list":
+                        self.assertTrue(out["ok"])
+                        self.assertGreaterEqual(out["count"], 1)
+
+                # Also stress async lock_async + synchronous lock_status under asyncio.wait_for < 3s.
+                async def async_stress():
+                    async def one_round(i: int):
+                        if i % 2 == 0:
+                            return await asyncio.to_thread(controls.hub.lock_status)
+                        return await controls.hub.acquire_lock_async(
+                            resource=f"path:{root / f'async_{i % 2}.py'}",
+                            agent_id=f"async-agent-{i % 3}",
+                            session_key=f"sess-{i % 3}",
+                            ttl_s=5,
+                            wait_timeout_s=0.05,
+                        )
+
+                    await asyncio.wait_for(
+                        asyncio.gather(*(one_round(i) for i in range(20))),
+                        timeout=3.0,
+                    )
+
+                asyncio.run(async_stress())
+
+                # Verify audit write/read path consistency via get_audit_log.
+                audit_res = seed_client.tool("get_audit_log", limit=30)
+                events = audit_res.get("events", [])
+                tools_logged = {ev.get("tool") for ev in events}
+                self.assertIn("hub_lock", tools_logged)
+                self.assertIn("agent_register", tools_logged)
+                self.assertIn("hub_task", tools_logged)
+
+    def test_wgc_status_and_get_status_error_reporting(self):
+        from gemini_computer_use.capture_worker import wgc_status
+
+        if sys.platform == "win32":
+            ok_real, err_real = wgc_status()
+            self.assertTrue(ok_real, f"Expected WGC available on Windows host, got error: {err_real}")
+            self.assertIsNone(err_real)
+
+        with patch("gemini_computer_use.capture_worker.find_spec", return_value=None):
+            ok_missing, err_missing = wgc_status()
+            self.assertFalse(ok_missing)
+            self.assertIn("windows-capture", err_missing or "")
+
+            with TemporaryDirectory() as tmp, socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                listener.listen()
+                with stage_hub(Path(tmp), listener) as (state, _controls, _obs, port):
+                    cli = Client(port, state.token())
+                    status_out = cli.tool("get_status")
+                    self.assertFalse(status_out["background_capture_available"])
+                    self.assertIn("windows-capture", status_out.get("background_capture_error", ""))
+
+        with (
+            patch("gemini_computer_use.capture_worker.find_spec", return_value=object()),
+            patch("gemini_computer_use.capture_worker.importlib.import_module", side_effect=ImportError("mock winrt dll missing")),
+        ):
+            ok_imp, err_imp = wgc_status()
+            self.assertFalse(ok_imp)
+            self.assertIn("ImportError", err_imp or "")
+            self.assertIn("mock winrt dll missing", err_imp or "")

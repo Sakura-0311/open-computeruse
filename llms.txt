@@ -5,7 +5,7 @@
 ## Installation & Transports
 
 - Local stdio (zero-clone via uvx):
-  `uvx gemini-computer-use-mcp --stdio`
+  `uvx open-computeruse --stdio`
 - Local Streamable HTTP + OAuth 2.1 (Windows desktop console / service):
   Run `Gemini MCP.exe` or `.venv\Scripts\python.exe -m gemini_computer_use serve` (listens on `http://127.0.0.1:8001/mcp` with optional SSH reverse tunnel).
 - User data & persistence directory:

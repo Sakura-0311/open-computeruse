@@ -38,7 +38,7 @@ class TransportIdleTests(unittest.TestCase):
             with stage(Path(temporary), listener):
                 self.assertEqual(
                     {call.kwargs["max_sessions"]: call.kwargs["session_idle_timeout"]
-                     for call in factory.call_args_list}, {8: 300, 32: 300},
+                     for call in factory.call_args_list}, {8: 900, 32: 900},
                 )
         self.assertEqual(AuthorizationPolicy().lifetime_seconds(CapabilityScope.GOOGLE), 15 * 60)
 
@@ -86,7 +86,7 @@ class ProfileTests(unittest.TestCase):
                         client.tool("browser_real_tab_snapshot", denied=True, lease="missing-tab-lease-token")
                     client.request("DELETE")
                 self.assertFalse((root / "tab-native" / "instance.json").exists())
-        self.assertEqual(len(names[0]), 60)
+        self.assertEqual(len(names[0]), 67)
         self.assertEqual(names[1] - names[0], {
             "browser_real_tab_bind", "browser_real_tab_snapshot", "browser_real_tab_click", "browser_real_tab_release",
         })
@@ -94,10 +94,10 @@ class ProfileTests(unittest.TestCase):
 
     def test_catalog_and_profiles_over_mcp(self):
         received = {}
-        for name in ("gemini_v1_compact", "gemini_v1_full", "desktop_minimal", "background_automation", "web_isolated"):
+        for name in ("gemini_v1_lean", "gemini_v1_compact", "gemini_v1_full", "desktop_minimal", "background_automation", "web_isolated"):
             with self.subTest(name=name), TemporaryDirectory() as temporary, socket.socket() as listener:
                 root = Path(temporary)
-                if name != "gemini_v1_compact":
+                if name != "gemini_v1_lean":
                     (root / "config.toml").write_text(f'tool_profile = "{name}"\n', encoding="ascii")
                 listener.bind(("127.0.0.1", 0))
                 listener.listen()
@@ -117,15 +117,21 @@ class ProfileTests(unittest.TestCase):
                     if name != "gemini_v1_full":
                         client.tool("read_clipboard", denied=True, lease="unauthorized-window-lease")
                     else:
-                        self.assertEqual(len(actual), 60)
+                        self.assertEqual(len(actual), 67)
                         self.assertEqual(set(Counter(item["group"] for item in profile.catalog.values())),
                                          {"desktop_core", "background_uia", "browser_isolated", "system_power"})
                         client.tool("read_clipboard", denied=True, lease="unauthorized-window-lease")
+                    if name == "gemini_v1_lean":
+                        self.assertEqual(
+                            set(actual),
+                            {"get_status", "select_and_observe", "batch_actions", "click_text",
+                             "wait_text", "end_desktop_session", "browser_batch", "playbook", "call_extended_tool"},
+                        )
                     if name == "gemini_v1_compact":
-                        self.assertEqual(set(actual), {"get_status", "list_windows", "select_window", "observe_window",
-                                                      "read_window_ocr", "click_element", "click", "batch_actions",
-                                                      "end_desktop_session", "agent_register", "hub_lock", "hub_mail",
-                                                      "hub_task", "hub_dispatch"})
+                        self.assertEqual(set(actual), {"get_status", "list_windows", "select_window", "select_and_observe",
+                                                      "observe_window", "read_window_ocr", "click_element", "click",
+                                                      "batch_actions", "playbook", "end_desktop_session", "agent_register",
+                                                      "hub_lock", "hub_mail", "hub_task", "hub_dispatch"})
                         client.tool("observe_window", denied=True, lease="expired-window-lease")
         self.assertLess(received["desktop_minimal"], received["background_automation"])
         self.assertLess(received["background_automation"], received["gemini_v1_full"])
@@ -142,13 +148,14 @@ class ProfileTests(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             state = LocalState(Path(temporary))
             state.config.update({
+                "tool_profile": "gemini_v1_compact",
                 "enable_compact_browser": True, "browser_allowed_hosts": ["example.com"],
                 "enable_compact_workspace": True, "workspace_mounts": {"work": str(Path(temporary) / "work")},
                 "enable_clipboard_tools": True, "enable_private_paste_tool": True,
             })
             profile = ToolProfile.load(state)
             enabled = {name for name in profile.catalog if profile.enabled(name)}
-            self.assertEqual(len(enabled), 17)
+            self.assertEqual(len(enabled), 19)
             self.assertTrue({"browser_run", "workspace_read", "workspace_write"} <= enabled)
             self.assertNotIn("paste_text", enabled)
 
@@ -212,7 +219,7 @@ class RollbackTests(unittest.TestCase):
                 client = Client(port, state.token())
                 self.assertEqual(client.tool("get_status")["version"], version)
                 names = {tool["name"] for tool in client.result("tools/list", {})["tools"]}
-                self.assertEqual(len(names), 52 if version == "0.8.0" else 60)
+                self.assertEqual(len(names), 52 if version == "0.8.0" else 67)
                 return names
 
             with stage(root, listener, runtime=p1) as (state, port):
@@ -223,10 +230,12 @@ class RollbackTests(unittest.TestCase):
                 registry.write_bytes(original_registry)
             with stage(root, listener) as (state, port):
                 self.assertEqual(inventory(state, port, VERSION),
-                                 names | {"batch_actions", "browser_isolated_batch_actions",
+                                 names | {"select_and_observe", "batch_actions", "browser_isolated_batch_actions",
                                                        "browser_isolated_request_handoff",
                                                        "agent_register", "hub_lock", "hub_mail",
-                                                       "hub_task", "hub_dispatch"})
+                                                       "hub_task", "hub_dispatch",
+                                                       "click_text", "wait_text", "browser_batch", "playbook", "call_extended_tool",
+                                                       "capture_icon_anchor"})
                 self.assertEqual(state.token_path.read_bytes(), credential)
                 self.assertEqual(registry.read_bytes(), original_registry)
             with stage(root, listener, runtime=p1) as (state, port):

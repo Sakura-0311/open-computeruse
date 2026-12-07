@@ -6,8 +6,11 @@ import codecs
 import ctypes as ct
 from ctypes import wintypes as wt
 from dataclasses import dataclass
-import msvcrt
 import os
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 from pathlib import Path
 import re
 import subprocess
@@ -17,6 +20,7 @@ from threading import Event, Lock, Thread
 import time
 
 from .input_devices import ActionRejected
+from .platform_compat import is_protected_directory, subprocess_creation_kwargs, terminate_process_tree
 from .powershell_sandbox import _ProcessInfo, _StartupInfoEx, _check
 from .window_security import unelevated_operator
 from .windows import _kernel, _winapi
@@ -34,24 +38,78 @@ _PS_UTF8_PREAMBLE = (
     "try { chcp 65001 | Out-Null } catch {}\n"
     "$ProgressPreference = 'SilentlyContinue';\n"
 )
-_initialize = _winapi(_kernel, "InitializeProcThreadAttributeList", wt.BOOL, _PTR, wt.DWORD, wt.DWORD,
-                      ct.POINTER(_SIZE))
-_update = _winapi(_kernel, "UpdateProcThreadAttribute", wt.BOOL, _PTR, wt.DWORD, _SIZE, _PTR, _SIZE, _PTR, _PTR)
-_delete = _winapi(_kernel, "DeleteProcThreadAttributeList", None, _PTR)
-_create = _winapi(_kernel, "CreateProcessW", wt.BOOL, wt.LPCWSTR, wt.LPWSTR, _PTR, _PTR, wt.BOOL, wt.DWORD,
-                  _PTR, wt.LPCWSTR, ct.POINTER(_StartupInfoEx), ct.POINTER(_ProcessInfo))
-_wait = _winapi(_kernel, "WaitForSingleObject", wt.DWORD, wt.HANDLE, wt.DWORD)
-_resume = _winapi(_kernel, "ResumeThread", wt.DWORD, wt.HANDLE)
-_exit_code = _winapi(_kernel, "GetExitCodeProcess", wt.BOOL, wt.HANDLE, ct.POINTER(wt.DWORD))
-_terminate = _winapi(_kernel, "TerminateProcess", wt.BOOL, wt.HANDLE, wt.UINT)
-_close = _winapi(_kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
-_open_thread = _winapi(_kernel, "OpenThread", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
-_cancel_read = _winapi(_kernel, "CancelSynchronousIo", wt.BOOL, wt.HANDLE)
+if os.name == "nt" and _kernel is not None:
+    _initialize = _winapi(_kernel, "InitializeProcThreadAttributeList", wt.BOOL, _PTR, wt.DWORD, wt.DWORD,
+                          ct.POINTER(_SIZE))
+    _update = _winapi(_kernel, "UpdateProcThreadAttribute", wt.BOOL, _PTR, wt.DWORD, _SIZE, _PTR, _SIZE, _PTR, _PTR)
+    _delete = _winapi(_kernel, "DeleteProcThreadAttributeList", None, _PTR)
+    _create = _winapi(_kernel, "CreateProcessW", wt.BOOL, wt.LPCWSTR, wt.LPWSTR, _PTR, _PTR, wt.BOOL, wt.DWORD,
+                      _PTR, wt.LPCWSTR, ct.POINTER(_StartupInfoEx), ct.POINTER(_ProcessInfo))
+    _wait = _winapi(_kernel, "WaitForSingleObject", wt.DWORD, wt.HANDLE, wt.DWORD)
+    _resume = _winapi(_kernel, "ResumeThread", wt.DWORD, wt.HANDLE)
+    _exit_code = _winapi(_kernel, "GetExitCodeProcess", wt.BOOL, wt.HANDLE, ct.POINTER(wt.DWORD))
+    _terminate = _winapi(_kernel, "TerminateProcess", wt.BOOL, wt.HANDLE, wt.UINT)
+    _close = _winapi(_kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
+    _open_thread = _winapi(_kernel, "OpenThread", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
+    _cancel_read = _winapi(_kernel, "CancelSynchronousIo", wt.BOOL, wt.HANDLE)
+else:
+    _initialize = _update = _delete = _create = _wait = _resume = None
+    _exit_code = _terminate = _close = _open_thread = _cancel_read = None
 
 _DESTRUCTIVE = re.compile(
     r"(?<![\w.-])(?:format(?:-volume)?|diskpart|(?:clear|initialize|set)-disk|"
     r"shutdown|(?:stop|restart)-computer|runas)(?:\.exe)?(?![\w.-])", re.IGNORECASE,
 )
+_DESTRUCTIVE_UNIX = re.compile(
+    r"(?:rm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+/(?:\s|$)|"
+    r"\b(?:shutdown|reboot|halt|poweroff|mkfs(?:\.[a-z0-9]+)?|diskutil\s+(?:erase|zero|partition))\b)",
+    re.IGNORECASE,
+)
+
+
+def run_macos_zsh(
+    command: str,
+    cwd: Path,
+    *,
+    timeout_s: float = 30.0,
+    protected: tuple[Path, ...] = (),
+) -> dict:
+    """Execute a bounded macOS zsh command under UTF-8 locale with protected path & destructive guards."""
+    if not command.strip() or "\0" in command or len(command) > _PS_SCRIPT_MAX_CHARS:
+        raise ActionRejected("Supply a supported Shell engine and nonempty command.", code="shell_input_invalid")
+    if _DESTRUCTIVE_UNIX.search(command):
+        raise ActionRejected("Destructive shell commands are not permitted.", code="shell_command_denied")
+    resolved_cwd = cwd.resolve()
+    if not resolved_cwd.is_dir() or is_protected_directory(resolved_cwd) or any(
+        resolved_cwd == p or resolved_cwd.is_relative_to(p) for p in protected
+    ):
+        raise ActionRejected("The Shell working directory is protected or unavailable.", code="shell_cwd_denied")
+    env = os.environ.copy()
+    env["LC_ALL"] = "en_US.UTF-8"
+    env["LANG"] = "en_US.UTF-8"
+    env["PYTHONUTF8"] = "1"
+    proc = subprocess.Popen(
+        ["/bin/zsh", "-lc", command],
+        cwd=str(resolved_cwd),
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        shell=False,
+        **subprocess_creation_kwargs(),
+    )
+    try:
+        stdout_bytes, stderr_bytes = proc.communicate(timeout=max(1.0, float(timeout_s)))
+    except subprocess.TimeoutExpired:
+        terminate_process_tree(proc.pid, proc=proc, timeout_s=1.0)
+        raise ActionRejected("The Shell command timed out.", code="shell_timeout")
+    return {
+        "engine": "zsh",
+        "exit_code": int(proc.returncode or 0),
+        "stdout": stdout_bytes[:_OUTPUT_BYTES].decode("utf-8", errors="replace"),
+        "stderr": stderr_bytes[:_OUTPUT_BYTES].decode("utf-8", errors="replace"),
+        "truncated": len(stdout_bytes) > _OUTPUT_BYTES or len(stderr_bytes) > _OUTPUT_BYTES,
+    }
 _ENVIRONMENT = {
     "APPDATA", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "HOMEDRIVE", "HOMEPATH",
     "LOCALAPPDATA", "NUMBER_OF_PROCESSORS", "PATH", "PATHEXT", "PROCESSOR_ARCHITECTURE",

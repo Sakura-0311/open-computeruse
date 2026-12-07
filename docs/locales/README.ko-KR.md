@@ -1,4 +1,4 @@
-# Gemini Computer Use MCP (v1.7.5) — 한국어 빠른 시작
+# Open Computer Use MCP (v3.0.1) — 한국어 빠른 시작
 
 > 이 배포 패키지의 기본 UI 언어는 **한국어 (`ko-KR`)**입니다(`package-locale.json` 참조). `Gemini MCP.exe` 우측 상단 드롭다운에서 언제든 9개 언어로 전환할 수 있으며, 설정은 `%LOCALAPPDATA%\GeminiComputerUseMCP\`에 저장됩니다.
 
@@ -15,7 +15,7 @@
 {
   "mcpServers": {
     "gemini-computer-use": {
-      "command": "gemini-computer-use-mcp",
+      "command": "open-computeruse",
       "args": ["--stdio"]
     }
   }
@@ -35,3 +35,11 @@
 
 - **포트 사용 중**: 이미 실행 중인 `Gemini MCP.exe` 또는 백엔드 프로세스를 종료한 후 다시 시도하세요.
 - **업데이트 로그**: `%LOCALAPPDATA%\GeminiComputerUseMCP\update.log`를 확인하세요.
+
+## 도메인 없는 확장 모드(Tailscale Funnel)
+
+자체 도메인이나 VPS가 없다면 Tailscale Funnel로 고정 HTTPS 공용 주소(`https://<node>.<tailnet>.ts.net/mcp`)를 사용할 수 있습니다.
+
+1. 이 PC에 Tailscale을 설치하고 로그인합니다.
+2. Tailscale 관리 콘솔에서 이 노드의 HTTPS 및 Funnel을 활성화합니다.
+3. `Gemini MCP.exe`에서 로컬 서비스를 시작한 뒤 **도메인 없는 확장 모드(Tailscale Funnel)**를 켜고 주소를 복사합니다.

@@ -1,4 +1,4 @@
-# Gemini Computer Use MCP (v1.7.5) — 繁體中文使用指南
+# Open Computer Use MCP (v3.0.1) — 繁體中文使用指南
 
 > 本壓縮檔預設介面語言為 **繁體中文 (`zh-TW`)**（由同目錄 `package-locale.json` 指定）。您亦可隨時在 `Gemini MCP.exe` 頂部語言下拉選單切換至其他語言，偏好會儲存在 `%LOCALAPPDATA%\GeminiComputerUseMCP\`。
 
@@ -15,7 +15,7 @@
 {
   "mcpServers": {
     "gemini-computer-use": {
-      "command": "gemini-computer-use-mcp",
+      "command": "open-computeruse",
       "args": ["--stdio"]
     }
   }
@@ -36,3 +36,11 @@
 
 - **連接埠被佔用**：確認是否已有其他 `Gemini MCP.exe` 或背景啟動器在執行，先停止後再啟動。
 - **更新與日誌**：請檢查 `%LOCALAPPDATA%\GeminiComputerUseMCP\update.log`。
+
+## 無網域擴充模式（Tailscale Funnel）
+
+沒有自備網域與 VPS 時，可透過 Tailscale Funnel 取得固定 HTTPS 公網位址（`https://<node>.<tailnet>.ts.net/mcp`）：
+
+1. 在本機安裝並登入 Tailscale 用戶端。
+2. 在 Tailscale 管理後台為目前節點啟用 HTTPS 與 Funnel 權限。
+3. 啟動 `Gemini MCP.exe` 本地服務後，於「無網域擴充模式（Tailscale Funnel）」卡片點擊開啟並複製接入位址。

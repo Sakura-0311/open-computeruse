@@ -23,24 +23,31 @@ class Blob(ct.Structure):
     _fields_ = [("size", wt.DWORD), ("data", ct.POINTER(ct.c_ubyte))]
 
 
-crypt32 = ct.WinDLL("crypt32", use_last_error=True)
-kernel32 = ct.WinDLL("kernel32", use_last_error=True)
-crypt32.CryptProtectData.argtypes = [
-    ct.POINTER(Blob), wt.LPCWSTR, ct.POINTER(Blob), ct.c_void_p,
-    ct.c_void_p, wt.DWORD, ct.POINTER(Blob),
-]
-crypt32.CryptUnprotectData.argtypes = [
-    ct.POINTER(Blob), ct.c_void_p, ct.POINTER(Blob), ct.c_void_p,
-    ct.c_void_p, wt.DWORD, ct.POINTER(Blob),
-]
-crypt32.CryptProtectData.restype = wt.BOOL
-crypt32.CryptUnprotectData.restype = wt.BOOL
-kernel32.LocalFree.argtypes = [ct.c_void_p]
-kernel32.LocalFree.restype = ct.c_void_p
+if os.name == "nt":
+    crypt32 = ct.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ct.WinDLL("kernel32", use_last_error=True)
+    crypt32.CryptProtectData.argtypes = [
+        ct.POINTER(Blob), wt.LPCWSTR, ct.POINTER(Blob), ct.c_void_p,
+        ct.c_void_p, wt.DWORD, ct.POINTER(Blob),
+    ]
+    crypt32.CryptUnprotectData.argtypes = [
+        ct.POINTER(Blob), ct.c_void_p, ct.POINTER(Blob), ct.c_void_p,
+        ct.c_void_p, wt.DWORD, ct.POINTER(Blob),
+    ]
+    crypt32.CryptProtectData.restype = wt.BOOL
+    crypt32.CryptUnprotectData.restype = wt.BOOL
+    kernel32.LocalFree.argtypes = [ct.c_void_p]
+    kernel32.LocalFree.restype = ct.c_void_p
+else:
+    crypt32 = None
+    kernel32 = None
 CLIENT_CREDENTIALS = ("spark-web", "gemini-windows")
 
 
 def dpapi(value: bytes, *, protect: bool) -> bytes:
+    if os.name != "nt":
+        # Non-Windows POSIX fallback: store inside 0600-permissioned per-user state files.
+        return value
     source_buffer = (ct.c_ubyte * len(value)).from_buffer_copy(value)
     source = Blob(len(value), source_buffer)
     result = Blob()
@@ -77,6 +84,8 @@ class LocalState:
             return
         temporary = self.folder / f"token-{secrets.token_hex(8)}.tmp"
         temporary.write_bytes(dpapi(secrets.token_urlsafe(32).encode("ascii"), protect=True))
+        if os.name != "nt":
+            os.chmod(temporary, 0o600)
         try:
             os.rename(temporary, self.token_path)
         except FileExistsError:
@@ -206,7 +215,7 @@ class LocalState:
         with self.audit_lock:
             if not self.audit_path.exists():
                 return []
-            lines = self.audit_path.read_text(encoding="utf-8").splitlines()
+            lines = [line for line in self.audit_path.read_text(encoding="utf-8").splitlines() if line.strip()]
         if client_id is None:
             return [json.loads(line) for line in lines[-limit:]]
         matches = []

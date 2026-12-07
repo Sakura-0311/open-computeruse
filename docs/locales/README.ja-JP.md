@@ -1,4 +1,4 @@
-# Gemini Computer Use MCP (v1.7.5) — 日本語クイックスタート
+# Open Computer Use MCP (v3.0.1) — 日本語クイックスタート
 
 > このパッケージの初期表示言語は **日本語 (`ja-JP`)** です（`package-locale.json` で指定）。`Gemini MCP.exe` 右上の言語メニューからいつでも 9 言語を切り替え可能で、設定は `%LOCALAPPDATA%\GeminiComputerUseMCP\` に保存されます。
 
@@ -15,7 +15,7 @@
 {
   "mcpServers": {
     "gemini-computer-use": {
-      "command": "gemini-computer-use-mcp",
+      "command": "open-computeruse",
       "args": ["--stdio"]
     }
   }
@@ -35,3 +35,11 @@
 
 - **ポート使用中エラー**：既存の `Gemini MCP.exe` や Python プロセスを停止してから再起動してください。
 - **更新ログの確認**：`%LOCALAPPDATA%\GeminiComputerUseMCP\update.log` を確認してください。
+
+## ドメイン不要拡張モード（Tailscale Funnel）
+
+独自ドメインや VPS がない場合は、Tailscale Funnel を使って固定 HTTPS 公開 URL（`https://<node>.<tailnet>.ts.net/mcp`）を取得できます。
+
+1. この PC に Tailscale をインストールしてサインインします。
+2. Tailscale 管理コンソールでこのノードの HTTPS と Funnel を有効にします。
+3. `Gemini MCP.exe` でローカルサービスを起動し、「ドメイン不要拡張モード（Tailscale Funnel）」を有効にして URL をコピーします。

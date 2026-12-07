@@ -6,7 +6,10 @@ dist/
 __pycache__/
 *.pyc
 .env
+mcp-endpoint.json
 oauth-clients.json
+oauth-access-tokens.json
+tunnel-extension.json
 *.log
 *.db
 *.db-wal

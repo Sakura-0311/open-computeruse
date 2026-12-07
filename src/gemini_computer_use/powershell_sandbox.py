@@ -3,8 +3,11 @@
 from contextlib import ExitStack
 import ctypes as ct
 from ctypes import wintypes as wt
-import msvcrt
 import os
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 from pathlib import Path
 import secrets
 from subprocess import list2cmdline

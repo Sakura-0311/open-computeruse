@@ -136,7 +136,7 @@ namespace GeminiMcpDesktop
 
             if (GetConsoleWindow() == IntPtr.Zero && !AllocConsole())
                 return 3;
-            SetConsoleTitleW("Gemini MCP · " + string.Join(" ", args, 2, args.Length - 2));
+            SetConsoleTitleW("Open Computer Use · " + string.Join(" ", args, 2, args.Length - 2));
 
             // Re-enable CTRL+C for this process group so the interpreter inherits it.
             SetConsoleCtrlHandler(IntPtr.Zero, false);

@@ -35,7 +35,7 @@
 | Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.1/Open-Computer-Use-v3.0.1-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
 | Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.1/Open-Computer-Use-v3.0.1-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
 | 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.1/Open-Computer-Use-v3.0.1-win64.zip) | — |
-| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v2.0.0/Gemini-Computer-Use-v2.0.0-macOS-Beta.zip) | — |
+| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.1/Open-Computer-Use-v3.0.1-macOS-Beta.zip) | — |
 
 - **最新版本 / Latest Release**：<https://github.com/Sakura-0311/open-computeruse/releases/latest>
 - **PyPI / `--stdio` CLI**：`pip install open-computeruse` → `open-computeruse --stdio`

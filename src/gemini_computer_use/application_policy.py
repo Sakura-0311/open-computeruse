@@ -2,14 +2,17 @@
 
 from contextlib import contextmanager, suppress
 from ctypes import (
-    POINTER, Structure, WinDLL, byref, c_int64, c_uint, c_uint16, c_void_p, cast, create_string_buffer, sizeof, wstring_at,
+    POINTER, Structure, byref, c_int64, c_uint, c_uint16, c_void_p, cast, create_string_buffer, sizeof, wstring_at,
 )
 from ctypes import wintypes
 from functools import lru_cache
 from hashlib import file_digest
 import json
-import msvcrt
 import os
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 from pathlib import Path
 import re
 import secrets
@@ -139,9 +142,15 @@ class _BasicFileInfo(Structure):
     ]
 
 
-_basic_file_info = WinDLL("kernel32", use_last_error=True).GetFileInformationByHandleEx
-_basic_file_info.argtypes = [wintypes.HANDLE, wintypes.DWORD, POINTER(_BasicFileInfo), wintypes.DWORD]
-_basic_file_info.restype = wintypes.BOOL
+if os.name == "nt":
+    from ctypes import WinDLL
+
+    _basic_file_info = WinDLL("kernel32", use_last_error=True).GetFileInformationByHandleEx
+    _basic_file_info.argtypes = [wintypes.HANDLE, wintypes.DWORD, POINTER(_BasicFileInfo), wintypes.DWORD]
+    _basic_file_info.restype = wintypes.BOOL
+else:
+    WinDLL = None
+    _basic_file_info = None
 
 
 def _identity_stamp(info) -> tuple:
@@ -312,7 +321,8 @@ def eligible_full_access_window(window: dict) -> bool:
     }:
         return False
     title = _compact(window["title"])
-    if title in {"geminimcp连接控制台", "geminicomputeruse本机授权", "geminicomputeruse本机凭据"}:
+    if title in {"geminimcp连接控制台", "geminicomputeruse本机授权", "geminicomputeruse本机凭据",
+                 "opencomputeruse连接控制台", "opencomputeruse本机授权", "opencomputeruse本机凭据"}:
         return False
     return not any(term in title for term in (
         "windowssecurity", "credentialdialog", "networkcredentials", "passwordmanager",

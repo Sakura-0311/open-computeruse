@@ -64,7 +64,7 @@ class StdioAndRegistryTests(unittest.TestCase):
                 init_resp = read_msg()
                 self.assertEqual(init_resp["id"], 1)
                 self.assertIn("result", init_resp)
-                self.assertEqual(init_resp["result"]["serverInfo"]["name"], "Gemini-computeruse")
+                self.assertEqual(init_resp["result"]["serverInfo"]["name"], "open-computeruse")
                 self.assertEqual(init_resp["result"]["serverInfo"]["version"], VERSION)
 
                 # 2. initialized notification
@@ -102,20 +102,20 @@ class StdioAndRegistryTests(unittest.TestCase):
     def test_registry_manifests_and_github_workflow_validity(self):
         pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         version = pyproject["project"]["version"]
-        self.assertEqual(pyproject["project"]["name"], "gemini-computer-use-mcp")
+        self.assertEqual(pyproject["project"]["name"], "open-computeruse")
         self.assertEqual(
-            pyproject["project"]["scripts"]["gemini-computer-use-mcp"],
+            pyproject["project"]["scripts"]["open-computeruse"],
             "gemini_computer_use.__main__:main",
         )
 
         # server.json
         server_json = json.loads((REPO_ROOT / "server.json").read_text(encoding="utf-8"))
         self.assertIn("modelcontextprotocol.io/schemas/", server_json["$schema"])
-        self.assertEqual(server_json["name"], "io.github.Sakura-0311/gemini-computer-use-mcp")
+        self.assertEqual(server_json["name"], "io.github.Sakura-0311/open-computeruse")
         self.assertEqual(server_json["version"], version)
         pkg = server_json["packages"][0]
         self.assertEqual(pkg["registryType"], "pypi")
-        self.assertEqual(pkg["identifier"], "gemini-computer-use-mcp")
+        self.assertEqual(pkg["identifier"], "open-computeruse")
         self.assertEqual(pkg["version"], version)
         self.assertEqual(pkg["runtimeHint"], "uvx")
         self.assertEqual(pkg["transport"]["type"], "stdio")
@@ -131,7 +131,7 @@ class StdioAndRegistryTests(unittest.TestCase):
 
         # llms.txt
         llms = (REPO_ROOT / "llms.txt").read_text(encoding="utf-8")
-        self.assertIn("uvx gemini-computer-use-mcp --stdio", llms)
+        self.assertIn("uvx open-computeruse --stdio", llms)
         self.assertIn("GeminiComputerUseMCP", llms)
 
         # smithery.yaml & .github/workflows/release.yml YAML validation

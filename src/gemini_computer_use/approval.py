@@ -12,13 +12,13 @@ import unicodedata
 from collections.abc import Callable
 from typing import Literal
 
-from . import SERVER_NAME
+from . import BRAND_NAME, SERVER_NAME
 
 
 STOP_HOTKEY_LABEL = "Ctrl+Alt+F11"
 FULL_ACCESS_STOP_HOTKEY_LABEL = "Esc"
 _LOGGER = logging.getLogger(__name__)
-_DIALOG_TITLE = f"{SERVER_NAME} — 本机授权"
+_DIALOG_TITLE = f"{BRAND_NAME} — 本机授权"
 _APPROVE = 100
 _CANCEL = 2
 _COUNTDOWN = 101
@@ -73,7 +73,7 @@ def _request_approval(
         return _CANCEL
     try:
         summary = "\r\n\r\n".join((
-            f"请求来源　{SERVER_NAME}",
+            f"请求来源　{BRAND_NAME}",
             f"风险级别　{_display_value(risk, 24)}",
             f"操作　{_display_value(action, 120)}",
             f"目标　{_display_value(target, 512)}",

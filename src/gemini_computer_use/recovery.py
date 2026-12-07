@@ -5,10 +5,28 @@ import re
 
 
 _HINTS = {
+    "WINDOW_NOT_FOUND": (
+        "select_and_observe",
+        "No visible window matched window_hint. Pick a title/process from the returned candidates and call select_and_observe or select_window.",
+    ),
+    "AMBIGUOUS_WINDOW": (
+        "select_and_observe",
+        "Multiple windows matched window_hint. Provide a more specific window_hint or call select_window with the chosen window reference.",
+    ),
     "LOCK_HELD": (
         "hub_lock",
         "Another agent currently holds the required window or foreground_input lock. "
         "Wait via hub_lock(action='acquire', wait_timeout_s=...) or coordinate via hub_mail.",
+    ),
+    "MACOS_ACCESSIBILITY_DENIED": (
+        "local_permission_grant",
+        "macOS Accessibility permission is required. Open System Settings -> Privacy & Security -> Accessibility "
+        "(x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility) and enable this host app.",
+    ),
+    "MACOS_SCREEN_RECORDING_DENIED": (
+        "local_permission_grant",
+        "macOS Screen Recording permission is required. Open System Settings -> Privacy & Security -> Screen Recording "
+        "(x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture) and enable this host app.",
     ),
     "TASK_ALREADY_CLAIMED": (
         "hub_task",
@@ -30,7 +48,7 @@ _HINTS = {
     "operation_cancelled": ("observe_window", "Observe the window before deciding what to do next."),
     "approval_unavailable": ("await_local_approval", "Wait for a new local instruction before requesting approval again."),
     "scope_not_granted": (
-        "local_restart", "Select the required permission scope in the Gemini MCP console and restart the service.",
+        "local_restart", "Select the required permission scope in the Open Computer Use console and restart the service.",
     ),
     "window_unavailable": ("list_windows", "Find the intended window again and obtain a current lease."),
     "window_minimized": ("focus_window", "Restore or focus the authorized window first, then observe it again."),
@@ -96,6 +114,7 @@ _NOT_EXECUTED_NOT_RETRYABLE = frozenset({
     "viewport_unverified", "tab_lease_revoked",
     "browser_human_verification_required", "browser_interactive_sign_in_required",
     "browser_client_certificate_required", "browser_real_tab_route", "browser_http_error",
+    "MACOS_ACCESSIBILITY_DENIED", "MACOS_SCREEN_RECORDING_DENIED",
 })
 
 

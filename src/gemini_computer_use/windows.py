@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import csv
 import ctypes
-from _ctypes import COMError
+try:
+    from _ctypes import COMError
+except ImportError:
+    class COMError(OSError):
+        pass
 from array import array
 from collections import deque
 from contextlib import contextmanager
@@ -13,6 +17,7 @@ from datetime import datetime, timezone
 from io import BytesIO, StringIO
 from pathlib import Path, PureWindowsPath
 import ntpath
+import os
 import re
 import subprocess
 import sys
@@ -80,10 +85,14 @@ def weak_uia_window(window: dict, elements, *, allowlist=(), denylist=()) -> boo
 
 
 
-_MONITOR_CALLBACK = ctypes.WINFUNCTYPE(
-    wintypes.BOOL, wintypes.HANDLE, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM
-)
-_WINDOW_CALLBACK = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+if os.name == "nt":
+    _MONITOR_CALLBACK = ctypes.WINFUNCTYPE(
+        wintypes.BOOL, wintypes.HANDLE, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM
+    )
+    _WINDOW_CALLBACK = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+else:
+    _MONITOR_CALLBACK = None
+    _WINDOW_CALLBACK = None
 
 
 class _MonitorInfo(ctypes.Structure):
@@ -103,10 +112,13 @@ def _winapi(dll, name, result, *arguments):
     return function
 
 
-_user = ctypes.WinDLL("user32", use_last_error=True)
-_kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-_wts = ctypes.WinDLL("wtsapi32", use_last_error=True)
-_dwm = ctypes.WinDLL("dwmapi", use_last_error=True)
+if os.name == "nt":
+    _user = ctypes.WinDLL("user32", use_last_error=True)
+    _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    _wts = ctypes.WinDLL("wtsapi32", use_last_error=True)
+    _dwm = ctypes.WinDLL("dwmapi", use_last_error=True)
+else:
+    _user = _kernel = _wts = _dwm = None
 _handle = wintypes.HANDLE
 _hwnd = wintypes.HWND
 _dword = wintypes.DWORD
@@ -117,66 +129,79 @@ _dword_pointer = ctypes.POINTER(_dword)
 _rect_pointer = ctypes.POINTER(wintypes.RECT)
 _filetime_pointer = ctypes.POINTER(wintypes.FILETIME)
 
-_input_desktop = _winapi(_user, "OpenInputDesktop", _handle, _dword, _bool, _dword)
-_close_desktop = _winapi(_user, "CloseDesktop", _bool, _handle)
-_window_station = _winapi(_user, "GetProcessWindowStation", _handle)
-_thread_desktop = _winapi(_user, "GetThreadDesktop", _handle, _dword)
-_thread_id = _winapi(_kernel, "GetCurrentThreadId", _dword)
-_object_info = _winapi(
-    _user, "GetUserObjectInformationW", _bool, _handle, _int, ctypes.c_void_p, _dword, _dword_pointer
-)
-_session_info = _winapi(
-    _wts, "WTSQuerySessionInformationW", _bool, _handle, _dword, _int,
-    ctypes.POINTER(ctypes.c_void_p), _dword_pointer,
-)
-_free_wts = _winapi(_wts, "WTSFreeMemory", None, ctypes.c_void_p)
-_foreground = _winapi(_user, "GetForegroundWindow", _hwnd)
-_console_window = _winapi(_kernel, "GetConsoleWindow", _hwnd)
-_set_foreground = _winapi(_user, "SetForegroundWindow", _bool, _hwnd)
-_show_window = _winapi(_user, "ShowWindowAsync", _bool, _hwnd, _int)
-_enum_windows = _winapi(_user, "EnumWindows", _bool, _WINDOW_CALLBACK, wintypes.LPARAM)
-_is_window = _winapi(_user, "IsWindow", _bool, _hwnd)
-_visible = _winapi(_user, "IsWindowVisible", _bool, _hwnd)
-_minimized = _winapi(_user, "IsIconic", _bool, _hwnd)
-_dwm_attribute = _winapi(_dwm, "DwmGetWindowAttribute", ctypes.c_long, _hwnd, _dword, ctypes.c_void_p, _dword)
-_window_rect = _winapi(_user, "GetWindowRect", _bool, _hwnd, _rect_pointer)
-_client_rect = _winapi(_user, "GetClientRect", _bool, _hwnd, _rect_pointer)
-_map_window_points = _winapi(_user, "MapWindowPoints", _int, _hwnd, _hwnd, ctypes.POINTER(_point), wintypes.UINT)
-_window_title = _winapi(_user, "GetWindowTextW", _int, _hwnd, wintypes.LPWSTR, _int)
-_window_class = _winapi(_user, "GetClassNameW", _int, _hwnd, wintypes.LPWSTR, _int)
-_window_style = _winapi(
-    _user, "GetWindowLongPtrW" if ctypes.sizeof(ctypes.c_void_p) == 8 else "GetWindowLongW",
-    ctypes.c_ssize_t, _hwnd, _int,
-)
-_window_owner = _winapi(_user, "GetWindowThreadProcessId", _dword, _hwnd, _dword_pointer)
-_owned_by = _winapi(_user, "GetWindow", _hwnd, _hwnd, wintypes.UINT)
-_display_affinity = _winapi(_user, "GetWindowDisplayAffinity", _bool, _hwnd, _dword_pointer)
-_window_from_point = _winapi(_user, "WindowFromPoint", _hwnd, _point)
-_ancestor = _winapi(_user, "GetAncestor", _hwnd, _hwnd, wintypes.UINT)
-_window_dpi = _winapi(_user, "GetDpiForWindow", wintypes.UINT, _hwnd)
-_thread_dpi = _winapi(_user, "SetThreadDpiAwarenessContext", _handle, _handle)
-_process_dpi = _winapi(_user, "SetProcessDpiAwarenessContext", _bool, _handle)
-
 
 def enable_per_monitor_dpi() -> None:
+    if os.name != "nt" or _process_dpi is None:
+        return
     # A manifest or a host may already have set process DPI. Geometry helpers
     # additionally enter the required thread context before reading bounds.
     _process_dpi(ctypes.c_void_p(-4))  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
-_monitor_list = _winapi(
-    _user, "EnumDisplayMonitors", _bool, wintypes.HDC, _rect_pointer, _MONITOR_CALLBACK, wintypes.LPARAM
-)
-_monitor_info = _winapi(_user, "GetMonitorInfoW", _bool, _handle, ctypes.POINTER(_MonitorInfo))
-_monitor_dpi = _winapi(ctypes.WinDLL("shcore", use_last_error=True), "GetDpiForMonitor",
-                      ctypes.c_long, _handle, ctypes.c_int, _dword_pointer, _dword_pointer)
-_open_process = _winapi(_kernel, "OpenProcess", _handle, _dword, _bool, _dword)
-_process_image = _winapi(
-    _kernel, "QueryFullProcessImageNameW", _bool, _handle, _dword, wintypes.LPWSTR, _dword_pointer
-)
-_process_times = _winapi(
-    _kernel, "GetProcessTimes", _bool, _handle,
-    _filetime_pointer, _filetime_pointer, _filetime_pointer, _filetime_pointer,
-)
-_close_handle = _winapi(_kernel, "CloseHandle", _bool, _handle)
+
+
+if os.name == "nt":
+    _input_desktop = _winapi(_user, "OpenInputDesktop", _handle, _dword, _bool, _dword)
+    _close_desktop = _winapi(_user, "CloseDesktop", _bool, _handle)
+    _window_station = _winapi(_user, "GetProcessWindowStation", _handle)
+    _thread_desktop = _winapi(_user, "GetThreadDesktop", _handle, _dword)
+    _thread_id = _winapi(_kernel, "GetCurrentThreadId", _dword)
+    _object_info = _winapi(
+        _user, "GetUserObjectInformationW", _bool, _handle, _int, ctypes.c_void_p, _dword, _dword_pointer
+    )
+    _session_info = _winapi(
+        _wts, "WTSQuerySessionInformationW", _bool, _handle, _dword, _int,
+        ctypes.POINTER(ctypes.c_void_p), _dword_pointer,
+    )
+    _free_wts = _winapi(_wts, "WTSFreeMemory", None, ctypes.c_void_p)
+    _foreground = _winapi(_user, "GetForegroundWindow", _hwnd)
+    _console_window = _winapi(_kernel, "GetConsoleWindow", _hwnd)
+    _set_foreground = _winapi(_user, "SetForegroundWindow", _bool, _hwnd)
+    _show_window = _winapi(_user, "ShowWindowAsync", _bool, _hwnd, _int)
+    _enum_windows = _winapi(_user, "EnumWindows", _bool, _WINDOW_CALLBACK, wintypes.LPARAM)
+    _is_window = _winapi(_user, "IsWindow", _bool, _hwnd)
+    _visible = _winapi(_user, "IsWindowVisible", _bool, _hwnd)
+    _minimized = _winapi(_user, "IsIconic", _bool, _hwnd)
+    _dwm_attribute = _winapi(_dwm, "DwmGetWindowAttribute", ctypes.c_long, _hwnd, _dword, ctypes.c_void_p, _dword)
+    _window_rect = _winapi(_user, "GetWindowRect", _bool, _hwnd, _rect_pointer)
+    _client_rect = _winapi(_user, "GetClientRect", _bool, _hwnd, _rect_pointer)
+    _map_window_points = _winapi(_user, "MapWindowPoints", _int, _hwnd, _hwnd, ctypes.POINTER(_point), wintypes.UINT)
+    _window_title = _winapi(_user, "GetWindowTextW", _int, _hwnd, wintypes.LPWSTR, _int)
+    _window_class = _winapi(_user, "GetClassNameW", _int, _hwnd, wintypes.LPWSTR, _int)
+    _window_style = _winapi(
+        _user, "GetWindowLongPtrW" if ctypes.sizeof(ctypes.c_void_p) == 8 else "GetWindowLongW",
+        ctypes.c_ssize_t, _hwnd, _int,
+    )
+    _window_owner = _winapi(_user, "GetWindowThreadProcessId", _dword, _hwnd, _dword_pointer)
+    _owned_by = _winapi(_user, "GetWindow", _hwnd, _hwnd, wintypes.UINT)
+    _display_affinity = _winapi(_user, "GetWindowDisplayAffinity", _bool, _hwnd, _dword_pointer)
+    _window_from_point = _winapi(_user, "WindowFromPoint", _hwnd, _point)
+    _ancestor = _winapi(_user, "GetAncestor", _hwnd, _hwnd, wintypes.UINT)
+    _window_dpi = _winapi(_user, "GetDpiForWindow", wintypes.UINT, _hwnd)
+    _thread_dpi = _winapi(_user, "SetThreadDpiAwarenessContext", _handle, _handle)
+    _process_dpi = _winapi(_user, "SetProcessDpiAwarenessContext", _bool, _handle)
+    _monitor_list = _winapi(
+        _user, "EnumDisplayMonitors", _bool, wintypes.HDC, _rect_pointer, _MONITOR_CALLBACK, wintypes.LPARAM
+    )
+    _monitor_info = _winapi(_user, "GetMonitorInfoW", _bool, _handle, ctypes.POINTER(_MonitorInfo))
+    _monitor_dpi = _winapi(ctypes.WinDLL("shcore", use_last_error=True), "GetDpiForMonitor",
+                          ctypes.c_long, _handle, ctypes.c_int, _dword_pointer, _dword_pointer)
+    _open_process = _winapi(_kernel, "OpenProcess", _handle, _dword, _bool, _dword)
+    _process_image = _winapi(
+        _kernel, "QueryFullProcessImageNameW", _bool, _handle, _dword, wintypes.LPWSTR, _dword_pointer
+    )
+    _process_times = _winapi(
+        _kernel, "GetProcessTimes", _bool, _handle,
+        _filetime_pointer, _filetime_pointer, _filetime_pointer, _filetime_pointer,
+    )
+    _close_handle = _winapi(_kernel, "CloseHandle", _bool, _handle)
+else:
+    _input_desktop = _close_desktop = _window_station = _thread_desktop = _thread_id = None
+    _object_info = _session_info = _free_wts = _foreground = _console_window = None
+    _set_foreground = _show_window = _enum_windows = _is_window = _visible = _minimized = None
+    _dwm_attribute = _window_rect = _client_rect = _map_window_points = None
+    _window_title = _window_class = _window_style = _window_owner = _owned_by = None
+    _display_affinity = _window_from_point = _ancestor = _window_dpi = _thread_dpi = _process_dpi = None
+    _monitor_list = _monitor_info = _monitor_dpi = _open_process = _process_image = None
+    _process_times = _close_handle = None
 
 _SENSITIVE_PROCESSES = {
     "consent.exe", "credentialuibroker.exe", "lockapp.exe", "logonui.exe", "securityhealthsystray.exe",

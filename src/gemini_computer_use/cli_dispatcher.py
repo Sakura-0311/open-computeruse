@@ -73,33 +73,14 @@ def default_dispatch_adapters_path(base_dir: Path | None = None) -> Path:
     return (parent / "dispatch-adapters.json").resolve()
 
 
-def _creation_flags() -> int:
-    if os.name == "nt":
-        return (
-            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-            | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-        )
-    return 0
-
+from .platform_compat import (
+    is_protected_directory,
+    subprocess_creation_kwargs,
+    terminate_process_tree,
+)
 
 def _taskkill_tree(pid: int | None) -> None:
-    if pid is None or pid <= 0:
-        return
-    if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/PID", str(int(pid)), "/T", "/F"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=10.0,
-            shell=False,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
-        )
-    else:
-        try:
-            os.kill(pid, 9)
-        except OSError:
-            pass
+    terminate_process_tree(pid)
 
 
 @dataclass
@@ -355,7 +336,7 @@ class CliDispatcher:
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
                 shell=False,
-                creationflags=_creation_flags(),
+                **subprocess_creation_kwargs(),
             )
             if proc.poll() is None:
                 try:
@@ -428,15 +409,8 @@ class CliDispatcher:
         candidate = Path(text).expanduser().resolve(strict=True)
         if not candidate.is_dir():
             raise ValueError(f"cwd must be an existing directory: {candidate}")
-        # Reuse repo protection logic for OS/root folders while allowing explicit worktree dirs.
-        if len(candidate.parts) <= 1:
-            raise ValueError("Filesystem drive roots cannot be used as dispatch cwd.")
-        for env_key in ("SystemRoot", "WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"):
-            val = os.environ.get(env_key, "").strip()
-            if val:
-                sys_dir = Path(val).resolve()
-                if candidate == sys_dir or candidate.is_relative_to(sys_dir):
-                    raise ValueError(f"System directory cannot be used as dispatch cwd: {candidate}")
+        if is_protected_directory(candidate):
+            raise ValueError(f"System directory cannot be used as dispatch cwd: {candidate}")
         return candidate
 
     @staticmethod

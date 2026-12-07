@@ -3,16 +3,16 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [project]
-name = "gemini-computer-use-mcp"
-version = "1.8.0"
-description = "Windows Computer Use MCP with Streamable HTTP + OAuth 2.1 and local stdio transport"
+name = "open-computeruse"
+version = "3.0.1"
+description = "Cross-platform Computer Use MCP (Windows & macOS) with Lean 11-tool DSL, local OCR, Playbook replay, CDP browser bridge & OAuth 2.1"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 license = { text = "MIT" }
 authors = [{ name = "Sakura-0311" }]
-keywords = ["mcp", "windows", "computer-use", "automation", "oauth2"]
+keywords = ["mcp", "windows", "macos", "computer-use", "automation", "oauth2"]
 dependencies = [
-    "comtypes==1.5.0",
+    "comtypes==1.5.0; sys_platform == 'win32'",
     "mcp==2.3.0",
     "pillow==13.0.0",
     "uvicorn==0.54.0",
@@ -22,6 +22,13 @@ dependencies = [
     "winrt-Windows.Graphics.Imaging; sys_platform == 'win32'",
     "winrt-Windows.Media.Ocr; sys_platform == 'win32'",
     "winrt-Windows.Storage.Streams; sys_platform == 'win32'",
+    "windows-capture==2.0.1; sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "opencv-python-headless==5.1.0.95; sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "pyobjc-core>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-ApplicationServices>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-Vision>=10.0; sys_platform == 'darwin'",
 ]
 
 [project.urls]
@@ -30,8 +37,7 @@ Repository = "https://github.com/Sakura-0311/Gemini-computeruse"
 Issues = "https://github.com/Sakura-0311/Gemini-computeruse/issues"
 
 [project.scripts]
-gemini-computer-use-mcp = "gemini_computer_use.__main__:main"
-gemini-computer-use = "gemini_computer_use.__main__:main"
+open-computeruse = "gemini_computer_use.__main__:main"
 
 [project.optional-dependencies]
 browser = ["playwright==1.65.2"]
@@ -39,6 +45,9 @@ ocr = ["rapidocr==3.10.0", "onnxruntime==1.32.0"]
 capture = [
     "windows-capture==2.0.1; sys_platform == 'win32' and platform_machine == 'AMD64'",
     "opencv-python-headless==5.1.0.95; sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
+vision = [
+    "opencv-python-headless==5.1.0.95",
 ]
 
 [tool.hatch.build.targets.wheel]

@@ -25,7 +25,7 @@ import zipfile
 from . import VERSION
 from .oauth import _atomic_write_bytes, default_oauth_clients_path, default_user_data_dir
 
-DEFAULT_GITHUB_REPO = "Sakura-0311/Gemini-computeruse"
+DEFAULT_GITHUB_REPO = "Sakura-0311/open-computeruse"
 _USER_AGENT = "Gemini-ComputerUse-MCP-Updater/1.0"
 _VERSION_RE = re.compile(r"^v?(\d+(?:\.\d+)*)(?:[-+].*)?$", re.IGNORECASE)
 UPDATE_CHECK_TIMEOUT_SECONDS = 4.0
@@ -56,6 +56,8 @@ PRESERVED_FILENAMES = frozenset({
     "policy.json",
     "mcp-endpoint.json",
     "oauth-clients.json",
+    "oauth-access-tokens.json",
+    "tunnel-extension.json",
     ".env",
 })
 PRESERVED_SUFFIXES = (".dpapi", ".log", ".key", ".pem", ".sqlite", ".sqlite3", ".db")

@@ -33,6 +33,12 @@ MCP OAuth 除 `/mcp` 外，还需要访问资源/授权服务器元数据、`/au
 example.com {
     reverse_proxy 127.0.0.1:18001 {
         flush_interval -1
+        transport http {
+            keepalive 30s
+            response_header_timeout 120s
+            read_timeout 0
+            write_timeout 0
+        }
     }
 }
 ```
@@ -45,6 +51,12 @@ example.com {
     handle @gemini_mcp_oauth {
         reverse_proxy 127.0.0.1:18001 {
             flush_interval -1
+            transport http {
+                keepalive 30s
+                response_header_timeout 120s
+                read_timeout 0
+                write_timeout 0
+            }
         }
     }
     # 其它网站路由继续保留在此站点块中。
