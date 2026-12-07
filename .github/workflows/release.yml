@@ -129,6 +129,9 @@ jobs:
           ls -1 *.zip *.whl *.tar.gz 2>/dev/null | sort | xargs sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Mirror the checksum list without an extension
+        run: cp dist/SHA256SUMS.txt dist/SHA256SUMS
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -138,6 +141,7 @@ jobs:
             dist/*.whl
             dist/*.tar.gz
             dist/SHA256SUMS.txt
+            dist/SHA256SUMS
           generate_release_notes: true
           body: |
             ### Multi-Language Windows Packages (9 Locales)
