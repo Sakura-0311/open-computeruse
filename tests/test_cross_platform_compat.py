@@ -29,6 +29,7 @@ from gemini_computer_use.desktop_backend import (
     WindowsBackend,
     create_desktop_backend,
 )
+from gemini_computer_use.macos_permissions import check_macos_permissions
 from gemini_computer_use.state import LocalState
 
 
@@ -224,7 +225,11 @@ def test_desktop_backend_selection_and_macos_tcc(tmp_path: Path) -> None:
         assert isinstance(backend.is_interactive(), bool)  # console presence is environment-dependent
         tcc = backend.check_permissions()
         assert isinstance(tcc, TccPermissionStatus)
-        assert tcc.all_granted is False
+        # A CI runner may already report granted; prove the denied path explicitly.
+        assert isinstance(tcc.all_granted, bool)
+        denied = check_macos_permissions(accessibility_checker=lambda: False, screen_capture_checker=lambda: False)
+        assert denied.all_granted is False
+        assert "Missing" in denied.detail
         assert backend.list_windows() == []
 
     fake_observer = MagicMock()
