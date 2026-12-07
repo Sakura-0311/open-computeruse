@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -148,6 +149,7 @@ Write-Output 'OK'
                 text=True,
                 capture_output=True,
                 timeout=30,
+                env={key: value for key, value in os.environ.items() if key != "PSModulePath"},
             )
             self.assertEqual(proc.returncode, 0, msg=f"stdout={proc.stdout}\nstderr={proc.stderr}")
             self.assertIn("OK", proc.stdout)
@@ -174,6 +176,7 @@ Write-Output 'OK'
                 text=True,
                 capture_output=True,
                 timeout=120,
+                env={key: value for key, value in os.environ.items() if key != "PSModulePath"},
             )
             self.assertEqual(proc.returncode, 0, msg=f"stdout={proc.stdout}\nstderr={proc.stderr}")
 

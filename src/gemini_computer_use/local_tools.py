@@ -37,16 +37,29 @@ if os.name == "nt" and _kernel is not None:
                              ct.c_void_p, wt.DWORD)
     _close_file = _winapi(_kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
     _get_file_path = _winapi(_kernel, "GetFinalPathNameByHandleW", wt.DWORD, wt.HANDLE, wt.LPWSTR, wt.DWORD, wt.DWORD)
+    _long_path = _winapi(_kernel, "GetLongPathNameW", wt.DWORD, wt.LPCWSTR, wt.LPWSTR, wt.DWORD)
     _drive_type = _winapi(_kernel, "GetDriveTypeW", wt.UINT, wt.LPCWSTR)
 else:
-    _open_delete = _set_file_info = _close_file = _get_file_path = _drive_type = None
+    _open_delete = _set_file_info = _close_file = _get_file_path = _long_path = _drive_type = None
+
+
+def _verified_path(value: str) -> str:
+    """Expand an 8.3 short name (RUNNER~1) so both sides compare as the real path."""
+    if _long_path is None:
+        return value
+    buffer = ct.create_unicode_buffer(32768)
+    if 0 < _long_path(value, buffer, len(buffer)):
+        return buffer.value
+    return value
 
 
 def _verify_opened_path(handle: int, expected: Path) -> None:
     buffer = ct.create_unicode_buffer(32768)
     length = _get_file_path(handle, buffer, len(buffer), 0)
     path = buffer.value.removeprefix("\\\\?\\")
-    if not 0 < length < len(buffer) or Path(path) != expected:
+    opened = os.path.normcase(_verified_path(path))
+    approved = os.path.normcase(_verified_path(str(expected)))
+    if not 0 < length < len(buffer) or opened != approved:
         raise ActionRejected("Windows opened a different file path than the approved workspace path.")
 
 

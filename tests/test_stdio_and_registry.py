@@ -25,6 +25,7 @@ class StdioAndRegistryTests(unittest.TestCase):
                 "PYTHONPATH": str(REPO_ROOT / "src"),
                 "GEMINI_MCP_DISABLE_UPDATE_CHECK": "1",
                 "GEMINI_MCP_NO_HUB_BRIDGE": "1",
+                "GEMINI_MCP_TOOL_PROFILE": "full",
                 "PYTHONUTF8": "1",
             }
             proc = subprocess.Popen(
