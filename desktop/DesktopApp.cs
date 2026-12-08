@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -191,9 +192,13 @@ namespace GeminiMcpDesktop
         private readonly TextBlock coordinationTitle;
         private readonly TextBlock coordinationSummary;
         private readonly TextBlock coordinationDetails;
+        private readonly TextBlock authorizationProgressTitle;
+        private readonly TextBlock authorizationProgressStage;
+        private readonly TextBlock authorizationProgressDetail;
         private readonly Button releaseAllLocksButton;
         private readonly Button cancelAllDispatchesButton;
         private readonly DispatcherTimer coordinationTimer;
+        private readonly DispatcherTimer oauthCountdownTimer;
         private readonly TextBlock tailscaleTitle;
         private readonly TextBlock tailscaleStatus;
         private readonly Button tailscaleToggleButton;
@@ -260,6 +265,9 @@ namespace GeminiMcpDesktop
         private int coordinationProbeInProgress;
         private string coordinationFeedbackOverride;
         private DateTime coordinationFeedbackUntil;
+        private OAuthConsentWindow oauthPopup;
+        private string oauthDismissedRequestId;
+        private OAuthProgressSnapshot lastOAuthProgress;
 
         internal DesktopView(Window window, EventWaitHandle showWindowEvent)
         {
@@ -288,6 +296,9 @@ namespace GeminiMcpDesktop
             coordinationTitle = Find<TextBlock>("CoordinationTitle");
             coordinationSummary = Find<TextBlock>("CoordinationSummary");
             coordinationDetails = Find<TextBlock>("CoordinationDetails");
+            authorizationProgressTitle = Find<TextBlock>("AuthorizationProgressTitle");
+            authorizationProgressStage = Find<TextBlock>("AuthorizationProgressStage");
+            authorizationProgressDetail = Find<TextBlock>("AuthorizationProgressDetail");
             releaseAllLocksButton = Find<Button>("ReleaseAllLocksButton");
             cancelAllDispatchesButton = Find<Button>("CancelAllDispatchesButton");
             tailscaleTitle = Find<TextBlock>("TailscaleTitle");
@@ -342,6 +353,8 @@ namespace GeminiMcpDesktop
             connectorTimer.Tick += delegate { UpdateConnectorStatus(); };
             coordinationTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
             coordinationTimer.Tick += delegate { RefreshCoordinationStatusAsync(); };
+            oauthCountdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            oauthCountdownTimer.Tick += delegate { TickOAuthConsentWindow(); };
             fullAccessTunnelTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             fullAccessTunnelTimer.Tick += ProbeFullAccessTunnel;
             updateCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(24) };
@@ -399,6 +412,8 @@ namespace GeminiMcpDesktop
                 feedbackTimer.Stop();
                 connectorTimer.Stop();
                 coordinationTimer.Stop();
+                oauthCountdownTimer.Stop();
+                CloseOAuthConsentWindow();
                 fullAccessTunnelTimer.Stop();
                 updateCheckTimer.Stop();
                 if (breathingActive)
@@ -474,6 +489,8 @@ namespace GeminiMcpDesktop
             {
                 SelectLanguageInDropdown(I18n.CurrentLocale);
                 ApplyLanguage();
+                if (oauthPopup != null)
+                    oauthPopup.Retranslate();
                 ApplyMode(animate: false);
                 UpdateView();
                 UpdateConnectorStatus();
@@ -498,6 +515,8 @@ namespace GeminiMcpDesktop
             AutomationProperties.SetName(address, I18n.T("address.box_name"));
             Find<TextBlock>("ConnectorTitle").Text = I18n.T("connector.title");
             coordinationTitle.Text = I18n.T("coord.title");
+            authorizationProgressTitle.Text = I18n.T("oauth.card.title");
+            RenderOAuthProgress(lastOAuthProgress);
             Find<TextBlock>("ReleaseAllLocksLabel").Text = I18n.T("coord.release_locks");
             AutomationProperties.SetName(releaseAllLocksButton, I18n.T("coord.release_locks_name"));
             Find<TextBlock>("CancelAllDispatchesLabel").Text = I18n.T("coord.cancel_dispatches");
@@ -1917,6 +1936,26 @@ namespace GeminiMcpDesktop
             public string LocksSummary;
             public bool TunnelExtensionActive;
             public string TunnelExtensionMcpUrl;
+            public OAuthProgressSnapshot OAuthProgress;
+            public OAuthPendingSnapshot OAuthPending;
+        }
+
+        private sealed class OAuthProgressSnapshot
+        {
+            public string Stage;
+            public string ClientName;
+            public string Detail;
+            public long UpdatedAt;
+            public long ExpiresAt;
+            public bool Expired;
+        }
+
+        private sealed class OAuthPendingSnapshot
+        {
+            public string ReqId;
+            public string ClientName;
+            public string LocalCode;
+            public long ExpiresAt;
         }
 
         private static string GetHubRuntimePath()
@@ -2045,10 +2084,11 @@ namespace GeminiMcpDesktop
                         snap.TunnelExtensionMcpUrl = mcpUrlObj as string;
                 }
             }
+            ParseOAuthProgressPayload(root, snap);
             return snap;
         }
 
-        private static CoordinationSnapshot FetchCoordinationSnapshot()
+        private CoordinationSnapshot FetchCoordinationSnapshot(string root)
         {
             int port;
             string token;
@@ -2069,7 +2109,12 @@ namespace GeminiMcpDesktop
                     if (stream == null)
                         return null;
                     using (var reader = new System.IO.StreamReader(stream, Encoding.UTF8))
-                        return ParseCoordinationPayload(reader.ReadToEnd());
+                    {
+                        var snapshot = ParseCoordinationPayload(reader.ReadToEnd());
+                        if (snapshot != null)
+                            snapshot.OAuthPending = ReadOAuthPending(root);
+                        return snapshot;
+                    }
                 }
             }
         }
@@ -2083,7 +2128,7 @@ namespace GeminiMcpDesktop
                 CoordinationSnapshot snapshot = null;
                 try
                 {
-                    snapshot = FetchCoordinationSnapshot();
+                    snapshot = FetchCoordinationSnapshot(runtime.Root);
                 }
                 catch
                 {
@@ -2162,6 +2207,288 @@ namespace GeminiMcpDesktop
             releaseAllLocksButton.IsEnabled = snapshot.LockCount > 0;
             cancelAllDispatchesButton.IsEnabled = snapshot.RunningDispatches > 0;
             ApplyTailscaleState(snapshot.TunnelExtensionActive, snapshot.TunnelExtensionMcpUrl);
+            ApplyOAuthSnapshot(snapshot);
+        }
+
+        private void ApplyOAuthSnapshot(CoordinationSnapshot snapshot)
+        {
+            if (snapshot == null)
+                return;
+            RenderOAuthProgress(snapshot.OAuthProgress);
+            SyncOAuthConsentWindow(snapshot);
+        }
+
+        /// <summary>
+        /// Turns the backend's machine stage into one plain sentence plus the
+        /// client/detail/update stamp, so a "linking failed" report can be traced to its step.
+        /// </summary>
+        private void RenderOAuthProgress(OAuthProgressSnapshot progress)
+        {
+            lastOAuthProgress = progress;
+            if (authorizationProgressTitle == null)
+                return;
+            if (progress == null)
+            {
+                authorizationProgressStage.Text = I18n.T("oauth.card.empty");
+                authorizationProgressStage.Foreground = Muted;
+                authorizationProgressDetail.Text = "";
+                return;
+            }
+
+            var stage = progress.Stage;
+            Brush ink;
+            string line;
+            if (string.Equals(stage, "authorize_rejected", StringComparison.Ordinal))
+            {
+                ink = ErrorInk;
+                line = I18n.F("oauth.card.stage_authorize_rejected",
+                    string.IsNullOrEmpty(progress.Detail) ? "-" : progress.Detail);
+            }
+            else if (string.Equals(stage, "consent_pending", StringComparison.Ordinal))
+            {
+                if (progress.Expired)
+                {
+                    ink = ErrorInk;
+                    line = I18n.T("oauth.card.stage_consent_expired");
+                }
+                else
+                {
+                    ink = PendingInk;
+                    line = I18n.T("oauth.card.stage_consent_pending");
+                }
+            }
+            else if (string.Equals(stage, "code_rejected", StringComparison.Ordinal))
+            {
+                ink = ErrorInk;
+                line = I18n.T("oauth.card.stage_code_rejected");
+            }
+            else if (string.Equals(stage, "denied", StringComparison.Ordinal))
+            {
+                ink = ErrorInk;
+                line = I18n.T("oauth.card.stage_denied");
+            }
+            else if (string.Equals(stage, "code_accepted", StringComparison.Ordinal))
+            {
+                ink = PendingInk;
+                line = I18n.T("oauth.card.stage_code_accepted");
+            }
+            else if (string.Equals(stage, "token_exchanged", StringComparison.Ordinal))
+            {
+                ink = OnlineInk;
+                line = I18n.T("oauth.card.stage_token_exchanged");
+            }
+            else
+            {
+                ink = Muted;
+                line = I18n.F("oauth.card.stage_unknown", stage);
+            }
+
+            authorizationProgressStage.Text = line;
+            authorizationProgressStage.Foreground = ink;
+            authorizationProgressDetail.Text = ComposeOAuthDetail(progress);
+        }
+
+        private static string ComposeOAuthDetail(OAuthProgressSnapshot progress)
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrEmpty(progress.ClientName))
+                parts.Add(I18n.F("oauth.card.client", progress.ClientName));
+            parts.Add(I18n.F("oauth.card.updated", FormatOAuthClock(progress.UpdatedAt)));
+            if (!string.IsNullOrEmpty(progress.Detail))
+                parts.Add(I18n.F("oauth.card.detail", progress.Detail));
+            return string.Join(" · ", parts.ToArray());
+        }
+
+        private static string FormatOAuthClock(long epochSeconds)
+        {
+            if (epochSeconds <= 0)
+                return "--:--:--";
+            var stamp = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+                .AddSeconds(epochSeconds).ToLocalTime();
+            return stamp.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// Drives the code popup from the same admin-status poll the console already runs.
+        /// consent_pending (with a readable oauth-pending.json) opens or refreshes it;
+        /// token_exchanged / denied end it; everything else only touches the progress card.
+        /// </summary>
+        private void SyncOAuthConsentWindow(CoordinationSnapshot snapshot)
+        {
+            var progress = snapshot.OAuthProgress;
+            var pending = snapshot.OAuthPending;
+            var stage = progress == null ? null : progress.Stage;
+            var now = NowEpoch();
+
+            if (string.Equals(stage, "token_exchanged", StringComparison.Ordinal) ||
+                string.Equals(stage, "denied", StringComparison.Ordinal))
+            {
+                if (oauthPopup != null && !oauthPopup.IsTerminal)
+                    oauthPopup.ApplyTerminal(string.Equals(stage, "token_exchanged", StringComparison.Ordinal));
+                return;
+            }
+            if (string.Equals(stage, "code_accepted", StringComparison.Ordinal))
+            {
+                if (oauthPopup != null && !oauthPopup.IsTerminal)
+                    oauthPopup.ApplyAccepted();
+                return;
+            }
+            if (!string.Equals(stage, "consent_pending", StringComparison.Ordinal))
+                return;
+            if (pending == null || string.IsNullOrEmpty(pending.LocalCode))
+                return;
+            if (oauthPopup == null && string.Equals(oauthDismissedRequestId, pending.ReqId, StringComparison.Ordinal))
+                return;
+            EnsureOAuthConsentWindow();
+            oauthPopup.ApplyConsent(pending.ReqId, pending.ClientName, pending.LocalCode, pending.ExpiresAt, now);
+        }
+
+        private void EnsureOAuthConsentWindow()
+        {
+            if (oauthPopup != null)
+                return;
+            var popup = new OAuthConsentWindow(window);
+            popup.Closed += delegate
+            {
+                if (oauthPopup != popup)
+                    return;
+                var requestId = popup.RequestId;
+                if (!string.IsNullOrEmpty(requestId))
+                    oauthDismissedRequestId = requestId;
+                oauthPopup = null;
+                oauthCountdownTimer.Stop();
+            };
+            oauthPopup = popup;
+            popup.ShowWithoutActivation();
+            oauthCountdownTimer.Start();
+        }
+
+        private void TickOAuthConsentWindow()
+        {
+            if (oauthPopup == null)
+            {
+                oauthCountdownTimer.Stop();
+                return;
+            }
+            oauthPopup.Tick(NowEpoch());
+        }
+
+        private void CloseOAuthConsentWindow()
+        {
+            oauthCountdownTimer.Stop();
+            var popup = oauthPopup;
+            oauthPopup = null;
+            oauthDismissedRequestId = null;
+            if (popup == null)
+                return;
+            try
+            {
+                popup.Close();
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+
+        private static long NowEpoch()
+        {
+            return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+        }
+
+        private static void ParseOAuthProgressPayload(Dictionary<string, object> root, CoordinationSnapshot snap)
+        {
+            object authObj;
+            if (!root.TryGetValue("oauth_authorization", out authObj))
+                return;
+            var record = authObj as Dictionary<string, object>;
+            if (record == null)
+                return;
+            var stage = JsonString(record, "stage");
+            if (string.IsNullOrEmpty(stage))
+                return;
+            var progress = new OAuthProgressSnapshot();
+            progress.Stage = stage;
+            progress.ClientName = JsonString(record, "client_name");
+            progress.Detail = JsonString(record, "detail");
+            progress.UpdatedAt = JsonLong(record, "updated_at");
+            progress.ExpiresAt = JsonLong(record, "expires_at");
+            progress.Expired = JsonBool(record, "expired");
+            snap.OAuthProgress = progress;
+        }
+
+        /// <summary>
+        /// Reads the code the backend parked for the local UI. Values stay in memory only:
+        /// nothing here writes the code back to disk, to a log, to the audit trail or to the network.
+        /// </summary>
+        private static OAuthPendingSnapshot ReadOAuthPending(string root)
+        {
+            if (string.IsNullOrEmpty(root))
+                return null;
+            var path = System.IO.Path.Combine(root, ".state", "oauth-pending.json");
+            try
+            {
+                if (!System.IO.File.Exists(path))
+                    return null;
+                var info = new System.IO.FileInfo(path);
+                if (info.Length <= 0 || info.Length > 8192)
+                    return null;
+                var raw = System.IO.File.ReadAllText(path, Encoding.UTF8);
+                var data = new JavaScriptSerializer().DeserializeObject(raw) as Dictionary<string, object>;
+                if (data == null)
+                    return null;
+                var pending = new OAuthPendingSnapshot();
+                pending.ReqId = JsonString(data, "req_id");
+                pending.ClientName = JsonString(data, "client_name");
+                pending.LocalCode = JsonString(data, "local_code");
+                pending.ExpiresAt = JsonLong(data, "expires_at");
+                if (string.IsNullOrEmpty(pending.LocalCode))
+                    return null;
+                return pending;
+            }
+            catch (System.IO.IOException)
+            {
+                return null;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return null;
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+        }
+
+        private static string JsonString(Dictionary<string, object> data, string key)
+        {
+            object value;
+            if (!data.TryGetValue(key, out value) || value == null)
+                return "";
+            return Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+        }
+
+        private static long JsonLong(Dictionary<string, object> data, string key)
+        {
+            object value;
+            if (!data.TryGetValue(key, out value) || value == null)
+                return 0;
+            long parsed;
+            var text = Convert.ToString(value, CultureInfo.InvariantCulture);
+            if (text != null &&
+                long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+                return parsed;
+            return 0;
+        }
+
+        private static bool JsonBool(Dictionary<string, object> data, string key)
+        {
+            object value;
+            if (!data.TryGetValue(key, out value))
+                return false;
+            if (value is bool)
+                return (bool)value;
+            return string.Equals(Convert.ToString(value, CultureInfo.InvariantCulture), "true",
+                StringComparison.OrdinalIgnoreCase);
         }
 
         private void ApplyTailscaleState(bool active, string mcpUrl)

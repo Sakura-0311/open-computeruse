@@ -685,6 +685,34 @@
                         </Grid>
                     </Border>
 
+                    <Border x:Name="AuthorizationProgressCard" Margin="0,12,0,0"
+                            BorderBrush="{StaticResource Line}" BorderThickness="1"
+                            CornerRadius="13" Background="{StaticResource Surface}" Padding="16,12,16,12">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Width="32" Height="32" CornerRadius="9" Background="#E8EDE0" Margin="0,0,12,0" VerticalAlignment="Top">
+                                <Path Data="M 7,1.5 C 10.03,1.5 12.5,3.97 12.5,7 C 12.5,10.03 10.03,12.5 7,12.5 C 3.97,12.5 1.5,10.03 1.5,7 C 1.5,3.97 3.97,1.5 7,1.5 Z M 7,3.8 V 7.3 L 9.6,9"
+                                      Width="14" Height="14" Stretch="Uniform"
+                                      Stroke="#365747" StrokeThickness="1.15"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock x:Name="AuthorizationProgressTitle" Text="" FontSize="13" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="AuthorizationProgressStage" Text="" FontSize="11.5" FontWeight="SemiBold"
+                                           Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock x:Name="AuthorizationProgressDetail" Text="" FontSize="11" Margin="0,2,0,0"
+                                           Foreground="{StaticResource Muted}" TextWrapping="Wrap" MaxHeight="52"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
                     <Border x:Name="TailscaleExtensionCard" Margin="0,12,0,0"
                             BorderBrush="{StaticResource Line}" BorderThickness="1"
                             CornerRadius="13" Background="{StaticResource Surface}" Padding="16,12,16,12">
