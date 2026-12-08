@@ -184,6 +184,102 @@ class OAuthFlowTests(unittest.TestCase):
             self.assertEqual(bad.status_code, 400, msg=f"Expected 400 for {bad_uri}")
             self.assertEqual(bad.json()["error"], "invalid_redirect_uri")
 
+    def _progress(self) -> dict:
+        return json.loads((self.state.folder / "oauth-progress.json").read_text(encoding="utf-8"))
+
+    def test_authorization_progress_tracks_each_stage(self):
+        redirect_uri = "https://gemini.google.com/oauth/callback"
+        client_id = self._register_client(redirect_uri)
+        verifier, challenge = _pkce_pair()
+
+        get_resp = self.client.get("/authorize", params={
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "resource": self.PUBLIC_URL,
+            "scope": MCP_SCOPE,
+            "state": "xyz123",
+        })
+        self.assertEqual(get_resp.status_code, 200)
+        progress = self._progress()
+        self.assertEqual(progress["stage"], "consent_pending")
+        self.assertEqual(progress["client_name"], "Gemini Test Client")
+        self.assertGreater(progress["expires_at"], progress["updated_at"])
+
+        pending = self.pending_codes[-1]
+        post_resp = self.client.post(
+            "/authorize",
+            data={"req_id": _extract_req_id(get_resp.text), "action": "approve",
+                  "local_code": pending.local_code},
+            follow_redirects=False,
+        )
+        self.assertEqual(post_resp.status_code, 302)
+        self.assertEqual(self._progress()["stage"], "code_accepted")
+
+        code = parse_qs(urlsplit(post_resp.headers["location"]).query)["code"][0]
+        tok = self.client.post("/token", data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "client_id": client_id,
+            "code_verifier": verifier,
+            "resource": self.PUBLIC_URL,
+        })
+        self.assertEqual(tok.status_code, 200)
+        self.assertEqual(self._progress()["stage"], "token_exchanged")
+
+    def test_authorization_progress_records_rejection_and_wrong_code(self):
+        redirect_uri = "https://gemini.google.com/oauth/callback"
+        client_id = self._register_client(redirect_uri)
+        _, challenge = _pkce_pair()
+
+        bad = self.client.get("/authorize", params={
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": "https://gemini.google.com/other",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "resource": self.PUBLIC_URL,
+            "scope": MCP_SCOPE,
+        })
+        self.assertEqual(bad.status_code, 400)
+        progress = self._progress()
+        self.assertEqual(progress["stage"], "authorize_rejected")
+        self.assertEqual(progress["detail"], "invalid_redirect_uri")
+
+        get_resp = self.client.get("/authorize", params={
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "resource": self.PUBLIC_URL,
+            "scope": MCP_SCOPE,
+        })
+        self.assertEqual(get_resp.status_code, 200)
+        pending = self.pending_codes[-1]
+        wrong_code = "000000" if pending.local_code != "000000" else "111111"
+        wrong = self.client.post(
+            "/authorize",
+            data={"req_id": _extract_req_id(get_resp.text), "action": "approve",
+                  "local_code": wrong_code},
+            follow_redirects=False,
+        )
+        self.assertEqual(wrong.status_code, 400)
+        self.assertEqual(self._progress()["stage"], "code_rejected")
+
+    def test_authorization_progress_expired_derivation(self):
+        endpoints = OAuthEndpoints.from_public_url(self.PUBLIC_URL)
+        server = OAuthServer(endpoints, state=self.state, access_mode="safe", persist_tokens=False,
+                             clients_path=Path(self.tmp.name) / "unit-clients.json")
+        self.assertIsNone(server.authorization_progress())
+        server._record_auth_progress("consent_pending", client_name="Unit", expires_at=time.time() - 1)
+        self.assertTrue(server.authorization_progress()["expired"])
+        server._record_auth_progress("token_exchanged", client_name="Unit")
+        self.assertFalse(server.authorization_progress()["expired"])
+
     def test_cimd_client_discovery_and_mismatch_rejection(self):
         cimd_url = "https://client.example.com/oauth/client-metadata.json"
         redirect_uri = "https://client.example.com/callback"

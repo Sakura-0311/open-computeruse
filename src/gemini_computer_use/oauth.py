@@ -391,6 +391,8 @@ class OAuthServer:
             self._access_tokens_path = default_oauth_access_tokens_path()
         self.cimd_fetcher = cimd_fetcher or default_cimd_fetcher
         self.on_pending_code = on_pending_code
+        self._progress_lock = threading.Lock()
+        self._auth_progress: dict | None = None
         self._lock = threading.Lock()
         self._clients: OrderedDict[str, OAuthClient] = OrderedDict()
         self._cimd_cache: dict[str, tuple[float, OAuthClient]] = {}
@@ -685,6 +687,7 @@ class OAuthServer:
             )
             _logger.warning(msg)
             print(msg, flush=True)
+            self._record_auth_progress("authorize_rejected", detail="invalid_client")
             return self._render_error_page("无效的客户端 (invalid_client)")
         if not redirect_uri or redirect_uri not in client.redirect_uris:
             diffs = [
@@ -698,6 +701,7 @@ class OAuthServer:
             )
             _logger.warning(msg)
             print(msg, flush=True)
+            self._record_auth_progress("authorize_rejected", detail="invalid_redirect_uri")
             return self._render_error_page("无效的回调地址 (invalid_redirect_uri)")
 
         def error_redirect(code: str, desc: str) -> RedirectResponse:
@@ -736,6 +740,8 @@ class OAuthServer:
                 self._pending.pop(key, None)
             self._pending[pending.req_id] = pending
 
+        self._record_auth_progress("consent_pending", client_name=pending.client.client_name,
+                                   expires_at=pending.expires_at)
         self._notify_pending_code(pending)
         return self._render_consent_page(pending)
 
@@ -764,6 +770,52 @@ class OAuthServer:
             except OSError:
                 pass
 
+    def _record_auth_progress(self, stage: str, *, client_name: str = "", detail: str = "",
+                              expires_at: float | None = None) -> None:
+        """Remember how far the latest authorization attempt got.
+
+        The desktop console reads this through the admin status (and the
+        mirrored oauth-progress.json next to oauth-pending.json) so a user
+        whose client only says "linking failed" can see the actual step:
+        rejected up front, consent page opened, wrong code, denied, code
+        accepted, or token exchanged.
+        """
+        record = {
+            "stage": stage,
+            "client_name": client_name,
+            "detail": detail,
+            "updated_at": int(time.time()),
+            "expires_at": int(expires_at) if expires_at is not None else None,
+        }
+        with self._progress_lock:
+            self._auth_progress = record
+        if self.state is not None:
+            try:
+                self.state.folder.mkdir(parents=True, exist_ok=True)
+                (self.state.folder / "oauth-progress.json").write_text(
+                    json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            except OSError:
+                pass
+
+    def authorization_progress(self) -> dict | None:
+        """Latest authorization attempt, or None before the first one.
+
+        `expired` is derived: a consent page that was opened but never
+        completed before its code window closed reads as expired, which is
+        the "the client never finished linking" support case.
+        """
+        with self._progress_lock:
+            record = dict(self._auth_progress) if self._auth_progress is not None else None
+        if record is None:
+            return None
+        record["expired"] = bool(
+            record["stage"] == "consent_pending"
+            and record.get("expires_at") is not None
+            and record["expires_at"] <= int(time.time())
+        )
+        return record
+
     async def _handle_authorize_post(self, scope, receive) -> Response:
         try:
             raw = await self._read_body(receive, limit=16384)
@@ -783,6 +835,7 @@ class OAuthServer:
 
             if action == "deny":
                 self._pending.pop(req_id, None)
+                self._record_auth_progress("denied", client_name=pending.client.client_name)
                 if self.state is not None:
                     self.state.audit("oauth_authorize", "L2", "denied", 0)
                 target = _append_query_params(pending.redirect_uri, {
@@ -797,6 +850,9 @@ class OAuthServer:
 
             pending.attempts += 1
             if not secrets.compare_digest(submitted_code, pending.local_code):
+                self._record_auth_progress(
+                    "code_rejected", client_name=pending.client.client_name,
+                    detail=f"attempt {pending.attempts} of {MAX_PENDING_AUTH_ATTEMPTS}")
                 if pending.attempts >= MAX_PENDING_AUTH_ATTEMPTS:
                     self._pending.pop(req_id, None)
                     return self._render_error_page("本机验证码错误次数过多，本次授权请求已作废。")
@@ -818,6 +874,7 @@ class OAuthServer:
                 expires_at=time.time() + AUTH_CODE_TTL_SECONDS,
             )
 
+        self._record_auth_progress("code_accepted", client_name=pending.client.client_name)
         if self.state is not None:
             self.state.audit("oauth_authorize", "L2", "success", 0)
 
@@ -879,6 +936,8 @@ class OAuthServer:
         if not secrets.compare_digest(_s256_challenge(code_verifier), record.code_challenge):
             return _oauth_error("invalid_grant", "PKCE code_verifier verification failed.")
 
+        self._record_auth_progress("token_exchanged",
+                                   client_name=client.client_name if client is not None else "")
         family_id = secrets.token_hex(16)
         return self._issue_token_pair(client_id, record.scope, record.resource, family_id)
 

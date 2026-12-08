@@ -3231,6 +3231,7 @@ def create_app(
             "control_activity": controls.activity(),
             "coordination": controls.hub.summary(),
             "tunnel_extension": controls.tunnel_extension_status(),
+            "oauth_authorization": oauth.authorization_progress(),
         }
 
     def admin_release_locks() -> dict[str, Any]:
