@@ -244,6 +244,25 @@ P0-b 的独立客户端凭据模式默认为关闭。可在本机交互终端用
 3. 授权确认页（`/authorize`）强制要求用户显式批准并输入 **6 位一次性验证码**，防止公网链接泄露后被远程静默同意。完全访问模式的验证码显示在可见服务控制台；安全日常模式通过桌面 UI 启动时，验证码保存在本机 `.state/oauth-pending.json` 的 `local_code` 字段，有效期 300 秒。
 4. `safe` 模式下 `refresh_token` 经 DPAPI 加密持久化并支持轮换；`full` 模式下所有 OAuth Token 仅驻留内存，重启即失效。
 
+### 其他 MCP 客户端（Orca、T3 Code）
+
+除 Gemini 外，任何支持远程 HTTP MCP + OAuth 2.1 动态注册的客户端都能接入：把公网地址 `https://<domain>/<prefix>/mcp` 交给客户端，授权时按上一节在本机确认页输入 6 位验证码。下面是两个多代理宿主的接法。
+
+**Orca**（服务器在宿主层统一管理，加一次、所有 agent 共用）：
+
+1. 打开 Orca 的 `Settings → MCP servers`，选 **Add a server → Custom server**，粘贴公网 MCP 地址（URL 型服务器）。
+2. 该行显示 **Needs sign-in** 时在 Orca 内完成登录：Orca 自行走 OAuth 2.1，本机确认页输入 6 位验证码批准。登录态由 Orca 保存，其下所有 agent 共用，不必逐个 agent 再登。
+3. 点开该服务器页面，在 **Agents** 里勾选要使用它的 agent、**Workspaces** 里勾选工作区；新开的会话生效。注意服务器列表按主机（host）管理，本机与远程主机各一份，可用页面顶部的 **Copy from** 从另一台主机复制。
+4. 本机直连也可改用命令型服务器：Custom server 里粘贴 `uvx --from open-computeruse open-computeruse --stdio`（或粘贴等价的 `mcpServers` JSON 块），走 stdio、不经公网。
+
+**T3 Code**（应用内不统一配置第三方 MCP，由它运行的各 provider agent 读各自的配置文件，加完要重启会话）：
+
+1. Claude Code：在环境机器上运行 `claude mcp add --transport http open-computeruse https://<domain>/<prefix>/mcp`，再运行 `claude mcp login open-computeruse` 完成 OAuth（本机确认页输入 6 位验证码）。
+2. Codex：运行 `codex mcp add open-computeruse --url https://<domain>/<prefix>/mcp`，再运行 `codex mcp login open-computeruse`。
+3. Cursor / Grok 等读 `~/.cursor/mcp.json` 的 provider：把本服务按 `mcpServers` 格式写入该文件（远程 HTTP 用 `url` 字段指向公网地址）；OAuth 服务器需先在 T3 项目根目录用 Cursor Agent CLI 执行 `agent mcp login open-computeruse` 完成登录，本地 SDK 自己弹不了 OAuth 授权页。
+4. 任一 provider 改完配置后，在 T3 Code 命令面板（`Cmd/Ctrl+K`）执行 **Restart agent session** 才生效；Codex 只在加载会话时读 MCP 配置，已加载的会话恢复时仍用旧配置。
+5. 本机直连备选：provider 的配置里改用命令型服务器 `uvx --from open-computeruse open-computeruse --stdio`，不经公网、不走 OAuth。
+
 ## 公网反向代理配置（以 Caddy 为例）
 
 如果你通过子路径前缀对外暴露 MCP 服务，**必须同时转发 OAuth 发现与授权端点**，并确保**不要在 `/mcp` 路由上覆盖 `Authorization` 请求头**，否则客户端虽然能看到 `401` 挑战，但无法完成 OAuth 授权或透传动态 Bearer Token。
