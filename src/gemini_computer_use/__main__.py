@@ -43,7 +43,7 @@ from .updater import (
     spawn_detached_updater,
 )
 from .windows import WindowsObserver, enable_per_monitor_dpi
-from .window_security import unelevated_operator
+from .window_security import operator_token_accepted, unelevated_operator
 
 
 def default_state_dir() -> Path:
@@ -115,8 +115,13 @@ def show_full_access_credential(activation: FullAccess) -> bool:
 
 
 def serve_full_access(settings_path: Path | None) -> int:
-    if not sys.stdin.isatty() or not sys.stdout.isatty() or not unelevated_operator():
-        raise ValueError("Full access requires a local interactive, unelevated Windows operator.")
+    if not sys.stdin.isatty() or not sys.stdout.isatty() or not operator_token_accepted():
+        raise ValueError("Full access requires a local interactive, unelevated Windows operator "
+                         "(or set GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS=1 to explicitly allow an elevated operator).")
+    elevated = not unelevated_operator()
+    if elevated:
+        print("警告：完全访问以提权（管理员）令牌启动，Shell 与应用启动将继承管理员权限。"
+              "此放行由 GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS 显式开启。", flush=True)
     observer = WindowsObserver()
     if not observer.is_interactive():
         raise ValueError("Full access requires the interactive input desktop.")
@@ -125,8 +130,9 @@ def serve_full_access(settings_path: Path | None) -> int:
         raise ValueError("Full access requires a visible Windows Console Host control console.")
     settings_path = settings_path.resolve(strict=True) if settings_path is not None else None
     settings = load_settings(settings_path, default_state_dir())
+    shell_label = "提权 Shell（已显式放行）" if elevated else "非提权 Shell"
     if not confirm("启动完全访问实例", BRAND_NAME,
-                   f"共享回环端口 {ENDPOINT.bind_host}:{ENDPOINT.bind_port} · 窗口控制 · 非提权 Shell · {len(settings['data_roots'])} 个文件数据根", "L3"):
+                   f"共享回环端口 {ENDPOINT.bind_host}:{ENDPOINT.bind_port} · 窗口控制 · {shell_label} · {len(settings['data_roots'])} 个文件数据根", "L3"):
         raise ValueError("Full access was not confirmed locally.")
     activation = FullAccess.issue(console_hwnd=console_hwnd, settings_path=settings_path)
     from .platform_compat import get_app_state_dir

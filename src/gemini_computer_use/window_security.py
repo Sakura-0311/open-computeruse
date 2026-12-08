@@ -83,6 +83,33 @@ def unelevated_operator() -> bool:
     return not privileged and 0x2000 <= level < 0x3000
 
 
+def elevated_full_access_allowed() -> bool:
+    """True only for an actually elevated operator whose owner opted in.
+
+    The opt-in is the GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS environment
+    variable (1/true/yes), following the GEMINI_MCP_ALLOW_CDP_ATTACH
+    precedent. It never makes a normal token count as elevated; it only
+    stops the full-access gates from rejecting an elevated one.
+    """
+    flag = os.environ.get("GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS", "").strip().lower()
+    if flag not in {"1", "true", "yes"}:
+        return False
+    try:
+        _, level, privileged = _operator()
+    except Exception:
+        return False
+    return privileged or level >= 0x3000
+
+
+def operator_token_accepted() -> bool:
+    """Gate shared by full-access startup, shell and app launch.
+
+    Unelevated operators always pass. Elevated operators pass only with
+    the explicit opt-in above; every other token state fails closed.
+    """
+    return unelevated_operator() or elevated_full_access_allowed()
+
+
 def ordinary_user_process(pid: int) -> bool:
     process = _process(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not process:

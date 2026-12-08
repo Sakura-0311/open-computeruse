@@ -57,14 +57,14 @@
 
 ## 完全访问 Phase 2（本地开发）
 
-完全访问与安全日常共用本机 MCP 入口 `127.0.0.1:8001/mcp` 和现有 V2 SSH 转发 `127.0.0.1:18001 → 127.0.0.1:8001`。在桌面控制台切换模式并启动；直接在可见 Windows Console Host 中启动时可传 `--access-mode full`，或设置 `GEMINI_MCP_ACCESS_MODE=full`。默认模式为 `safe`。完全访问仍要求本机确认、非提权会话、每次启动生成的一次性 Bearer 凭据，并保留全局单键 `Esc` 急停。两个模式互斥，不再有 `19451` 服务或独立隧道。
+完全访问与安全日常共用本机 MCP 入口 `127.0.0.1:8001/mcp` 和现有 V2 SSH 转发 `127.0.0.1:18001 → 127.0.0.1:8001`。在桌面控制台切换模式并启动；直接在可见 Windows Console Host 中启动时可传 `--access-mode full`，或设置 `GEMINI_MCP_ACCESS_MODE=full`。默认模式为 `safe`。完全访问仍要求本机确认、非提权会话、每次启动生成的一次性 Bearer 凭据，并保留全局单键 `Esc` 急停（提权会话默认拒绝，本机所有者可显式放行，见「管理员（提权）会话下启动完全访问」）。两个模式互斥，不再有 `19451` 服务或独立隧道。
 
 可选 `--full-access-settings` 指向独立 TOML 文件，支持隔离浏览器的 `browser_allowed_hosts`、`browser_headless`、`browser_channel`、`browser_upstream_proxy`、`allow_browser_visibility_override`，以及精确 HTTPS `allowed_origins` 和默认关闭的 `trace_mcp_transport`。本机启动确认后，模式、策略、启动设置和凭据在内存中锁定。磁盘配置变动在下次本机启动时生效。
 
 先调用 `begin_desktop_session`，再把任务令牌传给 `select_window`、`shell_run` 或 `filesystem`。窗口租约依附 15 分钟任务，显示布局或 DPI 变化后重新选择。可选择当前用户的常规非提权主窗口，服务控制台和确认弹窗、锁屏、安全桌面、凭据面和提权窗口受保护。隔离浏览器支持配置 HTTPS 允许域和上游代理。通过 `get_status` 的 `effective_capabilities` 查看实际范围，结束任务调用 `end_desktop_session`。
 
 - `shell_run` 接受 `engine`（`powershell` 或 `cmd`）、`command`、可选 `cwd` 和 `timeout_s`。默认工作目录为第一个数据根，未配置时使用当前用户主目录。整台独立实例同时执行一条 Shell 命令，Job 默认提交内存限额 1024 MiB、最多 16 个进程、30 秒超时，单次硬上限 180 秒。stdout 和 stderr 并发排空，各保留 128 KiB，并返回退出码、毫秒耗时和截断标志。急停、任务结束、取消、超时和服务退出会终止整棵进程树，根进程提前退出也会清理后代。动作已派发且结果无法确认时，先核对结果再重试。
-- Shell 继承当前非提权 Windows 令牌。普通用户和使用 UAC 筛选令牌的管理员账户均可启动。提权、UIAccess 和高完整性令牌会被拒绝。规则拦截显式格式化、原始磁盘、关机重启、提权和控制面路径。间接脚本仍具有同用户读写能力，因此磁盘控制面存在已接受的残留风险。实例凭据仅在内存持有。审计和传输追踪仅记录操作元数据，命令、输出和文件内容由经过认证的 MCP 响应交付。
+- Shell 继承当前非提权 Windows 令牌。普通用户和使用 UAC 筛选令牌的管理员账户均可启动。提权、UIAccess 和高完整性令牌会被拒绝；已按「管理员（提权）会话下启动完全访问」开启 `GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS=1` 的机器除外，此时 Shell 继承提权令牌。规则拦截显式格式化、原始磁盘、关机重启、提权和控制面路径。间接脚本仍具有同用户读写能力，因此磁盘控制面存在已接受的残留风险。实例凭据仅在内存持有。审计和传输追踪仅记录操作元数据，命令、输出和文件内容由经过认证的 MCP 响应交付。
 - `filesystem` 接受 `operation`、绝对 `path`，写入时提供 `text`，移动时提供绝对 `destination`。只有本机配置的 `data_roots` 内可以访问。支持列表、读取、创建或覆盖文本、创建目录、同卷移动和删除。删除文件或空目录须逐次本机确认。文本最多 256 KiB，二进制读取只返回元数据和 SHA-256 摘要。大二进制摘要覆盖前 256 KiB，并标记摘要范围。写入使用同目录暂存文件，落盘并关闭后复核目标身份，再通过同卷原子替换提交。支持 NTFS、exFAT 和 FAT32。可移动本地卷仅在 `data_roots` 显式授权盘符根目录或子目录后开放。UNC、设备路径、备用数据流、重解析点、硬链接及系统和控制面路径受保护。
 
 源码版本 1.7.5 提供 Windows 窗口控制和独立 Chromium，并可显式启用 Chrome 单标签页。MCP Streamable HTTP 唯一监听 **http://127.0.0.1:8001/mcp**。`mcp-endpoint.json` 是本机监听、路径与 SSH 转发映射的单一配置源。
@@ -243,6 +243,19 @@ P0-b 的独立客户端凭据模式默认为关闭。可在本机交互终端用
 2. 支持 RFC 9728（`/.well-known/oauth-protected-resource`）、RFC 8414（`/.well-known/oauth-authorization-server`）、RFC 7591 动态客户端注册（`/register`）、CIMD、PKCE（仅 `S256`）、Resource Indicators（RFC 8707）与 `iss` 参数（RFC 9207）。
 3. 授权确认页（`/authorize`）强制要求用户显式批准并输入 **6 位一次性验证码**，防止公网链接泄露后被远程静默同意。完全访问模式的验证码显示在可见服务控制台；安全日常模式通过桌面 UI 启动时，验证码保存在本机 `.state/oauth-pending.json` 的 `local_code` 字段，有效期 300 秒。
 4. `safe` 模式下 `refresh_token` 经 DPAPI 加密持久化并支持轮换；`full` 模式下所有 OAuth Token 仅驻留内存，重启即失效。
+
+### 管理员（提权）会话下启动完全访问
+
+默认情况下，完全访问拒绝在提权会话中启动：桌面控制台以管理员身份运行时，点「启动完全访问」会提示「控制台以管理员身份运行，完全访问要求非授权会话。请以普通用户重新打开。」；命令行启动同样会在令牌校验处失败，本机服务随之起不来。原因是完全访问的 Shell 与应用启动默认只继承非提权令牌，避免能连上本机 MCP 的客户端平白拿到管理员权限。
+
+本机所有者可以显式放行。开关是一个机器级环境变量，桌面控制台与后端认同一个：
+
+1. 以管理员身份打开终端，执行 `setx GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS 1`，然后**完全关闭并重新打开**桌面控制台（已运行的进程读不到新变量）。
+2. 再点「启动完全访问」：控制台不再拦截；后端在启动确认框里会把 Shell 标成「提权 Shell（已显式放行）」，并在控制台打印一行提权警告。命令行启动同理，在已设置该变量的终端里运行即可。
+3. 放行后的变化：`shell_run` 与应用启动继承提权令牌，命令以管理员权限执行；提权窗口本身仍受 Windows UIPI 保护，不在可控范围；本机确认、一次性凭据和 `Esc` 急停都不变。
+4. 撤销放行：执行 `setx GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS ""` 并重启控制台，即恢复默认拒绝。
+
+注意：放行等于把管理员权限交给能通过鉴权的 MCP 客户端，只应在本人独占的机器上开启。
 
 ### 其他 MCP 客户端（Orca、T3 Code）
 

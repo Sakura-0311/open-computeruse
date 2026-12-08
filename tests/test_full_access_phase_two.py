@@ -84,7 +84,7 @@ class NativeShellTests(TestCase):
             protected = root / "mode.toml"
             pool = native.ShellPool((protected,), memory_mib=1024, process_limit=16,
                                     default_timeout=30, max_timeout=180)
-            with patch.object(native, "_create") as create, patch.object(native, "unelevated_operator", return_value=False):
+            with patch.object(native, "_create") as create, patch.object(native, "operator_token_accepted", return_value=False):
                 for command in ("shutdown.exe /r", "diskpart", "format-volume", r"Get-Item \\.\C:",
                                 "Start-Process cmd -Verb RunAs", "echo blocked > mode.toml",
                                 'echo blocked > "' + str(protected) + '"'):

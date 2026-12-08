@@ -51,7 +51,7 @@ from .risk import (
     requires_confirmation,
 )
 from .windows import WindowsObservationError, WindowsObserver, weak_uia_window
-from .window_security import unelevated_operator
+from .window_security import operator_token_accepted
 from .screen_marks import count_effective_controls
 from .template_match import validate_template_path
 from .uia_dsl import UIADeltaCache
@@ -2979,7 +2979,7 @@ class Desktop:
     def launch_app(self, app: str, desktop_session: str | None = None) -> dict:
         self.require_running()
         self.require_scope("app_launch")
-        if not unelevated_operator():
+        if not operator_token_accepted():
             raise ActionRejected("Launch apps from an unelevated Windows MCP service.")
         try:
             installed = resolve_installed_app(app)

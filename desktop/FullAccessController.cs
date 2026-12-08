@@ -20,7 +20,9 @@ namespace GeminiMcpDesktop
     /// Starts the backend's own full-access entry point in a visible Windows Console Host
     /// window so every gate the backend enforces stays in force: interactive TTY, unelevated
     /// operator, visible console window, local confirmation, credential dialog and hotkey.
-    /// The console never bypasses or reimplements those gates.
+    /// The console never bypasses or reimplements those gates. One documented exception:
+    /// when the machine owner sets GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS=1, an elevated
+    /// console is allowed through and the backend re-checks the same opt-in itself.
     /// </summary>
     internal sealed class FullAccessController : IDisposable
     {
@@ -110,6 +112,15 @@ namespace GeminiMcpDesktop
             }
         }
 
+        private static bool ElevatedOptIn()
+        {
+            var flag = Environment.GetEnvironmentVariable("GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS");
+            if (flag == null)
+                return false;
+            flag = flag.Trim().ToLowerInvariant();
+            return flag == "1" || flag == "true" || flag == "yes";
+        }
+
         internal void Start()
         {
             dispatcher.VerifyAccess();
@@ -122,7 +133,7 @@ namespace GeminiMcpDesktop
                 return;
             }
             IsElevated = Elevated();
-            if (IsElevated)
+            if (IsElevated && !ElevatedOptIn())
             {
                 SetState(FullAccessMode.Faulted, "elevated");
                 return;

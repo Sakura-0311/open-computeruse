@@ -82,7 +82,7 @@ $env:PYTHONPATH = Join-Path (Get-Location).Path 'src'
 & .\.venv\Scripts\python.exe -m gemini_computer_use serve --access-mode full
 ```
 
-Full Access requires an unelevated user in a visible Windows Console Host. Local confirmation remains required. Each start creates a fresh Bearer credential and shows it only in the local authorization dialog. The global `Esc` emergency-stop hotkey remains enabled. The desktop console's End Full Access action gracefully stops the service and its tunnel supervisor; stop the service before switching modes.
+Full Access requires an unelevated user in a visible Windows Console Host. Local confirmation remains required. The single exception is a machine-level opt-in: with `GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS=1` set (then the desktop console fully restarted), an elevated console may start Full Access and the shell inherits the elevated token; see the README section on elevated sessions. Each start creates a fresh Bearer credential and shows it only in the local authorization dialog. The global `Esc` emergency-stop hotkey remains enabled. The desktop console's End Full Access action gracefully stops the service and its tunnel supervisor; stop the service before switching modes.
 
 ### Use the shared public entry
 

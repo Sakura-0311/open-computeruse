@@ -100,6 +100,7 @@ def status(port, credential, *, origin=None, session=None):
 class StartupTests(TestCase):
     def test_missing_local_confirmation_never_creates_state_or_listens(self):
         with (patch.object(launcher, "unelevated_operator", return_value=True),
+              patch.object(launcher, "operator_token_accepted", return_value=True),
               patch.object(launcher.sys.stdin, "isatty", return_value=True),
               patch.object(launcher.sys.stdout, "isatty", return_value=True),
               patch.object(launcher, "WindowsObserver", return_value=startup_observer()),
@@ -114,6 +115,7 @@ class StartupTests(TestCase):
     def test_hotkey_failure_closes_workers_before_binding(self):
         with (TemporaryDirectory() as folder,
               patch.object(launcher, "unelevated_operator", return_value=True),
+              patch.object(launcher, "operator_token_accepted", return_value=True),
               patch.object(launcher.sys.stdin, "isatty", return_value=True),
               patch.object(launcher.sys.stdout, "isatty", return_value=True),
               patch.object(launcher, "WindowsObserver", return_value=startup_observer()),
@@ -132,6 +134,7 @@ class StartupTests(TestCase):
     def test_confirmed_launch_discloses_instance_credential_only_to_local_dialog(self):
         with (TemporaryDirectory() as folder,
               patch.object(launcher, "unelevated_operator", return_value=True),
+              patch.object(launcher, "operator_token_accepted", return_value=True),
               patch.object(launcher.sys.stdin, "isatty", return_value=True),
               patch.object(launcher.sys.stdout, "isatty", return_value=True),
               patch.object(launcher, "WindowsObserver", return_value=startup_observer()),
@@ -166,7 +169,8 @@ class StartupTests(TestCase):
         with patch.object(launcher, "listen") as listener:
             with (patch.object(launcher.sys.stdin, "isatty", return_value=True),
                   patch.object(launcher.sys.stdout, "isatty", return_value=True),
-                  patch.object(launcher, "unelevated_operator", return_value=False)):
+                  patch.object(launcher, "unelevated_operator", return_value=False),
+                  patch.object(launcher, "operator_token_accepted", return_value=False)):
                 with self.assertRaisesRegex(ValueError, "unelevated"):
                     launcher.serve_full_access(None)
             listener.assert_not_called()
@@ -182,8 +186,32 @@ class StartupTests(TestCase):
             self.assertEqual(result["browser_upstream_proxy"], "http://127.0.0.1:7890")
             self.assertEqual(result["data_roots"], [])
 
+    def test_elevated_operator_with_opt_in_starts_and_labels_shell_elevated(self):
+        with (TemporaryDirectory() as folder,
+              patch.object(launcher, "unelevated_operator", return_value=False),
+              patch.object(launcher, "operator_token_accepted", return_value=True),
+              patch.object(launcher.sys.stdin, "isatty", return_value=True),
+              patch.object(launcher.sys.stdout, "isatty", return_value=True),
+              patch.object(launcher, "WindowsObserver", return_value=startup_observer()),
+              patch.object(launcher, "confirm", return_value=True) as confirm,
+              patch.object(launcher, "make_state_directory", return_value=Path(folder)),
+              patch.object(launcher, "Controls") as controls,
+              patch.object(launcher, "StopHotkey") as hotkey,
+              patch.object(launcher, "create_app"),
+              patch.object(launcher, "show_full_access_credential", return_value=True),
+              patch.object(launcher, "listen", new_callable=MagicMock),
+              patch.object(launcher.uvicorn, "Server") as server,
+              patch("builtins.print") as output):
+            hotkey.return_value.start.return_value = True
+            controls.return_value.stopped.is_set.return_value = False
+            self.assertEqual(launcher.serve_full_access(None), 0)
+            self.assertIn("提权 Shell（已显式放行）", confirm.call_args.args[2])
+            self.assertTrue(any("提权" in str(call) for call in output.call_args_list))
+            server.return_value.run.assert_called_once()
+
     def test_unidentifiable_control_console_fails_closed_before_confirmation(self):
         with (patch.object(launcher, "unelevated_operator", return_value=True),
+              patch.object(launcher, "operator_token_accepted", return_value=True),
               patch.object(launcher.sys.stdin, "isatty", return_value=True),
               patch.object(launcher.sys.stdout, "isatty", return_value=True),
               patch.object(launcher, "WindowsObserver", return_value=startup_observer(console_hwnd=None)),

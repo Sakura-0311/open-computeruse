@@ -22,7 +22,7 @@ import time
 from .input_devices import ActionRejected
 from .platform_compat import is_protected_directory, subprocess_creation_kwargs, terminate_process_tree
 from .powershell_sandbox import _ProcessInfo, _StartupInfoEx, _check
-from .window_security import unelevated_operator
+from .window_security import operator_token_accepted
 from .windows import _kernel, _winapi
 from .worker_job import WorkerJob
 
@@ -277,7 +277,7 @@ class ShellPool:
         timeout = self.default_timeout if timeout_s is None else timeout_s
         if not 1 <= timeout <= self.max_timeout:
             raise ActionRejected("The request exceeds the configured Shell timeout limit.", code="shell_input_invalid")
-        if not unelevated_operator():
+        if not operator_token_accepted():
             raise ActionRejected("Shell execution requires an unelevated Windows operator token.",
                                  code="shell_token_denied")
         system = Path(os.environ["SystemRoot"])
