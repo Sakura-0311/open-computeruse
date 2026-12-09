@@ -40,6 +40,10 @@
 - **最新版本 / Latest Release**：<https://github.com/Sakura-0311/open-computeruse/releases/latest>
 - **PyPI / `--stdio` CLI**：`pip install open-computeruse` → `open-computeruse --stdio`
 
+> **⚠ 浏览器插件别漏装（很多人不知道这一步）**
+> 发行包里的 `extension/` 文件夹是配套的 Chrome / Edge 标签桥插件。让客户端操作你**已经登录好的真实浏览器标签页**靠的就是它；不装的话只能走隔离浏览器，很容易被 Chrome 的安全策略拦截，干活费劲。
+> 加载只需一次：Chrome 打开 `chrome://extensions`（Edge 打开 `edge://extensions`）→ 开启右上角「开发者模式」→ 点「加载已解压的扩展程序」→ 选择发行包解压目录里的 `extension` 文件夹。之后在目标标签页点扩展图标，输入控制台给出的一次性码即可配对。
+
 ## 📑 目录
 
 - [完全访问 Phase 2（本地开发）](#完全访问-phase-2本地开发)
