@@ -3,7 +3,7 @@
   "name": "io.github.Sakura-0311/open-computeruse",
   "title": "Open Computer Use MCP",
   "description": "Cross-platform Windows & macOS Computer Use MCP: lean UIA DSL, local OCR, Playbooks, OAuth 2.1.",
-  "version": "3.0.2",
+  "version": "3.0.3",
   "repository": {
     "url": "https://github.com/Sakura-0311/open-computeruse",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "pypi",
       "identifier": "open-computeruse",
-      "version": "3.0.2",
+      "version": "3.0.3",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
