@@ -242,7 +242,7 @@ P0-b 的独立客户端凭据模式默认为关闭。可在本机交互终端用
 1. 未认证请求返回 `HTTP 401` 与 `WWW-Authenticate: Bearer resource_metadata="...", scope="mcp:tools"`。
 2. 支持 RFC 9728（`/.well-known/oauth-protected-resource`）、RFC 8414（`/.well-known/oauth-authorization-server`）、RFC 7591 动态客户端注册（`/register`）、CIMD、PKCE（仅 `S256`）、Resource Indicators（RFC 8707）与 `iss` 参数（RFC 9207）。
 3. 授权确认页（`/authorize`）强制要求用户显式批准并输入 **6 位一次性验证码**，防止公网链接泄露后被远程静默同意。完全访问模式的验证码显示在可见服务控制台；安全日常模式通过桌面 UI 启动时，验证码保存在本机 `.state/oauth-pending.json` 的 `local_code` 字段，有效期 300 秒。
-4. `safe` 模式下 `refresh_token` 经 DPAPI 加密持久化并支持轮换；`full` 模式下所有 OAuth Token 仅驻留内存，重启即失效。
+4. `safe` 模式下 `refresh_token` 经 DPAPI 加密持久化并支持轮换；`full` 模式下所有 OAuth Token 仅驻留内存，重启即失效。轮换响应若因网络中断没送达客户端，客户端在 60 秒内用刚换掉的旧令牌重试会被视为重试、在同一令牌族内重新兑换，不会误判为重放而吊销整组会话；超过 60 秒再用旧令牌仍按重放处理、整组吊销。
 5. 最近一次授权走到了哪一步会记录在 `.state/oauth-progress.json`，本机管理状态的 `oauth_authorization` 字段同步可见：`authorize_rejected`（校验未过，`detail` 给出原因）、`consent_pending`（同意页已打开、等输验证码）、`code_rejected`（验证码错误）、`denied`（同意页被拒绝）、`code_accepted`（码已通过、等客户端换令牌）、`token_exchanged`（连接完成）。`consent_pending` 超过有效期仍未完成时，记录带 `expired: true`——客户端只报「关联失败」时，先看这里定位断点。
 
 ### 管理员（提权）会话下启动完全访问

@@ -38,6 +38,11 @@ CIMD_CACHE_TTL_SECONDS = 300
 MAX_CIMD_BYTES = 65536
 MAX_REGISTERED_CLIENTS = 256
 MAX_ACTIVE_TOKENS = 512
+# A client whose rotation response was lost to a network drop retries with the
+# just-consumed refresh token. Within this window that reads as a retry, not a
+# replay: the token redeems again inside the same family instead of revoking
+# the whole session. Reuse after the window still revokes the family.
+REFRESH_RETRY_GRACE_SECONDS = 60
 
 _CODE_CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
 _CODE_VERIFIER_RE = re.compile(r"^[A-Za-z0-9\-._~]{43,128}$")
@@ -338,6 +343,14 @@ class RefreshTokenRecord:
     expires_at: float
 
 
+@dataclass(frozen=True)
+class UsedRefreshToken:
+    """A consumed refresh token, kept for replay detection and retry grace."""
+
+    record: RefreshTokenRecord
+    used_at: float
+
+
 def _s256_challenge(verifier: str) -> str:
     return urlsafe_b64encode(sha256(verifier.encode("ascii")).digest()).decode("ascii").rstrip("=")
 
@@ -402,7 +415,7 @@ class OAuthServer:
         self._revoked_token_hashes: set[str] = set()
         self._revoked_families: set[str] = set()
         self._refresh_tokens: OrderedDict[str, RefreshTokenRecord] = OrderedDict()
-        self._used_refresh_tokens: OrderedDict[str, str] = OrderedDict()
+        self._used_refresh_tokens: OrderedDict[str, UsedRefreshToken] = OrderedDict()
         self._load_persisted_clients()
         if self.persist_access_tokens:
             self._load_persisted_access_tokens()
@@ -949,21 +962,34 @@ class OAuthServer:
         if not refresh_value:
             return _oauth_error("invalid_request", "Missing refresh_token.")
 
+        grace_record: RefreshTokenRecord | None = None
         with self._lock:
-            replayed_family = self._used_refresh_tokens.get(refresh_value)
-            if replayed_family is not None:
-                self._revoke_family_locked(replayed_family)
-                if self.persist_access_tokens:
-                    self._save_persisted_access_tokens_locked()
-                if self.persist_tokens:
-                    self._save_persisted_refresh_tokens_locked()
-                return _oauth_error("invalid_grant", "Refresh token reuse detected; session revoked.")
+            used = self._used_refresh_tokens.get(refresh_value)
+            if used is not None:
+                if (
+                    used.record.family_id not in self._revoked_families
+                    and time.time() - used.used_at <= REFRESH_RETRY_GRACE_SECONDS
+                ):
+                    # The rotation response never reached the client (network
+                    # drop) and it retried with the same token: redeem it again
+                    # in the same family instead of revoking the session.
+                    grace_record = used.record
+                else:
+                    self._revoke_family_locked(used.record.family_id)
+                    if self.persist_access_tokens:
+                        self._save_persisted_access_tokens_locked()
+                    if self.persist_tokens:
+                        self._save_persisted_refresh_tokens_locked()
+                    return _oauth_error("invalid_grant", "Refresh token reuse detected; session revoked.")
 
             record = self._refresh_tokens.pop(refresh_value, None)
             if record is not None:
-                self._used_refresh_tokens[refresh_value] = record.family_id
+                self._used_refresh_tokens[refresh_value] = UsedRefreshToken(record=record, used_at=time.time())
                 if len(self._used_refresh_tokens) > MAX_ACTIVE_TOKENS:
                     self._used_refresh_tokens.popitem(last=False)
+
+        if record is None:
+            record = grace_record
 
         if record is None or record.expires_at <= time.time():
             return _oauth_error("invalid_grant", "Refresh token is invalid or expired.")

@@ -21,9 +21,11 @@ from gemini_computer_use.core import Controls
 from gemini_computer_use.full_access import FullAccess
 from gemini_computer_use.oauth import (
     MCP_SCOPE,
+    REFRESH_RETRY_GRACE_SECONDS,
     OAuthEndpoints,
     OAuthServer,
     PendingAuthorization,
+    UsedRefreshToken,
     default_oauth_access_tokens_path,
     default_oauth_clients_path,
 )
@@ -457,19 +459,21 @@ class OAuthFlowTests(unittest.TestCase):
         self.assertNotEqual(rotated["refresh_token"], refresh_token)
         self.assertNotEqual(rotated["access_token"], access_token)
 
-        # Replaying old refresh_token revokes the token family
+        # Reusing the old refresh_token inside the retry grace window (the
+        # rotation response was lost to a network drop) redeems again in the
+        # same family instead of revoking it; revocation is covered by the
+        # aged-reuse case in the persistence test below.
         reuse_resp = self.client.post("/token", data={
             "grant_type": "refresh_token",
             "refresh_token": refresh_token,
             "client_id": client_id,
         })
-        self.assertEqual(reuse_resp.status_code, 400)
-        # New access token from revoked family is now rejected with 401
-        revoked_mcp = self.client.get(
+        self.assertEqual(reuse_resp.status_code, 200)
+        alive_mcp = self.client.get(
             "/mcp",
             headers={"Authorization": f"Bearer {rotated['access_token']}"},
         )
-        self.assertEqual(revoked_mcp.status_code, 401)
+        self.assertNotEqual(alive_mcp.status_code, 401)
 
         # Static Bearer token backward compatibility
         static_mcp = self.client.post(
@@ -482,6 +486,20 @@ class OAuthFlowTests(unittest.TestCase):
             json={"jsonrpc": "2.0", "id": 2, "method": "ping"},
         )
         self.assertNotEqual(static_mcp.status_code, 401)
+
+    def test_refresh_reuse_within_grace_keeps_family_alive(self):
+        endpoints = OAuthEndpoints.from_public_url(self.PUBLIC_URL)
+        server = OAuthServer(endpoints, state=self.state, access_mode="safe", persist_tokens=False)
+        pair = json.loads(server._issue_token_pair("c1", MCP_SCOPE, self.PUBLIC_URL, "fam-grace").body)
+        rotated = server._exchange_refresh_token({"refresh_token": pair["refresh_token"], "client_id": "c1"})
+        self.assertEqual(rotated.status_code, 200)
+        # Retry with the just-consumed token (rotation response lost): redeemed, not revoked.
+        retry = server._exchange_refresh_token({"refresh_token": pair["refresh_token"], "client_id": "c1"})
+        self.assertEqual(retry.status_code, 200)
+        # The newest refresh token still exchanges: the family survived.
+        newest = json.loads(rotated.body)["refresh_token"]
+        followup = server._exchange_refresh_token({"refresh_token": newest, "client_id": "c1"})
+        self.assertEqual(followup.status_code, 200)
 
     def test_safe_mode_persists_refresh_tokens_but_full_mode_invalidates_on_restart(self):
         # Safe mode persistence across OAuthServer restart
@@ -690,10 +708,16 @@ class OAuthFlowTests(unittest.TestCase):
                 self.assertIsNotNone(full_2.authenticate_bearer(f"Bearer {tok_full}".encode("ascii")))
                 self.assertNotIn(tok_full, expected_store.read_text(encoding="utf-8"))
 
-                # 5. Revocation (refresh token reuse) deletes access_token both in memory and on disk
+                # 5. Revocation (refresh token reuse after the retry grace window)
+                #    deletes access_token both in memory and on disk
                 res_rotate = safe_after_ts._exchange_refresh_token({"refresh_token": rt_safe, "client_id": "c-safe"})
                 self.assertEqual(res_rotate.status_code, 200)
                 tok_rotated = json.loads(res_rotate.body)["access_token"]
+                used_entry = safe_after_ts._used_refresh_tokens[rt_safe]
+                safe_after_ts._used_refresh_tokens[rt_safe] = UsedRefreshToken(
+                    record=used_entry.record,
+                    used_at=time.time() - REFRESH_RETRY_GRACE_SECONDS - 1,
+                )
                 res_reuse = safe_after_ts._exchange_refresh_token({"refresh_token": rt_safe, "client_id": "c-safe"})
                 self.assertEqual(res_reuse.status_code, 400)
                 safe_after_revoke = OAuthServer(std_ep, state=self.state, access_mode="safe", persist_tokens=True)
