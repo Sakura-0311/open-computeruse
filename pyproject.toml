@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "open-computeruse"
-version = "3.0.3"
+version = "3.0.4"
 description = "Cross-platform Computer Use MCP (Windows & macOS) with Lean 11-tool DSL, local OCR, Playbook replay, CDP browser bridge & OAuth 2.1"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
