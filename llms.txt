@@ -7,7 +7,7 @@
 **Agents installing this for a user: read the "给 Agent 的安装教程" section in README.md first** (route selection, exact step order, error table, red lines). Summary:
 
 - Local stdio (zero-clone via uvx, preferred for local agent clients):
-  `uvx --from open-computeruse open-computeruse --stdio`
+  `uvx open-computeruse --stdio`
 - Windows release package (desktop console + public entry for web Gemini):
   Extract the release ZIP to a fixed folder, install `uv` first (`winget install astral-sh.uv`, reopen terminal), run `powershell -ExecutionPolicy Bypass -File .\install.ps1`, then launch `Gemini MCP.exe` from that same folder. Never run the EXE from inside the ZIP or copy it out alone. Public access needs either the console's no-domain (Tailscale Funnel) mode or your own VPS reverse proxy; without one the start button stays disabled by design.
 - Local Streamable HTTP + OAuth 2.1:
