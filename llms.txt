@@ -1,13 +1,17 @@
-# Gemini Computer Use MCP (v1.7.5)
+# Open Computer Use (open-computeruse)
 
 > Windows Computer Use MCP server providing window-leased GUI automation, isolated browser sessions, WinRT/RapidOCR, pure-.NET NCC template matching, and dual stdio / Streamable HTTP (OAuth 2.1) transports.
 
 ## Installation & Transports
 
-- Local stdio (zero-clone via uvx):
-  `uvx open-computeruse --stdio`
-- Local Streamable HTTP + OAuth 2.1 (Windows desktop console / service):
-  Run `Gemini MCP.exe` or `.venv\Scripts\python.exe -m gemini_computer_use serve` (listens on `http://127.0.0.1:8001/mcp` with optional SSH reverse tunnel).
+**Agents installing this for a user: read the "给 Agent 的安装教程" section in README.md first** (route selection, exact step order, error table, red lines). Summary:
+
+- Local stdio (zero-clone via uvx, preferred for local agent clients):
+  `uvx --from open-computeruse open-computeruse --stdio`
+- Windows release package (desktop console + public entry for web Gemini):
+  Extract the release ZIP to a fixed folder, install `uv` first (`winget install astral-sh.uv`, reopen terminal), run `powershell -ExecutionPolicy Bypass -File .\install.ps1`, then launch `Gemini MCP.exe` from that same folder. Never run the EXE from inside the ZIP or copy it out alone. Public access needs either the console's no-domain (Tailscale Funnel) mode or your own VPS reverse proxy; without one the start button stays disabled by design.
+- Local Streamable HTTP + OAuth 2.1:
+  `.venv\Scripts\python.exe -m gemini_computer_use serve` (listens on `http://127.0.0.1:8001/mcp`; unauthenticated `401` means it is up; status at `/_hub/admin/status`).
 - User data & persistence directory:
   `%LOCALAPPDATA%\GeminiComputerUseMCP\` (isolated from program binaries; preserves `oauth-clients.json`, `policy.json`, `update-state.json`, and `update.log` across upgrades).
 
