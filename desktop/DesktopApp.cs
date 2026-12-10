@@ -177,6 +177,9 @@ namespace GeminiMcpDesktop
         private readonly DispatcherTimer updateCheckTimer;
         private readonly Button action;
         private readonly Button control;
+        private readonly Button installButton;
+        private readonly TextBlock installLabel;
+        private bool installInProgress;
         private readonly Button reveal;
         private readonly Button copy;
         private readonly Button authorization;
@@ -279,6 +282,8 @@ namespace GeminiMcpDesktop
             updateManager = new UpdateManager(runtime.Root);
             action = Find<Button>("ActionButton");
             control = Find<Button>("ControlButton");
+            installButton = Find<Button>("InstallButton");
+            installLabel = Find<TextBlock>("InstallLabel");
             reveal = Find<Button>("RevealButton");
             copy = Find<Button>("CopyButton");
             authorization = Find<Button>("AuthorizationButton");
@@ -367,6 +372,7 @@ namespace GeminiMcpDesktop
 
             action.Click += ToggleConnection;
             control.Click += ToggleControl;
+            installButton.Click += InstallEnvironment;
             reveal.Click += ToggleAddress;
             copy.Click += CopyAddress;
             authorization.Click += ShowAuthorizationSettings;
@@ -1141,6 +1147,7 @@ namespace GeminiMcpDesktop
 
         private void UpdateSafeView()
         {
+            runtime.Recheck();
             var state = runtime.Mode;
             string stateText;
             string detail;
@@ -1177,7 +1184,7 @@ namespace GeminiMcpDesktop
                     badgeColor = "#604D3D"; dotColor = "#F1BBAB"; signal = 0; break;
                 default:
                     stateText = I18n.T("state.not_running");
-                    detail = runtime.CanStart ? I18n.T("detail.safe_idle") : Explain("missing-config");
+                    detail = runtime.CanStart ? I18n.T("detail.safe_idle") : Explain(runtime.MissingReason());
                     tunnelText = I18n.T("state.disconnected");
                     badgeColor = "#315648"; dotColor = "#B4C9B7"; signal = 0; break;
             }
@@ -1212,6 +1219,12 @@ namespace GeminiMcpDesktop
             actionBackground.To(idle ? "#E0F2A3" : "#E9ECE0", animate: true);
             action.IsEnabled = !closing && state != LauncherMode.Stopping && (!idle || runtime.CanStart);
 
+            var showInstall = idle && !runtime.CanStart && runtime.MissingReason() == "missing-env";
+            installButton.Visibility = showInstall ? Visibility.Visible : Visibility.Collapsed;
+            installButton.IsEnabled = !closing && !installInProgress;
+            installLabel.Text = I18n.T(installInProgress ? "action.installing_env" : "action.install_env");
+            AutomationProperties.SetName(installButton, installLabel.Text);
+
             UpdateControlActivity();
 
             if (lastMode != state)
@@ -1226,6 +1239,7 @@ namespace GeminiMcpDesktop
 
         private void UpdateFullAccessView()
         {
+            installButton.Visibility = Visibility.Collapsed;
             var state = fullAccess.Mode;
             var externalListener = state == FullAccessMode.Idle && fullAccess.IsPortListening;
             if (state == FullAccessMode.Running)
@@ -1564,6 +1578,9 @@ namespace GeminiMcpDesktop
         {
             switch (reason)
             {
+                case "missing-root": return I18n.T("explain.safe_missing_root");
+                case "missing-env": return I18n.T("explain.safe_missing_env");
+                case "missing-public": return I18n.T("explain.safe_missing_public");
                 case "missing-config": return I18n.T("explain.safe_missing_config");
                 case "port-busy": return I18n.F("explain.safe_port_busy", fullAccess.LocalAddress);
                 case "already-running": return I18n.T("explain.safe_already_running");
@@ -1589,6 +1606,78 @@ namespace GeminiMcpDesktop
                 case "exited": return I18n.T("explain.full_exited");
                 default: return I18n.T("explain.full_default");
             }
+        }
+
+        // One-click first-run environment install: runs the package's own
+        // install.ps1 in a visible window so the user sees download progress
+        // and any error, then re-evaluates the start prerequisites.
+        private void InstallEnvironment(object sender, RoutedEventArgs e)
+        {
+            if (installInProgress || closing || runtime.Root == null)
+                return;
+            if (!IsUvAvailable())
+            {
+                description.Text = I18n.T("explain.safe_missing_uv");
+                return;
+            }
+            installInProgress = true;
+            UpdateView();
+            var root = runtime.Root;
+            Task.Run(delegate
+            {
+                var exitCode = -1;
+                try
+                {
+                    var start = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "powershell.exe",
+                        Arguments = "-ExecutionPolicy Bypass -File \"" +
+                            System.IO.Path.Combine(root, "install.ps1") + "\"",
+                        WorkingDirectory = root,
+                        UseShellExecute = true,
+                    };
+                    using (var process = System.Diagnostics.Process.Start(start))
+                    {
+                        process.WaitForExit();
+                        exitCode = process.ExitCode;
+                    }
+                }
+                catch
+                {
+                    exitCode = -1;
+                }
+                window.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(delegate
+                {
+                    installInProgress = false;
+                    runtime.Recheck();
+                    UpdateView();
+                    if (exitCode != 0 || !runtime.HasLocalEnv)
+                        description.Text = I18n.T("explain.safe_install_failed");
+                }));
+            });
+        }
+
+        private static bool IsUvAvailable()
+        {
+            try
+            {
+                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (!string.IsNullOrEmpty(home) &&
+                    System.IO.File.Exists(System.IO.Path.Combine(home, ".local", "bin", "uv.exe")))
+                    return true;
+                var path = Environment.GetEnvironmentVariable("PATH") ?? "";
+                foreach (var dir in path.Split(';'))
+                {
+                    if (string.IsNullOrWhiteSpace(dir))
+                        continue;
+                    if (System.IO.File.Exists(System.IO.Path.Combine(dir.Trim(), "uv.exe")))
+                        return true;
+                }
+            }
+            catch
+            {
+            }
+            return false;
         }
 
         private void RefreshUpdateButton()

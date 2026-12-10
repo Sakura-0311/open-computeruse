@@ -483,6 +483,10 @@
                                         Margin="8,0,0,0" Visibility="Collapsed" AutomationProperties.Name="暂停控制">
                                     <TextBlock x:Name="ControlLabel" Text="暂停控制"/>
                                 </Button>
+                                <Button x:Name="InstallButton" Style="{StaticResource GhostOnDark}"
+                                        Margin="8,0,0,0" Visibility="Collapsed" AutomationProperties.Name="一键安装环境">
+                                    <TextBlock x:Name="InstallLabel" Text="一键安装环境"/>
+                                </Button>
                             </WrapPanel>
                             <TextBlock x:Name="ControlStatus" Margin="0,10,0,0" FontSize="12" FontWeight="SemiBold"
                                        Foreground="#E1EADF" Visibility="Collapsed" TextWrapping="Wrap"

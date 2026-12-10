@@ -34,7 +34,8 @@ namespace GeminiMcpDesktop
         private static readonly Regex ControlTargetFormat = new Regex(@"\A[a-z0-9][a-z0-9._ -]{0,59}\.exe\z");
         private static readonly HashSet<string> Reasons = new HashSet<string>(StringComparer.Ordinal)
         {
-            "missing-config", "port-busy", "start-failed", "backend-exited",
+            "missing-config", "missing-root", "missing-env", "missing-public",
+            "port-busy", "start-failed", "backend-exited",
             "ssh-failed", "gateway-check", "already-running", "backend-timeout",
             "job-failed", "shutdown-timeout"
         };
@@ -71,7 +72,7 @@ namespace GeminiMcpDesktop
             this.dispatcher = dispatcher;
             Root = FindRoot();
             Mode = CanStart ? LauncherMode.Idle : LauncherMode.Faulted;
-            Reason = CanStart ? "" : "missing-config";
+            Reason = CanStart ? "" : MissingReason();
         }
 
         public string Root { get; private set; }
@@ -157,6 +158,31 @@ namespace GeminiMcpDesktop
             }
         }
 
+        // Which first-run prerequisite is missing, so the UI can say exactly
+        // what to do next instead of one generic "config not found" message.
+        public string MissingReason()
+        {
+            if (Root == null)
+                return "missing-root";
+            if (!HasLocalEnv)
+                return "missing-env";
+            return "missing-public";
+        }
+
+        // Re-evaluate first-run prerequisites after e.g. the one-click
+        // environment install finishes, without restarting the console.
+        public void Recheck()
+        {
+            dispatcher.VerifyAccess();
+            if (disposed || current != null)
+                return;
+            if (Root == null)
+                Root = FindRoot();
+            if (Mode == LauncherMode.Idle || Mode == LauncherMode.Faulted)
+                SetState(CanStart ? LauncherMode.Idle : LauncherMode.Faulted, false,
+                    CanStart ? "" : MissingReason());
+        }
+
         public bool HasUrl
         {
             get
@@ -203,7 +229,7 @@ namespace GeminiMcpDesktop
                 Root = FindRoot();
             if (!CanStart)
             {
-                SetState(LauncherMode.Faulted, false, "missing-config");
+                SetState(LauncherMode.Faulted, false, MissingReason());
                 return;
             }
             if (!HasSshConfig && IsExtensionModeEnabled())
@@ -224,7 +250,7 @@ namespace GeminiMcpDesktop
                 Root = FindRoot();
             if (!HasLocalEnv)
             {
-                SetState(LauncherMode.Faulted, false, "missing-config");
+                SetState(LauncherMode.Faulted, false, MissingReason());
                 return;
             }
 
