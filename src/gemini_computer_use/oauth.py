@@ -31,6 +31,10 @@ from .state import LocalState, dpapi
 MCP_SCOPE = "mcp:tools"
 ACCESS_TOKEN_TTL_SECONDS = 3600
 REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 3600
+# When the user opts in to persisting Full Access refresh tokens
+# (DPAPI-encrypted, separate file), they live shorter than safe-mode ones:
+# the credential they renew is far more powerful.
+FULL_REFRESH_TOKEN_TTL_SECONDS = 7 * 24 * 3600
 AUTH_CODE_TTL_SECONDS = 120
 PENDING_AUTH_TTL_SECONDS = 300
 MAX_PENDING_AUTH_ATTEMPTS = 5
@@ -341,6 +345,11 @@ class RefreshTokenRecord:
     audience: str
     family_id: str
     expires_at: float
+    # Which mode issued this token. A refresh token must only ever redeem in
+    # the mode that issued it; otherwise a safe-mode token could mint
+    # Full Access credentials. Legacy persisted items have no field and are
+    # treated as safe-mode only.
+    access_mode: str = "safe"
 
 
 @dataclass(frozen=True)
@@ -993,6 +1002,8 @@ class OAuthServer:
 
         if record is None or record.expires_at <= time.time():
             return _oauth_error("invalid_grant", "Refresh token is invalid or expired.")
+        if record.access_mode != self.access_mode:
+            return _oauth_error("invalid_grant", "Refresh token was issued for a different access mode.")
         if record.issuer != self.endpoints.issuer:
             return _oauth_error("invalid_grant", "issuer mismatch.")
         if client_id and client_id != record.client_id:
@@ -1031,6 +1042,11 @@ class OAuthServer:
                 expires_at=now + ACCESS_TOKEN_TTL_SECONDS,
                 access_mode=self.access_mode,
             )
+            refresh_ttl = (
+                FULL_REFRESH_TOKEN_TTL_SECONDS
+                if self.access_mode == "full"
+                else REFRESH_TOKEN_TTL_SECONDS
+            )
             refresh_rec = RefreshTokenRecord(
                 token=refresh_token,
                 client_id=client_id,
@@ -1038,7 +1054,8 @@ class OAuthServer:
                 issuer=issuer,
                 audience=audience,
                 family_id=family_id,
-                expires_at=now + REFRESH_TOKEN_TTL_SECONDS,
+                expires_at=now + refresh_ttl,
+                access_mode=self.access_mode,
             )
             for expired_key in [k for k, v in self._access_tokens.items() if v.expires_at <= now]:
                 self._access_tokens.pop(expired_key, None)
@@ -1263,7 +1280,47 @@ class OAuthServer:
             _logger.warning("[OAuth] 读取 access_token 哈希持久化文件失败 (%s): %s", self._access_tokens_path, exc)
 
     def _persist_path(self) -> Path | None:
-        return self.state.folder / "oauth-refresh.dpapi" if self.state is not None else None
+        if self.state is None:
+            return None
+        # Separate files per mode: saving rewrites the whole file from memory,
+        # so a shared file would let one mode wipe the other's tokens.
+        name = "oauth-refresh-full.dpapi" if self.access_mode == "full" else "oauth-refresh.dpapi"
+        return self.state.folder / name
+
+    def purge_persisted_refresh_tokens(self) -> None:
+        """Delete the persisted refresh-token file for this mode, if any.
+
+        Called at startup when the user has persistence switched off, so
+        turning the setting off actually removes previously stored
+        credentials instead of leaving them on disk indefinitely.
+        """
+        path = self._persist_path()
+        if path is None:
+            return
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def revoke_all_sessions(self) -> None:
+        """Drop every access/refresh token and persist the empty state.
+
+        Used by the Full Access emergency stop: persisted credentials must not
+        survive it, or the stop would only pause a session that silently
+        resumes on the next start.
+        """
+        with self._lock:
+            for family_id in {rec.family_id for rec in self._access_tokens.values()} | {
+                rec.family_id for rec in self._refresh_tokens.values()
+            }:
+                self._revoke_family_locked(family_id)
+            self._access_tokens.clear()
+            self._refresh_tokens.clear()
+            self._used_refresh_tokens.clear()
+            if self.persist_access_tokens:
+                self._save_persisted_access_tokens_locked()
+            if self.persist_tokens:
+                self._save_persisted_refresh_tokens_locked()
 
     def _save_persisted_refresh_tokens_locked(self) -> None:
         path = self._persist_path()
@@ -1280,6 +1337,7 @@ class OAuthServer:
                     "audience": rec.audience,
                     "family_id": rec.family_id,
                     "expires_at": rec.expires_at,
+                    "access_mode": rec.access_mode,
                 }
                 for rec in self._refresh_tokens.values()
                 if rec.expires_at > now
@@ -1297,6 +1355,9 @@ class OAuthServer:
             items = json.loads(dpapi(path.read_bytes(), protect=False).decode("utf-8"))
             now = time.time()
             for item in items:
+                # Legacy items predate the field and were safe-mode only.
+                if item.get("access_mode", "safe") != self.access_mode:
+                    continue
                 if item.get("expires_at", 0) > now:
                     rec = RefreshTokenRecord(
                         token=item["token"],
@@ -1306,6 +1367,7 @@ class OAuthServer:
                         audience=item["audience"],
                         family_id=item["family_id"],
                         expires_at=float(item["expires_at"]),
+                        access_mode=self.access_mode,
                     )
                     self._refresh_tokens[rec.token] = rec
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):

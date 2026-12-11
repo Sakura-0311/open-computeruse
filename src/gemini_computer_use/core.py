@@ -109,6 +109,7 @@ class Controls:
         self._active_public_base_url: str | None = None
         self._funnel_owned: bool = False
         self._public_url_listener = None
+        self._emergency_stop_listeners: list = []
         self._session_aliases: dict[str, str] = {}
         approval_settings = ApprovalSettings.from_config(state.config)
         self.desktop_backend = create_desktop_backend(tesseract_path=state.optional_path("tesseract_path"))
@@ -344,6 +345,12 @@ class Controls:
             loop = self.loop
             self._control_changed.notify_all()
         if first_stop:
+            # Every emergency-stop path (Esc hotkey, admin endpoint) funnels
+            # through here; listeners revoke persisted credentials so the
+            # stop cannot be undone by simply restarting the backend.
+            for listener in list(self._emergency_stop_listeners):
+                with suppress(Exception):
+                    listener()
             with suppress(Exception):
                 self.tailscale_funnel.stop(on_public_url=self.set_active_public_url)
             killed = self.dispatcher.stop_all(reason="emergency_stop")
@@ -358,6 +365,9 @@ class Controls:
 
     def set_public_url_listener(self, listener) -> None:
         self._public_url_listener = listener
+
+    def add_emergency_stop_listener(self, listener) -> None:
+        self._emergency_stop_listeners.append(listener)
 
     def set_active_public_url(self, public_base_url: str | None, *, from_funnel: bool = False) -> dict[str, Any]:
         self._active_public_base_url = public_base_url

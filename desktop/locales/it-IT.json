@@ -49,6 +49,7 @@
   "mode.desc_full": "Accesso completo: privilegi elevati per sviluppo/debug. Condivide servizio locale e tunnel pubblico con PowerShell e finestre completi (file limitati a data_roots).",
   "mode.banner_title": "Accesso completo · Privilegi elevati",
   "mode.banner_body": "L'istanza autonoma abilita controllo finestre e PowerShell completo (file limitati a data_roots). Torna a Uso sicuro al termine.",
+  "full.persist_tokens": "Resta connesso dopo il riavvio (salva i token di accesso completo; disattivato per impostazione predefinita, attivo dal prossimo avvio)",
   "mode.tip_locked": "Ferma il servizio per cambiare modalità",
   "mode.tip_ready": "Cambia modalità e premi Avvia per applicare",
   "mode.status_locked": "Impossibile cambiare modalità mentre il servizio è attivo.",

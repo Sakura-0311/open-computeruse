@@ -49,6 +49,7 @@
   "mode.desc_full": "完全访问：开发/排障用的高权限模式。共用本机服务与公网隧道；完整 PowerShell 与窗口控制，文件操作限于 data_roots。",
   "mode.banner_title": "完全访问 · 高权限",
   "mode.banner_body": "独立实例已开放窗口控制与完整 PowerShell；文件范围受 data_roots 限制，用完建议切回安全日常。",
+  "full.persist_tokens": "重启后保持连接（持久化完全访问令牌，默认关闭，下次启动生效）",
   "mode.tip_locked": "停止服务后可切换模式",
   "mode.tip_ready": "切换后点击启动生效",
   "mode.status_locked": "运行中不可切换模式。停止服务后可切换。",

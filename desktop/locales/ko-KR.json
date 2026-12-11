@@ -49,6 +49,7 @@
   "mode.desc_full": "전체 액세스: 개발 및 문제 해결용 고권한 모드. 로컬 서비스와 공용 터널을 공유하며 전체 PowerShell 및 창 제어 제공(파일 접근은 data_roots 제한).",
   "mode.banner_title": "전체 액세스 · 고권한",
   "mode.banner_body": "독립 인스턴스에서 창 제어와 전체 PowerShell이 열려 있습니다(data_roots 범위 제한). 사용 후 안전 일상으로 전환하세요.",
+  "full.persist_tokens": "재시작 후에도 연결 유지(전체 액세스 토큰 저장, 기본 꺼짐, 다음 시작 시 적용)",
   "mode.tip_locked": "서비스 중지 후 모드를 전환할 수 있습니다",
   "mode.tip_ready": "전환 후 시작을 클릭하여 적용",
   "mode.status_locked": "실행 중에는 모드를 전환할 수 없습니다. 먼저 서비스를 중지하세요.",

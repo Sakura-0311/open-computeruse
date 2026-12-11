@@ -61,9 +61,19 @@ namespace GeminiMcpDesktop
             }
         }
 
+        // Backend watchdog: an unexpected backend exit restarts automatically
+        // (safe-mode credentials are persisted, so clients stay linked), but
+        // only within a small budget so a crash loop surfaces as Faulted
+        // instead of spinning forever.
+        private const int MaxWatchdogRestarts = 5;
+        private static readonly TimeSpan WatchdogWindow = TimeSpan.FromMinutes(10);
+
         private readonly Dispatcher dispatcher;
+        private readonly List<DateTimeOffset> watchdogRestarts = new List<DateTimeOffset>();
         private Run current;
         private bool disposed;
+        private bool restartPending;
+        private int restartGeneration;
 
         public RuntimeController(Dispatcher dispatcher)
         {
@@ -223,38 +233,49 @@ namespace GeminiMcpDesktop
         public void Start()
         {
             dispatcher.VerifyAccess();
-            if (disposed || current != null)
-                return;
-            if (Root == null)
-                Root = FindRoot();
-            if (!CanStart)
-            {
-                SetState(LauncherMode.Faulted, false, MissingReason());
-                return;
-            }
-            if (!HasSshConfig && IsExtensionModeEnabled())
-            {
-                StartLocalOnly();
-                return;
-            }
-
-            StartPythonProcess("-u \"start-public.py\" --gui", localOnly: false);
+            ResetWatchdog();
+            StartInternal(localOnly: false);
         }
 
         public void StartLocalOnly()
         {
             dispatcher.VerifyAccess();
+            ResetWatchdog();
+            StartInternal(localOnly: true);
+        }
+
+        private void ResetWatchdog()
+        {
+            watchdogRestarts.Clear();
+            restartPending = false;
+            restartGeneration++;
+        }
+
+        private void StartInternal(bool localOnly)
+        {
             if (disposed || current != null)
                 return;
             if (Root == null)
                 Root = FindRoot();
-            if (!HasLocalEnv)
+            if (!localOnly)
+            {
+                if (!CanStart)
+                {
+                    SetState(LauncherMode.Faulted, false, MissingReason());
+                    return;
+                }
+                if (!HasSshConfig && IsExtensionModeEnabled())
+                    localOnly = true;
+            }
+            else if (!HasLocalEnv)
             {
                 SetState(LauncherMode.Faulted, false, MissingReason());
                 return;
             }
 
-            StartPythonProcess("-u -m gemini_computer_use serve --stop-on-stdin", localOnly: true);
+            StartPythonProcess(
+                localOnly ? "-u -m gemini_computer_use serve --stop-on-stdin" : "-u \"start-public.py\" --gui",
+                localOnly);
         }
 
         private void StartPythonProcess(string arguments, bool localOnly)
@@ -446,10 +467,14 @@ namespace GeminiMcpDesktop
                 {
                     if (run.ForcedStop && !run.ReportedStopped)
                         SetState(LauncherMode.Faulted, false, "shutdown-timeout");
-                    else if (run.FailureReason != null && !run.StopRequested)
-                        SetState(LauncherMode.Faulted, false, run.FailureReason);
                     else if (run.StopRequested || (run.ReportedStopped && exitCode == 0))
                         SetState(LauncherMode.Idle, false, "");
+                    else if (TryScheduleWatchdogRestart(run))
+                    {
+                        // State set by the scheduler (Reconnecting).
+                    }
+                    else if (run.FailureReason != null)
+                        SetState(LauncherMode.Faulted, false, run.FailureReason);
                     else
                         SetState(LauncherMode.Faulted, false, "backend-exited");
                 }
@@ -458,9 +483,49 @@ namespace GeminiMcpDesktop
             run.Finished.TrySetResult(null);
         }
 
+        // Returns true when an automatic restart was scheduled. Port-busy and
+        // already-running mean another instance owns the backend; restarting
+        // would only fight it, so those surface immediately.
+        private bool TryScheduleWatchdogRestart(Run run)
+        {
+            if (run.FailureReason == "port-busy" || run.FailureReason == "already-running")
+                return false;
+            var now = DateTimeOffset.UtcNow;
+            watchdogRestarts.RemoveAll(at => now - at > WatchdogWindow);
+            if (watchdogRestarts.Count >= MaxWatchdogRestarts)
+                return false;
+            var delaySeconds = Math.Min(30, 2 << watchdogRestarts.Count);
+            watchdogRestarts.Add(now);
+            restartPending = true;
+            var generation = ++restartGeneration;
+            var localOnly = run.LocalOnly;
+            SetState(LauncherMode.Reconnecting, false, "");
+            Task.Run(async () =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(delaySeconds)).ConfigureAwait(false);
+                Post(() =>
+                {
+                    if (disposed || !restartPending || generation != restartGeneration || current != null)
+                        return;
+                    restartPending = false;
+                    StartInternal(localOnly);
+                });
+            });
+            return true;
+        }
+
         public Task StopAsync()
         {
             dispatcher.VerifyAccess();
+            if (restartPending)
+            {
+                // User pressed stop during the watchdog delay: cancel the
+                // pending restart instead of bringing the backend back.
+                restartPending = false;
+                restartGeneration++;
+                SetState(LauncherMode.Idle, false, "");
+                return Task.FromResult<object>(null);
+            }
             var run = current;
             if (run == null)
                 return Task.FromResult<object>(null);
@@ -763,6 +828,8 @@ namespace GeminiMcpDesktop
             if (disposed)
                 return;
             disposed = true;
+            restartPending = false;
+            restartGeneration++;
             if (current != null && !current.StopRequested)
                 StopAsync();
         }

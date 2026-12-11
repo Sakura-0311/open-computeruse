@@ -467,6 +467,13 @@
                                     <TextBlock x:Name="FullAccessNoticeText" Margin="0,4,0,0" FontSize="11.5"
                                                Foreground="#E7C49A" TextWrapping="Wrap"
                                                Text="独立实例已开放窗口控制与完整 PowerShell；文件范围受 data_roots 限制，用完建议切回安全日常。"/>
+                                    <CheckBox x:Name="PersistFullTokensToggle" Style="{StaticResource SwitchToggle}"
+                                              Margin="0,8,0,0" VerticalAlignment="Center"
+                                              AutomationProperties.Name="重启后保持连接（持久化完全访问令牌）">
+                                        <TextBlock x:Name="PersistFullTokensLabel" TextWrapping="Wrap" FontSize="12"
+                                                   Foreground="#E7C49A"
+                                                   Text="重启后保持连接（持久化完全访问令牌，默认关闭）"/>
+                                    </CheckBox>
                                 </StackPanel>
                             </Border>
                             <WrapPanel x:Name="HeroActions" Margin="0,12,0,0">

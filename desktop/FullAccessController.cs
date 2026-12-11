@@ -55,6 +55,10 @@ namespace GeminiMcpDesktop
         internal FullAccessMode Mode { get; private set; }
         internal string Reason { get; private set; }
         internal bool IsElevated { get; private set; }
+        // User opt-in: persist Full Access OAuth refresh tokens across
+        // backend restarts. Passed to the backend at launch; takes effect
+        // on the next start.
+        internal bool PersistFullTokens { get; set; }
         internal event EventHandler Changed;
 
         internal bool CanStart
@@ -162,7 +166,10 @@ namespace GeminiMcpDesktop
                 // the production launcher puts on PYTHONPATH. Shell execution cannot carry a
                 // per-child environment, so the console supplies it for this launch alone.
                 var previousPythonPath = Environment.GetEnvironmentVariable("PYTHONPATH");
+                var previousPersist = Environment.GetEnvironmentVariable("GEMINI_MCP_PERSIST_FULL_TOKENS");
                 Environment.SetEnvironmentVariable("PYTHONPATH", Path.Combine(root, "src"));
+                Environment.SetEnvironmentVariable(
+                    "GEMINI_MCP_PERSIST_FULL_TOKENS", PersistFullTokens ? "1" : "0");
                 try
                 {
                     current = Process.Start(start);
@@ -170,6 +177,7 @@ namespace GeminiMcpDesktop
                 finally
                 {
                     Environment.SetEnvironmentVariable("PYTHONPATH", previousPythonPath);
+                    Environment.SetEnvironmentVariable("GEMINI_MCP_PERSIST_FULL_TOKENS", previousPersist);
                 }
             }
             catch (Exception error)

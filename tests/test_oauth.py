@@ -501,7 +501,7 @@ class OAuthFlowTests(unittest.TestCase):
         followup = server._exchange_refresh_token({"refresh_token": newest, "client_id": "c1"})
         self.assertEqual(followup.status_code, 200)
 
-    def test_safe_mode_persists_refresh_tokens_but_full_mode_invalidates_on_restart(self):
+    def test_safe_mode_persists_refresh_tokens_and_full_mode_flow_works(self):
         # Safe mode persistence across OAuthServer restart
         endpoints = OAuthEndpoints.from_public_url(self.PUBLIC_URL)
         safe_server_1 = OAuthServer(
@@ -580,6 +580,63 @@ class OAuthFlowTests(unittest.TestCase):
             )
             self.assertNotEqual(ephemeral_resp.status_code, 401)
 
+    def test_full_mode_refresh_persists_isolated_from_safe_and_revokes(self):
+        from gemini_computer_use.oauth import FULL_REFRESH_TOKEN_TTL_SECONDS, REFRESH_TOKEN_TTL_SECONDS
+        from gemini_computer_use.state import dpapi
+
+        endpoints = OAuthEndpoints.from_public_url(self.PUBLIC_URL)
+
+        def make(mode):
+            return OAuthServer(
+                endpoints, state=self.state, access_mode=mode,
+                persist_tokens=True, clients_path=self.clients_path,
+            )
+
+        # Full-mode refresh token survives a restart and lives 7 days.
+        full_1 = make("full")
+        pair = json.loads(full_1._issue_token_pair("c-full", MCP_SCOPE, self.PUBLIC_URL, "fam-full").body)
+        full_rec = full_1._refresh_tokens[pair["refresh_token"]]
+        self.assertEqual(full_rec.access_mode, "full")
+        self.assertAlmostEqual(full_rec.expires_at - time.time(), FULL_REFRESH_TOKEN_TTL_SECONDS, delta=60)
+        self.assertTrue((self.state.folder / "oauth-refresh-full.dpapi").is_file())
+
+        full_2 = make("full")
+        refreshed = full_2._exchange_refresh_token({"refresh_token": pair["refresh_token"], "client_id": "c-full"})
+        self.assertEqual(refreshed.status_code, 200)
+        pair2 = json.loads(refreshed.body)
+
+        # A safe-mode server sharing the state folder must not redeem it,
+        # and a safe-mode token must not redeem in full mode (escalation).
+        safe_1 = make("safe")
+        cross = safe_1._exchange_refresh_token({"refresh_token": pair2["refresh_token"], "client_id": "c-full"})
+        self.assertEqual(cross.status_code, 400)
+        safe_pair = json.loads(safe_1._issue_token_pair("c-safe", MCP_SCOPE, self.PUBLIC_URL, "fam-safe").body)
+        safe_rec = safe_1._refresh_tokens[safe_pair["refresh_token"]]
+        self.assertAlmostEqual(safe_rec.expires_at - time.time(), REFRESH_TOKEN_TTL_SECONDS, delta=60)
+        cross2 = make("full")._exchange_refresh_token(
+            {"refresh_token": safe_pair["refresh_token"], "client_id": "c-safe"})
+        self.assertEqual(cross2.status_code, 400)
+
+        # Legacy persisted items (no access_mode field) load only in safe mode.
+        legacy = [{
+            "token": "legacy-refresh-token", "client_id": "c-legacy", "scope": MCP_SCOPE,
+            "issuer": endpoints.issuer, "audience": self.PUBLIC_URL,
+            "family_id": "fam-legacy", "expires_at": time.time() + 3600,
+        }]
+        (self.state.folder / "oauth-refresh.dpapi").write_bytes(
+            dpapi(json.dumps(legacy).encode("utf-8"), protect=True))
+        self.assertIn("legacy-refresh-token", make("safe")._refresh_tokens)
+        self.assertNotIn("legacy-refresh-token", make("full")._refresh_tokens)
+
+        # Emergency-stop revocation clears persisted full credentials.
+        full_3 = make("full")
+        pair3 = json.loads(full_3._issue_token_pair("c-full", MCP_SCOPE, self.PUBLIC_URL, "fam-full-3").body)
+        full_3.revoke_all_sessions()
+        full_4 = make("full")
+        gone = full_4._exchange_refresh_token({"refresh_token": pair3["refresh_token"], "client_id": "c-full"})
+        self.assertEqual(gone.status_code, 400)
+        self.assertIsNone(full_4.authenticate_bearer(f"Bearer {pair3['access_token']}".encode("ascii")))
+
     def test_dcr_clients_persist_across_restart_and_split_authorize_logs(self):
         self.assertTrue(default_oauth_clients_path().is_absolute())
 
@@ -646,7 +703,13 @@ class OAuthFlowTests(unittest.TestCase):
     def test_access_token_hashed_persistence_across_restarts_and_revocation(self):
         with TemporaryDirectory() as tmp:
             local_appdata = Path(tmp) / "localappdata"
-            with patch.dict(os.environ, {"LOCALAPPDATA": str(local_appdata)}):
+            # GEMINI_MCP_STATE_DIR redirects the store on every OS; without
+            # it, non-Windows runs merge into the real per-user store and
+            # tokens[0] goes stale across runs within the token TTL.
+            with patch.dict(os.environ, {
+                "LOCALAPPDATA": str(local_appdata),
+                "GEMINI_MCP_STATE_DIR": str(local_appdata / "GeminiComputerUseMCP"),
+            }):
                 expected_store = default_oauth_access_tokens_path()
                 self.assertEqual(expected_store.parent.name, "GeminiComputerUseMCP")
 

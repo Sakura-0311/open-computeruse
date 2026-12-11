@@ -49,6 +49,7 @@
   "mode.desc_full": "Full Access: high-privilege mode for development & troubleshooting. Shares local MCP and public tunnel with full PowerShell & window control; file access remains bounded by data_roots.",
   "mode.banner_title": "Full Access · High Privilege",
   "mode.banner_body": "Standalone instance enables window control and full PowerShell; file access is bounded by data_roots. Switch back to Safe Daily when done.",
+  "full.persist_tokens": "Stay connected after restart (persist Full Access tokens; off by default, applies on next start)",
   "mode.tip_locked": "Stop the service before switching modes",
   "mode.tip_ready": "Switch mode, then click Start to apply",
   "mode.status_locked": "Cannot switch modes while running. Stop the service first.",

@@ -141,4 +141,78 @@ namespace GeminiMcpDesktop
                 error is SecurityException || error is InvalidDataException;
         }
     }
+
+    // Small user-preference store (.state/console-settings.json). Currently
+    // holds one opt-in: whether Full Access OAuth refresh tokens persist
+    // across backend restarts. Defaults off; a missing or unreadable file
+    // means off, never on.
+    internal sealed class ConsoleSettingsStore
+    {
+        private const int MaxFileBytes = 4096;
+        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
+        private readonly string path;
+
+        internal ConsoleSettingsStore(string root)
+        {
+            path = Path.GetFullPath(Path.Combine(root, ".state", "console-settings.json"));
+        }
+
+        internal bool ReadPersistFullTokens()
+        {
+            try
+            {
+                using (var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    if (stream.Length <= 0 || stream.Length > MaxFileBytes)
+                        return false;
+                    using (var data = new MemoryStream())
+                    {
+                        stream.CopyTo(data);
+                        var decoded = new JavaScriptSerializer().DeserializeObject(
+                            Utf8.GetString(data.ToArray())) as Dictionary<string, object>;
+                        object schema, value;
+                        return decoded != null &&
+                            decoded.TryGetValue("schema_version", out schema) && Equals(schema, 1) &&
+                            decoded.TryGetValue("persist_full_tokens", out value) &&
+                            value is bool && (bool)value;
+                    }
+                }
+            }
+            catch (Exception error)
+            {
+                if (ConsoleModeStore.IsSettingsError(error) || error is ArgumentException ||
+                    error is InvalidOperationException)
+                    return false;
+                throw;
+            }
+        }
+
+        internal void SavePersistFullTokens(bool enabled)
+        {
+            var folder = Path.GetDirectoryName(path);
+            Directory.CreateDirectory(folder);
+            var temporary = Path.Combine(folder, ".console-settings-" + Guid.NewGuid().ToString("N") + ".tmp");
+            var json = new JavaScriptSerializer().Serialize(
+                new { schema_version = 1, persist_full_tokens = enabled });
+            try
+            {
+                using (var output = File.Open(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    var content = Utf8.GetBytes(json);
+                    output.Write(content, 0, content.Length);
+                    output.Flush(true);
+                }
+                if (File.Exists(path))
+                    File.Replace(temporary, path, null);
+                else
+                    File.Move(temporary, path);
+            }
+            finally
+            {
+                try { File.Delete(temporary); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
 }

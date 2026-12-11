@@ -49,6 +49,7 @@
   "mode.desc_full": "Vollzugriff: Modus mit erweiterten Rechten für Entwicklung. Teilt lokalen Dienst & Tunnel mit vollem PowerShell- und Fensterzugriff (Dateien auf data_roots begrenzt).",
   "mode.banner_title": "Vollzugriff · Hohe Rechte",
   "mode.banner_body": "Eigenständige Instanz aktiviert Fenstersteuerung und volles PowerShell (Dateizugriff auf data_roots begrenzt). Danach wieder Sicherer Alltag wählen.",
+  "full.persist_tokens": "Nach Neustart verbunden bleiben (Full-Access-Tokens speichern; standardmäßig aus, gilt ab nächstem Start)",
   "mode.tip_locked": "Dienst zum Moduswechsel stoppen",
   "mode.tip_ready": "Wechseln und zum Übernehmen starten",
   "mode.status_locked": "Moduswechsel im laufenden Betrieb gesperrt. Erst Dienst stoppen.",

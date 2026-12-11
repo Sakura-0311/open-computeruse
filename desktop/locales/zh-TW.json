@@ -49,6 +49,7 @@
   "mode.desc_full": "完全存取：開發與除錯用的高權限模式。共用本機服務與公網通道；完整 PowerShell 與視窗控制，檔案操作限於 data_roots。",
   "mode.banner_title": "完全存取 · 高權限",
   "mode.banner_body": "獨立執行個體已開放視窗控制與完整 PowerShell；檔案範圍受 data_roots 限制，用畢建議切回安全日常。",
+  "full.persist_tokens": "重新啟動後保持連線（持久化完全存取權杖，預設關閉，下次啟動生效）",
   "mode.tip_locked": "停止服務後可切換模式",
   "mode.tip_ready": "切換後點擊啟動生效",
   "mode.status_locked": "執行中無法切換模式。請先停止服務。",

@@ -49,6 +49,7 @@
   "mode.desc_full": "Accès complet : mode privilégié pour le développement. Partage le service local et le tunnel public avec PowerShell complet ; accès fichiers borné par data_roots.",
   "mode.banner_title": "Accès complet · Privilèges élevés",
   "mode.banner_body": "L'instance autonome active le contrôle des fenêtres et PowerShell complet (borné à data_roots). Revenez en mode sûr après usage.",
+  "full.persist_tokens": "Rester connecté après redémarrage (conserver les jetons d'accès complet ; désactivé par défaut, effet au prochain démarrage)",
   "mode.tip_locked": "Arrêtez le service pour changer de mode",
   "mode.tip_ready": "Sélectionnez puis cliquez sur Démarrer",
   "mode.status_locked": "Impossible de changer de mode en cours d'exécution. Arrêtez d'abord le service.",

@@ -225,6 +225,7 @@ namespace GeminiMcpDesktop
         private readonly TextBlock addressFeedback;
         private readonly TextBox address;
         private readonly CheckBox scopeOnly;
+        private readonly CheckBox persistFullTokensToggle;
         private readonly WrapPanel scopeChecks;
         private readonly TextBlock scopeStatus;
         private bool scopeStatusReplaced;
@@ -271,6 +272,7 @@ namespace GeminiMcpDesktop
         private OAuthConsentWindow oauthPopup;
         private string oauthDismissedRequestId;
         private OAuthProgressSnapshot lastOAuthProgress;
+        private bool sleepPreventionActive;
 
         internal DesktopView(Window window, EventWaitHandle showWindowEvent)
         {
@@ -317,6 +319,7 @@ namespace GeminiMcpDesktop
             addressFeedback = Find<TextBlock>("AddressFeedback");
             address = Find<TextBox>("AddressText");
             scopeOnly = Find<CheckBox>("ScopeOnlyToggle");
+            persistFullTokensToggle = Find<CheckBox>("PersistFullTokensToggle");
             scopeChecks = Find<WrapPanel>("ApprovalScopeChecks");
             scopeStatus = Find<TextBlock>("ApprovalScopeStatus");
 
@@ -368,6 +371,7 @@ namespace GeminiMcpDesktop
             InitializeLanguageSelector();
             InitializeApprovalScopes();
             LoadMode();
+            LoadPersistFullTokensSetting();
             ApplyMode(animate: false);
 
             action.Click += ToggleConnection;
@@ -427,6 +431,11 @@ namespace GeminiMcpDesktop
                 route.Dispose();
                 fullAccess.Dispose();
                 runtime.Dispose();
+                if (sleepPreventionActive)
+                {
+                    sleepPreventionActive = false;
+                    SetThreadExecutionState(EsContinuous);
+                }
             };
             window.SizeChanged += delegate { FitLayout(); };
             runtime.Changed += delegate { UpdateView(); };
@@ -517,6 +526,8 @@ namespace GeminiMcpDesktop
             Find<TextBlock>("HeaderSubtitle").Text = I18n.T("app.subtitle");
             Find<TextBlock>("FullAccessNoticeTitle").Text = I18n.T("mode.banner_title");
             Find<TextBlock>("FullAccessNoticeText").Text = I18n.T("mode.banner_body");
+            Find<TextBlock>("PersistFullTokensLabel").Text = I18n.T("full.persist_tokens");
+            AutomationProperties.SetName(persistFullTokensToggle, I18n.T("full.persist_tokens"));
             Find<TextBlock>("AddressTitle").Text = I18n.T("address.title");
             AutomationProperties.SetName(address, I18n.T("address.box_name"));
             Find<TextBlock>("ConnectorTitle").Text = I18n.T("connector.title");
@@ -614,6 +625,46 @@ namespace GeminiMcpDesktop
                 if (!ConsoleModeStore.IsSettingsError(error))
                     throw;
                 mode = ConsoleModeStore.SafeMode;
+            }
+        }
+
+        private void LoadPersistFullTokensSetting()
+        {
+            var enabled = false;
+            if (runtime.Root != null)
+            {
+                try
+                {
+                    enabled = new ConsoleSettingsStore(runtime.Root).ReadPersistFullTokens();
+                }
+                catch (Exception error)
+                {
+                    if (!ConsoleModeStore.IsSettingsError(error))
+                        throw;
+                }
+            }
+            fullAccess.PersistFullTokens = enabled;
+            persistFullTokensToggle.IsChecked = enabled;
+            persistFullTokensToggle.Checked += PersistFullTokensChanged;
+            persistFullTokensToggle.Unchecked += PersistFullTokensChanged;
+        }
+
+        private void PersistFullTokensChanged(object sender, RoutedEventArgs e)
+        {
+            var enabled = persistFullTokensToggle.IsChecked == true;
+            fullAccess.PersistFullTokens = enabled;
+            if (runtime.Root == null)
+                return;
+            try
+            {
+                new ConsoleSettingsStore(runtime.Root).SavePersistFullTokens(enabled);
+            }
+            catch (Exception error)
+            {
+                if (!ConsoleModeStore.IsSettingsError(error))
+                    throw;
+                // The in-memory choice still applies to the next launch;
+                // only remembering it across console restarts failed.
             }
         }
 
@@ -1130,8 +1181,27 @@ namespace GeminiMcpDesktop
             Notify(addressFeedback);
         }
 
+        [DllImport("kernel32.dll")]
+        private static extern uint SetThreadExecutionState(uint esFlags);
+
+        private const uint EsContinuous = 0x80000000;
+        private const uint EsSystemRequired = 0x00000001;
+
+        // While a backend is running the PC must not sleep out from under
+        // it: sleep kills the tunnel and the client shows disconnected.
+        // Released as soon as nothing is running or the console closes.
+        private void UpdateSleepPrevention()
+        {
+            var desired = AnythingRunning && !closing;
+            if (desired == sleepPreventionActive)
+                return;
+            sleepPreventionActive = desired;
+            SetThreadExecutionState(desired ? EsContinuous | EsSystemRequired : EsContinuous);
+        }
+
         private void UpdateView()
         {
+            UpdateSleepPrevention();
             var full = FullAccess;
             if (full != lastFull)
                 ApplyMode(animate: false);

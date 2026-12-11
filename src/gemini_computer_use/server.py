@@ -3212,16 +3212,36 @@ def create_app(
     if full_access is not None and trace is not None:
         traced_tools.update(("begin_desktop_session", "shell_run", "filesystem"))
     resolved_public_url = resolve_public_mcp_url(explicit_url=public_url, state=state, port=port)
+    # Safe-mode refresh tokens always persist. Full Access persistence is
+    # the user's choice (console toggle, env, or config) and defaults off:
+    # the credential it renews is far more powerful. When on, tokens are
+    # DPAPI-encrypted in a separate file, mode-checked on redemption, live
+    # 7 days instead of 30, and are revoked by the emergency stop below.
+    # The console always passes the env var for its launches, so when it is
+    # present it decides; config only applies to command-line launches.
+    _persist_env = os.environ.get("GEMINI_MCP_PERSIST_FULL_TOKENS")
+    persist_full_tokens = (
+        _persist_env.strip().lower() in {"1", "true", "yes"}
+        if _persist_env is not None
+        else state.config.get("persist_full_access_tokens") is True
+    )
     oauth = OAuthServer(
         OAuthEndpoints.from_public_url(resolved_public_url),
         state=state,
         access_mode="full" if full_access is not None else "safe",
-        persist_tokens=(full_access is None),
+        persist_tokens=(full_access is None or persist_full_tokens),
         clients_path=oauth_clients_path,
         access_tokens_path=oauth_access_tokens_path,
         cimd_fetcher=oauth_cimd_fetcher,
         on_pending_code=oauth_on_pending_code,
     )
+    if full_access is not None:
+        # Esc hotkey and the admin endpoint both end in controls.stop();
+        # persisted Full Access credentials must not survive either.
+        controls.add_emergency_stop_listener(oauth.revoke_all_sessions)
+        if not persist_full_tokens:
+            # Setting switched off: remove anything stored while it was on.
+            oauth.purge_persisted_refresh_tokens()
     def admin_status() -> dict[str, Any]:
         return {
             "ok": True,
