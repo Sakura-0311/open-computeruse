@@ -3,9 +3,8 @@
 # open-computeruse
 
 **Let Gemini operate your Windows desktop — file navigation, app control, UI interaction and QA testing, through one MCP endpoint.**
-**让 Gemini 通过一个 MCP 入口操控你的 Windows 桌面：文件、应用、界面交互与自动化测试。**
 
-**Also available for macOS (Beta) — see Downloads below. / 另有 macOS Beta 版，见下方下载区。**
+**Also available for macOS (Beta) — see Downloads below.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Sakura-0311/open-computeruse)](https://github.com/Sakura-0311/open-computeruse/releases/latest)
@@ -13,337 +12,337 @@
 [![macOS Beta](https://img.shields.io/badge/macOS-Beta-lightgrey)](https://github.com/Sakura-0311/open-computeruse/releases/latest)
 ![Python](https://img.shields.io/badge/python-3.13-blue)
 
-[简体中文](docs/locales/README.zh-CN.md) | [繁體中文](docs/locales/README.zh-TW.md) | [English](docs/locales/README.en-US.md) | [日本語](docs/locales/README.ja-JP.md) | [한국어](docs/locales/README.ko-KR.md) | [Français](docs/locales/README.fr-FR.md) | [Deutsch](docs/locales/README.de-DE.md) | [Italiano](docs/locales/README.it-IT.md) | [Русский](docs/locales/README.ru-RU.md)
+[English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](docs/locales/README.zh-TW.md) | [日本語](docs/locales/README.ja-JP.md) | [한국어](docs/locales/README.ko-KR.md) | [Français](docs/locales/README.fr-FR.md) | [Deutsch](docs/locales/README.de-DE.md) | [Italiano](docs/locales/README.it-IT.md) | [Русский](docs/locales/README.ru-RU.md)
 
 </div>
 
 <!-- mcp-name: io.github.Sakura-0311/open-computeruse -->
 
-## 📦 下载 / Downloads
+## 📦 Downloads
 
-每个 Release 提供 9 个独立的 Windows x64 语言包，包内含本地化 `README.md` / `QuickStart.txt` 与 `package-locale.json`。`Gemini MCP.exe` 运行时可在 9 种语言间随时切换（保存在 `%LOCALAPPDATA%\GeminiComputerUseMCP\ui-preferences.json`），热更新按当前语言自动匹配对应包（回退 `en-US`），并以 `SHA256SUMS.txt` 校验完整性。
+Each release ships 9 separate Windows x64 language packages, each containing a localized `README.md` / `QuickStart.txt` and `package-locale.json`. `Gemini MCP.exe` can switch between the 9 languages at runtime at any time (saved in `%LOCALAPPDATA%\GeminiComputerUseMCP\ui-preferences.json`); hot updates automatically match the package for the current language (falling back to `en-US`) and verify integrity against `SHA256SUMS.txt`.
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
-| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
-| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
-| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64.zip) | — |
-| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-macOS-Beta.zip) | — |
+| English | `en-US` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-en-US.zip) | [Guide](docs/locales/README.en-US.md) |
+| 简体中文 | `zh-CN` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-zh-CN.zip) | [Guide](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-zh-TW.zip) | [Guide](docs/locales/README.zh-TW.md) |
+| 日本語 | `ja-JP` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-ja-JP.zip) | [Guide](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-ko-KR.zip) | [Guide](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-fr-FR.zip) | [Guide](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-de-DE.zip) | [Guide](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-it-IT.zip) | [Guide](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64-ru-RU.zip) | [Guide](docs/locales/README.ru-RU.md) |
+| Default (Simplified Chinese content, no locale suffix; for older updaters) | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-win64.zip) | — |
+| macOS Beta | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.5/Open-Computer-Use-v3.0.5-macOS-Beta.zip) | — |
 
-- **最新版本 / Latest Release**：<https://github.com/Sakura-0311/open-computeruse/releases/latest>
-- **PyPI / `--stdio` CLI**：`pip install open-computeruse` → `open-computeruse --stdio`
+- **Latest Release**: <https://github.com/Sakura-0311/open-computeruse/releases/latest>
+- **PyPI / `--stdio` CLI**: `pip install open-computeruse` → `open-computeruse --stdio`
 
-> **⚠ 浏览器插件别漏装（很多人不知道这一步）**
-> 发行包里的 `extension/` 文件夹是配套的 Chrome / Edge 标签桥插件。让客户端操作你**已经登录好的真实浏览器标签页**靠的就是它；不装的话只能走隔离浏览器，很容易被 Chrome 的安全策略拦截，干活费劲。
-> 加载只需一次：Chrome 打开 `chrome://extensions`（Edge 打开 `edge://extensions`）→ 开启右上角「开发者模式」→ 点「加载已解压的扩展程序」→ 选择发行包解压目录里的 `extension` 文件夹。之后在目标标签页点扩展图标，输入控制台给出的一次性码即可配对。
+> **⚠ Don't skip the browser extension (many people miss this step)**
+> The `extension/` folder in the release package is the companion Chrome / Edge tab-bridge extension. It is what lets the client operate **your real, already-signed-in browser tabs**; without it you can only use the isolated browser, which is easily blocked by Chrome's security policies and much harder to work with.
+> Loading it is a one-time step: in Chrome open `chrome://extensions` (in Edge, `edge://extensions`) → turn on "Developer mode" in the top-right → click "Load unpacked" → select the `extension` folder inside the extracted release directory. After that, click the extension icon on the target tab and enter the one-time code shown by the console to pair.
 
-## 给 Agent 的安装教程
+## Installation guide for Agents
 
-> 本节写给替用户安装的 AI Agent（Claude Code、Codex、WorkBuddy、Qoder 等）。人类用户看上面的下载区和 QuickStart 即可。Agent 请整节读完再动手，不要跳步，不要凭经验猜文件用途。
+> This section is written for AI Agents installing on behalf of a user (Claude Code, Codex, WorkBuddy, Qoder, etc.). Human users can just read the Downloads section above and the QuickStart. Agents: read this whole section before acting; do not skip steps, and do not guess what files are for.
 
-### 先选路线（决定装什么）
+### First pick a route (this decides what to install)
 
-| 用户想要的效果 | 路线 | 需要什么 |
+| What the user wants | Route | What is needed |
 | --- | --- | --- |
-| 本地 Agent 客户端直接控制电脑（Claude Code / Codex / Orca / T3 Code 等） | **A. stdio** | 只需 Python 包，不用控制台、不用公网 |
-| 网页版 Gemini（或其它云端客户端）连进来控制电脑 | **B. 控制台 + 公网入口** | 发行包 + 本机环境 + 一条公网路线（无域名模式或自备 VPS 反代） |
-| 本机其它程序走 HTTP 调 MCP | **C. 本地 HTTP** | 发行包 + 本机环境，监听 `127.0.0.1:8001` |
+| A local Agent client controlling the computer directly (Claude Code / Codex / Orca / T3 Code, etc.) | **A. stdio** | Just the Python package; no console, no public network |
+| Web Gemini (or another cloud client) connecting in to control the computer | **B. Console + public entry point** | Release package + local environment + one public route (no-domain mode or your own VPS reverse proxy) |
+| Other local programs calling MCP over HTTP | **C. Local HTTP** | Release package + local environment, listening on `127.0.0.1:8001` |
 
-### 路线 A：stdio（最简单，优先推荐）
+### Route A: stdio (simplest, recommended first)
 
 ```powershell
 uvx --from open-computeruse open-computeruse --stdio
-# 或 pip install open-computeruse 后：open-computeruse --stdio
+# or after pip install open-computeruse: open-computeruse --stdio
 ```
 
-在客户端的 MCP 配置里把上面这条登记为 stdio server 即可。验证：客户端能列出工具（如 `list_windows`、`screenshot`）即装好。此路线不需要下载发行包、不需要浏览器插件、不需要公网。
+Register the command above as a stdio server in the client's MCP configuration. Verify: the client can list tools (e.g. `list_windows`, `screenshot`) and you are done. This route needs no release package, no browser extension, and no public network.
 
-### 路线 B / C：发行包安装（严格按顺序）
+### Routes B / C: release package install (follow the order strictly)
 
-1. **解压到固定文件夹**。从本仓库 Releases 下载对应语言的 Windows ZIP，完整解压到一个长期保留的目录（例如 `D:\OpenComputerUse`）。禁止在压缩包里直接运行，禁止只把 `Gemini MCP.exe` 单独拷出来运行——控制台靠同目录的 `start-public.py` 和 `src\` 定位项目，单独拷走必然报「未找到本机 V2 环境」。
-2. **先装 uv**（`install.ps1` 的硬前置，缺了它第一步就失败）：`winget install astral-sh.uv`，装完**重开一个终端**再继续。验证：`uv --version` 有输出。
-3. **运行安装脚本**：在解压目录执行 `powershell -ExecutionPolicy Bypass -File .\install.ps1`。它用 uv 建 `.venv`（Python 3.13）并下载隔离浏览器，耗时几分钟，网络差时更久，不要中途杀掉。验证：`.venv\Scripts\python.exe` 存在。
-4. **启动控制台**：双击同目录的 `Gemini MCP.exe`（不要改名，更新器靠这个文件名定位）。本地 HTTP 路线也可以直接跑 `start.cmd`。
-5. **（仅路线 B）配公网入口**，二选一：
-   - **无域名模式**：先装 Tailscale 并登录，然后在控制台设置里开启无域名（Funnel）模式，控制台会给出公网 URL。这是最适合普通用户的路线。
-   - **自备 VPS 反代**：按本文「公网反向代理配置」一节部署，需要用户自己的域名和服务器。
-   - 没有公网入口时控制台的「启动 MCP」按钮是灰的，这是正常状态，不是故障。
-6. **连接客户端**：把公网 URL（形如 `https://<host>/mcp`）填进 Gemini 的自定义应用。授权时控制台会弹窗显示 **6 位一次性验证码**（5 分钟有效）：请让用户本人读出并输入，Agent 不要猜、不要复用旧码；每点一次「下一步」旧码立即作废，只用最新一轮的码。
-7. **装浏览器插件**（要操作用户真实 Chrome/Edge 标签页时）：按本文顶部「浏览器插件别漏装」的步骤加载包内 `extension\` 文件夹。这一步要在浏览器界面里点，Agent 应把步骤发给用户操作，不要试图改注册表绕过。
-8. **验收**：本地 `http://127.0.0.1:8001/mcp` 未授权请求返回 `401` 说明服务在跑；`http://127.0.0.1:8001/_hub/admin/status` 能返回状态 JSON；最后让客户端实际调一次截图类工具，拿到真实桌面状态才算装完。
+1. **Extract to a fixed folder.** Download the Windows ZIP for the right language from this repo's Releases and extract it fully into a directory you will keep long-term (e.g. `D:\OpenComputerUse`). Never run it from inside the archive, and never copy `Gemini MCP.exe` out on its own — the console locates the project via `start-public.py` and `src\` in the same directory, so a lone copy will always report "local V2 environment not found".
+2. **Install uv first** (a hard prerequisite of `install.ps1`; without it the first step fails): `winget install astral-sh.uv`, then **open a new terminal** before continuing. Verify: `uv --version` prints a version.
+3. **Run the install script**: in the extracted directory, run `powershell -ExecutionPolicy Bypass -File .\install.ps1`. It uses uv to create `.venv` (Python 3.13) and downloads the isolated browser; this takes a few minutes, longer on a poor network — do not kill it midway. Verify: `.venv\Scripts\python.exe` exists.
+4. **Start the console**: double-click `Gemini MCP.exe` in the same directory (do not rename it; the updater locates it by this filename). For the local HTTP route you can also run `start.cmd` directly.
+5. **(Route B only) Set up the public entry point**, pick one:
+   - **No-domain mode**: install Tailscale and sign in, then enable no-domain (Funnel) mode in the console settings; the console will show a public URL. This is the best route for most users.
+   - **Your own VPS reverse proxy**: deploy per the "Public reverse proxy configuration" section below; requires the user's own domain and server.
+   - Without a public entry point, the console's "Start MCP" button is greyed out. That is the normal state, not a fault.
+6. **Connect the client**: enter the public URL (of the form `https://<host>/mcp`) into Gemini's custom app. During authorization the console pops up a **6-digit one-time code** (valid 5 minutes): have the user read and enter it themselves; the Agent must not guess or reuse an old code. Each click on "Next" immediately invalidates the previous code — only the latest round's code works.
+7. **Install the browser extension** (when operating the user's real Chrome/Edge tabs): load the package's `extension\` folder following the "Don't skip the browser extension" steps at the top of this document. This step requires clicking in the browser UI; the Agent should send the steps to the user to perform, not try to bypass it via the registry.
+8. **Verify**: an unauthenticated request to local `http://127.0.0.1:8001/mcp` returning `401` means the service is running; `http://127.0.0.1:8001/_hub/admin/status` returns status JSON; finally have the client actually call a screenshot tool once — only a real desktop state counts as installed.
 
-### 常见报错对照（先查表，不要乱改代码）
+### Common errors (check the table first, don't randomly edit code)
 
-| 现象 | 真实原因 | 处理 |
+| Symptom | Real cause | Fix |
 | --- | --- | --- |
-| 「未找到本机 V2 环境或公网配置」 | `.venv` 没装，或没配公网入口，或 EXE 不在项目文件夹里 | 回到第 1 / 3 / 5 步逐项核对 |
-| `install.ps1` 报 `uv` 不是命令 | 没装 uv，或装完没重开终端 | 第 2 步 |
-| PowerShell 拒绝运行脚本 | 执行策略拦截 | 用第 3 步的 `-ExecutionPolicy Bypass` 写法，不要改系统全局策略 |
-| 端口 8001 被占用 | 多半是已有实例在跑 | 先查 `/_hub/admin/status`，确认是本程序就不要重复启动；不要盲目杀进程 |
-| Gemini 提示「必须关联账号才能使用此自定义应用」 | 授权同意页没走到输码那步，或用了上一轮的旧码 | 只点一次「下一步」，立刻在新开的页面输最新 6 位码；控制台的授权进度卡会显示卡在哪一步 |
-| 用到一半断连、反复要输码 | 旧版本令牌刷新丢包误杀会话 | 更新到 v3.0.3 或更新版本 |
+| "Local V2 environment or public configuration not found" | `.venv` not installed, or no public entry point configured, or the EXE is not in the project folder | Recheck steps 1 / 3 / 5 one by one |
+| `install.ps1` says `uv` is not a command | uv not installed, or terminal not reopened after installing | Step 2 |
+| PowerShell refuses to run the script | Execution policy block | Use the `-ExecutionPolicy Bypass` form from step 3; do not change the global system policy |
+| Port 8001 already in use | Most likely an instance is already running | Check `/_hub/admin/status` first; if it is this program, do not start another; do not blindly kill processes |
+| Gemini says "you must link an account to use this custom app" | The consent page never reached the code-entry step, or last round's old code was used | Click "Next" only once, then immediately enter the latest 6-digit code on the newly opened page; the console's authorization progress card shows where it is stuck |
+| Disconnects mid-use, repeatedly asks for a code | Old versions had a token-refresh packet-loss bug that killed sessions | Update to v3.0.3 or newer |
 
-### Agent 红线
+### Agent red lines
 
-- 不要为了「装上」而修改 `src\` 源码、关闭 OAuth、或把服务绑到 `0.0.0.0` 裸奔公网；公网暴露必须走上面的两条路线之一。
-- 不要读取或回显 `.state\`、`%LOCALAPPDATA%\GeminiComputerUseMCP\` 里的令牌、密钥、公网随机路径；向用户汇报时只说状态，不贴凭据。
-- 完全访问模式的本地确认和验证码输入必须由用户本人完成，Agent 只负责把步骤说清。
-- 装完把「用了哪条路线、公网 URL 的域名部分、验收结果」汇报给用户即可，不要把整份日志贴回去。
+- Do not modify `src\` source, disable OAuth, or bind the service to `0.0.0.0` exposed raw to the public internet just to "get it installed"; public exposure must go through one of the two routes above.
+- Do not read or echo tokens, keys, or the random public path from `.state\` or `%LOCALAPPDATA%\GeminiComputerUseMCP\`; when reporting to the user, state status only, never paste credentials.
+- The local confirmation for full-access mode and code entry must be done by the user personally; the Agent only explains the steps clearly.
+- When done, report "which route was used, the domain part of the public URL, and the verification result" to the user; do not paste the whole log back.
 
-## 📑 目录
+## 📑 Table of contents
 
-- [给 Agent 的安装教程](#给-agent-的安装教程)
-- [完全访问 Phase 2（本地开发）](#完全访问-phase-2本地开发)
-- [Windows 桌面应用](#windows-桌面应用)
-- [启动与连接](#启动与连接)
-- [工具配置](#工具配置)
-- [桌面控制会话](#桌面控制会话)
-- [后台窗口操作](#后台窗口操作)
-- [独立浏览器](#独立浏览器)
-- [操作范围](#操作范围)
-- [核验和回滚](#核验和回滚)
-- [V2 公网连接](#v2-公网连接)
-- [公网反向代理配置（以 Caddy 为例）](#公网反向代理配置以-caddy-为例)
-- [常见问题 FAQ](#常见问题-faq)
-- [鸣谢](#鸣谢)
+- [Installation guide for Agents](#installation-guide-for-agents)
+- [Full Access Phase 2 (local development)](#full-access-phase-2-local-development)
+- [Windows desktop app](#windows-desktop-app)
+- [Startup and connection](#startup-and-connection)
+- [Tool profiles](#tool-profiles)
+- [Desktop control sessions](#desktop-control-sessions)
+- [Background window operations](#background-window-operations)
+- [Isolated browser](#isolated-browser)
+- [Scope of operations](#scope-of-operations)
+- [Verification and rollback](#verification-and-rollback)
+- [V2 public connection](#v2-public-connection)
+- [Public reverse proxy configuration (Caddy example)](#public-reverse-proxy-configuration-caddy-example)
+- [FAQ](#faq)
+- [Acknowledgements](#acknowledgements)
 
-## 完全访问 Phase 2（本地开发）
+## Full Access Phase 2 (local development)
 
-完全访问与安全日常共用本机 MCP 入口 `127.0.0.1:8001/mcp` 和现有 V2 SSH 转发 `127.0.0.1:18001 → 127.0.0.1:8001`。在桌面控制台切换模式并启动；直接在可见 Windows Console Host 中启动时可传 `--access-mode full`，或设置 `GEMINI_MCP_ACCESS_MODE=full`。默认模式为 `safe`。完全访问仍要求本机确认、非提权会话、每次启动生成的一次性 Bearer 凭据，并保留全局单键 `Esc` 急停（提权会话默认拒绝，本机所有者可显式放行，见「管理员（提权）会话下启动完全访问」）。两个模式互斥，不再有 `19451` 服务或独立隧道。
+Full access and safe-daily mode share the local MCP entry point `127.0.0.1:8001/mcp` and the existing V2 SSH forwarding `127.0.0.1:18001 → 127.0.0.1:8001`. Switch modes in the desktop console and start; when starting directly in a visible Windows Console Host you can pass `--access-mode full`, or set `GEMINI_MCP_ACCESS_MODE=full`. The default mode is `safe`. Full access still requires local confirmation, a non-elevated session, a one-time Bearer credential generated at each start, and keeps the global single-key `Esc` emergency stop (elevated sessions are refused by default; the local owner can explicitly allow them — see "Starting full access in an administrator (elevated) session"). The two modes are mutually exclusive; there is no longer a `19451` service or a separate tunnel.
 
-可选 `--full-access-settings` 指向独立 TOML 文件，支持隔离浏览器的 `browser_allowed_hosts`、`browser_headless`、`browser_channel`、`browser_upstream_proxy`、`allow_browser_visibility_override`，以及精确 HTTPS `allowed_origins` 和默认关闭的 `trace_mcp_transport`。本机启动确认后，模式、策略、启动设置和凭据在内存中锁定。磁盘配置变动在下次本机启动时生效。
+The optional `--full-access-settings` points to a standalone TOML file supporting the isolated browser's `browser_allowed_hosts`, `browser_headless`, `browser_channel`, `browser_upstream_proxy`, `allow_browser_visibility_override`, plus exact HTTPS `allowed_origins` and the default-off `trace_mcp_transport`. After local start confirmation, the mode, policy, start settings and credentials are locked in memory. On-disk configuration changes take effect at the next local start.
 
-先调用 `begin_desktop_session`，再把任务令牌传给 `select_window`、`shell_run` 或 `filesystem`。窗口租约依附 15 分钟任务，显示布局或 DPI 变化后重新选择。可选择当前用户的常规非提权主窗口，服务控制台和确认弹窗、锁屏、安全桌面、凭据面和提权窗口受保护。隔离浏览器支持配置 HTTPS 允许域和上游代理。通过 `get_status` 的 `effective_capabilities` 查看实际范围，结束任务调用 `end_desktop_session`。
+Call `begin_desktop_session` first, then pass the task token to `select_window`, `shell_run` or `filesystem`. Window leases attach to a 15-minute task; reselect after display layout or DPI changes. Regular non-elevated main windows of the current user can be selected; the service console and confirmation popups, lock screen, secure desktop, credential surfaces and elevated windows are protected. The isolated browser supports configured HTTPS allowlist domains and an upstream proxy. Check the effective scope via `effective_capabilities` in `get_status`, and call `end_desktop_session` when the task ends.
 
-- `shell_run` 接受 `engine`（`powershell` 或 `cmd`）、`command`、可选 `cwd` 和 `timeout_s`。默认工作目录为第一个数据根，未配置时使用当前用户主目录。整台独立实例同时执行一条 Shell 命令，Job 默认提交内存限额 1024 MiB、最多 16 个进程、30 秒超时，单次硬上限 180 秒。stdout 和 stderr 并发排空，各保留 128 KiB，并返回退出码、毫秒耗时和截断标志。急停、任务结束、取消、超时和服务退出会终止整棵进程树，根进程提前退出也会清理后代。动作已派发且结果无法确认时，先核对结果再重试。
-- Shell 继承当前非提权 Windows 令牌。普通用户和使用 UAC 筛选令牌的管理员账户均可启动。提权、UIAccess 和高完整性令牌会被拒绝；已按「管理员（提权）会话下启动完全访问」开启 `GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS=1` 的机器除外，此时 Shell 继承提权令牌。规则拦截显式格式化、原始磁盘、关机重启、提权和控制面路径。间接脚本仍具有同用户读写能力，因此磁盘控制面存在已接受的残留风险。实例凭据仅在内存持有。审计和传输追踪仅记录操作元数据，命令、输出和文件内容由经过认证的 MCP 响应交付。
-- `filesystem` 接受 `operation`、绝对 `path`，写入时提供 `text`，移动时提供绝对 `destination`。只有本机配置的 `data_roots` 内可以访问。支持列表、读取、创建或覆盖文本、创建目录、同卷移动和删除。删除文件或空目录须逐次本机确认。文本最多 256 KiB，二进制读取只返回元数据和 SHA-256 摘要。大二进制摘要覆盖前 256 KiB，并标记摘要范围。写入使用同目录暂存文件，落盘并关闭后复核目标身份，再通过同卷原子替换提交。支持 NTFS、exFAT 和 FAT32。可移动本地卷仅在 `data_roots` 显式授权盘符根目录或子目录后开放。UNC、设备路径、备用数据流、重解析点、硬链接及系统和控制面路径受保护。
+- `shell_run` accepts `engine` (`powershell` or `cmd`), `command`, optional `cwd` and `timeout_s`. The default working directory is the first data root, or the current user's home directory if none is configured. A whole standalone instance runs one shell command at a time; the Job defaults to a 1024 MiB committed-memory limit, at most 16 processes, and a 30-second timeout, with a hard per-call cap of 180 seconds. stdout and stderr are drained concurrently, each retaining 128 KiB, and the exit code, elapsed milliseconds and truncation flags are returned. Emergency stop, task end, cancellation, timeout and service exit terminate the whole process tree; descendants are also cleaned up if the root process exits early. If an action was dispatched and the result cannot be confirmed, verify the result before retrying.
+- The shell inherits the current non-elevated Windows token. Regular users and administrator accounts using a UAC filtered token can both start it. Elevated, UIAccess and high-integrity tokens are refused — except on machines where `GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS=1` has been enabled per "Starting full access in an administrator (elevated) session", in which case the shell inherits the elevated token. Rules block explicit formatting, raw disks, shutdown/restart, elevation and control-plane paths. Indirect scripts still have same-user read/write capability, so the disk control plane carries an accepted residual risk. Instance credentials are held only in memory. Audit and transport tracing record only operation metadata; commands, output and file contents are delivered via the authenticated MCP response.
+- `filesystem` accepts `operation`, an absolute `path`, `text` when writing, and an absolute `destination` when moving. Access is limited to the locally configured `data_roots`. It supports listing, reading, creating or overwriting text, creating directories, same-volume moves and deletion. Deleting a file or empty directory requires per-action local confirmation. Text is capped at 256 KiB; binary reads return only metadata and a SHA-256 digest. Large binary digests cover the first 256 KiB and mark the digest range. Writes use a same-directory staging file, are flushed and closed, re-verify the target identity, then commit via same-volume atomic replace. NTFS, exFAT and FAT32 are supported. Removable local volumes open only after `data_roots` explicitly authorizes the drive root or a subdirectory. UNC, device paths, alternate data streams, reparse points, hard links, and system and control-plane paths are protected.
 
-源码版本 1.7.5 提供 Windows 窗口控制和独立 Chromium，并可显式启用 Chrome 单标签页。MCP Streamable HTTP 唯一监听 **http://127.0.0.1:8001/mcp**。`mcp-endpoint.json` 是本机监听、路径与 SSH 转发映射的单一配置源。
+Source version 1.7.5 provides Windows window control and an isolated Chromium, and can explicitly enable a single real Chrome tab. MCP Streamable HTTP listens solely on **http://127.0.0.1:8001/mcp**. `mcp-endpoint.json` is the single configuration source for the local listener, path and SSH forwarding mapping.
 
-Google 连接器收到的结构化数据以 JSON 文本返回。控制台分别显示公网隧道状态和最后一次通过鉴权的 Google 请求状态。HTTP 响应成功表示服务已发出响应，Gemini 最终能否使用其中的图片需在客户端核对。
+Structured data received by the Google connector is returned as JSON text. The console separately shows the public tunnel status and the status of the last authenticated Google request. A successful HTTP response means the service sent a response; whether Gemini can ultimately use the images inside must be verified in the client.
 
-MCP 传输追踪默认关闭。需要排查会话 404 或瞬断时，在 `.state/config.toml` 临时设置 `trace_mcp_transport = true` 并重启。每个 HTTP 请求在 `.state/transport-trace.jsonl` 留下一条 `schema_version: 2` 记录，包括 UTC 毫秒时间、请求关联号、HTTP 方法、脱敏路径、状态、耗时、会话池和断流状态。已鉴权请求可用 `sid_in` 和 `sid_issued` 的短哈希关联同一进程中的会话。SDK 已读取且可安全解析的 JSON-RPC 请求会附带已知的方法和工具名。主动关闭记录 `terminated`，SDK 空闲回收单独记录 `idle_timeout`。响应头尚未发出的断开以空状态码记录。
+MCP transport tracing is off by default. To debug session 404s or transient disconnects, temporarily set `trace_mcp_transport = true` in `.state/config.toml` and restart. Each HTTP request leaves one `schema_version: 2` record in `.state/transport-trace.jsonl`, including UTC millisecond time, request correlation ID, HTTP method, redacted path, status, duration, session pool and disconnect state. Authenticated requests can be correlated within the same process via short hashes of `sid_in` and `sid_issued`. JSON-RPC requests that the SDK has read and can safely parse include the known method and tool names. Active closes are recorded as `terminated`; SDK idle reclamation is recorded separately as `idle_timeout`. Disconnects before response headers are sent are recorded with an empty status code.
 
-追踪行上限为 1 KiB，每 1 MiB 轮转并保留一个历史文件。记录只包含诊断字段，省略凭据、完整会话 ID、Cookie、工具参数、网页和响应正文。升级时，现有追踪文件可能同时包含旧记录和版本 2 记录。
+Trace lines are capped at 1 KiB, rotated every 1 MiB keeping one history file. Records contain only diagnostic fields, omitting credentials, full session IDs, cookies, tool parameters, web pages and response bodies. After an upgrade, an existing trace file may contain both old records and version 2 records.
 
-普通 MCP 和 Gemini 连接器各自使用独立的 HTTP 会话池。两者的有状态传输会话默认在空闲 300 秒（5 分钟）后释放。Gemini 连接器的会话模式授权有效期独立计算，最长 15 分钟。窗口访问通过同一任务的 `desktop_session` 和 `lease` 延续，结束任务时可用 `end_desktop_session` 立即释放授权。
+Regular MCP and the Gemini connector each use independent HTTP session pools. Both stateful transport sessions are released after 300 seconds (5 minutes) idle by default. The Gemini connector's session-mode authorization validity is calculated independently, up to 15 minutes. Window access continues via the same task's `desktop_session` and `lease`; `end_desktop_session` at task end releases authorization immediately.
 
-## Windows 桌面应用
+## Windows desktop app
 
-双击 Windows 桌面的 `Gemini MCP.exe`，点击「启动 MCP」启动本机服务与独立公网隧道。公网 MCP 探测通过后显示「已连接」。「停止 MCP」或关闭窗口会关闭本应用启动的服务和隧道。
+Double-click `Gemini MCP.exe` on the Windows desktop and click "Start MCP" to start the local service and the standalone public tunnel. Once the public MCP probe passes it shows "Connected". "Stop MCP" or closing the window shuts down the service and tunnel started by this app.
 
-「暂停控制」保持 MCP 连接，拒绝新的控制操作。已经派发给 Windows 或浏览器的操作可能完成，界面在当前调用退出后显示「已暂停」。只能在本机点击「继续控制」，恢复后需要重新观察窗口。`Ctrl+Alt+F11` 急停会终止控制子进程的 Windows Job Object，并阻止新的控制调用。状态查询仍可用，恢复控制需要本机重启 V2。
+"Pause control" keeps the MCP connection but refuses new control operations. Operations already dispatched to Windows or the browser may complete; the UI shows "Paused" after the current call exits. Only a local click on "Resume control" resumes, and the window must be re-observed afterwards. The `Ctrl+Alt+F11` emergency stop terminates the control subprocess's Windows Job Object and blocks new control calls. Status queries remain available; resuming control requires restarting V2 locally.
 
-在地址卡选择「复制地址」即可粘贴到 Gemini，连接名称填写 `Gemini-computeruse`。地址默认遮蔽，显示后按 `Esc` 或切换窗口会重新遮蔽。「复制地址」也可在服务停用时使用。地址受当前 Windows 用户的 DPAPI 保护。
+In the address card, choose "Copy address" to paste into Gemini, and set the connection name to `Gemini-computeruse`. The address is masked by default; after revealing it, pressing `Esc` or switching windows re-masks it. "Copy address" also works while the service is stopped. The address is protected by the current Windows user's DPAPI.
 
-打开标题栏的「授权设置」，选择本次会话或 1–480 分钟，再选择「完全权限」或「按范围自定义」。完全权限在任务首次本地批准后放行本机支持范围内的所有桌面和 MCP 操作。识别到删除用户数据时逐次确认。切换模式会保留自定义勾选。更改权限范围或有效期会撤销已有窗口与 MCP 任务授权，也可以随时点击「撤销现有授权」。
+Open "Authorization settings" in the title bar, choose this session or 1–480 minutes, then choose "Full permission" or "Custom by scope". Full permission, after the task's first local approval, allows all desktop and MCP operations within the locally supported scope. Detected deletions of user data are confirmed each time. Switching modes preserves the custom checkboxes. Changing the permission scope or validity revokes existing window and MCP task authorizations; you can also click "Revoke existing authorizations" at any time.
 
-此 EXE 使用本机已经部署的 V2 环境与凭据，可从项目目录或 Windows 桌面启动。源码位于 `desktop`，运行 `.\desktop\build.ps1` 生成 Windows x64 EXE。安装、迁移或排障可用下方命令行方式。
+This EXE uses the V2 environment and credentials already deployed locally and can be started from the project directory or the Windows desktop. Source lives in `desktop`; run `.\desktop\build.ps1` to build the Windows x64 EXE. For installation, migration or troubleshooting, use the command-line approach below.
 
-## 启动与连接
+## Startup and connection
 
-1. 首次安装运行 `install.ps1`。依赖使用 uv 托管的 Python 3.13 和独立环境，版本由 `uv.lock` 固定。
-2. 双击 `start.cmd`。正常退出按 `Ctrl+C`。端口已被占用时，启动会失败。
-3. 要在客户端填写鉴权，在本机交互终端设置 `PYTHONPATH` 为项目的 `src` 后，运行 `.\.venv\Scripts\python.exe -m gemini_computer_use token`。令牌由当前 Windows 用户的 DPAPI 保护。通过客户端的凭据配置入口填写 `Authorization: Bearer <V2 值>`。
-4. 先调用 `get_status`。使用 `list_windows` 获取候选，使用 `select_window`（或 `select_foreground`）绑定窗口并在需要时申请本机批准。后续操作使用该窗口的 `lease` 和任务的 `desktop_session`。完全权限模式首次批准后，可在同一任务中切换到其他受支持窗口。窗口标题变化后重新观察即可。按 `Ctrl+Alt+F11` 或调用 `emergency_stop` 停止控制，在本机重启 V2 恢复。
+1. On first install, run `install.ps1`. Dependencies use uv-managed Python 3.13 and an isolated environment, with versions pinned by `uv.lock`.
+2. Double-click `start.cmd`. Press `Ctrl+C` to exit normally. If the port is already in use, startup fails.
+3. To fill in authentication in the client, in a local interactive terminal set `PYTHONPATH` to the project's `src`, then run `.\.venv\Scripts\python.exe -m gemini_computer_use token`. The token is protected by the current Windows user's DPAPI. Enter `Authorization: Bearer <V2 value>` through the client's credential configuration entry.
+4. Call `get_status` first. Use `list_windows` to get candidates, and `select_window` (or `select_foreground`) to bind a window and request local approval when needed. Subsequent operations use that window's `lease` and the task's `desktop_session`. In full-permission mode, after the first approval you can switch to other supported windows within the same task. After a window title changes, just re-observe. Press `Ctrl+Alt+F11` or call `emergency_stop` to stop control; restart V2 locally to recover.
 
-## 工具配置
+## Tool profiles
 
-`gemini_v1_compact` 默认暴露 9 项工具。在本机 `.state/config.toml` 设置 `tool_profile = "gemini_v1_full"` 并重启可使用原有 53 项工具。旧的 `desktop_minimal`、`background_automation` 和 `web_isolated` 配置仍可选择。`get_status` 返回当前工具配置、审批模式和急停键。精简客户端可用任务结束工具主动释放租约，本机可用 Ctrl+Alt+F11 急停。
+`gemini_v1_compact` exposes 9 tools by default. Set `tool_profile = "gemini_v1_full"` in local `.state/config.toml` and restart to use the original 53 tools. The legacy `desktop_minimal`, `background_automation` and `web_isolated` profiles remain selectable. `get_status` returns the current tool profile, approval mode and emergency-stop key. Compact clients can proactively release leases with the task-end tool; locally, Ctrl+Alt+F11 is the emergency stop.
 
-默认说明由 `src/gemini_computer_use/tool_descriptions.json` 提供。可在 `.state/tool-descriptions` 放置命名的 JSON 对象，按工具名为每项填写一条说明，再用 `tool_description_template` 指定文件名，不含扩展名。模板只更改工具说明。
+Default descriptions come from `src/gemini_computer_use/tool_descriptions.json`. You can place named JSON objects in `.state/tool-descriptions`, one description per tool name, then point `tool_description_template` at the filename without extension. Templates only change tool descriptions.
 
-## 桌面控制会话
+## Desktop control sessions
 
-会话模式是默认值，普通 MCP 任务最长 120 分钟，Google 连接器最长 15 分钟。首次授权会返回 `desktop_session`；跨工具继续任务时传入该令牌，可共用首次授权的操作范围。无状态客户端尤其需要传递此令牌。结束仍有效且属于当前客户端的任务时，一次 `end_desktop_session` 即可释放任务、窗口租约和该任务所属的隔离浏览器。若只想关闭浏览器并继续使用任务，调用 `browser_isolated_close`。保存新的权限范围或有效期会立即撤销旧令牌。
+Session mode is the default; regular MCP tasks last up to 120 minutes, the Google connector up to 15 minutes. The first authorization returns a `desktop_session`; pass that token across tools to continue the task and share the first authorization's scope. Stateless clients especially need to pass this token. When ending a still-valid task belonging to the current client, one `end_desktop_session` releases the task, window leases and that task's isolated browser. To only close the browser and keep the task, call `browser_isolated_close`. Saving a new permission scope or validity immediately revokes old tokens.
 
-支持的桌面目标包括记事本、浏览器、Word、Excel、PowerPoint、画图、计算器和普通文件资源管理器窗口。候选窗口获批前只返回程序名、是否前台以及匿名引用。前台工具需要已获批的窗口位于前台。
+Supported desktop targets include Notepad, browsers, Word, Excel, PowerPoint, Paint, Calculator and regular File Explorer windows. Before approval, candidate windows return only the program name, whether it is foreground, and an anonymous reference. Foreground tools require the approved window to be in the foreground.
 
-可在「授权设置」中打开本机应用名单，加入固定磁盘上的受支持图形程序。已登记应用必须由用户先打开，MCP 核对程序路径和文件指纹后才能发现窗口。更换程序版本后需重新登记。移除或添加应用会撤销当前任务和窗口授权，任务内权限仍由原有模式决定。
+In "Authorization settings" you can open the local app allowlist and add supported GUI programs on fixed disks. A registered app must first be opened by the user; MCP verifies the program path and file fingerprint before it can discover the window. Re-register after changing the program version. Removing or adding an app revokes current task and window authorizations; in-task permissions are still governed by the original mode.
 
-`observe_window` 默认返回截图、观察引用、UIA 树和焦点状态。可分别请求截图或结构化状态。前台截图优先使用 Windows Graphics Capture，核对物理边界后裁到客户区。采集进程复用已加载的依赖，每次仍新建针对目标窗口的原生采集会话并复查保护状态。`observe_screen` 和 `observe_window` 默认比较 WebP 和 PNG 的编码大小，长边最多 1280 像素，WebP 质量 80。可显式指定 WebP、JPEG 及 `quality` 或 `max_edge`，也可用 `image_format="png"` 获取原尺寸的无损截图。返回的 `width`、`height` 与 `pixel_to_screen_scale` 对应传出的图片。
+`observe_window` returns a screenshot, observation reference, UIA tree and focus state by default. Screenshot or structured state can be requested separately. Foreground screenshots prefer Windows Graphics Capture, verify physical bounds, then crop to the client area. The capture process reuses loaded dependencies but still creates a fresh native capture session per target window and re-checks protection state. `observe_screen` and `observe_window` by default compare WebP and PNG encoded sizes, with the long edge capped at 1280 pixels and WebP quality 80. You can explicitly specify WebP or JPEG plus `quality` or `max_edge`, or use `image_format="png"` for a full-size lossless screenshot. The returned `width`, `height` and `pixel_to_screen_scale` correspond to the transmitted image.
 
-`include_ocr` 默认为 `false`。传入 `include_ocr=true` 或调用 `read_window_ocr` 可读取文字。OCR 和点击复核使用原无损帧。OCR 选区使用四边坐标，右边界和下边界不包含。压缩截图响应里的 `capture_size` 是 OCR 选区和后台 OCR 坐标使用的原图尺寸。前台 OCR 返回物理屏幕坐标。RapidOCR 按阅读顺序识别至多 24 个文字区域，达到识别或输出上限时返回 `truncated=true`。模型在本机复用，空闲、取消或超时后回收进程。
+`include_ocr` defaults to `false`. Pass `include_ocr=true` or call `read_window_ocr` to read text. OCR and click verification use the original lossless frame. OCR regions use four-edge coordinates, with the right and bottom edges exclusive. The `capture_size` in compressed screenshot responses is the original image size used for OCR regions and background OCR coordinates. Foreground OCR returns physical screen coordinates. RapidOCR recognizes up to 24 text regions in reading order; hitting the recognition or output limit returns `truncated=true`. The model is reused locally and its process is reclaimed when idle, cancelled or timed out.
 
-`observe_window(annotate=true)` 可在截图上显示编号控件框。UIA 没有可标记控件时，标注请求会通过 OCR 寻找可见文字，识别不到文字时显示视觉网格。编号只在本次观察中有效，`marks.items[].rect` 使用 `capture_size` 对应的像素，前台的 `screen_point` 可配合本次观察令牌用于现有坐标工具。后台图片的标注用于观察。
+`observe_window(annotate=true)` can overlay numbered control boxes on the screenshot. When UIA has no markable controls, the annotation request looks for visible text via OCR, and shows a visual grid if no text is recognized. Numbers are valid only for this observation; `marks.items[].rect` uses pixels corresponding to `capture_size`, and the foreground `screen_point` can be used with this observation's token in the existing coordinate tools. Background image annotations are for observation only.
 
-UIA 观察默认省略 `IsOffscreen=true` 的控件，仍在遍历限额内寻找可见后代。可传 `max_depth` 限制树深，深度 0 仅检查根节点。确需查看离屏控件时可用 `include_offscreen=true`。如果遍历未覆盖完整范围，响应会标记 `truncated`，并省略需经过完整敏感字段检查的文档正文和选中文本。`focus_element` 可按新快照中的 UIA 引用设置焦点。
+UIA observation omits `IsOffscreen=true` controls by default while still searching for visible descendants within the traversal budget. Pass `max_depth` to limit tree depth; depth 0 checks only the root node. Use `include_offscreen=true` when you truly need offscreen controls. If traversal does not cover the full range, the response marks `truncated` and omits document body text and selected text that require a complete sensitive-field check. `focus_element` can set focus by UIA reference from a fresh snapshot.
 
-- `fill_field` 按精确 UIA 名称或 Automation ID 聚焦并替换单个可编辑字段，`submit=true` 额外校验焦点后按 Enter。默认用 Unicode 键盘输入。指定 `method="paste"` 时，需要开启剪贴板工具并在本机一次性批准替换剪贴板。工具在发送前核对粘贴内容。
-- `interact_and_wait` 使用 `wait_name`、`wait_automation_id` 或两者的精确匹配判断控件是否出现。目标状态已成立时跳过动作。查询仅限原租约绑定的前台窗口内同进程控件。独立顶层弹窗即使由同一进程拥有，也需单独选择并授权。动作发出后前台切换时，返回已执行但未核实，请重新观察。
-- `observe_compact` 默认返回 48 节点、深度 6 的可见 UIA 树和长边不超过 960 像素的压缩图。传 `include_screenshot=false` 仅返回 UIA 文本，不签发坐标凭证。
-- 带截图的前台 `observe_compact` 或 `observe_window` 可为控件返回短 `element_ref`。调用 `click_element` 时，将它与同次 `observation` 一起传入。也可以在 `click`、`drag` 和带坐标的 `scroll` 中传 `coord_space="normalized_1000"`，按观察的客户区使用 0 到 1000 的坐标。
-- `find_element` 支持 `selector={"control_type":"Button","name":"保存"}`，`interact_and_wait` 用相同格式的 `wait_selector`。各条件按精确值组合，也可指定 `automation_id`。
-- 本机可维护 `.state/adapter_registry.json`，形如 `{"version":1,"profiles":[{"executable":"C:/Apps/App.exe","sha256":"<64 位十六进制摘要>","window_class":"AppWindow","selectors":{"save":{"name":"保存","control_type":"Button"}}}]}`。已授权窗口与程序摘要、窗口类匹配时，`find_element(adapter_key="save")` 可复用该选择器。文件随常规升级保留。
-- Explorer 路径查询默认关闭。启用 `enable_explorer_context` 并配置只读命名挂载后，可用 `inspect_window_state(include_app_context=true, app_context_mount="scratch")` 请求挂载内相对目录和选中文件名。活动标签不可唯一确认时，普通 UIA 状态仍可用。
-- `batch_actions` 在同一个前台窗口中串行执行 1–8 步。选择或调用原生控件可使用 `click_element` 和精确 `selector`，也可用当前租约的 `element_ref` 或 UIA `runtime_id`。如动作应改变同一窗口标题，下一步使用 `wait_for` 和 `title_contains`。批次可用 `read_window_ocr` 作为末步。失败、切窗或人工接管时停止，回执给出已完成步骤和从 0 开始的失败索引。需要 L3 的动作请单独执行。结果为 `unknown` 时请先核对当前界面。
-- `click` 继续使用一次性的截图令牌。`click_element` 的原生动作由独立 UIA 进程送达，超时或交付不确定时返回未知状态。可以用 `post_observation` 获取摘要、UIA 变化或指定区域 OCR；传 `{"mode":"none"}` 跳过回读。
-- `read_window_ocr` 在支持简体中文或英语语言包的 Windows 上优先使用 WinRT。局部选区按源截图 `capture_size` 裁剪，小于 1200×400 的选区采用 2× 放大。默认观测用 UIA 文本。启用 `enable_adapter_ocr` 后，精确匹配的本机画像可用 `ui_kind: "self_drawn_ocr"` 触发按需 OCR。显式传 `include_ocr: false` 跳过该规则。
-- 本机审批策略位于 `%LOCALAPPDATA%\GeminiComputerUse\policy.json`，也可用 `GEMINI_CU_HOME` 指定其目录。已有 `.state/policy.json` 可继续使用，优先于默认的本机数据目录。进程名白名单须同时命中曾在本机允许的精确程序身份。低风险记事本标签切换可跳过逐次确认；原高危、后台和整任务权限继续单独检查。
-- 临时剪贴板仍需本机启用 `enable_clipboard_tools`，精简配置通过批次的 `paste_text` 使用。在完整配置中另启用 `enable_private_paste_tool` 可直接调用。对于无法安全备份的剪贴板格式，粘贴会在写入前停止。
-- 配置命名工作区并启用 `enable_compact_workspace` 可加入 `workspace_read` 和 `workspace_write`。写入要求有效任务、冻结策略可写挂载以及本机 `allowed_write_dirs` 命中。支持目录根内的 UTF-8 `.txt`、`.md` 和 `.csv` 的新建、覆盖与追加。
-- 已配置浏览器域名时，可用 `enable_compact_browser` 加入 `browser_run`。它复用现有隔离浏览器的域名、导航和任务授权，在临时会话中打开一个网址并返回快照后关闭浏览器。精简配置最多 12 项工具。
-- 派发前台输入时，目标窗口显示可点击穿透的边框。移动实体鼠标超过 25 个物理像素或按 Esc 会中止后续输入。如果已有部分输入送达，先重新观察结果。安全日常全局急停使用 Ctrl+Alt+F11；完全访问实例使用全局 Esc。
-- 已绑定窗口或隔离浏览器上的输入动作可传 `return_delta=true` 来核对操作前后的标题、焦点和画面是否变化。数据不可用的项目返回空值，回执中只给出画面是否变化。
+- `fill_field` focuses and replaces a single editable field by exact UIA name or Automation ID; `submit=true` additionally verifies focus then presses Enter. Unicode keyboard input is used by default. With `method="paste"`, clipboard tools must be enabled and replacing the clipboard approved locally one time. The tool verifies the paste content before sending.
+- `interact_and_wait` uses exact matches of `wait_name`, `wait_automation_id`, or both to determine whether a control has appeared. If the target state already holds, the action is skipped. Queries are limited to same-process controls inside the original lease-bound foreground window. Standalone top-level popups, even from the same process, must be selected and authorized separately. If the foreground switches after the action is sent, it returns executed-but-unverified; re-observe.
+- `observe_compact` returns a 48-node, depth-6 visible UIA tree and a compressed image with long edge at most 960 pixels by default. Pass `include_screenshot=false` to return only UIA text, without issuing coordinate credentials.
+- Foreground `observe_compact` or `observe_window` with a screenshot can return short `element_ref`s for controls. When calling `click_element`, pass it together with the same `observation`. You can also pass `coord_space="normalized_1000"` in `click`, `drag` and coordinate-bearing `scroll` to use 0-to-1000 coordinates relative to the observed client area.
+- `find_element` supports `selector={"control_type":"Button","name":"Save"}`; `interact_and_wait` uses the same format for `wait_selector`. Conditions combine by exact value, and `automation_id` can also be specified.
+- Locally you can maintain `.state/adapter_registry.json`, shaped like `{"version":1,"profiles":[{"executable":"C:/Apps/App.exe","sha256":"<64-hex digest>","window_class":"AppWindow","selectors":{"save":{"name":"Save","control_type":"Button"}}}]}`. When an authorized window matches the program digest and window class, `find_element(adapter_key="save")` can reuse that selector. The file is preserved across regular upgrades.
+- Explorer path queries are off by default. After enabling `enable_explorer_context` and configuring read-only named mounts, use `inspect_window_state(include_app_context=true, app_context_mount="scratch")` to request relative directories and selected filenames inside the mount. If the active tab cannot be uniquely confirmed, regular UIA state remains available.
+- `batch_actions` executes 1–8 steps serially in the same foreground window. Selecting or invoking native controls can use `click_element` and an exact `selector`, or the current lease's `element_ref` or UIA `runtime_id`. If an action should change the same window's title, the next step can use `wait_for` with `title_contains`. A batch can end with `read_window_ocr`. It stops on failure, window switch or human takeover; the receipt gives completed steps and the 0-based failure index. Actions requiring L3 should be executed separately. If the result is `unknown`, verify the current UI first.
+- `click` continues to use a one-time screenshot token. `click_element`'s native action is delivered by a separate UIA process; timeouts or uncertain delivery return an unknown state. Use `post_observation` to get a summary, UIA changes or OCR of a specified region; pass `{"mode":"none"}` to skip readback.
+- `read_window_ocr` prefers WinRT on Windows with Simplified Chinese or English language packs. Local regions are cropped by the source screenshot's `capture_size`; regions smaller than 1200×400 are upscaled 2×. Default observation uses UIA text. With `enable_adapter_ocr` enabled, an exactly matching local profile can trigger on-demand OCR via `ui_kind: "self_drawn_ocr"`. Explicitly passing `include_ocr: false` skips that rule.
+- The local approval policy lives at `%LOCALAPPDATA%\GeminiComputerUse\policy.json`; `GEMINI_CU_HOME` can also specify its directory. An existing `.state/policy.json` keeps working and takes precedence over the default local data directory. The process-name allowlist must also match the exact program identity previously allowed locally. Low-risk Notepad tab switches can skip per-action confirmation; the original high-risk, background and whole-task permissions are still checked separately.
+- The temporary clipboard still requires locally enabling `enable_clipboard_tools`; the compact profile uses it via the batch `paste_text`. In the full profile, additionally enabling `enable_private_paste_tool` allows calling it directly. For clipboard formats that cannot be safely backed up, pasting stops before writing.
+- Configuring named workspaces and enabling `enable_compact_workspace` adds `workspace_read` and `workspace_write`. Writes require a valid task, a frozen-policy writable mount, and a hit in the local `allowed_write_dirs`. Creating, overwriting and appending UTF-8 `.txt`, `.md` and `.csv` inside the directory root are supported.
+- With browser domains configured, `enable_compact_browser` adds `browser_run`. It reuses the existing isolated browser's domain, navigation and task authorization, opens one URL in a temporary session, returns a snapshot, then closes the browser. The compact profile has at most 12 tools.
+- When dispatching foreground input, the target window shows a click-through border. Moving the physical mouse more than 25 physical pixels or pressing Esc aborts subsequent input. If some input was already delivered, re-observe the result first. Safe-daily global emergency stop is Ctrl+Alt+F11; the full-access instance uses global Esc.
+- Input actions on a bound window or the isolated browser can pass `return_delta=true` to verify whether title, focus and picture changed across the operation. Unavailable items return null; the receipt only reports whether the picture changed.
 
-按范围自定义可选择首次任务一并授权的能力；未勾选能力仍会逐次确认。完全权限在任务首次本地批准后放行所有受支持的桌面、后台、浏览器、文件区和诊断操作；识别到删除用户数据时单独确认。多行输入只可用于已验证的记事本多行编辑区。
+Custom-by-scope lets you choose capabilities authorized together at the first task; unchecked capabilities are still confirmed each time. Full permission, after the task's first local approval, allows all supported desktop, background, browser, file-area and diagnostic operations; detected deletions of user data are confirmed separately. Multi-line input is only available in verified Notepad multi-line edit areas.
 
-打开 Chrome 中的 HTTPS 页面时优先调用 `navigate_browser`。自定义模式按首页/其他网址的权限项控制确认；完全权限在任务首次批准后可导航。该工具会先验证 Chrome 工具栏地址栏存在，再输入并核对网址后回车。首次资料选择页会提示用户先在本机选择个人资料或访客模式，不会自动选择。Gemini 自己的连接器提示由 Gemini 管理。
+When opening an HTTPS page in Chrome, prefer `navigate_browser`. Custom mode controls confirmation by the home-page/other-URL permission items; full permission can navigate after the task's first approval. The tool first verifies the Chrome toolbar address bar exists, then types and verifies the URL before pressing Enter. A first-run profile picker prompts the user to choose a personal profile or guest mode locally first; it never chooses automatically. Gemini's own connector prompts are managed by Gemini.
 
-## 后台窗口操作
+## Background window operations
 
-在 Gemini 中提出「在后台操作指定窗口」，使用 `list_windows` 查找窗口，再通过 `select_window` 设置 `background=true`。自定义模式需把后台能力纳入授权；完全权限在任务首次批准后可直接切换到后台窗口。后台授权默认保留当前前台窗口。自定义模式下，已获前台授权的窗口仍需单独批准后台范围。
+In Gemini, ask to "operate a specified window in the background", use `list_windows` to find the window, then `select_window` with `background=true`. Custom mode must include the background capability in the authorization; full permission can switch to a background window directly after the task's first approval. Background authorization keeps the current foreground window by default. In custom mode, a window already authorized for foreground still needs separate approval for background scope.
 
-`inspect_background_window` 读取已授权的后台窗口控件。按新读到的 `runtime_id`，可以触发按钮、切换复选框、替换输入框内容、滚动，或用 `background_expand_collapse` 明确设置支持展开的控件状态。展开和折叠沿用「后台触发或切换控件」授权。完全权限下，识别到删除用户数据时仍会确认。后台动作关闭了 Windows UI Automation 的自动聚焦，目标应用仍可自行弹出新窗口或切换焦点。若工具报告前台发生变化或结果未确认，先重新观察。
+`inspect_background_window` reads controls of an authorized background window. By a freshly read `runtime_id` you can trigger buttons, toggle checkboxes, replace input contents, scroll, or use `background_expand_collapse` to explicitly set the state of controls that support expand/collapse. Expand and collapse reuse the "background trigger or toggle control" authorization. Under full permission, detected deletions of user data are still confirmed. Background actions disable Windows UI Automation's automatic focusing; the target app may still pop up new windows or switch focus on its own. If the tool reports a foreground change or an unconfirmed result, re-observe first.
 
-窗口被遮挡时可操作仍暴露可访问性接口的控件。后台范围限处于打开状态且未最小化的窗口。可在后台租约下用 `observe_screen(allow_background=true)` 请求 Windows Graphics Capture 截图，或在 `observe_window` 中同时请求截图和结构化信息。后台截图仅用于观察，OCR 使用图片内坐标。系统拒绝捕获受保护窗口，无法获得后台帧时改用已授权的前台截图。快捷键、坐标点击和拖拽需要前台和新的观察引用。
+When a window is occluded, controls that still expose an accessibility interface can be operated. Background scope is limited to windows that are open and not minimized. Under a background lease you can request a Windows Graphics Capture screenshot with `observe_screen(allow_background=true)`, or request screenshot plus structured info together in `observe_window`. Background screenshots are for observation only; OCR uses in-image coordinates. The system refuses to capture protected windows; when no background frame can be obtained, use an authorized foreground screenshot instead. Shortcuts, coordinate clicks and drags require foreground and a fresh observation reference.
 
-后台 UIA 最多并发四个不同窗口。同一 HWND 在操作结束前保持独占，即使调用来自不同 MCP 会话。窗口忙时返回 `operation_busy`，等待空闲后可刷新状态。
+Background UIA runs at most four different windows concurrently. The same HWND stays exclusive until the operation ends, even if calls come from different MCP sessions. A busy window returns `operation_busy`; wait for it to free up, then refresh state.
 
-## 独立浏览器
+## Isolated browser
 
-`browser_isolated_snapshot(selector={"role":"heading","name":"标题"})` 只读当前主文档中唯一且可见的匹配文本，最多 256 个 UTF‑8 字节。省略选择器仍返回常规快照。页面触发的对话框会被取消，页面自动下载会被阻止。涉及对话框或下载的写入结果可能未知，可先读快照确认。需要保存的文件通过 `browser_isolated_download` 单独授权。
+`browser_isolated_snapshot(selector={"role":"heading","name":"Title"})` read-only reads the unique visible matching text in the current main document, at most 256 UTF-8 bytes. Omitting the selector returns the regular snapshot. Page-triggered dialogs are cancelled and page auto-downloads are blocked. Write results involving dialogs or downloads may be unknown; read a snapshot first to confirm. Files that need saving go through the separately authorized `browser_isolated_download`.
 
-独立浏览器在本机 `.state/config.toml` 配置 `browser_allowed_hosts` 后启用，示例见 `config.example.toml`。设 `browser_headless = true` 并重启即可在后台运行。`browser_channel` 默认使用随项目安装的 `bundled`，也可明确选用本机安装的 `chrome` 或 `msedge`。各渠道均使用 Chromium 沙箱，只允许配置的 HTTPS 域名。隔离浏览器默认跑在一个用完即弃的子进程里：每次会话开始时拉起、结束时销毁，这样同一进程反复启停驱动导致驱动静默退出的问题就不会出现；把 `browser_host_mode` 设为 `inline` 可退回进程内运行。子进程握手有 15 秒上限，超时直接强杀并返回明确错误码，不会阻塞主服务；子进程崩溃会被计数，短时间内反复崩溃则返回提示需要重启服务的错误。
+The isolated browser is enabled after configuring `browser_allowed_hosts` in local `.state/config.toml`; see `config.example.toml` for an example. Set `browser_headless = true` and restart to run in the background. `browser_channel` uses the project-installed `bundled` by default, or can explicitly choose a locally installed `chrome` or `msedge`. All channels use the Chromium sandbox and allow only configured HTTPS domains. The isolated browser by default runs in a disposable subprocess: started at each session begin and destroyed at end, so the problem of repeatedly starting/stopping the driver in the same process causing silent driver exit no longer occurs; set `browser_host_mode` to `inline` to revert to in-process running. The subprocess handshake has a 15-second cap; on timeout it is force-killed and returns a clear error code without blocking the main service; subprocess crashes are counted, and repeated crashes in a short time return an error indicating the service needs a restart.
 
-若本机只能经代理出网（例如 TUN 模式客户端会把域名解析成 198.18 段的 Fake IP），把 `browser_upstream_proxy` 设为 `http://host:port`：域名白名单仍在本机强制校验，DNS 解析与实际连接交给上游代理，浏览器审计记录会带一条上游代理标记；该配置默认关闭，留空即走直连并保留本地 Fake IP 拦截。启用下载还需配置专用绝对路径。设置完成后可通过 `browser_enabled` 查看是否可调用，`browser_configured` 在本次运行中实际完成启动、导航、快照、点击、下载及关闭后才为真。默认 OCR 使用随 RapidOCR 安装的离线模型，也可以配置本机 Tesseract。
+If the local machine can only reach the internet via a proxy (e.g. a TUN-mode client resolving domains to 198.18-range Fake IPs), set `browser_upstream_proxy` to `http://host:port`: the domain allowlist is still enforced locally, while DNS resolution and the actual connection are handed to the upstream proxy, and browser audit records carry an upstream-proxy marker; this is off by default, and leaving it empty means direct connection with local Fake-IP blocking retained. Enabling downloads also requires configuring a dedicated absolute path. After setup, `browser_enabled` shows whether it is callable; `browser_configured` becomes true only after this run has actually completed startup, navigation, snapshot, click, download and close. Default OCR uses the offline model installed with RapidOCR, or a local Tesseract can be configured.
 
-`browser_isolated_start` 默认使用临时资料。启用独立客户端凭据和 `enable_persistent_browser_profiles` 后，可按任务指定 `profile="persistent_isolated"`。资料保存在 `.state/browser-profiles` 下，由客户端凭据代际和域名配置隔离。同一凭据可继续使用自己的站点资料，凭据撤销再发放后使用新目录。该功能使用 V2 的专用资料目录。
+`browser_isolated_start` uses a temporary profile by default. After enabling standalone client credentials and `enable_persistent_browser_profiles`, a task can specify `profile="persistent_isolated"`. Profiles live under `.state/browser-profiles`, isolated by client credential generation and domain configuration. The same credential can keep using its own site data; after revocation and reissue a new directory is used. This feature uses V2's dedicated profile directory.
 
-### 可选的 Chrome 单标签页轨道
+### Optional real Chrome tab track
 
-默认 `gemini_v1_full` 保持 55 项工具，`browser_isolated_*` 仍只操作隔离浏览器。要显式启用真实标签页，在本地启动配置选择 `tool_profile = "gemini_v1_real_tab"`，并设置 `real_tab_allowed_origins` 为精确 HTTPS origin 列表。该 profile 增加 `browser_real_tab_bind`、`browser_real_tab_snapshot`、`browser_real_tab_click` 和 `browser_real_tab_release`。
+The default `gemini_v1_full` keeps 55 tools, and `browser_isolated_*` still operates only the isolated browser. To explicitly enable a real tab, choose `tool_profile = "gemini_v1_real_tab"` in the local start configuration and set `real_tab_allowed_origins` to a list of exact HTTPS origins. This profile adds `browser_real_tab_bind`, `browser_real_tab_snapshot`, `browser_real_tab_click` and `browser_real_tab_release`.
 
-使用支持状态会话的 MCP 客户端，先授权 Chrome 窗口，再用窗口租约、任务令牌和 origin 请求配对。用户在目标标签页点扩展图标并输入一次性码。快照只提供脱敏按钮引用。点击要求新的快照、经验证的前台视口和本地敏感操作权限。表单及身份验证由用户处理。同源重载保留租约并使旧快照失效，跨 origin、关闭标签页、空闲超时和急停均撤销整个租约。Chrome 仍保持打开。
+Using an MCP client that supports stateful sessions, first authorize the Chrome window, then request pairing with the window lease, task token and origin. The user clicks the extension icon on the target tab and enters the one-time code. Snapshots provide only redacted button references. Clicks require a fresh snapshot, a verified foreground viewport and local sensitive-operation permission. Forms and authentication are handled by the user. Same-origin reloads keep the lease and invalidate old snapshots; cross-origin navigation, tab close, idle timeout and emergency stop all revoke the whole lease. Chrome stays open.
 
-安装扩展与 Native Host 的步骤见 [Native Host 说明](native_host/README.md)。桥接走 Native Messaging 和 Named Pipe，无额外 TCP 监听。
+For extension and Native Host installation steps, see the [Native Host guide](native_host/README.md). The bridge uses Native Messaging and Named Pipes, with no extra TCP listener.
 
-可以在本地设置 `browser_domain_routes`，用已有 `browser_allowed_hosts` 中的精确域名预选命名隔离资料或提出 `real_tab` 交接建议。选中命名资料时仍须满足持久资料与独立凭据条件。显式 `profile_name` 优先于命名资料路由。导航拒绝会报告脱敏的 HTTP 状态或人工操作原因。普通 403 与人机校验不会触发自动切轨。对交互式登录或客户端证书，用户可以选择启动新的本地配对，原请求不会自动重放。
+You can set `browser_domain_routes` locally to preselect a named isolated profile, or propose a `real_tab` handoff, using exact domains already in `browser_allowed_hosts`. Selecting a named profile still requires the persistent-profile and standalone-credential conditions. An explicit `profile_name` takes precedence over named-profile routing. Navigation refusals report a redacted HTTP status or human-action reason. Ordinary 403s and human-verification challenges do not trigger automatic track switching. For interactive sign-in or client certificates, the user can choose to start a new local pairing; the original request is not replayed automatically.
 
-检测到同窗口所有的原生文件或证书对话框时，真实标签页进入 `waiting_for_user`。用户自行处理并返回配对的标签页，再调用 `browser_real_tab_snapshot(resume=true)`。V2 复核任务、文档与视口后才返回新引用。隔离轨保留 `browser_isolated_request_handoff` 的显式人工接管。
+When a native file or certificate dialog owned by the same window is detected, the real tab enters `waiting_for_user`. The user handles it themselves and returns to the paired tab, then calls `browser_real_tab_snapshot(resume=true)`. V2 re-verifies the task, document and viewport before returning new references. The isolated track keeps the explicit human takeover of `browser_isolated_request_handoff`.
 
-向 `browser_isolated_start` 传入 `url` 可在启动时完成首次 HTTPS 导航，并在 `navigation` 中返回结果。与 URL 一起传入 `include_snapshot=true` 可同时取得精简的 `snapshot.snapshot_id` 和 `snapshot.elements`。组合启动失败时，服务关闭本次启动的浏览器并释放本次新建的任务。借用的任务与窗口授权仍可用。遇到 `outcome=unknown` 时先核对结果。
+Passing `url` to `browser_isolated_start` completes the first HTTPS navigation at startup and returns the result in `navigation`. Passing `include_snapshot=true` with the URL also returns a compact `snapshot.snapshot_id` and `snapshot.elements`. If combined startup fails, the service closes the browser started this time and releases the task newly created this time. Borrowed tasks and window authorizations remain usable. On `outcome=unknown`, verify the result first.
 
-已启动的浏览器可用 `browser_isolated_navigate(include_snapshot=true)` 同时导航并读取含无障碍树和引用的快照，也可一起请求 `return_delta`。若返回 `snapshot_error`，导航已经完成，可以单独调用 `browser_isolated_snapshot` 补读。对 `outcome=unknown` 的导航请先核对结果。
+An already-started browser can use `browser_isolated_navigate(include_snapshot=true)` to navigate and read a snapshot with the accessibility tree and references together, and can also request `return_delta`. If it returns `snapshot_error`, navigation has already completed; read separately with `browser_isolated_snapshot` to fill in. For `outcome=unknown` navigations, verify the result first.
 
-`browser_isolated_batch_actions` 最多执行八步。使用 `element_ref` 时必须提供对应的 `snapshot_id`，其余批次可省略。批次内的 `navigate` 步骤必须提供 `url`。导航后可以继续等待文字、滚动或读取快照。新页面的引用应与返回的新 `snapshot_id` 一起在下一次调用提交。批次遇到首个失败或未知结果即停止。
+`browser_isolated_batch_actions` executes at most eight steps. When using `element_ref`, the corresponding `snapshot_id` must be provided; other batches may omit it. A `navigate` step inside a batch must provide `url`. After navigation you can keep waiting for text, scrolling or reading snapshots. References from a new page should be submitted on the next call together with the returned new `snapshot_id`. A batch stops at the first failure or unknown result.
 
-`browser_isolated_snapshot` 可传 `include_console_errors=true` 获取有界的脱敏错误记录。传 `network_idle_timeout_ms` 会等待 500 毫秒无请求，再读取快照。超时仍返回快照并标记 `network_idle=false`。
+`browser_isolated_snapshot` can pass `include_console_errors=true` for bounded, redacted error records. Passing `network_idle_timeout_ms` waits for 500 milliseconds without requests, then reads the snapshot. On timeout it still returns the snapshot and marks `network_idle=false`.
 
-收到 `browser_disconnected` 后，可用 `browser_isolated_start` 重新启动并获取新租约。恢复后先观察并核对原操作的结果，已发出的点击和表单输入不会自动重放。
+After receiving `browser_disconnected`, use `browser_isolated_start` to restart and get a new lease. After recovery, observe and verify the result of the original operation first; clicks and form input already sent are not replayed automatically.
 
-### 前台 Chrome 与隔离浏览器的边界
+### Boundary between foreground Chrome and the isolated browser
 
-前台 Chrome（navigate_browser）只操作当前获得授权的可见窗口。仅检查 HTTPS 与域名语法格式，拒绝 IP 字面量与本地域名，不做本地 DNS 反查。弹窗确认的是用户愿意打开该 URL，不证明实际连接或重定向的目的地属于公网，最终出站限制仍由浏览器所在网络或代理负责。
+Foreground Chrome (navigate_browser) operates only the currently authorized visible window. It checks only HTTPS and domain syntax, refuses IP literals and local domains, and does no local DNS reverse lookup. The popup confirms the user is willing to open that URL; it does not prove the actual connection or redirect destination is public, and final egress restrictions remain the responsibility of the browser's network or proxy.
 
-隔离浏览器（browser_isolated_*）不继承当前 Chrome 窗口或登录会话。可见和无头模式使用同一套网络策略：限定 HTTPS 允许列表，在建立连接时验证 DNS 并连接合格的公网地址，不因切换可见性而放宽。
+The isolated browser (browser_isolated_*) does not inherit the current Chrome window or sign-in session. Visible and headless modes use the same network policy: restricted to the HTTPS allowlist, verifying DNS at connection time and connecting to qualified public addresses, with no relaxation for visibility changes.
 
-### TUN / Fake-IP 代理
+### TUN / Fake-IP proxies
 
-如果 HTTPS 导航报“proxy Fake-IP address”，说明 Windows 为目标网站返回了代理合成的地址（例如 198.18.0.0/15），不代表代理实际连接的是公网。隔离浏览器和受控下载不会改用系统代理来绕过公网校验；桌面导航不再做本地 DNS 反查，因此不会据此判断代理的实际出站地址。
+If HTTPS navigation reports "proxy Fake-IP address", Windows returned a proxy-synthesized address for the target site (e.g. 198.18.0.0/15), which does not mean the proxy actually connects to the public internet. The isolated browser and controlled downloads will not switch to the system proxy to bypass public-address verification; desktop navigation no longer does local DNS reverse lookup, so it will not judge the proxy's actual egress address from this.
 
-如需保留代理，请在实际出站代理上禁止连接回环、私网、链路本地及其他非公网地址。桌面导航不再执行 DNS 前置检查，也不是浏览器出站防火墙；最终连接及重定向的网络边界仍需由部署侧保护。隔离浏览器仍按允许的公网地址建立连接。
+If you need to keep the proxy, forbid connections to loopback, private, link-local and other non-public addresses on the actual egress proxy. Desktop navigation no longer performs DNS pre-checks and is not a browser egress firewall; the network boundary for final connections and redirects still needs deployment-side protection. The isolated browser still connects via allowed public addresses.
 
-## 操作范围
+## Scope of operations
 
-- 先用 UIA 名称或 Automation ID 定位，再用 OCR 或截图。坐标使用物理屏幕像素，截图原点和缩放随图片返回。坐标点击要求最近一次截图，执行后重新观察。
-- 遇到多个同名控件时，可用前台 `observe_window` 同时读取截图和控件，再调用 `click_element(lease, runtime_id, observation)` 选择刚观察到的具体控件。操作前再次校验画面和目标。常用按键别名采用同一权限规则，部分数字键盘和标点键仅用于经验证的范围。
-- 截图覆盖已授权的单个窗口。相关独立窗口在 `list_windows` 中可返回所属窗口引用，须分别绑定后观察。锁屏、断开的桌面和受保护窗口会拒绝截图。独立浏览器截图会遮挡可识别的表单输入。
-- V2 文件区 `.state/workspace` 支持读取、新建和移动 UTF-8 文本。新建和移动均拒绝覆盖。PowerShell 默认禁用。启用后的版本与 UTC 时间诊断在无网络能力的临时 Windows AppContainer 和限额 Job Object 内进行 AST 校验后执行。
-- 设置 `enable_scoped_approvals = true` 后，文件区新建、隔离浏览器下载和固定 PowerShell 诊断在同一任务中只对相同参数复用最多五分钟的批准，撤销任务或修改授权设置立即失效。
-- 本机可在 `[workspace_mounts]` 配置命名目录。该路径还必须精确出现在冻结策略的相应只读或可写清单里。文件工具使用可选 `mount` 参数，受任务与参数授权约束。`run_powershell` 的 `process_status` 与 `service_status` 是含诊断范围任务下的原生只读操作；启用 `enable_workspace_deletion` 后，`remove_workspace_file` 只在逐次 L3 本机确认后删除经核验的一个文件。
-- 文本剪贴板工具属于 `system_power`。使用前须在本机设置 `enable_clipboard_tools = true`，每次仍须持有前台窗口租约并通过本机一次性批准。读取脱敏后返回，写入会替换当前剪贴板。
-- `.state/audit.jsonl` 记录风险等级、结果和耗时。删除识别使用 UIA 名称或 Automation ID、网页无障碍名称和回收站目标，也覆盖重点场景中的 Delete 键、用 Enter 或 Space 激活具名删除控件，以及后台工具清空非空输入。无法可靠判定文件是否有备份，所以识别到的删除均要求本机确认。纯像素界面和应用自定义的操作可能没有足够信息判定删除意图。应用白名单、独立浏览器域名白名单、文件区边界、密码字段限制和只读 PowerShell 命令限制继续适用。
+- Locate by UIA name or Automation ID first, then OCR or screenshot. Coordinates use physical screen pixels; the screenshot origin and scale are returned with the image. Coordinate clicks require the most recent screenshot, and re-observe after execution.
+- With multiple controls of the same name, use foreground `observe_window` to read the screenshot and controls together, then call `click_element(lease, runtime_id, observation)` to pick the specific control just observed. The picture and target are re-verified before operating. Common key aliases follow the same permission rules; some numpad and punctuation keys are only for verified scopes.
+- Screenshots cover a single authorized window. Related standalone windows can return their owning-window reference in `list_windows` and must be bound separately before observation. Lock screen, disconnected desktops and protected windows refuse screenshots. Isolated-browser screenshots mask recognizable form input.
+- The V2 file area `.state/workspace` supports reading, creating and moving UTF-8 text. Creation and moves both refuse to overwrite. PowerShell is disabled by default. When enabled, version and UTC-time diagnostics execute after AST validation inside a network-less temporary Windows AppContainer and a capped Job Object.
+- With `enable_scoped_approvals = true`, file-area creation, isolated-browser downloads and fixed PowerShell diagnostics reuse approval for identical parameters within the same task for up to five minutes; revoking the task or changing authorization settings invalidates it immediately.
+- Named directories can be configured locally in `[workspace_mounts]`. The path must also appear exactly in the frozen policy's corresponding read-only or writable list. File tools use the optional `mount` parameter, constrained by task and parameter authorization. `run_powershell`'s `process_status` and `service_status` are native read-only operations under a diagnostics-scoped task; with `enable_workspace_deletion` enabled, `remove_workspace_file` deletes one verified file only after per-action L3 local confirmation.
+- Text clipboard tools belong to `system_power`. Before use, set `enable_clipboard_tools = true` locally; each use still requires a foreground window lease and one-time local approval. Reads are redacted before returning; writes replace the current clipboard.
+- `.state/audit.jsonl` records risk level, result and duration. Deletion detection uses UIA names or Automation IDs, web accessibility names and Recycle Bin targets, and also covers the Delete key in key scenarios, activating a named delete control with Enter or Space, and background tools clearing a non-empty input. Whether a file has a backup cannot be reliably determined, so detected deletions all require local confirmation. Pure-pixel UIs and app-custom operations may not provide enough information to judge deletion intent. The app allowlist, isolated-browser domain allowlist, file-area boundaries, password-field restrictions and read-only PowerShell command restrictions continue to apply.
 
-## 核验和回滚
+## Verification and rollback
 
-服务停止时，在项目 PowerShell 运行以下命令。测试临时启动 8001，验证鉴权、MCP 握手、工具发现、安全门槛、审计和会话关闭。
+With the service stopped, run the following in the project PowerShell. The test temporarily starts 8001 and verifies authentication, the MCP handshake, tool discovery, safety gates, auditing and session close.
 
     $env:PYTHONPATH = Join-Path (Get-Location).ProviderPath 'src'
     & .\.venv\Scripts\python.exe smoke.py
 
-`uninstall.ps1` 删除 V2 运行环境和浏览器缓存，保留配置、鉴权和审计。`-RemoveState` 同时删除 V2 本地状态。启动前基线见 `baseline.md`。
+`uninstall.ps1` removes the V2 runtime environment and browser cache, keeping configuration, authentication and audit. `-RemoveState` also removes V2 local state. See `baseline.md` for the pre-start baseline.
 
-## V2 公网连接
+## V2 public connection
 
-V2 SSH 隧道的主机、端口、账户和 HTTPS 域名从本机未入库的 `.state/ssh-v2/gateway.json` 读取；私钥和固定主机公钥也保存在该目录。服务器端应限制专用账户只允许回环反向转发。默认映射为 VPS `127.0.0.1:18001` 到本机 `127.0.0.1:8001`。示例域名使用 `example.com`；源码包不含本机连接状态或凭据。
+The V2 SSH tunnel's host, port, account and HTTPS domain are read from the local, uncommitted `.state/ssh-v2/gateway.json`; the private key and pinned host public key are also stored in that directory. The server side should restrict the dedicated account to loopback reverse forwarding only. The default mapping is VPS `127.0.0.1:18001` to local `127.0.0.1:8001`. Example domains use `example.com`; the source package contains no local connection state or credentials.
 
-P0-b 的独立客户端凭据模式默认为关闭。可在本机交互终端用 `python -m gemini_computer_use client-token --client spark-web` 或 `--client gemini-windows` 创建或读取对应的 DPAPI 凭据。两端均能通过现有网关送达各自凭据后，再启用 `require_distinct_client_credentials`。启用后，服务只接收两端的独立凭据。撤销命令为 `python -m gemini_computer_use revoke-client --client <客户端>`，此后该客户端的旧凭据无法通过鉴权。重新发放会要求新建 HTTP 会话和重新授权桌面任务。另一端已有授权仍可使用。
+P0-b standalone client credential mode is off by default. In a local interactive terminal, use `python -m gemini_computer_use client-token --client spark-web` or `--client gemini-windows` to create or read the corresponding DPAPI credential. Once both ends can deliver their own credentials through the existing gateway, enable `require_distinct_client_credentials`. Once enabled, the service accepts only the two ends' standalone credentials. The revocation command is `python -m gemini_computer_use revoke-client --client <client>`; afterwards that client's old credentials fail authentication. Reissuing requires a new HTTP session and re-authorizing the desktop task. The other end's existing authorization remains usable.
 
-1. 双击 `start-public.cmd`，等待隧道确认回环落点。这个窗口管理本机 V2 服务及 SSH 重连，按 `Ctrl+C` 停止两者。
-2. 在本机交互终端从项目目录运行 `.\start-public.cmd --show-url`，读取 V2 的完整 HTTPS 地址。该地址含入口凭据，仅填写到所需的 Gemini MCP 配置，避免转发或记录。
-3. 在 Gemini 连接后先调用 `get_status`。真实窗口截图和输入按本指南的本机弹窗流程确认。Gemini 网页已通过同帧 OCR、输入和释放窗口授权实测。各客户端的核验范围见 `acceptance.md`。
+1. Double-click `start-public.cmd` and wait for the tunnel to confirm the loopback landing point. This window manages the local V2 service and SSH reconnection; press `Ctrl+C` to stop both.
+2. In a local interactive terminal, from the project directory run `.\start-public.cmd --show-url` to read V2's full HTTPS address. That address contains the entry credential; enter it only into the required Gemini MCP configuration, and avoid forwarding or recording it.
+3. After connecting in Gemini, call `get_status` first. Real window screenshots and input are confirmed via this guide's local popup flow. Gemini web has been verified end-to-end with same-frame OCR, input and window-authorization release. See `acceptance.md` for each client's verification scope.
 
-已经启动本机版时可用 `tunnel.ps1` 单独管理 V2 SSH 隧道。`tunnel.ps1 -PlanOnly` 仅显示本机配置来源、回环映射和主机密钥验证方式。移机需要重新配置独立密钥和入口凭据。
+If the local version is already running, use `tunnel.ps1` to manage the V2 SSH tunnel separately. `tunnel.ps1 -PlanOnly` only shows the local configuration source, loopback mapping and host-key verification method. Moving machines requires reconfiguring the standalone key and entry credential.
 
-### 完全访问共用公网入口
+### Full access sharing the public entry point
 
-详细模式切换、启停步骤、故障排查与两条手动验证命令见[完全访问与共用公网入口操作指南](docs/FULL_ACCESS_TUNNEL_GUIDE.md)。
+For detailed mode switching, start/stop steps, troubleshooting and two manual verification commands, see the [Full Access and Shared Public Entry Point guide](docs/FULL_ACCESS_TUNNEL_GUIDE.md).
 
-从零配置 DNS、Caddy、受限 VPS SSH 账户、本机 SSH 主机密钥 pin、`gateway.json` 和 DPAPI 保护的 MCP URL，请按[共用公网入口配置指南](docs/SHARED_PUBLIC_TUNNEL_SETUP.md)操作。若安全日常公网入口已可用，完全访问直接复用它，不需要添加第二条路由或公网地址。
+To configure DNS, Caddy, the restricted VPS SSH account, the local SSH host-key pin, `gateway.json` and the DPAPI-protected MCP URL from scratch, follow the [Shared Public Entry Point setup guide](docs/SHARED_PUBLIC_TUNNEL_SETUP.md). If the safe-daily public entry point already works, full access reuses it directly; no second route or public address is needed.
 
-完全访问启动后复用既有 `18001 → 8001` V2 SSH 隧道。控制台每 5 秒发送一次不带凭据的 HTTPS 探测；仅收到 `401` 和 `WWW-Authenticate: Bearer` 时才显示公网入口已连接，并开放地址显示/复制。停止完全访问会关闭本次隧道监管器。云端连接地址从本机加密配置读取；请从授权弹窗复制本次的一次性 Bearer 凭据。
+After full access starts, it reuses the existing `18001 → 8001` V2 SSH tunnel. The console sends an unauthenticated HTTPS probe every 5 seconds; only on receiving `401` and `WWW-Authenticate: Bearer` does it show the public entry point as connected and enable address display/copy. Stopping full access closes this run's tunnel supervisor. The cloud connection address is read from the local encrypted configuration; copy this run's one-time Bearer credential from the authorization popup.
 
-公网启动器开启 TCP 保活，每 10 秒发送 SSH 保活，连续三次无响应时由 SSH 断开并重连。公网连续探测失败且本机服务仍健康时，启动器可单独重启 SSH 子进程。重连退避为 2–20 秒，探测触发的重启至少间隔 90 秒。
+The public launcher enables TCP keepalive, sends an SSH keepalive every 10 seconds, and SSH disconnects and reconnects after three consecutive misses. If public probes keep failing while the local service is still healthy, the launcher can restart the SSH subprocess on its own. Reconnection backoff is 2–20 seconds; probe-triggered restarts are at least 90 seconds apart.
 
-### 标准 MCP OAuth 2.1 一键授权
+### Standard MCP OAuth 2.1 one-click authorization
 
-自 v1.7.5+ 起，单一入口 `127.0.0.1:8001/mcp`（及公网反代地址 `https://<domain>/<prefix>/mcp`）内置标准 MCP OAuth 2.1 授权服务，同时保留原有静态/一次性 Bearer Token 兜底兼容：
+Since v1.7.5+, the single entry point `127.0.0.1:8001/mcp` (and the public reverse-proxy address `https://<domain>/<prefix>/mcp`) has a built-in standard MCP OAuth 2.1 authorization service, while retaining the original static/one-time Bearer Token as fallback compatibility:
 
-1. 未认证请求返回 `HTTP 401` 与 `WWW-Authenticate: Bearer resource_metadata="...", scope="mcp:tools"`。
-2. 支持 RFC 9728（`/.well-known/oauth-protected-resource`）、RFC 8414（`/.well-known/oauth-authorization-server`）、RFC 7591 动态客户端注册（`/register`）、CIMD、PKCE（仅 `S256`）、Resource Indicators（RFC 8707）与 `iss` 参数（RFC 9207）。
-3. 授权确认页（`/authorize`）强制要求用户显式批准并输入 **6 位一次性验证码**，防止公网链接泄露后被远程静默同意。完全访问模式的验证码显示在可见服务控制台；安全日常模式通过桌面 UI 启动时，验证码保存在本机 `.state/oauth-pending.json` 的 `local_code` 字段，有效期 300 秒。
-4. `safe` 模式下 `refresh_token` 经 DPAPI 加密持久化并支持轮换，后端重启不用重新关联。`full` 模式默认不持久化、重启即失效；用户可在控制台完全访问页打开「重启后保持连接」开关（或设环境变量 `GEMINI_MCP_PERSIST_FULL_TOKENS=1`、配置 `persist_full_access_tokens = true`）后才持久化：DPAPI 加密、与 safe 分文件存放、只能在 full 模式兑换、有效期 7 天（safe 为 30 天），紧急停止（Esc 或管理端点）会立即吊销并清除，关掉开关后下次启动会删掉已存文件。轮换响应若因网络中断没送达客户端，客户端在 60 秒内用刚换掉的旧令牌重试会被视为重试、在同一令牌族内重新兑换，不会误判为重放而吊销整组会话；超过 60 秒再用旧令牌仍按重放处理、整组吊销。控制台另有保活：服务运行期间阻止系统睡眠，后端意外退出会自动重启（10 分钟内最多 5 次，端口被占用等情形不重启、直接报错）。
-5. 最近一次授权走到了哪一步会记录在 `.state/oauth-progress.json`，本机管理状态的 `oauth_authorization` 字段同步可见：`authorize_rejected`（校验未过，`detail` 给出原因）、`consent_pending`（同意页已打开、等输验证码）、`code_rejected`（验证码错误）、`denied`（同意页被拒绝）、`code_accepted`（码已通过、等客户端换令牌）、`token_exchanged`（连接完成）。`consent_pending` 超过有效期仍未完成时，记录带 `expired: true`——客户端只报「关联失败」时，先看这里定位断点。
+1. Unauthenticated requests return `HTTP 401` with `WWW-Authenticate: Bearer resource_metadata="...", scope="mcp:tools"`.
+2. Supports RFC 9728 (`/.well-known/oauth-protected-resource`), RFC 8414 (`/.well-known/oauth-authorization-server`), RFC 7591 dynamic client registration (`/register`), CIMD, PKCE (`S256` only), Resource Indicators (RFC 8707) and the `iss` parameter (RFC 9207).
+3. The authorization consent page (`/authorize`) forces the user to explicitly approve and enter a **6-digit one-time code**, preventing silent remote consent if the public link leaks. In full-access mode the code is shown in the visible service console; in safe-daily mode started via the desktop UI, the code is stored in the `local_code` field of local `.state/oauth-pending.json`, valid for 300 seconds.
+4. In `safe` mode, `refresh_token` is DPAPI-encrypted, persisted and rotated, so backend restarts don't require re-linking. In `full` mode it is not persisted by default and dies on restart; the user can turn on the "Keep connection after restart" switch on the console's full-access page (or set environment variable `GEMINI_MCP_PERSIST_FULL_TOKENS=1`, or config `persist_full_access_tokens = true`) to persist it: DPAPI-encrypted, stored in a separate file from safe, redeemable only in full mode, valid 7 days (safe is 30 days); emergency stop (Esc or the admin endpoint) immediately revokes and clears it, and turning the switch off deletes the stored file at next startup. If a rotation response is lost to a network interruption, a client retrying within 60 seconds with the just-rotated-out old token is treated as a retry and re-redeems within the same token family, not misjudged as replay revoking the whole session; using the old token after 60 seconds is still treated as replay and revokes the whole group. The console also has keepalive: it prevents system sleep while the service runs, and the backend auto-restarts after unexpected exit (at most 5 times in 10 minutes; cases like a taken port do not restart and error out directly).
+5. How far the most recent authorization got is recorded in `.state/oauth-progress.json`, mirrored in the local admin status's `oauth_authorization` field: `authorize_rejected` (validation failed, `detail` gives the reason), `consent_pending` (consent page opened, waiting for the code), `code_rejected` (wrong code), `denied` (consent page denied), `code_accepted` (code passed, waiting for the client to exchange tokens), `token_exchanged` (connection complete). If `consent_pending` exceeds its validity without completing, the record carries `expired: true` — when the client only reports "linking failed", look here first to locate the break point.
 
-### 管理员（提权）会话下启动完全访问
+### Starting full access in an administrator (elevated) session
 
-默认情况下，完全访问拒绝在提权会话中启动：桌面控制台以管理员身份运行时，点「启动完全访问」会提示「控制台以管理员身份运行，完全访问要求非授权会话。请以普通用户重新打开。」；命令行启动同样会在令牌校验处失败，本机服务随之起不来。原因是完全访问的 Shell 与应用启动默认只继承非提权令牌，避免能连上本机 MCP 的客户端平白拿到管理员权限。
+By default, full access refuses to start in an elevated session: when the desktop console runs as administrator, clicking "Start full access" prompts "The console is running as administrator; full access requires a non-elevated session. Please reopen as a regular user."; command-line startup likewise fails at token verification and the local service won't come up. The reason: full access's shell and app launching inherit only the non-elevated token by default, so clients that can reach the local MCP don't gain administrator rights for free.
 
-本机所有者可以显式放行。开关是一个机器级环境变量，桌面控制台与后端认同一个：
+The local owner can explicitly allow it. The switch is a machine-level environment variable, recognized by both the desktop console and the backend:
 
-1. 以管理员身份打开终端，执行 `setx GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS 1`，然后**完全关闭并重新打开**桌面控制台（已运行的进程读不到新变量）。
-2. 再点「启动完全访问」：控制台不再拦截；后端在启动确认框里会把 Shell 标成「提权 Shell（已显式放行）」，并在控制台打印一行提权警告。命令行启动同理，在已设置该变量的终端里运行即可。
-3. 放行后的变化：`shell_run` 与应用启动继承提权令牌，命令以管理员权限执行；提权窗口本身仍受 Windows UIPI 保护，不在可控范围；本机确认、一次性凭据和 `Esc` 急停都不变。
-4. 撤销放行：执行 `setx GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS ""` 并重启控制台，即恢复默认拒绝。
+1. Open a terminal as administrator, run `setx GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS 1`, then **fully close and reopen** the desktop console (already-running processes can't read the new variable).
+2. Click "Start full access" again: the console no longer blocks; the backend's start confirmation dialog labels the shell "Elevated shell (explicitly allowed)" and prints an elevation warning line in the console. Command-line startup works the same way, in a terminal where the variable is set.
+3. What changes after allowing: `shell_run` and app launching inherit the elevated token and commands run with administrator rights; elevated windows themselves remain protected by Windows UIPI and out of control scope; local confirmation, the one-time credential and the `Esc` emergency stop are unchanged.
+4. To revoke: run `setx GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS ""` and restart the console to restore the default refusal.
 
-注意：放行等于把管理员权限交给能通过鉴权的 MCP 客户端，只应在本人独占的机器上开启。
+Note: allowing this hands administrator rights to MCP clients that pass authentication; only enable it on a machine exclusively your own.
 
-### 其他 MCP 客户端（Orca、T3 Code）
+### Other MCP clients (Orca, T3 Code)
 
-除 Gemini 外，任何支持远程 HTTP MCP + OAuth 2.1 动态注册的客户端都能接入：把公网地址 `https://<domain>/<prefix>/mcp` 交给客户端，授权时按上一节在本机确认页输入 6 位验证码。下面是两个多代理宿主的接法。
+Beyond Gemini, any client supporting remote HTTP MCP + OAuth 2.1 dynamic registration can connect: give the client the public address `https://<domain>/<prefix>/mcp`, and enter the 6-digit code on the local consent page during authorization as described above. Here are two multi-agent hosts.
 
-**Orca**（服务器在宿主层统一管理，加一次、所有 agent 共用）：
+**Orca** (servers managed uniformly at the host layer; add once, shared by all agents):
 
-1. 打开 Orca 的 `Settings → MCP servers`，选 **Add a server → Custom server**，粘贴公网 MCP 地址（URL 型服务器）。
-2. 该行显示 **Needs sign-in** 时在 Orca 内完成登录：Orca 自行走 OAuth 2.1，本机确认页输入 6 位验证码批准。登录态由 Orca 保存，其下所有 agent 共用，不必逐个 agent 再登。
-3. 点开该服务器页面，在 **Agents** 里勾选要使用它的 agent、**Workspaces** 里勾选工作区；新开的会话生效。注意服务器列表按主机（host）管理，本机与远程主机各一份，可用页面顶部的 **Copy from** 从另一台主机复制。
-4. 本机直连也可改用命令型服务器：Custom server 里粘贴 `uvx --from open-computeruse open-computeruse --stdio`（或粘贴等价的 `mcpServers` JSON 块），走 stdio、不经公网。
+1. Open Orca's `Settings → MCP servers`, choose **Add a server → Custom server**, and paste the public MCP address (a URL-type server).
+2. When that row shows **Needs sign-in**, complete sign-in inside Orca: Orca runs OAuth 2.1 itself; enter the 6-digit code on the local consent page to approve. The sign-in state is saved by Orca and shared by all agents under it; no per-agent sign-in needed.
+3. Open that server's page, check the agents that should use it under **Agents** and the workspaces under **Workspaces**; new sessions take effect. Note the server list is managed per host, with separate lists for local and remote hosts; use **Copy from** at the top of the page to copy from another host.
+4. For local direct connection, you can instead use a command-type server: paste `uvx --from open-computeruse open-computeruse --stdio` into Custom server (or paste the equivalent `mcpServers` JSON block), going over stdio with no public network.
 
-**T3 Code**（应用内不统一配置第三方 MCP，由它运行的各 provider agent 读各自的配置文件，加完要重启会话）：
+**T3 Code** (the app doesn't configure third-party MCP uniformly; each provider agent it runs reads its own config file, and sessions must be restarted after adding):
 
-1. Claude Code：在环境机器上运行 `claude mcp add --transport http open-computeruse https://<domain>/<prefix>/mcp`，再运行 `claude mcp login open-computeruse` 完成 OAuth（本机确认页输入 6 位验证码）。
-2. Codex：运行 `codex mcp add open-computeruse --url https://<domain>/<prefix>/mcp`，再运行 `codex mcp login open-computeruse`。
-3. Cursor / Grok 等读 `~/.cursor/mcp.json` 的 provider：把本服务按 `mcpServers` 格式写入该文件（远程 HTTP 用 `url` 字段指向公网地址）；OAuth 服务器需先在 T3 项目根目录用 Cursor Agent CLI 执行 `agent mcp login open-computeruse` 完成登录，本地 SDK 自己弹不了 OAuth 授权页。
-4. 任一 provider 改完配置后，在 T3 Code 命令面板（`Cmd/Ctrl+K`）执行 **Restart agent session** 才生效；Codex 只在加载会话时读 MCP 配置，已加载的会话恢复时仍用旧配置。
-5. 本机直连备选：provider 的配置里改用命令型服务器 `uvx --from open-computeruse open-computeruse --stdio`，不经公网、不走 OAuth。
+1. Claude Code: on the environment machine run `claude mcp add --transport http open-computeruse https://<domain>/<prefix>/mcp`, then `claude mcp login open-computeruse` to complete OAuth (enter the 6-digit code on the local consent page).
+2. Codex: run `codex mcp add open-computeruse --url https://<domain>/<prefix>/mcp`, then `codex mcp login open-computeruse`.
+3. Cursor / Grok and other providers reading `~/.cursor/mcp.json`: write this service into that file in `mcpServers` format (remote HTTP uses the `url` field pointing at the public address); OAuth servers must first run `agent mcp login open-computeruse` in the T3 project root with the Cursor Agent CLI to complete sign-in, as the local SDK can't pop up the OAuth consent page itself.
+4. After changing any provider's configuration, run **Restart agent session** from the T3 Code command palette (`Cmd/Ctrl+K`) for it to take effect; Codex reads MCP configuration only when loading a session, and already-loaded sessions keep the old configuration when resumed.
+5. Local direct-connection alternative: use a command-type server in the provider's configuration, `uvx --from open-computeruse open-computeruse --stdio`, with no public network and no OAuth.
 
-## 公网反向代理配置（以 Caddy 为例）
+## Public reverse proxy configuration (Caddy example)
 
-如果你通过子路径前缀对外暴露 MCP 服务，**必须同时转发 OAuth 发现与授权端点**，并确保**不要在 `/mcp` 路由上覆盖 `Authorization` 请求头**，否则客户端虽然能看到 `401` 挑战，但无法完成 OAuth 授权或透传动态 Bearer Token。
+If you expose the MCP service via a subpath prefix, you **must also forward the OAuth discovery and authorization endpoints**, and make sure **not to override the `Authorization` request header on the `/mcp` route**; otherwise clients can see the `401` challenge but cannot complete OAuth authorization or pass through the dynamic Bearer Token.
 
-> 以下 `/your-prefix` 为占位符，请替换为你在本机配置的真实路径前缀，切勿将真实前缀或凭据公开提交。
+> `/your-prefix` below is a placeholder; replace it with the real path prefix from your local configuration, and never publicly commit the real prefix or credentials.
 
 ```caddyfile
-# 1. 转发 MCP 主路径（切勿添加 header_up Authorization 覆盖）
+# 1. Forward the MCP main path (never add a header_up Authorization override)
 @mcp_main path /your-prefix/*
 handle @mcp_main {
     reverse_proxy 127.0.0.1:18001 {
@@ -351,7 +350,7 @@ handle @mcp_main {
     }
 }
 
-# 2. 转发 OAuth 元数据与授权端点（按实际端点路径补齐）
+# 2. Forward OAuth metadata and authorization endpoints (complete per actual endpoint paths)
 @mcp_oauth path /.well-known/oauth-protected-resource* /.well-known/oauth-authorization-server* /authorize /token /register
 handle @mcp_oauth {
     reverse_proxy 127.0.0.1:18001 {
@@ -360,79 +359,79 @@ handle @mcp_oauth {
 }
 ```
 
-若你的原配置使用 handle_path 剥离前缀，请保持主路径的 handle_path 不变，仅单独新增上述 @mcp_oauth 的 handle 转发块；flush_interval -1 用于保证流式响应低延迟。
+If your original configuration uses handle_path to strip the prefix, keep the main path's handle_path unchanged and only add the @mcp_oauth handle forwarding block above separately; flush_interval -1 keeps streaming responses low-latency.
 
-常见问题排查（FAQ）
+Troubleshooting (FAQ)
 
-1. 首次打开客户端提示“未找到本机 V2 环境或公网配置”且“启动 MCP”按钮置灰，底部报 config.toml 读取失败
+1. On first opening the client it says "local V2 environment or public configuration not found" and the "Start MCP" button is greyed out, with a config.toml read failure at the bottom
 
-原因：尚未完成本地初始化部署、解压目录不完整，或当前工作目录下缺少/无权读取 config.toml。
+Cause: local initialization/deployment not yet completed, the extracted directory is incomplete, or config.toml is missing/unreadable in the current working directory.
 
-解决：
+Fix:
 
-确认压缩包已完整解压到本地非临时目录（避免直接在压缩包内双击运行）。
+Confirm the archive was fully extracted to a local non-temporary directory (avoid double-clicking to run inside the archive).
 
-按 Quick Start 先执行初始化/部署脚本，生成本机运行环境与 config.toml。
+Follow the Quick Start and run the initialization/deployment script first to generate the local runtime environment and config.toml.
 
-检查 config.toml 是否存在、格式是否完整以及当前用户是否具备读取权限，修复后重启客户端。
+Check that config.toml exists, its format is complete, and the current user has read permission; restart the client after fixing.
 
-2. 控制台显示“公网已验证（绿灯）”，但 Gemini 端调用一直返回 401 Unauthorized
+2. The console shows "public verified (green light)", but Gemini calls keep returning 401 Unauthorized
 
-原因：控制台绿灯仅代表公网 /mcp 可达并返回了预期的 401 + Bearer 挑战；若反代漏转 .well-known / OAuth 路径，或在反代层覆盖了 Authorization 请求头，客户端就无法完成 OAuth 发现与鉴权。
+Cause: the console green light only means the public /mcp is reachable and returns the expected 401 + Bearer challenge; if the reverse proxy misses forwarding the .well-known / OAuth paths, or overrides the Authorization request header at the proxy layer, the client cannot complete OAuth discovery and authentication.
 
-排查：
+Troubleshooting:
 
-浏览器或 curl 访问公网 /.well-known/oauth-protected-resource 与 /.well-known/oauth-authorization-server，确认均返回 200 application/json 而非 404。
+Visit the public /.well-known/oauth-protected-resource and /.well-known/oauth-authorization-server in a browser or with curl, and confirm both return 200 application/json rather than 404.
 
-检查 Caddy/Nginx 的 /mcp 路由中是否残留固定 Authorization 请求头覆盖，如有请立即移除并重载配置。
+Check whether the Caddy/Nginx /mcp route still has a fixed Authorization header override; if so, remove it immediately and reload the configuration.
 
-修改后在 Gemini 端重新发起 OAuth 授权，并按本机控制台弹窗确认；若使用手动 Bearer 模式，需确保填入的是本次启动生成的最新凭据（服务重启后旧凭据会失效）。
+After changing, re-initiate OAuth authorization on the Gemini side and confirm via the local console popup; in manual Bearer mode, make sure you enter the latest credential generated at this startup (old credentials die when the service restarts).
 
-## 常见问题 FAQ
+## FAQ
 
-> 提问前先更新到最新版，并带上：版本号、报错原文截图、控制台截图。只说「连不上 / 少东西」没法判断。
+> Before asking, update to the latest version and include: version number, a screenshot of the original error text, and a console screenshot. Just saying "can't connect / something's missing" gives nothing to diagnose.
 
-### 1. 运行 install.ps1 被拦，报 PSSecurityException / 需要数字签名
+### 1. Running install.ps1 is blocked, PSSecurityException / digital signature required
 
-这是 Windows 脚本执行策略，不是包坏了。两种解法选一个：
+This is Windows script execution policy, not a broken package. Pick one of two fixes:
 
-1. 更新到最新版，打开控制台点「一键安装环境」按钮——新版自带绕过执行策略，不用碰脚本。
-2. 手动跑（别直接敲文件名）：
-   `powershell -ExecutionPolicy Bypass -File <你的路径>\install.ps1`
+1. Update to the latest version and click the "One-click install environment" button in the console — new versions bypass execution policy themselves, no script handling needed.
+2. Run it manually (don't just type the filename):
+   `powershell -ExecutionPolicy Bypass -File <your path>\install.ps1`
 
-前提：先装 uv（`winget install astral-sh.uv`，装完重开终端），否则下一步会报 uv 不是命令。装完在同一个文件夹里双击 EXE，不要把 EXE 单独拷出来。
+Prerequisite: install uv first (`winget install astral-sh.uv`, reopen the terminal afterwards), otherwise the next step reports uv is not a command. After installing, double-click the EXE in the same folder; don't copy the EXE out on its own.
 
-### 2. 浏览器插件连不上（隧道 / Cloudflare 通了也没用）
+### 2. The browser extension can't connect (tunnel / Cloudflare being up doesn't help)
 
-插件连的是**本机服务**，跟 Cloudflare 隧道无关。按顺序查：
+The extension connects to the **local service**; it has nothing to do with the Cloudflare tunnel. Check in order:
 
-1. 本机服务在跑吗：控制台是启动状态，浏览器打开 `http://127.0.0.1:8001/mcp` 返回 401 才算通。
-2. 配对了吗：打开要操控的标签页 → 点工具栏插件图标 → 输入控制台给的一次性配对码。没配对是最常见原因。
-3. 插件加载路径对吗：`chrome://extensions` 里看插件是不是从当前包的 `extension` 文件夹加载的；换过包 / 移过文件夹要删掉重新「加载已解压的扩展程序」，更新包后点一次重新加载。
-4. native host 注册还在吗：移动过整个文件夹、或改过 `extension\` / `native_host\`，要重新跑一遍注册脚本。
+1. Is the local service running: the console is in started state, and opening `http://127.0.0.1:8001/mcp` in a browser returns 401.
+2. Is it paired: open the tab to control → click the toolbar extension icon → enter the one-time pairing code from the console. Not pairing is the most common cause.
+3. Is the extension load path right: in `chrome://extensions`, check whether the extension was loaded from the current package's `extension` folder; if you changed packages or moved the folder, remove it and "Load unpacked" again, and click reload once after updating the package.
+4. Is the native host registration still there: if you moved the whole folder, or changed `extension\` / `native_host\`, re-run the registration script.
 
-### 3. 为什么 Gemini 不能走 A 线路（stdio）？
+### 3. Why can't Gemini use Route A (stdio)?
 
-不是项目不支持，是 Gemini 消费版客户端没有本地 MCP 入口。A 线路需要客户端能在你电脑上启动本地进程，Claude Code、Codex、反重力等本地 Agent 有这个能力；Gemini 网页版 / Windows 客户端本质是云端服务，自定义应用连接从谷歌服务器发起，只能连公网 HTTPS，所以必须走 B 线路：控制台 + 公网入口（无域名模式开 Tailscale Funnel 就行，不用买服务器）+ 输 6 位验证码关联。
+It's not that the project doesn't support it; the Gemini consumer client has no local MCP entry point. Route A requires the client to start a local process on your computer, which local Agents like Claude Code, Codex and Antigravity can do; Gemini web / the Windows client are essentially cloud services, and custom-app connections originate from Google's servers, so they can only reach public HTTPS — hence Route B is mandatory: console + public entry point (no-domain mode with Tailscale Funnel is enough, no server purchase needed) + entering the 6-digit code to link.
 
-一句话：**用 Gemini 走 B，想纯本地不暴露公网就换本地 Agent 客户端走 A。** Gemini CLI 是本地工具，可以走 A；不行的是消费版 Gemini 客户端。
+In one line: **use Route B for Gemini; if you want purely local with no public exposure, switch to a local Agent client and use Route A.** Gemini CLI is a local tool and can use Route A; it's the consumer Gemini client that can't.
 
-### 4. 反向代理那一步是必做的吗？能让 Agent 自己装吗？
+### 4. Is the reverse proxy step mandatory? Can an Agent install it itself?
 
-反代**不是必做**，看用法：
+The reverse proxy is **not mandatory**; it depends on usage:
 
-- 本地 Agent 客户端用（反重力、Claude Code、Codex 等）：走 A 线路 stdio，不用反代、不用开控制台。
-- 只有让网页版 Gemini 这类云端客户端连进来时才需要公网入口，那时开无域名模式（Tailscale Funnel）即可，不一定非要反代、不用买服务器。
+- For local Agent clients (Antigravity, Claude Code, Codex, etc.): use Route A stdio — no reverse proxy, no console.
+- Only when a cloud client like web Gemini needs to connect in is a public entry point required, and then no-domain mode (Tailscale Funnel) suffices; a reverse proxy isn't strictly necessary and no server purchase is needed.
 
-可以让 Agent 自己装：README 里有给 Agent 的安装教程，把仓库链接丢给它就行。装在工作区里没问题，装完别再移动整个文件夹。
+Yes, an Agent can install it itself: this README has an installation guide for Agents — just hand it the repo link. Installing inside a workspace is fine; don't move the whole folder afterwards.
 
-### 5. 我让 GPT / 其他 AI 改过代码，然后就出问题了
+### 5. I had GPT / another AI modify the code, and then things broke
 
-先拿**原版包解压到一个新文件夹**对照试一次：原版能通就是改坏的（最常见是 extension / native_host 的路径和注册被动过），原版也不通再按原版排查。提问时把改动方说的原话 / 报错截图一并发出来。
+First extract the **original package into a new folder** and test against it: if the original works, the modification broke it (most commonly the extension / native_host paths and registration were touched); if the original doesn't work either, troubleshoot against the original. When asking, include what the modifying party said verbatim / error screenshots.
 
-## 鸣谢
+## Acknowledgements
 
-本项目在设计与实现上受益于以下开源项目，特此鸣谢：
+This project benefited in design and implementation from the following open-source projects, with thanks:
 
-- [LXG1218/auto-computer](https://github.com/LXG1218/auto-computer)：电脑自动化操控的思路与实践参考
-- [Windows-MCP](https://github.com/CursorTouch/Windows-MCP)：Windows 桌面 MCP 服务的先行实现
+- [LXG1218/auto-computer](https://github.com/LXG1218/auto-computer): ideas and practice reference for computer automation control
+- [Windows-MCP](https://github.com/CursorTouch/Windows-MCP): a pioneering implementation of a Windows desktop MCP service
