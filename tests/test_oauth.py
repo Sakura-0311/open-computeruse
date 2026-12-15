@@ -586,21 +586,34 @@ class OAuthFlowTests(unittest.TestCase):
 
         endpoints = OAuthEndpoints.from_public_url(self.PUBLIC_URL)
 
-        def make(mode):
+        # Full Access restarts get a fresh per-instance state folder; only
+        # the stable parent directory survives, so refresh tokens live there.
+        full_root = Path(self.tmp.name) / "full-access"
+        stable_refresh_path = full_root / "oauth-refresh-full.dpapi"
+        full_states = []
+        for instance in ("instance-1", "instance-2", "instance-3", "instance-4"):
+            instance_state = LocalState(full_root / instance)
+            instance_state.initialize()
+            full_states.append(instance_state)
+
+        def make(mode, state=None):
             return OAuthServer(
-                endpoints, state=self.state, access_mode=mode,
+                endpoints, state=state or self.state, access_mode=mode,
                 persist_tokens=True, clients_path=self.clients_path,
+                refresh_tokens_path=stable_refresh_path if mode == "full" else None,
             )
 
-        # Full-mode refresh token survives a restart and lives 7 days.
-        full_1 = make("full")
+        # Full-mode refresh token survives a restart (new instance folder)
+        # and lives 7 days.
+        full_1 = make("full", full_states[0])
         pair = json.loads(full_1._issue_token_pair("c-full", MCP_SCOPE, self.PUBLIC_URL, "fam-full").body)
         full_rec = full_1._refresh_tokens[pair["refresh_token"]]
         self.assertEqual(full_rec.access_mode, "full")
         self.assertAlmostEqual(full_rec.expires_at - time.time(), FULL_REFRESH_TOKEN_TTL_SECONDS, delta=60)
-        self.assertTrue((self.state.folder / "oauth-refresh-full.dpapi").is_file())
+        self.assertTrue(stable_refresh_path.is_file())
+        self.assertFalse((full_states[0].folder / "oauth-refresh-full.dpapi").exists())
 
-        full_2 = make("full")
+        full_2 = make("full", full_states[1])
         refreshed = full_2._exchange_refresh_token({"refresh_token": pair["refresh_token"], "client_id": "c-full"})
         self.assertEqual(refreshed.status_code, 200)
         pair2 = json.loads(refreshed.body)
@@ -629,10 +642,10 @@ class OAuthFlowTests(unittest.TestCase):
         self.assertNotIn("legacy-refresh-token", make("full")._refresh_tokens)
 
         # Emergency-stop revocation clears persisted full credentials.
-        full_3 = make("full")
+        full_3 = make("full", full_states[2])
         pair3 = json.loads(full_3._issue_token_pair("c-full", MCP_SCOPE, self.PUBLIC_URL, "fam-full-3").body)
         full_3.revoke_all_sessions()
-        full_4 = make("full")
+        full_4 = make("full", full_states[3])
         gone = full_4._exchange_refresh_token({"refresh_token": pair3["refresh_token"], "client_id": "c-full"})
         self.assertEqual(gone.status_code, 400)
         self.assertIsNone(full_4.authenticate_bearer(f"Bearer {pair3['access_token']}".encode("ascii")))

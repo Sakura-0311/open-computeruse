@@ -3232,6 +3232,12 @@ def create_app(
         persist_tokens=(full_access is None or persist_full_tokens),
         clients_path=oauth_clients_path,
         access_tokens_path=oauth_access_tokens_path,
+        # Full Access state folders are per-instance (random suffix), so
+        # refresh tokens must live in the stable parent directory or every
+        # restart would look in a fresh folder and force re-linking.
+        refresh_tokens_path=(
+            state.folder.parent / "oauth-refresh-full.dpapi" if full_access is not None else None
+        ),
         cimd_fetcher=oauth_cimd_fetcher,
         on_pending_code=oauth_on_pending_code,
     )

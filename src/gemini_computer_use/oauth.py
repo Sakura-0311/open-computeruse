@@ -396,6 +396,7 @@ class OAuthServer:
         persist_access_tokens: bool = True,
         clients_path: Path | None = None,
         access_tokens_path: Path | None = None,
+        refresh_tokens_path: Path | None = None,
         cimd_fetcher: Callable[[str], dict] | None = None,
         on_pending_code: Callable[[PendingAuthorization], None] | None = None,
     ) -> None:
@@ -411,6 +412,7 @@ class OAuthServer:
             self._access_tokens_path = (self._clients_path.parent / "oauth-access-tokens.json").resolve()
         else:
             self._access_tokens_path = default_oauth_access_tokens_path()
+        self._refresh_tokens_path = refresh_tokens_path.resolve() if refresh_tokens_path is not None else None
         self.cimd_fetcher = cimd_fetcher or default_cimd_fetcher
         self.on_pending_code = on_pending_code
         self._progress_lock = threading.Lock()
@@ -1280,6 +1282,8 @@ class OAuthServer:
             _logger.warning("[OAuth] 读取 access_token 哈希持久化文件失败 (%s): %s", self._access_tokens_path, exc)
 
     def _persist_path(self) -> Path | None:
+        if self._refresh_tokens_path is not None:
+            return self._refresh_tokens_path
         if self.state is None:
             return None
         # Separate files per mode: saving rewrites the whole file from memory,
