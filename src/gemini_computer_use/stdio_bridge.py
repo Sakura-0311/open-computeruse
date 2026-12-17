@@ -6,6 +6,7 @@ import asyncio
 import http.client
 import json
 import sys
+from collections.abc import Callable
 from typing import Any, BinaryIO
 from urllib.parse import urlparse
 import uuid
@@ -22,15 +23,8 @@ class StdioHttpBridge:
         stdout: BinaryIO | None = None,
         bridge_id: str | None = None,
         request_timeout_s: float = 120.0,
+        recover_runtime: Callable[[], dict[str, Any] | None] | None = None,
     ) -> None:
-        self.url = str(runtime_info["url"])
-        parsed = urlparse(self.url)
-        self.host = parsed.hostname or "127.0.0.1"
-        self.port = int(parsed.port or 80)
-        self.path = parsed.path or "/mcp"
-        if parsed.query:
-            self.path = f"{self.path}?{parsed.query}"
-        self.local_token = str(runtime_info["local_token"])
         self.bridge_id = bridge_id or uuid.uuid4().hex
         self.request_timeout_s = max(5.0, float(request_timeout_s))
         self.stdin: BinaryIO = stdin if stdin is not None else sys.stdin.buffer
@@ -39,6 +33,21 @@ class StdioHttpBridge:
         self.protocol_version: str | None = None
         self._write_lock: asyncio.Lock | None = None
         self._pending: set[asyncio.Task[None]] = set()
+        # Called when the hub looks dead or its token rotated: re-read the
+        # runtime descriptor and restart the hub if needed (ensure_hub_daemon).
+        self._recover_runtime = recover_runtime
+        self._last_initialize: dict[str, Any] | None = None
+        self._apply_runtime(runtime_info)
+
+    def _apply_runtime(self, runtime_info: dict[str, Any]) -> None:
+        self.url = str(runtime_info["url"])
+        parsed = urlparse(self.url)
+        self.host = parsed.hostname or "127.0.0.1"
+        self.port = int(parsed.port or 80)
+        self.path = parsed.path or "/mcp"
+        if parsed.query:
+            self.path = f"{self.path}?{parsed.query}"
+        self.local_token = str(runtime_info["local_token"])
 
     def _base_headers(self) -> dict[str, str]:
         headers = {
@@ -113,99 +122,164 @@ class StdioHttpBridge:
         finally:
             conn.close()
 
-    async def _forward_message(self, payload: dict[str, Any]) -> None:
+    async def _recover_hub(self, method: str) -> bool:
+        """Re-read hub runtime / restart hub once, then replay the handshake.
+
+        Returns True when a retry is worth attempting. Bounded by the caller:
+        at most one recovery per forwarded message.
+        """
+        if self._recover_runtime is not None:
+            try:
+                info = await asyncio.to_thread(self._recover_runtime)
+            except Exception:
+                return False
+            if not info:
+                return False
+            try:
+                self._apply_runtime(info)
+            except (KeyError, TypeError, ValueError):
+                return False
+        # Whatever session we held belonged to the old hub (or expired).
+        self.mcp_session_id = None
+        if method != "initialize" and self._last_initialize is not None:
+            await self._forward_message(
+                self._last_initialize, _suppress_response=True, _allow_recovery=False
+            )
+            await self._forward_message(
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                _suppress_response=True,
+                _allow_recovery=False,
+            )
+        return True
+
+    async def _forward_message(
+        self,
+        payload: dict[str, Any],
+        *,
+        _suppress_response: bool = False,
+        _allow_recovery: bool = True,
+    ) -> None:
         loop = asyncio.get_running_loop()
         req_id = payload.get("id")
         is_request = "id" in payload and payload.get("id") is not None
         method = str(payload.get("method") or "")
         if method == "initialize":
+            # A new initialize starts a new MCP session; drop any stale
+            # session id (e.g. idle-expired by the hub) instead of sending
+            # it back and getting a permanent 404 "Session not found".
+            self.mcp_session_id = None
+            if not _suppress_response:
+                self._last_initialize = payload
             params = payload.get("params") or {}
             if isinstance(params, dict) and isinstance(params.get("protocolVersion"), str):
                 self.protocol_version = params["protocolVersion"]
 
         body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        headers = self._base_headers()
-        headers["Content-Type"] = "application/json"
 
-        sse_queue: asyncio.Queue[str | None] = asyncio.Queue()
+        for attempt in range(2):
+            headers = self._base_headers()
+            headers["Content-Type"] = "application/json"
+            sse_queue: asyncio.Queue[str | None] = asyncio.Queue()
 
-        def on_sse_payload(raw_data: str) -> None:
-            loop.call_soon_threadsafe(sse_queue.put_nowait, raw_data)
+            def on_sse_payload(raw_data: str) -> None:
+                loop.call_soon_threadsafe(sse_queue.put_nowait, raw_data)
 
-        async def drain_sse() -> None:
-            while True:
-                item = await sse_queue.get()
-                if item is None:
-                    break
-                stripped = item.strip()
-                if not stripped:
+            async def drain_sse() -> None:
+                while True:
+                    item = await sse_queue.get()
+                    if item is None:
+                        break
+                    stripped = item.strip()
+                    if not stripped:
+                        continue
+                    try:
+                        parsed = json.loads(stripped)
+                    except ValueError:
+                        continue
+                    if method == "initialize" and isinstance(parsed, dict):
+                        result = parsed.get("result") or {}
+                        if isinstance(result, dict) and isinstance(result.get("protocolVersion"), str):
+                            self.protocol_version = result["protocolVersion"]
+                    if not _suppress_response:
+                        await self._emit_json(parsed)
+
+            drain_task = asyncio.create_task(drain_sse())
+            try:
+                status, resp_headers, raw_body = await asyncio.to_thread(
+                    self._post_sync,
+                    body_bytes,
+                    headers,
+                    on_sse_payload,
+                )
+            except Exception as exc:
+                await sse_queue.put(None)
+                await drain_task
+                # Connection refused means the hub died (e.g. killed with a
+                # sibling bridge's process tree); the request never reached
+                # it, so one recovery + retry is safe.
+                if (
+                    attempt == 0
+                    and _allow_recovery
+                    and isinstance(exc, ConnectionRefusedError)
+                    and await self._recover_hub(method)
+                ):
                     continue
+                if is_request and not _suppress_response:
+                    await self._emit_json({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": {"code": -32000, "message": f"Hub daemon bridge error: {exc}"},
+                    })
+                return
+
+            await sse_queue.put(None)
+            await drain_task
+
+            session_id = resp_headers.get("mcp-session-id")
+            if session_id:
+                self.mcp_session_id = session_id
+
+            # 401: hub restarted and rotated its local_token; this bridge
+            # still holds the old one. 404 Session not found: session was
+            # idle-expired. Both were rejected before execution, so recover
+            # (re-read runtime, replay handshake) and retry exactly once.
+            session_gone = status == 404 and b"Session not found" in raw_body
+            if attempt == 0 and _allow_recovery and (status == 401 or session_gone):
+                if await self._recover_hub(method):
+                    continue
+
+            content_type = resp_headers.get("content-type", "").lower()
+            if status == 200 and "text/event-stream" in content_type:
+                return
+            if status in (202, 204):
+                return
+            if status == 200 and raw_body:
                 try:
-                    parsed = json.loads(stripped)
-                except ValueError:
-                    continue
+                    parsed = json.loads(raw_body.decode("utf-8"))
+                except (ValueError, UnicodeDecodeError) as exc:
+                    if is_request and not _suppress_response:
+                        await self._emit_json({
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": -32000, "message": f"Invalid JSON from hub daemon: {exc}"},
+                        })
+                    return
                 if method == "initialize" and isinstance(parsed, dict):
                     result = parsed.get("result") or {}
                     if isinstance(result, dict) and isinstance(result.get("protocolVersion"), str):
                         self.protocol_version = result["protocolVersion"]
-                await self._emit_json(parsed)
+                if not _suppress_response:
+                    await self._emit_json(parsed)
+                return
 
-        drain_task = asyncio.create_task(drain_sse())
-        try:
-            status, resp_headers, raw_body = await asyncio.to_thread(
-                self._post_sync,
-                body_bytes,
-                headers,
-                on_sse_payload,
-            )
-        except Exception as exc:
-            await sse_queue.put(None)
-            await drain_task
-            if is_request:
+            if is_request and not _suppress_response:
+                detail = raw_body.decode("utf-8", errors="replace").strip() if raw_body else f"HTTP {status}"
                 await self._emit_json({
                     "jsonrpc": "2.0",
                     "id": req_id,
-                    "error": {"code": -32000, "message": f"Hub daemon bridge error: {exc}"},
+                    "error": {"code": -32000, "message": f"Hub daemon returned HTTP {status}: {detail}"},
                 })
             return
-
-        await sse_queue.put(None)
-        await drain_task
-
-        session_id = resp_headers.get("mcp-session-id")
-        if session_id:
-            self.mcp_session_id = session_id
-
-        content_type = resp_headers.get("content-type", "").lower()
-        if status == 200 and "text/event-stream" in content_type:
-            return
-        if status in (202, 204):
-            return
-        if status == 200 and raw_body:
-            try:
-                parsed = json.loads(raw_body.decode("utf-8"))
-            except (ValueError, UnicodeDecodeError) as exc:
-                if is_request:
-                    await self._emit_json({
-                        "jsonrpc": "2.0",
-                        "id": req_id,
-                        "error": {"code": -32000, "message": f"Invalid JSON from hub daemon: {exc}"},
-                    })
-                return
-            if method == "initialize" and isinstance(parsed, dict):
-                result = parsed.get("result") or {}
-                if isinstance(result, dict) and isinstance(result.get("protocolVersion"), str):
-                    self.protocol_version = result["protocolVersion"]
-            await self._emit_json(parsed)
-            return
-
-        if is_request:
-            detail = raw_body.decode("utf-8", errors="replace").strip() if raw_body else f"HTTP {status}"
-            await self._emit_json({
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "error": {"code": -32000, "message": f"Hub daemon returned HTTP {status}: {detail}"},
-            })
 
     async def run(self) -> int:
         self._write_lock = asyncio.Lock()
@@ -271,6 +345,7 @@ def run_stdio_bridge(
     stdout: BinaryIO | None = None,
     bridge_id: str | None = None,
     request_timeout_s: float = 120.0,
+    recover_runtime: Callable[[], dict[str, Any] | None] | None = None,
 ) -> int:
     bridge = StdioHttpBridge(
         runtime_info,
@@ -278,5 +353,6 @@ def run_stdio_bridge(
         stdout=stdout,
         bridge_id=bridge_id,
         request_timeout_s=request_timeout_s,
+        recover_runtime=recover_runtime,
     )
     return asyncio.run(bridge.run())

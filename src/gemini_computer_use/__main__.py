@@ -197,8 +197,11 @@ def _env_hub_port() -> int | None:
 def serve_stdio(*, no_bridge: bool = False, hub_port: int | None = None) -> int:
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING, force=False)
     if not no_bridge and not _env_truthy("GEMINI_MCP_NO_HUB_BRIDGE"):
-        runtime_info = ensure_hub_daemon(port=hub_port if hub_port is not None else _env_hub_port())
-        return run_stdio_bridge(runtime_info)
+        port = hub_port if hub_port is not None else _env_hub_port()
+        runtime_info = ensure_hub_daemon(port=port)
+        # If the hub later dies or rotates its token, the bridge re-runs
+        # ensure (re-read runtime, restart if needed) and retries once.
+        return run_stdio_bridge(runtime_info, recover_runtime=lambda: ensure_hub_daemon(port=port))
     state = LocalState(default_state_dir())
     state.initialize()
     policy_path = service_policy_path(state.folder)
