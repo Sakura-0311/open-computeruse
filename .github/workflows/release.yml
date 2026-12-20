@@ -144,17 +144,19 @@ jobs:
             dist/SHA256SUMS
           generate_release_notes: true
           body: |
-            ## v3.1.0 — 隧道自动重连与蜂群模式 / Tunnel Auto-Reconnect & Swarm Mode
+            ## v3.2.0 — 本地 Agent 一键连接、控制台重构、.git 保护与懒加载提速 / Local Agent Connections, Console UI Overhaul, .git Guard & Lazy Loading
 
             ### 简体中文
-            - **公网隧道自动重连**：修复完全访问模式下 SSH 隧道断开后停在「等待按需隧道」不自动恢复的问题。新增半开连接超时检测、本地后端探活重试（避免短暂卡顿误断）、远端端口占用识别与 `.state/ssh-v2/tunnel.log` 诊断日志、带抖动指数退避重连及控制台「重连中（第 N 次）」状态提示；断线后立即切换状态，重连成功后自动恢复公网入口验证，无需重启或重新确认。
-            - **蜂群模式（Swarm Mode）**：在多 Agent 协同基础上支持任务批量拆分、优先级队列、自动领活与原子资源锁（新增 `browser_tab:<id>` 锁）、Agent 掉线回收全部锁并自动重排任务、失败重试/转派与结果汇总。控制台协同卡片新增各 Agent 状态/任务/进度/占用锁展示及「暂停全部 / 恢复全部」按钮，保留现有权限边界与审计日志。
-            - **稳定性与体验优化**：桌面端端口监听探测改为后台异步缓存以免阻塞 UI 线程；浏览器扩展桥重连改为有界指数退避并重试租约恢复；更新器多行 `SHA256SUMS.txt` 改为严格匹配文件名；修复隧道副标题省略号截断；清理 `tab_pipe.py` 重复导入。
+            - **本地 Agent 连接可视化开关**：控制台新增「本地 Agent 连接」卡片，自动检测本机已安装的 Antigravity、Codex、Claude Code 与 Cursor（未安装不显示）。开启时固定写入本机 `uvx` 绝对路径并走独立安全模式 `stdio` 实例（`--stdio --no-bridge`，不依赖完全访问凭据；`serve_stdio` 在完全访问运行时也会自动回退独立安全实例），仅合并/移除 `open-computeruse` 条目并自动备份、校验与回滚；Claude Code 严格走 `claude mcp add/remove --scope user`；未找到 `uvx` 时直接提示安装且不修改配置；「测试连接」真实调用工具验证连通。
+            - **控制台 UI 重构**：顶部新增固定 4 项实时状态栏（模式 / 本机服务 / 公网隧道 / 入口验证）；主体改为单列优先级布局，连接区置顶，低频项收入默认折叠的「高级」区；地址卡去重；全站统一绿/蓝/橙/红状态色；空状态卡自动收起；蜂群卡分层展示 4 项指标、独立进度条、对齐 Agent 列表与独立底部按钮栏；同步更新 9 份语言包（452 键全一致）。
+            - **更新器 `.git` 开发仓库保护**：热更新前检查目标目录是否存在 `.git`（含 worktree 标记文件），拒绝自动覆盖并弹窗提示改用 `git pull`，提供默认取消的二次确认；覆盖时仍保留 `.git/`。
+            - **重依赖懒加载**：`cv2`、`PIL`、`numpy` 与 `Playwright` 改为按需加载，`core` 冷启动导入耗时缩短约 52%（1.20s → 0.58s），缺失依赖时给出明确安装提示。
 
             ### English
-            - **Tunnel Auto-Reconnect**: Fixed an issue where Full Access stayed stuck on "waiting for on-demand tunnel" after the SSH tunnel dropped. Added half-open confirmation timeout, local backend probe retries (preventing false disconnects on brief stalls), remote port-busy detection with `.state/ssh-v2/tunnel.log` diagnostics, capped jittered exponential backoff, and instant "Reconnecting (#N)" console status. Public entry verification recovers automatically without restarting or re-confirming.
-            - **Swarm Mode**: Extended multi-agent coordination with task splitting, priority queues, automatic claiming with atomic resource locks (including `browser_tab:<id>`), offline reclaim of all locks plus automatic task requeuing, failure retry/reassignment, and result aggregation. The console card now displays per-agent status, active task/progress, held locks, and a one-click Pause/Resume All button while preserving all existing permission boundaries and audit logs.
-            - **Reliability & UI Improvements**: Moved console port-listening probes off the UI thread with async caching; added bounded exponential backoff and multi-retry lease resume to the browser extension bridge; tightened updater `SHA256SUMS.txt` parsing to require exact filename matches on multi-line files; added ellipsis trimming to the tunnel subtitle; removed duplicate imports in `tab_pipe.py`.
+            - **Local Agent Connections**: Added a visual toggle card that auto-detects installed Antigravity, Codex, Claude Code, and Cursor (hiding undetected agents). Writes the absolute local `uvx` path for an isolated safe-mode `stdio` instance (`--stdio --no-bridge`, independent of Full Access credentials; `serve_stdio` also auto-falls back when Full Access is active), merges/removes only `open-computeruse` with backup, validation, and rollback, manages Claude Code via `claude mcp add/remove --scope user`, refuses to edit configs when `uvx` is missing, and verifies live connectivity with a real MCP tool call.
+            - **Console UI Overhaul**: Replaced the scrolled strip with a pinned 4-item live status bar (Mode, Local Service, Tunnel, Entry Verification); switched to a single-column priority layout with a collapsed "Advanced" section; deduplicated the address card; unified green/blue/orange/red semantic colors; auto-collapsed empty cards; structured the Swarm panel with 4 KPI tiles, progress bar, aligned agent rows, and separated action bar; updated all 9 locales (452 keys).
+            - **Updater `.git` Repository Guard**: Detects `.git` directories and worktree marker files before hot-update, blocks auto-overwrite with a `git pull` warning, and requires double opt-in confirmation (default No) while preserving `.git/`.
+            - **Lazy Loading for Heavy Dependencies**: Deferred `cv2`, `PIL`, `numpy`, and `Playwright` imports until first use (~52% faster `core` cold import, 1.20s → 0.58s) with actionable missing-dependency errors.
 
             ---
 
