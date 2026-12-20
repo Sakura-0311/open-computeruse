@@ -626,7 +626,9 @@
                                     <TextBlock x:Name="TunnelLabel" Text="公网隧道" FontSize="13" FontWeight="SemiBold"/>
                                     <TextBlock x:Name="TunnelAddress" Text="共用 V2 隧道"
                                                FontFamily="Cascadia Mono, Consolas, Segoe UI" Typography.NumeralAlignment="Tabular"
-                                               FontSize="11" Foreground="{StaticResource Muted}" Margin="0,3,0,0"/>
+                                               FontSize="11" Foreground="{StaticResource Muted}" Margin="0,3,0,0"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                                 </StackPanel>
                                 <TextBlock Grid.Column="1" x:Name="TunnelState" Text="未连接" FontSize="11.5" FontWeight="SemiBold"
                                            VerticalAlignment="Center" Margin="6,0,0,0" Foreground="{StaticResource Muted}"/>

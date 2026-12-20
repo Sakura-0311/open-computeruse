@@ -446,7 +446,12 @@ namespace GeminiMcpDesktop
             window.SizeChanged += delegate { FitLayout(); };
             runtime.Changed += delegate { UpdateView(); };
             fullAccess.Changed += delegate { UpdateView(); };
-            fullAccess.TunnelOnline += delegate { ProbeFullAccessTunnel(this, EventArgs.Empty); };
+            fullAccess.TunnelOnline += delegate
+            {
+                if (fullAccessTunnelStatus != FullAccessTunnelState.Connected)
+                    fullAccessTunnelStatus = FullAccessTunnelState.Checking;
+                ProbeFullAccessTunnel(this, EventArgs.Empty);
+            };
 
             ApplyLanguage();
             InitializeTrayIcon();
@@ -1332,11 +1337,11 @@ namespace GeminiMcpDesktop
 
         private FullAccessTunnelState EffectiveFullAccessTunnelState()
         {
-            if (fullAccessTunnelStatus == FullAccessTunnelState.Connected)
-                return FullAccessTunnelState.Connected;
             if (fullAccess.Mode == FullAccessMode.Running &&
                 (fullAccess.TunnelPhase == "reconnecting" || fullAccess.TunnelPhase == "reclaiming"))
                 return FullAccessTunnelState.Reconnecting;
+            if (fullAccessTunnelStatus == FullAccessTunnelState.Connected)
+                return FullAccessTunnelState.Connected;
             return fullAccessTunnelStatus;
         }
 
