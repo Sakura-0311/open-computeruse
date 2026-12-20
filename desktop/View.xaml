@@ -662,7 +662,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Margin="0,0,12,0">
                                         <TextBlock x:Name="LocalAgentTitle" Text="本地 Agent 连接" FontSize="16" FontWeight="SemiBold"/>
-                                        <TextBlock x:Name="LocalAgentHint" Text="自动检测本机已安装 Agent，通过独立安全模式 stdio 直连；开启前自动备份原配置（Claude Code 通过 CLI 管理）。"
+                                        <TextBlock x:Name="LocalAgentHint" Text="自动检测本地 Agent。选择连接方式后开启对应开关。"
                                                    FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                     </StackPanel>
                                     <Button x:Name="LocalAgentRefreshButton" Grid.Column="1" Style="{StaticResource SmallActionButton}"
@@ -691,7 +691,11 @@
                                            Text="固定写入本机 uvx 绝对路径并启动独立安全 stdio 实例，不依赖完全访问凭据；未安装 uvx 时不修改配置。"/>
                                 <StackPanel x:Name="LocalAgentRows" Margin="0,10,0,0"/>
                                 <TextBlock x:Name="LocalAgentEmptyText" Margin="0,6,0,0" FontSize="12" Foreground="{StaticResource Muted}"
-                                           Visibility="Collapsed" Text="未检测到已安装的 Antigravity、Codex、Claude Code 或 Cursor。"/>
+                                           Visibility="Collapsed" Text="未检测到支持的本地 Agent。"/>
+                                <Button x:Name="DoubaoCopyButton" Style="{StaticResource SmallActionButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Padding="12,5">
+                                    <TextBlock x:Name="DoubaoCopyLabel" Text="复制豆包连接信息" FontSize="12"/>
+                                </Button>
+                                <TextBlock x:Name="DoubaoHint" Margin="0,6,0,0" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="LocalAgentFeedback" Margin="0,8,0,0" FontSize="12" Foreground="{StaticResource Muted}"
                                            Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                             </StackPanel>

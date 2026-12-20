@@ -471,6 +471,7 @@ namespace GeminiMcpDesktop
             ApplyMode(animate: false);
             RefreshLocalAgents(true);
 
+            Find<Button>("DoubaoCopyButton").Click += delegate { CopyDoubaoConnection(); };
             localAgentRefreshButton.Click += delegate { RefreshLocalAgents(true); };
             agentTransportStdioButton.Click += delegate { SetAgentTransport(LocalAgentTransport.Stdio); };
             agentTransportHttpButton.Click += delegate { SetAgentTransport(LocalAgentTransport.LocalHttp); };
@@ -666,6 +667,8 @@ namespace GeminiMcpDesktop
             Find<TextBlock>("AgentTransportStdioLabel").Text = I18n.T("agent.transport_stdio");
             Find<TextBlock>("AgentTransportHttpLabel").Text = I18n.T("agent.transport_http");
             UpdateAgentTransportUi();
+            Find<TextBlock>("DoubaoCopyLabel").Text = I18n.T("agent.doubao_copy");
+            Find<TextBlock>("DoubaoHint").Text = I18n.T("agent.doubao_hint");
             localAgentEmptyText.Text = I18n.T("agent.empty");
             Find<TextBlock>("TokensCardTitle").Text = I18n.T("tokens.title");
             Find<TextBlock>("TokensCardHint").Text = I18n.T("tokens.hint");
@@ -3666,6 +3669,7 @@ namespace GeminiMcpDesktop
 
             if (scope == "local_http")
             {
+                RefreshLocalAgents(true);
                 var httpAgents = new List<LocalAgentDescriptor>();
                 foreach (var ag in detectedAgents)
                 {
@@ -3718,6 +3722,7 @@ namespace GeminiMcpDesktop
 
             if (scope == "local_http")
             {
+                RefreshLocalAgents(true);
                 var results = LocalAgentConnector.CleanupHttpAgentsAfterRevocation(
                     detectedAgents, LocalAgentConnector.DefaultBackupDir());
                 RenderLocalAgentRows();
@@ -3762,28 +3767,26 @@ namespace GeminiMcpDesktop
                 noteTb.Text = isHttp ? I18n.T("agent.note_http") : I18n.T("agent.note_stdio");
         }
 
+        private void CopyDoubaoConnection()
+        {
+            try
+            {
+                FullAccessTokenClient.EnsureAndLoadStatus();
+                string token = FullAccessTokenClient.GetActiveToken("local_http");
+                if (string.IsNullOrEmpty(token))
+                {
+                    ShowLocalAgentFeedback(I18n.T("agent.http_token_missing"), SemanticTone.Error);
+                    return;
+                }
+                Clipboard.SetText(LocalAgentConnector.DefaultHttpUrl + "\r\nAuthorization: Bearer " + token);
+                ShowLocalAgentFeedback(I18n.T("agent.doubao_copied"), SemanticTone.Ok);
+            }
+            catch (Exception ex) { ShowLocalAgentFeedback(ex.Message, SemanticTone.Error); }
+        }
+
         private void RefreshLocalAgents(bool rescan)
         {
-            if (rescan)
-            {
-                var verifiedMap = new Dictionary<string, bool>(StringComparer.Ordinal);
-                foreach (var old in detectedAgents)
-                {
-                    if (old.VerifiedConnected)
-                        verifiedMap[old.Id] = true;
-                }
-                detectedAgents = LocalAgentConnector.DetectInstalledAgents();
-                foreach (var ag in detectedAgents)
-                {
-                    bool wasVerified;
-                    if (verifiedMap.TryGetValue(ag.Id, out wasVerified) && wasVerified &&
-                        ag.State == LocalAgentConfigState.ConfiguredUnverified)
-                    {
-                        ag.VerifiedConnected = true;
-                        ag.State = LocalAgentConfigState.Connected;
-                    }
-                }
-            }
+            if (rescan) detectedAgents = LocalAgentConnector.DetectInstalledAgents();
             RenderLocalAgentRows();
         }
 
@@ -3840,6 +3843,32 @@ namespace GeminiMcpDesktop
                     };
                     leftStack.Children.Add(nameTb);
                     leftStack.Children.Add(pathTb);
+                    if (agentRef.Kind == LocalAgentKind.WorkBuddy && (agentRef.State == LocalAgentConfigState.ConfiguredUnverified ||
+                        agentRef.State == LocalAgentConfigState.Connected))
+                        leftStack.Children.Add(new TextBlock { Text = I18n.T("agent.workbuddy_trust"), FontSize = 12,
+                            Foreground = Muted, TextWrapping = TextWrapping.Wrap });
+
+                    if (agentRef.Kind == LocalAgentKind.Dsh)
+                    {
+                        var open = new Button { Content = I18n.T("agent.open_config"),
+                            Style = (Style)window.FindResource("SmallActionButton"),
+                            IsEnabled = System.IO.File.Exists(agentRef.ConfigPath) };
+                        open.Click += delegate
+                        {
+                            try
+                            {
+                                System.Diagnostics.Process.Start(System.IO.Path.Combine(Environment.SystemDirectory, "notepad.exe"),
+                                    "\"" + agentRef.ConfigPath + "\"");
+                            }
+                            catch (Exception ex) { ShowLocalAgentFeedback(ex.Message, SemanticTone.Error); }
+                        };
+                        Grid.SetColumn(open, 1);
+                        grid.Children.Add(open);
+                        grid.Children.Add(leftStack);
+                        rowBorder.Child = grid;
+                        localAgentRows.Children.Add(rowBorder);
+                        continue;
+                    }
 
                     string statusText;
                     SemanticTone statusTone;
@@ -3879,7 +3908,7 @@ namespace GeminiMcpDesktop
                     {
                         Style = (Style)window.FindResource("SmallActionButton"),
                         Margin = new Thickness(0, 0, 10, 0),
-                        IsEnabled = !testing && !closing,
+                        IsEnabled = !testing && !closing && (agentRef.State == LocalAgentConfigState.Connected || agentRef.State == LocalAgentConfigState.ConfiguredUnverified),
                         Content = new TextBlock
                         {
                             Text = testing ? I18n.T("agent.testing") : I18n.T("agent.test_btn"),

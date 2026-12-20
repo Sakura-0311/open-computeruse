@@ -17,7 +17,9 @@ namespace GeminiMcpDesktop
         Antigravity,
         Codex,
         ClaudeCode,
-        Cursor
+        Cursor,
+        OpenCode, TraeCN, Trae, QoderCN, Qoder, WorkBuddy, CodeBuddy,
+        Windsurf, VSCode, Cline, RooCode, Continue, Zed, KimiCode, GeminiCli, Dsh
     }
 
     internal enum LocalAgentTransport
@@ -57,15 +59,7 @@ namespace GeminiMcpDesktop
         public string BackupPath;
     }
 
-    /// <summary>
-    /// Detects locally installed AI Agents (Antigravity, Codex, Claude Code, Cursor),
-    /// configures open-computeruse via isolated safe-mode stdio (absolute uvx path) OR
-    /// local HTTP (127.0.0.1:8001/mcp + DPAPI local_http long-lived token with tightened ACL),
-    /// manages Claude Code strictly through `claude mcp add/remove --scope user`,
-    /// backs up and validates JSON/TOML edits with automatic rollback, syncs/cleans HTTP agents
-    /// on token rotate/revoke, and probes a real MCP tool call for both transports.
-    /// </summary>
-    internal static class LocalAgentConnector
+    internal static partial class LocalAgentConnector
     {
         internal const string ServerKey = "open-computeruse";
         internal const string DefaultHttpUrl = "http://127.0.0.1:8001/mcp";
@@ -85,11 +79,12 @@ namespace GeminiMcpDesktop
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            return DetectInstalledAgents(home, localAppData, appData, Environment.GetEnvironmentVariable("PATH"));
+            return DetectInstalledAgents(home, localAppData, appData, Environment.GetEnvironmentVariable("PATH"),
+                Environment.GetEnvironmentVariable("DSH_HOME"), Environment.GetEnvironmentVariable("KIMI_CODE_HOME"));
         }
 
         internal static List<LocalAgentDescriptor> DetectInstalledAgents(
-            string home, string localAppData, string appData, string pathEnv)
+            string home, string localAppData, string appData, string pathEnv, string dshHome = null, string kimiHome = null)
         {
             var result = new List<LocalAgentDescriptor>();
             if (string.IsNullOrEmpty(home))
@@ -121,6 +116,7 @@ namespace GeminiMcpDesktop
             if (File.Exists(cursorConfig) || Directory.Exists(cursorDir) || (!string.IsNullOrEmpty(cursorApp) && Directory.Exists(cursorApp)))
                 result.Add(InspectAgent(LocalAgentKind.Cursor, "cursor", "Cursor", cursorConfig, cursorConfig, null, false, false));
 
+            DetectAdditionalAgents(result, home, localAppData, appData, pathEnv, dshHome, kimiHome);
             return result;
         }
 
@@ -150,7 +146,7 @@ namespace GeminiMcpDesktop
         {
             if (desc == null)
                 return;
-            if (string.IsNullOrEmpty(desc.ConfigPath) || !File.Exists(desc.ConfigPath))
+            if (desc.Kind == LocalAgentKind.Dsh || string.IsNullOrEmpty(desc.ConfigPath) || !File.Exists(desc.ConfigPath))
             {
                 desc.State = LocalAgentConfigState.NotConfigured;
                 desc.VerifiedConnected = false;
@@ -161,9 +157,7 @@ namespace GeminiMcpDesktop
             {
                 string content = File.ReadAllText(desc.ConfigPath, Encoding.UTF8);
                 LocalAgentTransport transport;
-                bool hasEntry = desc.IsToml
-                    ? InspectTomlEntry(content, ServerKey, out transport)
-                    : InspectJsonEntry(content, ServerKey, out transport);
+                bool hasEntry = InspectConfig(desc, content, out transport);
 
                 if (hasEntry)
                 {
@@ -244,7 +238,7 @@ namespace GeminiMcpDesktop
             LocalAgentDescriptor desc, LocalAgentTransport transport,
             string uvxAbsolutePath, string localHttpToken, string httpUrl, string backupDir)
         {
-            if (desc == null)
+            if (desc == null || desc.Kind == LocalAgentKind.Dsh)
                 return new LocalAgentOpResult { Ok = false, Message = "无效的 Agent 配置项。" };
 
             if (transport == LocalAgentTransport.LocalHttp)
@@ -266,21 +260,16 @@ namespace GeminiMcpDesktop
             {
                 if (desc.IsToml)
                     return UpsertTomlStdioSection(original, ServerKey, uvxAbsolutePath, StdioArgs);
-                var argsSb = new StringBuilder();
-                for (int i = 0; i < StdioArgs.Length; i++)
-                {
-                    if (i > 0) argsSb.Append(",\n");
-                    argsSb.Append("        ").Append(JsonEscapeString(StdioArgs[i]));
-                }
-                string entryJson = "{\n      \"command\": " + JsonEscapeString(uvxAbsolutePath) +
-                    ",\n      \"args\": [\n" + argsSb.ToString() + "\n      ]\n    }";
-                return UpsertJsonMcpEntry(original, ServerKey, entryJson);
+                return EditServer(desc, original, uvxAbsolutePath, null, null);
             }, true);
         }
 
         private static LocalAgentOpResult EnableAgentHttp(
             LocalAgentDescriptor desc, string localHttpToken, string httpUrl, string backupDir)
         {
+            Uri endpoint;
+            if (!Uri.TryCreate(httpUrl, UriKind.Absolute, out endpoint) || endpoint.Scheme != "http" || !endpoint.IsLoopback)
+                return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.config_changed") };
             if (string.IsNullOrEmpty(localHttpToken))
             {
                 return new LocalAgentOpResult
@@ -297,30 +286,13 @@ namespace GeminiMcpDesktop
                 if (desc.IsToml)
                     return UpsertTomlHttpSection(original, ServerKey, httpUrl, localHttpToken);
 
-                string authHeader = "Bearer " + localHttpToken;
-                string entryJson;
-                if (desc.Kind == LocalAgentKind.Antigravity)
-                {
-                    entryJson = "{\n      \"serverUrl\": " + JsonEscapeString(httpUrl) +
-                        ",\n      \"headers\": {\n        \"Authorization\": " + JsonEscapeString(authHeader) + "\n      }\n    }";
-                }
-                else if (desc.Kind == LocalAgentKind.ClaudeCode)
-                {
-                    entryJson = "{\n      \"type\": \"http\",\n      \"url\": " + JsonEscapeString(httpUrl) +
-                        ",\n      \"headers\": {\n        \"Authorization\": " + JsonEscapeString(authHeader) + "\n      }\n    }";
-                }
-                else
-                {
-                    entryJson = "{\n      \"url\": " + JsonEscapeString(httpUrl) +
-                        ",\n      \"headers\": {\n        \"Authorization\": " + JsonEscapeString(authHeader) + "\n      }\n    }";
-                }
-                return UpsertJsonMcpEntry(original, ServerKey, entryJson);
+                return EditServer(desc, original, null, httpUrl, localHttpToken);
             }, true);
         }
 
         internal static LocalAgentOpResult DisableAgent(LocalAgentDescriptor desc, string backupDir)
         {
-            if (desc == null)
+            if (desc == null || desc.Kind == LocalAgentKind.Dsh)
                 return new LocalAgentOpResult { Ok = false, Message = "无效的 Agent 配置项。" };
 
             if (desc.UsesClaudeCli)
@@ -333,7 +305,7 @@ namespace GeminiMcpDesktop
             {
                 if (desc.IsToml)
                     return RemoveTomlSection(original, ServerKey);
-                return RemoveJsonMcpEntry(original, ServerKey);
+                return EditServer(desc, original, null, null, null);
             }, false);
         }
 
@@ -379,25 +351,22 @@ namespace GeminiMcpDesktop
             return results;
         }
 
-        internal static void TightenFileAclToCurrentUser(string path)
+        private static void TightenFileAclToCurrentUser(string path)
         {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
-                return;
-            try
+            using (var identity = WindowsIdentity.GetCurrent())
             {
-                var identity = WindowsIdentity.GetCurrent();
-                if (identity == null || identity.User == null)
-                    return;
-                var sec = File.GetAccessControl(path);
+                var sec = new FileSecurity();
                 sec.SetAccessRuleProtection(true, false);
-                var existing = sec.GetAccessRules(true, true, typeof(SecurityIdentifier));
-                foreach (FileSystemAccessRule rule in existing)
-                    sec.RemoveAccessRule(rule);
-                sec.AddAccessRule(new FileSystemAccessRule(
-                    identity.User, FileSystemRights.FullControl, AccessControlType.Allow));
+                sec.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.FullControl, AccessControlType.Allow));
                 File.SetAccessControl(path, sec);
             }
-            catch (Exception) { }
+        }
+
+        private static void WritePrivateFile(string path, byte[] bytes)
+        {
+            using (File.Create(path)) { }
+            TightenFileAclToCurrentUser(path);
+            File.WriteAllBytes(path, bytes);
         }
 
         private static LocalAgentOpResult RunClaudeCliAddStdio(LocalAgentDescriptor desc, string uvxAbsolutePath)
@@ -429,7 +398,8 @@ namespace GeminiMcpDesktop
             return InvokeCliCommand(desc.CliPath, new string[] { "mcp", "remove", "--scope", "user", ServerKey }, "claude mcp remove");
         }
 
-        private static LocalAgentOpResult InvokeCliCommand(string exePath, string[] args, string label)
+        private static LocalAgentOpResult InvokeCliCommand(string exePath, string[] args, string label,
+            string staging = null, Action<string> capture = null)
         {
             try
             {
@@ -459,12 +429,25 @@ namespace GeminiMcpDesktop
                     StandardOutputEncoding = Encoding.UTF8,
                     StandardErrorEncoding = Encoding.UTF8
                 };
+                if (staging != null)
+                {
+                    psi.WorkingDirectory = staging;
+                    foreach (string key in new[] { "USERPROFILE", "HOME", "GEMINI_CLI_HOME" })
+                        psi.EnvironmentVariables[key] = staging;
+                    psi.EnvironmentVariables["APPDATA"] = Path.Combine(staging, "Roaming");
+                    psi.EnvironmentVariables["LOCALAPPDATA"] = Path.Combine(staging, "Local");
+                    psi.EnvironmentVariables["XDG_CONFIG_HOME"] = Path.Combine(staging, ".config");
+                    psi.EnvironmentVariables["QODER_HOME"] = Path.Combine(staging, ".qoder");
+                    psi.EnvironmentVariables["CODEBUDDY_CONFIG_DIR"] = Path.Combine(staging, ".codebuddy");
+                    foreach (string key in new[] { "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR" })
+                        psi.EnvironmentVariables.Remove(key);
+                }
                 using (var proc = Process.Start(psi))
                 {
                     if (proc == null)
                         return new LocalAgentOpResult { Ok = false, Message = "无法启动 " + label + "。" };
-                    string stdout = proc.StandardOutput.ReadToEnd();
-                    string stderr = proc.StandardError.ReadToEnd();
+                    var stdout = proc.StandardOutput.ReadToEndAsync();
+                    proc.BeginErrorReadLine();
                     if (!proc.WaitForExit(20000))
                     {
                         try { proc.Kill(); } catch (Exception) { }
@@ -472,10 +455,9 @@ namespace GeminiMcpDesktop
                     }
                     if (proc.ExitCode != 0)
                     {
-                        string detail = LastNonEmptyLine(stderr);
-                        if (string.IsNullOrEmpty(detail)) detail = LastNonEmptyLine(stdout);
-                        return new LocalAgentOpResult { Ok = false, Message = label + " 执行失败（退出码 " + proc.ExitCode + "）：" + detail };
+                        return new LocalAgentOpResult { Ok = false, Message = label + " (exit " + proc.ExitCode + ")" };
                     }
+                    if (capture != null && stdout.Wait(1000)) capture(stdout.Result);
                     return new LocalAgentOpResult { Ok = true, Message = "" };
                 }
             }
@@ -488,7 +470,7 @@ namespace GeminiMcpDesktop
         private static string QuoteArg(string arg)
         {
             if (string.IsNullOrEmpty(arg)) return "\"\"";
-            if (arg.IndexOf(' ') < 0 && arg.IndexOf('\t') < 0 && arg.IndexOf('"') < 0)
+            if (arg.IndexOfAny(" \t\"&|<>^()".ToCharArray()) < 0)
                 return arg;
             return "\"" + arg.Replace("\"", "\\\"") + "\"";
         }
@@ -514,6 +496,8 @@ namespace GeminiMcpDesktop
             string originalText = "";
             string backupPath = null;
             bool hadUtf8Bom = false;
+            bool replaced = false;
+            FileSecurity originalAcl = null;
 
             try
             {
@@ -522,85 +506,81 @@ namespace GeminiMcpDesktop
                     originalBytes = File.ReadAllBytes(targetPath);
                     hadUtf8Bom = originalBytes.Length >= 3 &&
                         originalBytes[0] == 0xEF && originalBytes[1] == 0xBB && originalBytes[2] == 0xBF;
-                    originalText = Encoding.UTF8.GetString(originalBytes, hadUtf8Bom ? 3 : 0, originalBytes.Length - (hadUtf8Bom ? 3 : 0));
+                    originalText = new UTF8Encoding(false, true).GetString(originalBytes, hadUtf8Bom ? 3 : 0, originalBytes.Length - (hadUtf8Bom ? 3 : 0));
 
                     string actualBackupDir = string.IsNullOrEmpty(backupDir) ? DefaultBackupDir() : backupDir;
                     Directory.CreateDirectory(actualBackupDir);
                     string stamp = DateTime.Now.ToString("yyyyMMddHHmmssfff");
-                    backupPath = Path.Combine(actualBackupDir, desc.Id + "-" + stamp + ".bak");
-                    File.WriteAllBytes(backupPath, originalBytes);
-                }
-
-                var beforeKeys = new HashSet<string>(StringComparer.Ordinal);
-                if (!desc.IsToml && !string.IsNullOrWhiteSpace(originalText))
-                {
-                    var parsedBefore = ParseJsonObject(originalText);
-                    if (parsedBefore.ContainsKey("mcpServers") && parsedBefore["mcpServers"] is Dictionary<string, object>)
-                    {
-                        foreach (string k in ((Dictionary<string, object>)parsedBefore["mcpServers"]).Keys)
-                        {
-                            if (!string.Equals(k, ServerKey, StringComparison.Ordinal))
-                                beforeKeys.Add(k);
-                        }
-                    }
+                    backupPath = Path.Combine(actualBackupDir, desc.Id + "-" + stamp + "-" + Guid.NewGuid().ToString("N") + ".bak");
+                    WritePrivateFile(backupPath, originalBytes);
                 }
 
                 string updated = transform(originalText);
-                LocalAgentTransport dummyTransport;
-                bool presentAfter = desc.IsToml
-                    ? InspectTomlEntry(updated, ServerKey, out dummyTransport)
-                    : InspectJsonEntry(updated, ServerKey, out dummyTransport);
-
-                if (presentAfter != expectPresentAfter)
-                    throw new InvalidOperationException("写入校验未通过：配置条目状态不符合预期，已中止并保留原文件。");
-
-                if (!desc.IsToml)
-                {
-                    var parsedAfter = ParseJsonObject(updated);
-                    if (beforeKeys.Count > 0)
-                    {
-                        if (!parsedAfter.ContainsKey("mcpServers") || !(parsedAfter["mcpServers"] is Dictionary<string, object>))
-                            throw new InvalidOperationException("写入校验未通过：原 mcpServers 节点丢失，已回滚。");
-                        var afterDict = (Dictionary<string, object>)parsedAfter["mcpServers"];
-                        foreach (string k in beforeKeys)
-                        {
-                            if (!afterDict.ContainsKey(k))
-                                throw new InvalidOperationException("写入校验未通过：原有条目 '" + k + "' 丢失，已回滚。");
-                        }
-                    }
-                }
+                LocalAgentTransport actual;
+                if (InspectConfig(desc, updated, out actual) != expectPresentAfter ||
+                    (expectPresentAfter && (actual == LocalAgentTransport.LocalHttp) != tightenAcl))
+                    throw new InvalidOperationException("配置校验失败，原文件未修改。");
+                if (originalText == updated && !tightenAcl)
+                    return new LocalAgentOpResult { Ok = true, Message = "", BackupPath = backupPath };
 
                 string parent = Path.GetDirectoryName(targetPath);
                 if (!string.IsNullOrEmpty(parent))
                     Directory.CreateDirectory(parent);
 
-                var enc = hadUtf8Bom ? new UTF8Encoding(true) : Utf8NoBom;
-                byte[] updatedBytes = enc.GetBytes(updated);
-                string tmpPath = targetPath + ".gcu-tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                string tmpPath = targetPath + ".gcu-tmp-" + Guid.NewGuid().ToString("N");
                 try
                 {
-                    File.WriteAllBytes(tmpPath, updatedBytes);
-                    if (File.Exists(targetPath)) File.Replace(tmpPath, targetPath, null);
+                    WritePrivateFile(tmpPath, new UTF8Encoding(hadUtf8Bom).GetPreamble());
+                    File.AppendAllText(tmpPath, updated, Utf8NoBom);
+                    if (existedBefore)
+                    {
+                        if (!System.Linq.Enumerable.SequenceEqual(originalBytes, File.ReadAllBytes(targetPath)))
+                            throw new IOException(I18n.T("agent.config_changed"));
+                        if (desc.Kind == LocalAgentKind.Continue && !expectPresentAfter)
+                        {
+                            File.Delete(targetPath);
+                            return new LocalAgentOpResult { Ok = true, Message = "", BackupPath = backupPath };
+                        }
+                        // File.Replace inherits the destination ACL. Restrict it before any token lands.
+                        if (tightenAcl)
+                        {
+                            originalAcl = File.GetAccessControl(targetPath);
+                            TightenFileAclToCurrentUser(targetPath);
+                        }
+                        File.Replace(tmpPath, targetPath, null);
+                    }
                     else File.Move(tmpPath, targetPath);
+                    replaced = true;
+                    if (File.ReadAllText(targetPath, Encoding.UTF8) != updated)
+                        throw new IOException(I18n.T("agent.config_changed"));
                 }
                 finally
                 {
-                    if (File.Exists(tmpPath)) { try { File.Delete(tmpPath); } catch (Exception) { } }
+                    if (File.Exists(tmpPath)) File.Delete(tmpPath);
                 }
-
-                if (tightenAcl)
-                    TightenFileAclToCurrentUser(targetPath);
-
                 return new LocalAgentOpResult { Ok = true, Message = "", BackupPath = backupPath };
             }
             catch (Exception ex)
             {
                 try
                 {
-                    if (existedBefore && originalBytes != null)
-                        File.WriteAllBytes(targetPath, originalBytes);
+                    if (replaced && existedBefore)
+                    {
+                        string rollback = targetPath + ".restore-" + Guid.NewGuid().ToString("N");
+                        try
+                        {
+                            WritePrivateFile(rollback, originalBytes);
+                            File.Replace(rollback, targetPath, null);
+                        }
+                        finally { if (File.Exists(rollback)) File.Delete(rollback); }
+                    }
+                    else if (replaced) File.Delete(targetPath);
+                    if (originalAcl != null) File.SetAccessControl(targetPath, originalAcl);
                 }
-                catch (Exception) { }
+                catch (Exception rollbackError)
+                {
+                    return new LocalAgentOpResult { Ok = false, Message = ex.Message + " / " + rollbackError.Message + " " + backupPath, BackupPath = backupPath };
+                }
                 return new LocalAgentOpResult { Ok = false, Message = ex.Message, BackupPath = backupPath };
             }
         }
@@ -612,13 +592,61 @@ namespace GeminiMcpDesktop
         {
             return Task.Run(delegate
             {
-                if (transport == LocalAgentTransport.LocalHttp)
-                    return ProbeHttp(string.IsNullOrEmpty(httpUrl) ? DefaultHttpUrl : httpUrl.Trim(), localHttpToken);
-                string uvxPath = ResolveUvxAbsolutePath();
-                if (string.IsNullOrEmpty(uvxPath))
-                    return new LocalAgentOpResult { Ok = false, Message = "未在本机找到 uvx，请先安装 uv / uvx 后再测试连接。" };
-                return ProbeStdio(uvxPath, StdioArgs);
+                string url = string.IsNullOrEmpty(httpUrl) ? DefaultHttpUrl : httpUrl.Trim();
+                bool http = transport == LocalAgentTransport.LocalHttp;
+                string uvxPath = http ? null : ResolveUvxAbsolutePath();
+                if (desc == null || desc.Kind == LocalAgentKind.Dsh || !File.Exists(desc.ConfigPath))
+                    return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.config_changed") };
+                try
+                {
+                    string content = File.ReadAllText(desc.ConfigPath, Encoding.UTF8);
+                    LocalAgentTransport recorded;
+                    if (!InspectConfig(desc, content, out recorded) || recorded != transport ||
+                        (!desc.IsToml && !MatchesEntry(desc, content, uvxPath, http ? url : null, localHttpToken)))
+                        return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.config_changed") };
+                    var result = http ? ProbeHttp(url, localHttpToken) : ProbeStdio(uvxPath, StdioArgs);
+                    if (result.Ok && File.ReadAllText(desc.ConfigPath, Encoding.UTF8) != content)
+                        return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.config_changed") };
+                    return result;
+                }
+                catch (Exception) { return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.config_changed") }; }
             });
+        }
+
+        private static bool MatchesEntry(LocalAgentDescriptor desc, string content, string command, string url, string token)
+        {
+            var actual = ReadServer(desc, content);
+            if (actual == null || (actual.ContainsKey("disabled") && true.Equals(actual["disabled"])) ||
+                (actual.ContainsKey("enabled") && false.Equals(actual["enabled"]))) return false;
+            var serializer = new JavaScriptSerializer();
+            foreach (var pair in Entry(desc.Kind, command, url, token))
+            {
+                if (!actual.ContainsKey(pair.Key) || serializer.Serialize(actual[pair.Key]) != serializer.Serialize(pair.Value))
+                    return false;
+            }
+            return true;
+        }
+
+        internal static bool ValidStatusReply(string response)
+        {
+            if (string.IsNullOrWhiteSpace(response)) return false;
+            if (response.TrimStart().StartsWith("{")) return ValidStatusObject(response);
+            foreach (string line in response.Split('\n'))
+                if (line.StartsWith("data:", StringComparison.Ordinal) && ValidStatusObject(line.Substring(5))) return true;
+            return false;
+        }
+
+        private static bool ValidStatusObject(string json)
+        {
+            try
+            {
+                var rpc = ParseJsonObject(json);
+                if (rpc.ContainsKey("error") || !rpc.ContainsKey("id") || !object.Equals(rpc["id"], 3)) return false;
+                var result = Child(rpc, "result");
+                return result != null && result.ContainsKey("content") &&
+                    (!result.ContainsKey("isError") || object.Equals(result["isError"], false));
+            }
+            catch (Exception) { return false; }
         }
 
         internal static LocalAgentOpResult ProbeHttp(string url, string bearerToken)
@@ -645,11 +673,11 @@ namespace GeminiMcpDesktop
                 if (!string.IsNullOrEmpty(toolName))
                 {
                     string callResp = PostJsonRpc(url, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"" + toolName + "\",\"arguments\":{}}}", bearerToken, sessionId, out code, out sessionId);
-                    if (code == 200 && callResp.IndexOf("\"result\"", StringComparison.Ordinal) >= 0 && callResp.IndexOf("\"isError\":true", StringComparison.OrdinalIgnoreCase) < 0)
+                    if (code == 200 && ValidStatusReply(callResp))
                         return new LocalAgentOpResult { Ok = true, Message = "已通过本地 HTTP 真实调用 " + toolName + " 工具并验证连通。" };
                     return new LocalAgentOpResult { Ok = false, Message = "HTTP tools/list 可用，但调用 " + toolName + " 失败（HTTP " + code + "）。" };
                 }
-                return new LocalAgentOpResult { Ok = true, Message = "已通过本地 HTTP 握手并读取工具列表。" };
+                return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.no_status") };
             }
             catch (WebException ex)
             {
@@ -672,6 +700,7 @@ namespace GeminiMcpDesktop
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = "POST";
+            req.AllowAutoRedirect = false;
             req.ContentType = "application/json";
             req.Accept = "application/json, text/event-stream";
             req.Headers["Authorization"] = "Bearer " + bearerToken;
@@ -747,12 +776,12 @@ namespace GeminiMcpDesktop
                     proc.StandardInput.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"" + toolName + "\",\"arguments\":{}}}");
                     proc.StandardInput.Flush();
                     string callLine = ReadLineForIdWithTimeout(proc.StandardOutput, 3, 15000);
-                    if (callLine != null && callLine.IndexOf("\"result\"", StringComparison.Ordinal) >= 0 && callLine.IndexOf("\"isError\":true", StringComparison.OrdinalIgnoreCase) < 0)
+                    if (ValidStatusReply(callLine))
                         return new LocalAgentOpResult { Ok = true, Message = "已通过独立安全 stdio 实例真实调用 " + toolName + " 工具并验证连通。" };
                     string errMsg = ExtractJsonRpcErrorMessage(callLine);
                     return new LocalAgentOpResult { Ok = false, Message = "工具列表可用，但调用 " + toolName + " 失败" + (string.IsNullOrEmpty(errMsg) ? "。" : "：" + errMsg) };
                 }
-                return new LocalAgentOpResult { Ok = true, Message = "已通过独立安全 stdio 实例握手并读取工具列表。" };
+                return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.no_status") };
             }
             catch (System.ComponentModel.Win32Exception)
             {
@@ -830,98 +859,6 @@ namespace GeminiMcpDesktop
             return obj;
         }
 
-        internal static bool InspectJsonEntry(string json, string key, out LocalAgentTransport transport)
-        {
-            transport = LocalAgentTransport.Stdio;
-            if (string.IsNullOrWhiteSpace(json)) return false;
-            var root = ParseJsonObject(json);
-            if (!root.ContainsKey("mcpServers") || !(root["mcpServers"] is Dictionary<string, object>)) return false;
-            var servers = (Dictionary<string, object>)root["mcpServers"];
-            if (!servers.ContainsKey(key)) return false;
-            var entry = servers[key] as Dictionary<string, object>;
-            if (entry != null && (entry.ContainsKey("url") || entry.ContainsKey("serverUrl")))
-                transport = LocalAgentTransport.LocalHttp;
-            return true;
-        }
-
-        internal static string UpsertJsonMcpEntry(string json, string key, string entryJson)
-        {
-            if (string.IsNullOrWhiteSpace(json))
-                return "{\n  \"mcpServers\": {\n    " + JsonEscapeString(key) + ": " + entryJson + "\n  }\n}\n";
-            ParseJsonObject(json);
-            string nl = json.Contains("\r\n") ? "\r\n" : "\n";
-            string normalizedEntry = entryJson.Replace("\r\n", "\n").Replace("\n", nl);
-            int objStart = json.IndexOf('{');
-            int objEnd = FindMatchingBrace(json, objStart);
-            if (objStart < 0 || objEnd < 0) throw new InvalidDataException("配置文件缺少顶层 JSON 对象括号。");
-
-            int serversValStart, serversValEnd;
-            if (TryFindObjectMemberValueSpan(json, objStart, objEnd, "mcpServers", out serversValStart, out serversValEnd))
-            {
-                if (json[serversValStart] != '{') throw new InvalidDataException("mcpServers 节点不是 JSON 对象，已中止写入。");
-                int serversObjEnd = serversValEnd - 1;
-                int existingValStart, existingValEnd, existingKeyStart, existingCommaEnd;
-                if (TryFindObjectMemberSpan(json, serversValStart, serversObjEnd, key, out existingKeyStart, out existingValStart, out existingValEnd, out existingCommaEnd))
-                    return json.Substring(0, existingValStart) + normalizedEntry + json.Substring(existingValEnd);
-                string inner = json.Substring(serversValStart + 1, serversObjEnd - serversValStart - 1);
-                if (string.IsNullOrWhiteSpace(inner))
-                    return json.Substring(0, serversValStart + 1) + nl + "    " + JsonEscapeString(key) + ": " + normalizedEntry + nl + "  " + json.Substring(serversObjEnd);
-                int lastNonWs = serversObjEnd - 1;
-                while (lastNonWs > serversValStart && char.IsWhiteSpace(json[lastNonWs])) lastNonWs--;
-                string suffix = json[lastNonWs] == ',' ? "" : ",";
-                return json.Substring(0, lastNonWs + 1) + suffix + nl + "    " + JsonEscapeString(key) + ": " + normalizedEntry + nl + "  " + json.Substring(serversObjEnd);
-            }
-            string topInner = json.Substring(objStart + 1, objEnd - objStart - 1);
-            if (string.IsNullOrWhiteSpace(topInner))
-                return ("{\n  \"mcpServers\": {\n    " + JsonEscapeString(key) + ": " + normalizedEntry.Replace(nl, "\n") + "\n  }\n}\n").Replace("\n", nl);
-            int topLastNonWs = objEnd - 1;
-            while (topLastNonWs > objStart && char.IsWhiteSpace(json[topLastNonWs])) topLastNonWs--;
-            string topComma = json[topLastNonWs] == ',' ? "" : ",";
-            return json.Substring(0, topLastNonWs + 1) + topComma + nl + "  \"mcpServers\": {" + nl + "    " + JsonEscapeString(key) + ": " + normalizedEntry + nl + "  }" + nl + json.Substring(objEnd);
-        }
-
-        internal static string RemoveJsonMcpEntry(string json, string key)
-        {
-            if (string.IsNullOrWhiteSpace(json)) return json;
-            ParseJsonObject(json);
-            int objStart = json.IndexOf('{');
-            int objEnd = FindMatchingBrace(json, objStart);
-            if (objStart < 0 || objEnd < 0) return json;
-            int serversValStart, serversValEnd;
-            if (!TryFindObjectMemberValueSpan(json, objStart, objEnd, "mcpServers", out serversValStart, out serversValEnd)) return json;
-            if (json[serversValStart] != '{') return json;
-            int serversObjEnd = serversValEnd - 1;
-            int keyStart, valStart, valEnd, memberEnd;
-            if (!TryFindObjectMemberSpan(json, serversValStart, serversObjEnd, key, out keyStart, out valStart, out valEnd, out memberEnd)) return json;
-            int removeStart = keyStart;
-            int removeEnd = memberEnd;
-            bool hadTrailingComma = memberEnd > valEnd && json.Substring(valEnd, memberEnd - valEnd).Contains(",");
-            if (!hadTrailingComma)
-            {
-                int scan = keyStart - 1;
-                while (scan > serversValStart && char.IsWhiteSpace(json[scan])) scan--;
-                if (scan > serversValStart && json[scan] == ',') removeStart = scan;
-            }
-            else
-            {
-                int scan = keyStart - 1;
-                while (scan > serversValStart && (json[scan] == ' ' || json[scan] == '\t')) scan--;
-                if (scan > serversValStart && (json[scan] == '\n' || json[scan] == '\r')) removeStart = scan + 1;
-                while (removeEnd < serversObjEnd && (json[removeEnd] == ' ' || json[removeEnd] == '\t')) removeEnd++;
-                if (removeEnd < serversObjEnd && json[removeEnd] == '\r') removeEnd++;
-                if (removeEnd < serversObjEnd && json[removeEnd] == '\n') removeEnd++;
-            }
-            string result = json.Substring(0, removeStart) + json.Substring(removeEnd);
-            ParseJsonObject(result);
-            return result;
-        }
-
-        private static bool TryFindObjectMemberValueSpan(string json, int objStart, int objEnd, string targetKey, out int valStart, out int valEnd)
-        {
-            int keyStart, memberEnd;
-            return TryFindObjectMemberSpan(json, objStart, objEnd, targetKey, out keyStart, out valStart, out valEnd, out memberEnd);
-        }
-
         private static bool TryFindObjectMemberSpan(string json, int objStart, int objEnd, string targetKey, out int keyStart, out int valStart, out int valEnd, out int memberEnd)
         {
             keyStart = valStart = valEnd = memberEnd = -1;
@@ -942,12 +879,12 @@ namespace GeminiMcpDesktop
                 if (me < objEnd && json[me] == ',') me++;
                 if (string.Equals(k, targetKey, StringComparison.Ordinal))
                 {
+                    if (keyStart >= 0) throw new InvalidDataException("配置中有重复的键：" + targetKey);
                     keyStart = ks; valStart = vs; valEnd = ve; memberEnd = me;
-                    return true;
                 }
                 i = me;
             }
-            return false;
+            return keyStart >= 0;
         }
 
         private static int SkipWs(string s, int i, int end) { while (i < end && char.IsWhiteSpace(s[i])) i++; return i; }
@@ -963,6 +900,7 @@ namespace GeminiMcpDesktop
                 {
                     char esc = s[i++];
                     if (esc == '"' || esc == '\\' || esc == '/') sb.Append(esc);
+                    else if (esc == 'u') { sb.Append((char)Convert.ToInt32(s.Substring(i, 4), 16)); i += 4; }
                     else if (esc == 'n') sb.Append('\n');
                     else if (esc == 'r') sb.Append('\r');
                     else if (esc == 't') sb.Append('\t');
