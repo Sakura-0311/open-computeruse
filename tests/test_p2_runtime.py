@@ -86,7 +86,7 @@ class ProfileTests(unittest.TestCase):
                         client.tool("browser_real_tab_snapshot", denied=True, lease="missing-tab-lease-token")
                     client.request("DELETE")
                 self.assertFalse((root / "tab-native" / "instance.json").exists())
-        self.assertEqual(len(names[0]), 67)
+        self.assertEqual(len(names[0]), 68)
         self.assertEqual(names[1] - names[0], {
             "browser_real_tab_bind", "browser_real_tab_snapshot", "browser_real_tab_click", "browser_real_tab_release",
         })
@@ -114,10 +114,15 @@ class ProfileTests(unittest.TestCase):
                     self.assertEqual(actual, expected)
                     self.assertEqual(len(actual), len(tools))
                     self.assertEqual(client.tool("get_status")["tool_profile"], name)
+                    if name != "gemini_v1_lean":
+                        self.assertIn("gemini_subagent", actual)
+                        status = client.tool("gemini_subagent", action="status")
+                        self.assertTrue(status["ok"])
+                        self.assertEqual(status["max_global_concurrency"], 1)
                     if name != "gemini_v1_full":
                         client.tool("read_clipboard", denied=True, lease="unauthorized-window-lease")
                     else:
-                        self.assertEqual(len(actual), 67)
+                        self.assertEqual(len(actual), 68)
                         self.assertEqual(set(Counter(item["group"] for item in profile.catalog.values())),
                                          {"desktop_core", "background_uia", "browser_isolated", "system_power"})
                         client.tool("read_clipboard", denied=True, lease="unauthorized-window-lease")
@@ -131,7 +136,7 @@ class ProfileTests(unittest.TestCase):
                         self.assertEqual(set(actual), {"get_status", "list_windows", "select_window", "select_and_observe",
                                                       "observe_window", "read_window_ocr", "click_element", "click",
                                                       "batch_actions", "playbook", "end_desktop_session", "agent_register",
-                                                      "hub_lock", "hub_mail", "hub_task", "hub_dispatch"})
+                                                      "hub_lock", "hub_mail", "hub_task", "hub_dispatch", "gemini_subagent"})
                         client.tool("observe_window", denied=True, lease="expired-window-lease")
         self.assertLess(received["desktop_minimal"], received["background_automation"])
         self.assertLess(received["background_automation"], received["gemini_v1_full"])
@@ -155,7 +160,7 @@ class ProfileTests(unittest.TestCase):
             })
             profile = ToolProfile.load(state)
             enabled = {name for name in profile.catalog if profile.enabled(name)}
-            self.assertEqual(len(enabled), 19)
+            self.assertEqual(len(enabled), 20)
             self.assertTrue({"browser_run", "workspace_read", "workspace_write"} <= enabled)
             self.assertNotIn("paste_text", enabled)
 
@@ -219,7 +224,7 @@ class RollbackTests(unittest.TestCase):
                 client = Client(port, state.token())
                 self.assertEqual(client.tool("get_status")["version"], version)
                 names = {tool["name"] for tool in client.result("tools/list", {})["tools"]}
-                self.assertEqual(len(names), 52 if version == "0.8.0" else 67)
+                self.assertEqual(len(names), 52 if version == "0.8.0" else 68)
                 return names
 
             with stage(root, listener, runtime=p1) as (state, port):
@@ -233,7 +238,7 @@ class RollbackTests(unittest.TestCase):
                                  names | {"select_and_observe", "batch_actions", "browser_isolated_batch_actions",
                                                        "browser_isolated_request_handoff",
                                                        "agent_register", "hub_lock", "hub_mail",
-                                                       "hub_task", "hub_dispatch",
+                                                       "hub_task", "hub_dispatch", "gemini_subagent",
                                                        "click_text", "wait_text", "browser_batch", "playbook", "call_extended_tool",
                                                        "capture_icon_anchor"})
                 self.assertEqual(state.token_path.read_bytes(), credential)

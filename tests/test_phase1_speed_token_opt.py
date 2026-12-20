@@ -248,7 +248,10 @@ def test_lean_profile_schema_reduction_and_env_switch() -> None:
     lean_bytes = len(json.dumps(lean_safe_tools, ensure_ascii=False).encode("utf-8"))
     reduction = 1.0 - (lean_bytes / full_bytes)
     assert reduction >= 0.70, f"Expected >=70% reduction, got {reduction:.2%}"
-    assert len(full_tools) == 67
+    assert len(full_tools) == 68
+    assert "gemini_subagent" in {tool["name"] for tool in full_tools}
+    assert len(lean_safe_tools) == 9
+    assert "gemini_subagent" not in {tool["name"] for tool in lean_safe_tools}
     assert {t["name"] for t in lean_fa_tools} == {
         "select_and_observe", "batch_actions", "click_text", "wait_text", "end_desktop_session",
         "browser_batch", "playbook", "shell_run", "filesystem", "get_status", "call_extended_tool",
@@ -271,6 +274,9 @@ def test_call_extended_tool_routing_validation_anti_recursion_and_audit() -> Non
     with TemporaryDirectory() as tmp:
         with _stage_lean(Path(tmp)) as (state, controls, _obs, port):
             client = Client(port, state.token())
+
+            status = _call_ext(client, "gemini_subagent", {"action": "status"})
+            assert status["ok"] and status["max_global_concurrency"] == 1
 
             # 1. Valid hidden tool call
             created = _call_ext(client, "hub_task", {"action": "create", "title": "Extended task"})
