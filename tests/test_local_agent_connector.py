@@ -61,6 +61,8 @@ class Harness {
         string fakeUvx = Path.Combine(binDir, "uvx.exe");
         File.WriteAllText(fakeUvx, "stub");
 
+        LocalAgentMatrix.Run(tmp, fakeUvx, httpUrl, bakDir);
+
         // 1. Undetected agents => empty list
         string emptyHome = Path.Combine(tmp, "empty-home");
         Directory.CreateDirectory(emptyHome);
@@ -196,6 +198,8 @@ class Harness {
         if (!string.IsNullOrEmpty(httpUrl)) {
             var pOk = LocalAgentConnector.ProbeHttp(httpUrl, tok2);
             Assert(pOk.Ok && pOk.Message.Contains("get_status"), "Expected ProbeHttp to call get_status and succeed: " + pOk.Message);
+            Assert(!LocalAgentConnector.ProbeHttp(httpUrl + "/missing", tok2).Ok, "Missing tool was accepted");
+            Assert(!LocalAgentConnector.ProbeHttp(httpUrl + "/tool-error", tok2).Ok, "Failed call was accepted");
             var pBad = LocalAgentConnector.ProbeHttp(httpUrl, "gcu-fal.WRONG");
             Assert(!pBad.Ok && pBad.Message.Contains("401"), "Expected ProbeHttp to fail with 401 on wrong token: " + pBad.Message);
         }
@@ -245,9 +249,9 @@ def _start_mock_mcp_server(expected_token: str):
                 self.end_headers()
                 return
             elif method == "tools/list":
-                resp = {"jsonrpc": "2.0", "id": msg.get("id"), "result": {"tools": [{"name": "get_status"}]}}
+                resp = {"jsonrpc": "2.0", "id": msg.get("id"), "result": {"tools": [] if self.path.endswith("/missing") else [{"name": "get_status"}]}}
             elif method == "tools/call":
-                resp = {"jsonrpc": "2.0", "id": msg.get("id"), "result": {"content": [{"type": "text", "text": "ok"}], "isError": False}}
+                resp = {"jsonrpc": "2.0", "id": msg.get("id"), "result": {"content": [{"type": "text", "text": "ok"}], "isError": self.path.endswith("/tool-error") or msg["params"]["name"] != "get_status"}}
             else:
                 resp = {"jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": -32601, "message": "not found"}}
             data = json.dumps(resp).encode("utf-8")
@@ -288,8 +292,9 @@ class LocalAgentConnectorTests(unittest.TestCase):
                     f"/reference:{fw_dir / 'System.Web.Extensions.dll'}",
                     f"/reference:{fw_dir / 'System.IO.Compression.FileSystem.dll'}",
                     str(REPO_ROOT / "desktop" / "AppPaths.cs"),
-                    str(REPO_ROOT / "desktop" / "LocalAgentConnector.cs"),
+                    *map(str, (REPO_ROOT / "desktop").glob("LocalAgentConnector*.cs")),
                     str(REPO_ROOT / "desktop" / "UpdateManager.cs"),
+                    str(REPO_ROOT / "tests" / "LocalAgentMatrix.cs"),
                     str(harness_cs),
                 ]
                 compile_res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
