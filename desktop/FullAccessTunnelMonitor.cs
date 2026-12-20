@@ -7,6 +7,7 @@ namespace GeminiMcpDesktop
     {
         Unconfigured,
         Checking,
+        Reconnecting,
         Disconnected,
         Connected
     }

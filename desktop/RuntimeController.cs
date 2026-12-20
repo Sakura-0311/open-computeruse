@@ -37,7 +37,8 @@ namespace GeminiMcpDesktop
             "missing-config", "missing-root", "missing-env", "missing-public",
             "port-busy", "start-failed", "backend-exited",
             "ssh-failed", "gateway-check", "already-running", "backend-timeout",
-            "job-failed", "shutdown-timeout"
+            "job-failed", "shutdown-timeout", "tunnel-blocked", "remote-port-busy",
+            "reclaiming"
         };
 
         private sealed class Run
@@ -92,6 +93,7 @@ namespace GeminiMcpDesktop
         public ControlActivity Activity { get; private set; }
         public string ControlTarget { get; private set; }
         public string Reason { get; private set; }
+        public int ReconnectAttempt { get; private set; }
         public event EventHandler Changed;
 
         public bool CanToggleControl
@@ -357,12 +359,15 @@ namespace GeminiMcpDesktop
                     if (!line.StartsWith(StatusPrefix, StringComparison.Ordinal))
                         continue;
                     var fields = line.Split('\t');
-                    if (fields.Length != 3)
+                    if (fields.Length != 3 && fields.Length != 4)
                         continue;
                     var phase = fields[1];
                     var detail = phase == "control-activity" || phase == "control-target" || Reasons.Contains(fields[2])
                         ? fields[2] : "";
-                    Post(() => AcceptStatus(run, phase, detail));
+                    var attempt = 0;
+                    if (fields.Length == 4)
+                        int.TryParse(fields[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out attempt);
+                    Post(() => AcceptStatus(run, phase, detail, attempt));
                 }
                 process.WaitForExit();
                 exitCode = process.ExitCode;
@@ -394,7 +399,7 @@ namespace GeminiMcpDesktop
             return true;
         }
 
-        private void AcceptStatus(Run run, string phase, string reason)
+        private void AcceptStatus(Run run, string phase, string reason, int attempt = 0)
         {
             if (current != run)
                 return;
@@ -433,6 +438,7 @@ namespace GeminiMcpDesktop
                     }
                     break;
                 case "starting":
+                    ReconnectAttempt = 0;
                     SetState(LauncherMode.Starting, false, reason);
                     break;
                 case "external":
@@ -444,12 +450,25 @@ namespace GeminiMcpDesktop
                     SetState(LauncherMode.Connecting, true, reason);
                     break;
                 case "online":
+                    ReconnectAttempt = 0;
                     SetState(LauncherMode.Online, true, "");
                     break;
+                case "reclaiming":
+                    if (attempt > 0)
+                        ReconnectAttempt = attempt;
+                    else if (ReconnectAttempt <= 0)
+                        ReconnectAttempt = 1;
+                    SetState(LauncherMode.Reconnecting, true, "reclaiming");
+                    break;
                 case "reconnecting":
+                    if (attempt > 0)
+                        ReconnectAttempt = attempt;
+                    else if (ReconnectAttempt <= 0)
+                        ReconnectAttempt = 1;
                     SetState(LauncherMode.Reconnecting, true, reason);
                     break;
                 case "stopping":
+                    ReconnectAttempt = 0;
                     SetState(LauncherMode.Stopping, LocalReady, "");
                     break;
             }
@@ -468,7 +487,10 @@ namespace GeminiMcpDesktop
                     if (run.ForcedStop && !run.ReportedStopped)
                         SetState(LauncherMode.Faulted, false, "shutdown-timeout");
                     else if (run.StopRequested || (run.ReportedStopped && exitCode == 0))
+                    {
+                        ReconnectAttempt = 0;
                         SetState(LauncherMode.Idle, false, "");
+                    }
                     else if (TryScheduleWatchdogRestart(run))
                     {
                         // State set by the scheduler (Reconnecting).

@@ -41,6 +41,12 @@ namespace GeminiMcpDesktop
         private bool everListened;
         private bool exitCleanupPending;
         private bool tunnelSupervisorAttempted;
+        private bool tunnelRestartPending;
+        private int tunnelRestartGeneration;
+        private int tunnelCrashCount;
+        private volatile bool portListeningCached;
+        private int portProbeInProgress;
+        private long lastPortProbeTicks;
 
         internal FullAccessController(Dispatcher dispatcher, string root)
         {
@@ -48,18 +54,24 @@ namespace GeminiMcpDesktop
             this.root = root;
             McpEndpointSettings loadedEndpoint;
             endpoint = McpEndpoint.TryLoad(root, out loadedEndpoint) ? loadedEndpoint : null;
+            TunnelPhase = "";
+            TunnelReason = "";
             poll = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(900) };
             poll.Tick += Sample;
         }
 
         internal FullAccessMode Mode { get; private set; }
         internal string Reason { get; private set; }
+        internal string TunnelPhase { get; private set; }
+        internal string TunnelReason { get; private set; }
+        internal int TunnelReconnectAttempt { get; private set; }
         internal bool IsElevated { get; private set; }
         // User opt-in: persist Full Access OAuth refresh tokens across
         // backend restarts. Passed to the backend at launch; takes effect
         // on the next start.
         internal bool PersistFullTokens { get; set; }
         internal event EventHandler Changed;
+        internal event EventHandler TunnelOnline;
 
         internal bool CanStart
         {
@@ -100,7 +112,46 @@ namespace GeminiMcpDesktop
 
         internal bool IsPortListening
         {
-            get { return PortInUse(); }
+            get
+            {
+                var nowTicks = DateTime.UtcNow.Ticks;
+                var prevTicks = Interlocked.Read(ref lastPortProbeTicks);
+                if (nowTicks - prevTicks > TimeSpan.FromSeconds(2).Ticks)
+                    RefreshPortListeningAsync();
+                return portListeningCached;
+            }
+        }
+
+        private void RefreshPortListeningAsync()
+        {
+            if (disposed || endpoint == null)
+                return;
+            if (Interlocked.CompareExchange(ref portProbeInProgress, 1, 0) != 0)
+                return;
+            Interlocked.Exchange(ref lastPortProbeTicks, DateTime.UtcNow.Ticks);
+            Task.Run(delegate
+            {
+                var listening = false;
+                try
+                {
+                    listening = PortInUse();
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref portProbeInProgress, 0);
+                }
+                var previous = portListeningCached;
+                portListeningCached = listening;
+                if (previous != listening && !disposed &&
+                    !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+                {
+                    dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(delegate
+                    {
+                        if (!disposed)
+                            NotifyChanged();
+                    }));
+                }
+            });
         }
 
         private static bool Elevated()
@@ -198,6 +249,12 @@ namespace GeminiMcpDesktop
             stopRequested = false;
             everListened = false;
             tunnelSupervisorAttempted = false;
+            tunnelRestartPending = false;
+            tunnelRestartGeneration++;
+            tunnelCrashCount = 0;
+            TunnelPhase = "";
+            TunnelReason = "";
+            TunnelReconnectAttempt = 0;
             SetState(FullAccessMode.Launching, "");
             poll.Start();
         }
@@ -230,6 +287,12 @@ namespace GeminiMcpDesktop
                 var requested = stopRequested;
                 var listened = everListened;
                 var reason = requested ? "" : listened ? "exited" : code == 2 ? "gates" : "exited";
+                tunnelRestartPending = false;
+                tunnelRestartGeneration++;
+                TunnelPhase = "";
+                TunnelReason = "";
+                TunnelReconnectAttempt = 0;
+                portListeningCached = false;
                 SetState(FullAccessMode.Stopping, "");
                 Task.Run((Action)delegate
                 {
@@ -246,10 +309,15 @@ namespace GeminiMcpDesktop
             if (PortInUse())
             {
                 everListened = true;
-                if (!tunnelSupervisorAttempted)
+                portListeningCached = true;
+                if (!tunnelSupervisorAttempted && !tunnelRestartPending)
                     StartTunnelSupervisor();
                 if (Mode != FullAccessMode.Running && !stopRequested)
                     SetState(FullAccessMode.Running, "");
+            }
+            else
+            {
+                portListeningCached = false;
             }
         }
 
@@ -280,9 +348,11 @@ namespace GeminiMcpDesktop
 
         private void StartTunnelSupervisor()
         {
-            if (endpoint == null || tunnelSupervisor != null || tunnelSupervisorAttempted || disposed)
+            if (endpoint == null || tunnelSupervisor != null || disposed || stopRequested)
                 return;
             tunnelSupervisorAttempted = true;
+            tunnelRestartPending = false;
+            var generation = ++tunnelRestartGeneration;
             var python = Path.Combine(root, ".venv", "Scripts", "python.exe");
             var start = new ProcessStartInfo
             {
@@ -297,18 +367,27 @@ namespace GeminiMcpDesktop
                 StandardOutputEncoding = Encoding.UTF8,
             };
             start.EnvironmentVariables["PYTHONUTF8"] = "1";
-            var process = new Process { StartInfo = start };
-            process.OutputDataReceived += delegate { };
+            var process = new Process { StartInfo = start, EnableRaisingEvents = true };
+            process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args)
+            {
+                HandleTunnelSupervisorLine(process, generation, args.Data);
+            };
             process.ErrorDataReceived += delegate { };
+            process.Exited += delegate
+            {
+                HandleTunnelSupervisorExit(process, generation);
+            };
             try
             {
                 if (!process.Start())
                 {
                     process.Dispose();
+                    ScheduleTunnelRestart(generation, "start-failed");
                     return;
                 }
                 lock (tunnelSync)
                     tunnelSupervisor = process;
+                UpdateTunnelState("starting", "", TunnelReconnectAttempt, false);
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
             }
@@ -333,11 +412,133 @@ namespace GeminiMcpDesktop
                 catch (InvalidOperationException) { }
                 catch (System.ComponentModel.Win32Exception) { }
                 finally { process.Dispose(); }
+                ScheduleTunnelRestart(generation, "start-failed");
+            }
+        }
+
+        private void HandleTunnelSupervisorLine(Process source, int generation, string line)
+        {
+            if (string.IsNullOrEmpty(line) || !line.StartsWith("MCP_GUI\t", StringComparison.Ordinal))
+                return;
+            var fields = line.Split('\t');
+            if (fields.Length != 3 && fields.Length != 4)
+                return;
+            var phase = fields[1];
+            var reason = fields[2];
+            var attempt = 0;
+            if (fields.Length == 4)
+                int.TryParse(fields[3], System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out attempt);
+
+            if (disposed || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+                return;
+            dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(delegate
+            {
+                if (disposed || stopRequested || generation != tunnelRestartGeneration)
+                    return;
+                lock (tunnelSync)
+                {
+                    if (tunnelSupervisor != source)
+                        return;
+                }
+                if (phase == "online")
+                {
+                    tunnelCrashCount = 0;
+                    UpdateTunnelState("online", "", 0, true);
+                }
+                else if (phase == "reconnecting")
+                {
+                    var nextAttempt = attempt > 0 ? attempt : Math.Max(1, TunnelReconnectAttempt + 1);
+                    UpdateTunnelState("reconnecting", reason, nextAttempt, false);
+                }
+                else if (phase == "reclaiming")
+                {
+                    var nextAttempt = attempt > 0 ? attempt : Math.Max(1, TunnelReconnectAttempt);
+                    UpdateTunnelState("reclaiming", reason, nextAttempt, false);
+                }
+                else if (phase == "error")
+                {
+                    UpdateTunnelState("error", reason, TunnelReconnectAttempt, false);
+                }
+                else if (phase == "starting" || phase == "connecting" || phase == "local-ready" || phase == "external")
+                {
+                    UpdateTunnelState(phase, reason, TunnelReconnectAttempt, false);
+                }
+            }));
+        }
+
+        private void HandleTunnelSupervisorExit(Process source, int generation)
+        {
+            lock (tunnelSync)
+            {
+                if (tunnelSupervisor == source)
+                    tunnelSupervisor = null;
+            }
+            try { source.Dispose(); }
+            catch (Exception) { }
+            ScheduleTunnelRestart(generation, "ssh-failed");
+        }
+
+        private void ScheduleTunnelRestart(int generation, string reason)
+        {
+            if (disposed || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+                return;
+            dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(delegate
+            {
+                if (disposed || stopRequested || generation != tunnelRestartGeneration || current == null)
+                    return;
+                bool backendExited;
+                try { backendExited = current.HasExited; }
+                catch (InvalidOperationException) { backendExited = true; }
+                if (backendExited)
+                    return;
+                if (Mode != FullAccessMode.Running && Mode != FullAccessMode.Launching)
+                    return;
+
+                tunnelCrashCount++;
+                var nextAttempt = Math.Max(TunnelReconnectAttempt + 1, tunnelCrashCount);
+                var delaySeconds = Math.Min(30, 2 << Math.Min(4, tunnelCrashCount - 1));
+                tunnelRestartPending = true;
+                var scheduledGeneration = ++tunnelRestartGeneration;
+                UpdateTunnelState("reconnecting", reason, nextAttempt, false);
+
+                Task.Run(async delegate
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(delaySeconds)).ConfigureAwait(false);
+                    if (disposed || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+                        return;
+                    dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(delegate
+                    {
+                        if (disposed || stopRequested || !tunnelRestartPending ||
+                            scheduledGeneration != tunnelRestartGeneration || current == null)
+                            return;
+                        tunnelRestartPending = false;
+                        StartTunnelSupervisor();
+                    }));
+                });
+            }));
+        }
+
+        private void UpdateTunnelState(string phase, string reason, int attempt, bool raiseOnline)
+        {
+            var changed = TunnelPhase != phase || TunnelReason != reason || TunnelReconnectAttempt != attempt;
+            TunnelPhase = phase;
+            TunnelReason = reason;
+            TunnelReconnectAttempt = attempt;
+            if (changed)
+                NotifyChanged();
+            if (raiseOnline)
+            {
+                var online = TunnelOnline;
+                if (!disposed && online != null)
+                    online(this, EventArgs.Empty);
             }
         }
 
         private void StopTunnelSupervisor()
         {
+            tunnelRestartPending = false;
+            tunnelRestartGeneration++;
             Process process;
             lock (tunnelSync)
             {
@@ -366,9 +567,11 @@ namespace GeminiMcpDesktop
                     catch (System.ComponentModel.Win32Exception) { }
                 }
             }
+            catch (InvalidOperationException) { }
             finally
             {
-                process.Dispose();
+                try { process.Dispose(); }
+                catch (Exception) { }
             }
         }
 
@@ -385,6 +588,11 @@ namespace GeminiMcpDesktop
             }
 
             stopRequested = true;
+            tunnelRestartPending = false;
+            tunnelRestartGeneration++;
+            TunnelPhase = "";
+            TunnelReason = "";
+            TunnelReconnectAttempt = 0;
             SetState(FullAccessMode.Stopping, "");
             return Task.Run(() => RequestStop(process));
         }
@@ -444,6 +652,11 @@ namespace GeminiMcpDesktop
                 return;
             Mode = mode;
             Reason = reason;
+            NotifyChanged();
+        }
+
+        private void NotifyChanged()
+        {
             var changed = Changed;
             if (!disposed && changed != null)
                 changed(this, EventArgs.Empty);

@@ -7,11 +7,13 @@ from contextlib import contextmanager, suppress
 import ctypes as ct
 from ctypes import wintypes as wt
 from dataclasses import dataclass
+from datetime import datetime
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
+import random
 import re
 import signal
 import socket
@@ -37,9 +39,30 @@ TUNNEL_MUTEX = r"Local\GeminiComputerUseV2Tunnel"
 TUNNEL_RECLAIM_SECONDS = 90.0
 TUNNEL_RECHECK_SECONDS = 3.0
 TUNNEL_RETRY_SECONDS = 2.0
+BACKEND_PROBE_TIMEOUT_SECONDS = 1.0
+BACKEND_MISS_LIMIT = 3
+SSH_CONFIRM_TIMEOUT_SECONDS = 20.0
+GATEWAY_PROBE_OK_SECONDS = 15.0
+GATEWAY_PROBE_FAIL_SECONDS = 5.0
+GATEWAY_MISS_REPORT = 3
+GATEWAY_MISS_RECONNECT = 4
+GATEWAY_RECONNECT_WINDOW_SECONDS = 15.0
+GATEWAY_REFRESH_COOLDOWN_SECONDS = 30.0
+BACKOFF_BASE_SECONDS = 2.0
+BACKOFF_MAX_SECONDS = 30.0
+BACKOFF_JITTER_RATIO = 0.25
+REMOTE_PORT_BUSY_MIN_BACKOFF_SECONDS = 5.0
+OBSERVE_FAIL_RECLAIM_LIMIT = 3
+TUNNEL_LOG_MAX_BYTES = 256 * 1024
+_PORT_BUSY_PATTERNS = (
+    "remote port forwarding failed",
+    "cannot listen to port",
+    "address already in use",
+)
 _CONTROL_ACTIVITY = {"idle", "active", "pausing", "paused", "emergency"}
 _CONTROL_TARGET = re.compile(r"[a-z0-9][a-z0-9._ -]{0,59}\.exe", re.ASCII)
 _GUI_OUTPUT_LOCK = threading.Lock()
+_TUNNEL_LOG_LOCK = threading.Lock()
 
 
 class LauncherError(RuntimeError):
@@ -48,10 +71,35 @@ class LauncherError(RuntimeError):
         self.reason = reason
 
 
-def report(gui: bool, state: str, reason: str = "") -> None:
+def _log_tunnel(message: str) -> None:
+    log_path = APP_DIRECTORY / ".state" / "ssh-v2" / "tunnel.log"
+    timestamp = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    line = f"[{timestamp}] {message}\n"
+    with _TUNNEL_LOG_LOCK, suppress(OSError, ValueError):
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        if log_path.exists() and log_path.stat().st_size > TUNNEL_LOG_MAX_BYTES:
+            data = log_path.read_bytes()[-(TUNNEL_LOG_MAX_BYTES // 2):]
+            log_path.write_bytes(data)
+        with log_path.open("a", encoding="utf-8", errors="replace") as stream:
+            stream.write(line)
+
+
+def compute_backoff(attempt: int, *, min_delay: float = 0.0) -> float:
+    """Compute bounded exponential backoff with symmetric jitter."""
+    step = max(0, int(attempt) - 1)
+    base = min(BACKOFF_MAX_SECONDS, BACKOFF_BASE_SECONDS * (2 ** step))
+    jitter = random.uniform(-BACKOFF_JITTER_RATIO, BACKOFF_JITTER_RATIO)
+    delay = base * (1.0 + jitter)
+    return max(min_delay, delay)
+
+
+def report(gui: bool, state: str, reason: str = "", attempt: int = 0) -> None:
     if gui:
         with _GUI_OUTPUT_LOCK, suppress(OSError, ValueError):
-            print(f"MCP_GUI\t{state}\t{reason}", flush=True)
+            if attempt > 0:
+                print(f"MCP_GUI\t{state}\t{reason}\t{attempt}", flush=True)
+            else:
+                print(f"MCP_GUI\t{state}\t{reason}", flush=True)
 
 
 def watch_gui_input(stop: threading.Event, backend: Callable[[], subprocess.Popen | None]) -> None:
@@ -235,7 +283,7 @@ def port_is_open() -> bool:
 
 
 def backend_is_ready() -> bool:
-    connection = HTTPConnection(*LOOPBACK, timeout=0.4)
+    connection = HTTPConnection(*LOOPBACK, timeout=BACKEND_PROBE_TIMEOUT_SECONDS)
     try:
         connection.request("GET", ENDPOINT.path)
         response = connection.getresponse()
@@ -278,6 +326,13 @@ def stop_process(process: subprocess.Popen, *, graceful: bool = False, pipe_cont
         process.terminate()
     with suppress(subprocess.TimeoutExpired):
         process.wait(timeout=3)
+        return
+    if process.poll() is None:
+        _log_tunnel("Previous process did not exit after terminate; forcing kill.")
+        with suppress(OSError):
+            process.kill()
+        with suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=2)
 
 
 def start_backend(gui: bool = False) -> subprocess.Popen:
@@ -298,13 +353,30 @@ def start_backend(gui: bool = False) -> subprocess.Popen:
     )
 
 
-def observe_ssh_lines(process: subprocess.Popen, confirmed: threading.Event, gui: bool) -> None:
+def observe_ssh_lines(
+    process: subprocess.Popen,
+    confirmed: threading.Event,
+    gui: bool,
+    *,
+    port_busy: threading.Event | None = None,
+    stderr_tail: list[str] | None = None,
+) -> None:
     if process.stderr is None:
         return
     with process.stderr:
         for line in process.stderr:
+            text = line.rstrip("\r\n")
+            if stderr_tail is not None:
+                stderr_tail.append(text)
+                if len(stderr_tail) > 20:
+                    del stderr_tail[0]
+            lowered = text.lower()
+            if port_busy is not None and any(pattern in lowered for pattern in _PORT_BUSY_PATTERNS):
+                port_busy.set()
+                _log_tunnel(f"Remote forward port busy on gateway ({ENDPOINT.tunnel_host}:{ENDPOINT.tunnel_port}): {text}")
             if f"remote forward success for: listen {ENDPOINT.tunnel_host}:{ENDPOINT.tunnel_port}" in line:
                 confirmed.set()
+                _log_tunnel(f"SSH gateway confirmed reverse forward {ENDPOINT.tunnel_host}:{ENDPOINT.tunnel_port}.")
                 if not gui:
                     print("The V2 SSH gateway confirmed its loopback listener.", flush=True)
 
@@ -407,25 +479,38 @@ def gateway_is_ready(endpoint: str, access_mode: str = "safe") -> bool:
     return False
 
 
-def observe_existing_service(endpoint: str, stop: threading.Event, access_mode: str = "safe") -> None:
-    """Show health for a separately supervised service without controlling it."""
+def observe_existing_service(endpoint: str, stop: threading.Event, access_mode: str = "safe") -> str:
+    """Show health for a separately supervised service; request reclaim if its tunnel dies."""
     report(True, "external")
     previous = None
+    misses = 0
     while not stop.is_set():
         if not backend_is_ready():
             break
         ready = gateway_is_ready(endpoint) if access_mode == "safe" else gateway_is_ready(endpoint, access_mode)
         if stop.is_set():
             break
+        if ready:
+            misses = 0
+        else:
+            misses += 1
+            if misses >= OBSERVE_FAIL_RECLAIM_LIMIT:
+                _log_tunnel(
+                    f"Observed external tunnel failed {misses} consecutive gateway probes; releasing observer to reclaim."
+                )
+                report(True, "reclaiming")
+                return "reclaim"
         if ready != previous:
             report(True, "online" if ready else "reconnecting", "" if ready else "gateway-check")
             previous = ready
         stop.wait(5 if ready else 2)
+    return "stopped"
 
 
 def confirm_gateway(
     endpoint: str, ssh: subprocess.Popen, stop: threading.Event, attempt_done: threading.Event,
     reconnect: threading.Event, refresh_allowed_at: float, *, gui: bool, access_mode: str = "safe",
+    healthy: threading.Event | None = None,
 ) -> None:
     last_ready = None
     misses = 0
@@ -437,7 +522,10 @@ def confirm_gateway(
         if ready:
             misses = 0
             first_miss = None
+            if healthy is not None:
+                healthy.set()
             if last_ready is not True:
+                _log_tunnel("Public HTTPS entry probe succeeded.")
                 report(gui, "online")
                 last_ready = True
         else:
@@ -445,14 +533,24 @@ def confirm_gateway(
             now = time.monotonic()
             if first_miss is None:
                 first_miss = now
-            if misses >= 3 and last_ready is not False:
+            if misses >= GATEWAY_MISS_REPORT and last_ready is not False:
+                _log_tunnel(f"Public HTTPS entry probe failed ({misses} consecutive misses).")
                 report(gui, "reconnecting", "gateway-check")
                 last_ready = False
-            if misses >= 4 and now - first_miss >= 15 and now >= refresh_allowed_at:
+            if (
+                misses >= GATEWAY_MISS_RECONNECT
+                and now - first_miss >= GATEWAY_RECONNECT_WINDOW_SECONDS
+                and now >= refresh_allowed_at
+            ):
                 if backend_is_ready():
+                    _log_tunnel("Public HTTPS entry stayed down; restarting SSH forward.")
                     reconnect.set()
                     return
-        attempt_done.wait(15 if ready else 5)
+        attempt_done.wait(GATEWAY_PROBE_OK_SECONDS if ready else GATEWAY_PROBE_FAIL_SECONDS)
+
+
+_DEFAULT_OBSERVE_SSH_LINES = observe_ssh_lines
+_DEFAULT_CONFIRM_GATEWAY = confirm_gateway
 
 
 def supervise_tunnel(
@@ -463,11 +561,15 @@ def supervise_tunnel(
     if not gui:
         with suppress(LauncherError, OSError):
             endpoint = read_public_url(APP_DIRECTORY / ".state" / "ssh-v2", gateway.origin)
-    retry = 2
+    reconnect_attempt = 0
     first_attempt = True
     refresh_allowed_at = 0.0
     while not stop.is_set():
-        if (backend is not None and backend.poll() is not None) or not backend_is_ready():
+        if backend is not None and backend.poll() is not None:
+            _log_tunnel("Local backend process exited; closing tunnel supervisor.")
+            raise LauncherError("The local V2 service stopped. The tunnel is closed.", "backend-exited")
+        if first_attempt and not backend_is_ready():
+            _log_tunnel("Local backend not ready on initial tunnel startup; closing tunnel supervisor.")
             raise LauncherError("The local V2 service stopped. The tunnel is closed.", "backend-exited")
         if gui and first_attempt:
             report(True, "connecting")
@@ -480,23 +582,51 @@ def supervise_tunnel(
         else:
             ssh = start_ssh(gateway)
         confirmed = threading.Event()
+        port_busy = threading.Event()
         attempt_done = threading.Event()
         reconnect = threading.Event()
-        observer = threading.Thread(target=observe_ssh_lines, args=(ssh, confirmed, gui), daemon=True)
+        healthy = threading.Event()
+        stderr_tail: list[str] = []
+        observer_kwargs = (
+            {"port_busy": port_busy, "stderr_tail": stderr_tail}
+            if observe_ssh_lines is _DEFAULT_OBSERVE_SSH_LINES
+            else {}
+        )
+        observer = threading.Thread(
+            target=observe_ssh_lines,
+            args=(ssh, confirmed, gui),
+            kwargs=observer_kwargs,
+            daemon=True,
+        )
         observer.start()
         next_probe = started + 2
+        backend_misses = 0
         gateway_probe_started = False
+        confirm_timed_out = False
         try:
-            while not stop.wait(0.5) and ssh.poll() is None:
+            while not stop.wait(0.2) and ssh.poll() is None:
                 if backend is not None and backend.poll() is not None:
+                    _log_tunnel("Local backend process exited during active tunnel.")
                     raise LauncherError("The local V2 service stopped. The tunnel is closed.", "backend-exited")
-                if backend is None and time.monotonic() >= next_probe:
-                    if not backend_is_ready():
-                        raise LauncherError("The local V2 service stopped. The tunnel is closed.", "backend-exited")
-                    next_probe = time.monotonic() + 2
+                now = time.monotonic()
+                if backend is None and now >= next_probe:
+                    if backend_is_ready():
+                        backend_misses = 0
+                    else:
+                        backend_misses += 1
+                        _log_tunnel(f"Local backend probe failed ({backend_misses}/{BACKEND_MISS_LIMIT}).")
+                        if backend_misses >= BACKEND_MISS_LIMIT:
+                            raise LauncherError("The local V2 service stopped. The tunnel is closed.", "backend-exited")
+                    next_probe = now + 2
+                if not confirmed.is_set() and now - started >= SSH_CONFIRM_TIMEOUT_SECONDS:
+                    confirm_timed_out = True
+                    _log_tunnel("SSH tunnel did not confirm reverse forward before timeout; treating connection as half-open.")
+                    break
                 if endpoint is not None and confirmed.is_set() and not gateway_probe_started:
                     gateway_probe_started = True
                     probe_options = {"gui": gui}
+                    if confirm_gateway is _DEFAULT_CONFIRM_GATEWAY:
+                        probe_options["healthy"] = healthy
                     if access_mode != "safe":
                         probe_options["access_mode"] = access_mode
                     threading.Thread(
@@ -504,28 +634,48 @@ def supervise_tunnel(
                         kwargs=probe_options, daemon=True,
                     ).start()
                 if reconnect.is_set():
-                    refresh_allowed_at = time.monotonic() + 90
+                    refresh_allowed_at = time.monotonic() + GATEWAY_REFRESH_COOLDOWN_SECONDS
                     if not gui:
                         print("Protected HTTPS probes failed repeatedly. Refreshing only the SSH forward.", flush=True)
                     break
         finally:
             attempt_done.set()
             stop_process(ssh)
+            if ssh.poll() is None:
+                _log_tunnel("Previous SSH session still reports alive after stop_process.")
             observer.join(timeout=1)
         if stop.is_set():
             return
-        if confirmed.is_set() and time.monotonic() - started > 60:
-            retry = 2
-        if gui:
-            report(True, "reconnecting", "ssh-failed")
+        if healthy.is_set() and (confirmed.is_set() and time.monotonic() - started > 60):
+            reconnect_attempt = 0
+        reconnect_attempt += 1
+        if port_busy.is_set():
+            reason = "remote-port-busy"
+            min_delay = REMOTE_PORT_BUSY_MIN_BACKOFF_SECONDS
+        elif reconnect.is_set() or confirm_timed_out:
+            reason = "gateway-check"
+            min_delay = 0.0
         else:
-            print(f"V2 SSH disconnected. Reconnecting in {retry} seconds.", flush=True)
-        for _ in range(retry * 2):
-            if stop.wait(0.5):
+            reason = "ssh-failed"
+            min_delay = 0.0
+            exit_code = ssh.poll()
+            tail_preview = " | ".join(stderr_tail[-3:]) if stderr_tail else ""
+            _log_tunnel(f"SSH process disconnected (code={exit_code}). {tail_preview}".strip())
+        delay = compute_backoff(reconnect_attempt, min_delay=min_delay)
+        _log_tunnel(
+            f"Scheduling tunnel reconnect attempt {reconnect_attempt} in {delay:.2f}s (reason={reason})."
+        )
+        if gui:
+            report(True, "reconnecting", reason, reconnect_attempt)
+        else:
+            print(f"V2 SSH disconnected (attempt {reconnect_attempt}, reason={reason}). Reconnecting in {delay:.1f} seconds.", flush=True)
+        deadline = time.monotonic() + delay
+        while time.monotonic() < deadline:
+            remaining = deadline - time.monotonic()
+            if stop.wait(min(0.2, max(0.01, remaining))):
                 return
             if backend is not None and backend.poll() is not None:
                 raise LauncherError("The local V2 service stopped. The tunnel is closed.", "backend-exited")
-        retry = min(20, retry * 2)
 
 
 def start_ssh(gateway: Gateway) -> subprocess.Popen:
@@ -640,7 +790,10 @@ def main() -> int:
                 stop.wait(TUNNEL_RECHECK_SECONDS)
                 serving = gateway_is_ready(endpoint, args.access_mode)
             if serving:
-                observe_existing_service(endpoint, stop, args.access_mode)
+                outcome = observe_existing_service(endpoint, stop, args.access_mode)
+                if outcome == "reclaim" and not stop.is_set():
+                    reclaim_deadline = time.monotonic() + TUNNEL_RECLAIM_SECONDS
+                    continue
                 break
             report(True, "reclaiming")
             if time.monotonic() >= reclaim_deadline:
