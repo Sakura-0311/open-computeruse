@@ -326,6 +326,7 @@ class BearerGate:
                  admin_cancel_dispatches_handler=None, admin_public_url_handler=None,
                  admin_tunnel_extension_handler=None,
                  admin_emergency_stop_handler=None,
+                 admin_swarm_pause_handler=None,
                  transport_security: TransportSecuritySettings | None = None,
                  default_public_mcp_url: str | None = None):
         self.app = app
@@ -358,6 +359,7 @@ class BearerGate:
         self.admin_public_url_handler = admin_public_url_handler
         self.admin_tunnel_extension_handler = admin_tunnel_extension_handler
         self.admin_emergency_stop_handler = admin_emergency_stop_handler
+        self.admin_swarm_pause_handler = admin_swarm_pause_handler
         self.transport_security = transport_security
         self.default_public_mcp_url = default_public_mcp_url or (oauth.endpoints.public_mcp_url if oauth is not None else None)
         self.full_access = full_access
@@ -505,6 +507,15 @@ class BearerGate:
                     self.admin_emergency_stop_handler()
                     if self.admin_emergency_stop_handler
                     else {"ok": True, "emergency_stopped": True}
+                )
+                await JSONResponse(payload)(scope, receive, send)
+                return
+            if scope["path"] in {"/_hub/admin/swarm/pause", "/_hub/admin/swarm/resume"}:
+                paused = scope["path"].endswith("/pause")
+                payload = (
+                    self.admin_swarm_pause_handler(paused)
+                    if self.admin_swarm_pause_handler
+                    else {"ok": True, "swarm_paused": paused}
                 )
                 await JSONResponse(payload)(scope, receive, send)
                 return
@@ -2481,12 +2492,17 @@ def _build_mcp_server(
     @register()
     async def hub_task(
         ctx: Context,
-        action: Literal["create", "list", "get", "claim", "update", "complete", "cancel", "wait", "cleanup_worktree"],
+        action: Literal[
+            "create", "list", "get", "claim", "claim_next", "update", "complete",
+            "cancel", "wait", "cleanup_worktree", "split", "reassign", "summarize",
+            "pause_swarm", "resume_swarm", "swarm_status",
+        ],
         task_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
         task_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = None,
         title: Annotated[str, Field(min_length=1, max_length=240)] | None = None,
         description: Annotated[str, Field(max_length=8192)] = "",
         assigned_to: Annotated[str, Field(max_length=64)] | None = None,
+        target_agent_id: Annotated[str, Field(max_length=64)] | None = None,
         claimed_by: Annotated[str, Field(max_length=64)] | None = None,
         created_by: Annotated[str, Field(max_length=64)] | None = None,
         depends_on: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = None,
@@ -2498,6 +2514,14 @@ def _build_mcp_server(
         artifacts: list[Annotated[str, Field(max_length=512)]] | None = None,
         result: dict[str, Any] | None = None,
         prefix: Annotated[str, Field(max_length=64)] | None = None,
+        parent_task_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
+        priority: Annotated[int, Field(ge=-100, le=100)] = 0,
+        required_resources: list[Annotated[str, Field(min_length=1, max_length=512)]] | None = None,
+        max_retries: Annotated[int, Field(ge=0, le=10)] = 2,
+        progress: Annotated[int, Field(ge=0, le=100)] | None = None,
+        subtasks: list[dict[str, Any]] | None = None,
+        auto_retry: bool = False,
+        auto_lock: bool = True,
         mode: Literal["any", "all"] = "all",
         force: bool = False,
         timeout_s: Annotated[float, Field(ge=0.1, le=30.0)] = 20.0,
@@ -2520,11 +2544,31 @@ def _build_mcp_server(
                     repo_path=repo_path,
                     worktree_mode=worktree_mode,
                     base_ref=base_ref,
+                    priority=priority,
+                    parent_task_id=parent_task_id,
+                    required_resources=required_resources,
+                    max_retries=max_retries,
+                )
+            elif action == "split":
+                if not subtasks:
+                    raise ToolError("subtasks is required for hub_task split.")
+                res = await asyncio.to_thread(
+                    controls.hub.split_tasks,
+                    created_by=(created_by.strip() if created_by and created_by.strip() else caller_id),
+                    subtasks=subtasks,
+                    parent_task_id=parent_task_id,
+                    parent_title=title,
+                    parent_description=description,
                 )
             elif action == "list":
                 res = await asyncio.to_thread(
                     controls.hub.list_tasks,
-                    status=status, assigned_to=assigned_to, claimed_by=claimed_by, prefix=prefix, limit=limit,
+                    status=status,
+                    assigned_to=assigned_to,
+                    claimed_by=claimed_by,
+                    parent_task_id=parent_task_id,
+                    prefix=prefix,
+                    limit=limit,
                 )
             elif action == "get":
                 if not task_id:
@@ -2534,6 +2578,13 @@ def _build_mcp_server(
                 if not task_id:
                     raise ToolError("task_id is required for hub_task claim.")
                 res = await controls.hub.claim_task_async(task_id=task_id, agent_id=caller_id, session_key=skey)
+            elif action == "claim_next":
+                res = await controls.hub.claim_next_task_async(
+                    agent_id=caller_id,
+                    session_key=skey,
+                    parent_task_id=parent_task_id,
+                    auto_lock=auto_lock,
+                )
             elif action == "update":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task update.")
@@ -2546,6 +2597,7 @@ def _build_mcp_server(
                     artifacts=artifacts,
                     assigned_to=assigned_to,
                     result=result,
+                    progress=progress,
                 )
             elif action == "complete":
                 if not task_id:
@@ -2558,7 +2610,33 @@ def _build_mcp_server(
                     summary=summary,
                     artifacts=artifacts,
                     result=result,
+                    auto_retry=auto_retry,
                 )
+            elif action == "reassign":
+                if not task_id:
+                    raise ToolError("task_id is required for hub_task reassign.")
+                res = await asyncio.to_thread(
+                    controls.hub.reassign_task,
+                    task_id=task_id,
+                    agent_id=caller_id,
+                    target_agent_id=target_agent_id or assigned_to,
+                    reason=summary or "",
+                )
+            elif action == "summarize":
+                res = await asyncio.to_thread(
+                    controls.hub.summarize_tasks,
+                    parent_task_id=parent_task_id or task_id,
+                    task_ids=task_ids,
+                )
+            elif action == "pause_swarm":
+                coord = await asyncio.to_thread(controls.hub.set_swarm_paused, True)
+                res = {"ok": True, "swarm_paused": True, "coordination": coord}
+            elif action == "resume_swarm":
+                coord = await asyncio.to_thread(controls.hub.set_swarm_paused, False)
+                res = {"ok": True, "swarm_paused": False, "coordination": coord}
+            elif action == "swarm_status":
+                coord = await asyncio.to_thread(controls.hub.summary)
+                res = {"ok": True, "coordination": coord}
             elif action == "cancel":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task cancel.")
@@ -3270,6 +3348,11 @@ def create_app(
         state.audit("hub_cancel_all_dispatches", "L0", "success", 0, detail=f"canceled={canceled}")
         return {"ok": True, "canceled": canceled, "coordination": controls.hub.summary()}
 
+    def admin_swarm_pause(paused: bool) -> dict[str, Any]:
+        coord = controls.hub.set_swarm_paused(paused)
+        state.audit("hub_swarm_pause" if paused else "hub_swarm_resume", "L0", "success", 0, detail=f"paused={paused}")
+        return {"ok": True, "swarm_paused": paused, "coordination": coord}
+
     def admin_emergency_stop() -> dict[str, Any]:
         prior_locks = int(controls.hub.summary().get("lock_count", 0))
         controls.stop()
@@ -3378,6 +3461,7 @@ def create_app(
         admin_public_url_handler=admin_public_url,
         admin_tunnel_extension_handler=admin_tunnel_extension,
         admin_emergency_stop_handler=admin_emergency_stop,
+        admin_swarm_pause_handler=admin_swarm_pause,
         transport_security=security,
         default_public_mcp_url=resolved_public_url,
     )

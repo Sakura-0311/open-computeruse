@@ -677,11 +677,16 @@
                                 <TextBlock x:Name="CoordinationSummary" Text="本地协调守护进程未运行" FontSize="11.5" FontWeight="SemiBold"
                                            Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="CoordinationDetails" FontSize="11" Margin="0,2,0,0"
-                                           Foreground="{StaticResource Muted}" TextWrapping="Wrap" MaxHeight="64"
+                                           Foreground="{StaticResource Muted}" TextWrapping="Wrap" MaxHeight="110"
                                            TextTrimming="CharacterEllipsis"
                                            ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                             </StackPanel>
                             <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="4,0,0,0">
+                                <Button x:Name="PauseResumeSwarmButton" Style="{StaticResource SecondaryButton}"
+                                        MinWidth="0" MinHeight="30" Padding="10,4,10,4" Margin="0,0,0,5"
+                                        IsEnabled="False" AutomationProperties.Name="暂停或恢复蜂群模式全部新任务派发">
+                                    <TextBlock x:Name="PauseResumeSwarmLabel" Text="暂停全部" FontSize="11"/>
+                                </Button>
                                 <Button x:Name="ReleaseAllLocksButton" Style="{StaticResource SecondaryButton}"
                                         MinWidth="0" MinHeight="30" Padding="10,4,10,4" Margin="0,0,0,5"
                                         IsEnabled="False" AutomationProperties.Name="释放多 Agent 协同资源锁">

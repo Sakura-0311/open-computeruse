@@ -249,6 +249,12 @@ class CliDispatcher:
                 "error_code": "EMERGENCY_STOP",
                 "reason": "Emergency stop is active; CLI dispatching is disabled until restart.",
             }
+        if self.hub.is_swarm_paused():
+            return {
+                "ok": False,
+                "error_code": "SWARM_PAUSED",
+                "reason": "Swarm mode is paused; resume before dispatching new workers.",
+            }
 
         running = self._running_count()
         if running >= max_workers:
@@ -472,6 +478,24 @@ class CliDispatcher:
                 summary=summary,
                 finished_at=time.time(),
             )
+            if status in {"failed", "timed_out"}:
+                try:
+                    self.hub.release_agent_locks(active.worker_agent_id)
+                except Exception:
+                    pass
+                if active.task_id:
+                    try:
+                        task_res = self.hub.get_task(task_id=active.task_id)
+                        task_obj = task_res.get("task") if task_res.get("ok") else None
+                        if task_obj and task_obj.get("status") in {"claimed", "in_progress"}:
+                            self.hub.update_task(
+                                task_id=active.task_id,
+                                agent_id=active.worker_agent_id,
+                                status="failed",
+                                last_error=summary,
+                            )
+                    except Exception:
+                        pass
 
             try:
                 body_lines = [

@@ -198,8 +198,11 @@ namespace GeminiMcpDesktop
         private readonly TextBlock authorizationProgressTitle;
         private readonly TextBlock authorizationProgressStage;
         private readonly TextBlock authorizationProgressDetail;
+        private readonly Button pauseResumeSwarmButton;
+        private readonly TextBlock pauseResumeSwarmLabel;
         private readonly Button releaseAllLocksButton;
         private readonly Button cancelAllDispatchesButton;
+        private bool swarmPaused;
         private readonly DispatcherTimer coordinationTimer;
         private readonly DispatcherTimer oauthCountdownTimer;
         private readonly TextBlock tailscaleTitle;
@@ -306,6 +309,8 @@ namespace GeminiMcpDesktop
             authorizationProgressTitle = Find<TextBlock>("AuthorizationProgressTitle");
             authorizationProgressStage = Find<TextBlock>("AuthorizationProgressStage");
             authorizationProgressDetail = Find<TextBlock>("AuthorizationProgressDetail");
+            pauseResumeSwarmButton = Find<Button>("PauseResumeSwarmButton");
+            pauseResumeSwarmLabel = Find<TextBlock>("PauseResumeSwarmLabel");
             releaseAllLocksButton = Find<Button>("ReleaseAllLocksButton");
             cancelAllDispatchesButton = Find<Button>("CancelAllDispatchesButton");
             tailscaleTitle = Find<TextBlock>("TailscaleTitle");
@@ -381,6 +386,7 @@ namespace GeminiMcpDesktop
             copy.Click += CopyAddress;
             authorization.Click += ShowAuthorizationSettings;
             updateButton.Click += HandleUpdateClick;
+            pauseResumeSwarmButton.Click += ToggleSwarmPause;
             releaseAllLocksButton.Click += ReleaseAllHubLocks;
             cancelAllDispatchesButton.Click += CancelAllHubDispatches;
             tailscaleToggleButton.Click += ToggleTailscaleExtension;
@@ -440,6 +446,7 @@ namespace GeminiMcpDesktop
             window.SizeChanged += delegate { FitLayout(); };
             runtime.Changed += delegate { UpdateView(); };
             fullAccess.Changed += delegate { UpdateView(); };
+            fullAccess.TunnelOnline += delegate { ProbeFullAccessTunnel(this, EventArgs.Empty); };
 
             ApplyLanguage();
             InitializeTrayIcon();
@@ -534,6 +541,8 @@ namespace GeminiMcpDesktop
             coordinationTitle.Text = I18n.T("coord.title");
             authorizationProgressTitle.Text = I18n.T("oauth.card.title");
             RenderOAuthProgress(lastOAuthProgress);
+            pauseResumeSwarmLabel.Text = swarmPaused ? I18n.T("coord.resume_swarm") : I18n.T("coord.pause_swarm");
+            AutomationProperties.SetName(pauseResumeSwarmButton, I18n.T("coord.pause_swarm_name"));
             Find<TextBlock>("ReleaseAllLocksLabel").Text = I18n.T("coord.release_locks");
             AutomationProperties.SetName(releaseAllLocksButton, I18n.T("coord.release_locks_name"));
             Find<TextBlock>("CancelAllDispatchesLabel").Text = I18n.T("coord.cancel_dispatches");
@@ -1239,11 +1248,25 @@ namespace GeminiMcpDesktop
                 case LauncherMode.Reconnecting:
                     if (runtime.Reason == "gateway-check")
                     {
-                        stateText = I18n.T("state.revalidating"); detail = I18n.T("detail.safe_revalidating"); tunnelText = I18n.T("state.revalidating_short");
+                        stateText = runtime.ReconnectAttempt > 0
+                            ? I18n.F("state.reconnecting_attempt", runtime.ReconnectAttempt)
+                            : I18n.T("state.revalidating");
+                        detail = I18n.T("detail.safe_revalidating");
+                        tunnelText = runtime.ReconnectAttempt > 0
+                            ? I18n.F("state.reconnecting_attempt", runtime.ReconnectAttempt)
+                            : I18n.T("state.revalidating_short");
                     }
                     else
                     {
-                        stateText = I18n.T("state.reconnecting"); detail = I18n.T("detail.safe_reconnecting"); tunnelText = I18n.T("state.reconnecting_short");
+                        stateText = runtime.ReconnectAttempt > 0
+                            ? I18n.F("state.reconnecting_attempt", runtime.ReconnectAttempt)
+                            : I18n.T("state.reconnecting");
+                        detail = runtime.Reason == "remote-port-busy"
+                            ? I18n.T("explain.safe_remote_port_busy")
+                            : I18n.T("detail.safe_reconnecting");
+                        tunnelText = runtime.ReconnectAttempt > 0
+                            ? I18n.F("state.reconnecting_attempt", runtime.ReconnectAttempt)
+                            : I18n.T("state.reconnecting_short");
                     }
                     badgeColor = "#445B41"; dotColor = "#E1CC84"; signal = 0.37; break;
                 case LauncherMode.Stopping:
@@ -1307,6 +1330,21 @@ namespace GeminiMcpDesktop
             UpdateBreathing(state == LauncherMode.Online);
         }
 
+        private FullAccessTunnelState EffectiveFullAccessTunnelState()
+        {
+            if (fullAccessTunnelStatus == FullAccessTunnelState.Connected)
+                return FullAccessTunnelState.Connected;
+            if (fullAccess.Mode == FullAccessMode.Running &&
+                (fullAccess.TunnelPhase == "reconnecting" || fullAccess.TunnelPhase == "reclaiming"))
+                return FullAccessTunnelState.Reconnecting;
+            return fullAccessTunnelStatus;
+        }
+
+        private int EffectiveFullAccessReconnectAttempt()
+        {
+            return Math.Max(1, fullAccess.TunnelReconnectAttempt);
+        }
+
         private void UpdateFullAccessView()
         {
             installButton.Visibility = Visibility.Collapsed;
@@ -1328,6 +1366,8 @@ namespace GeminiMcpDesktop
                     ? FullAccessTunnelState.Disconnected : FullAccessTunnelState.Unconfigured;
                 fullAccessPublicAddress = null;
             }
+            var effectiveTunnel = EffectiveFullAccessTunnelState();
+            var attempt = EffectiveFullAccessReconnectAttempt();
             string stateText;
             string detail;
             string badgeColor;
@@ -1340,11 +1380,17 @@ namespace GeminiMcpDesktop
                     badgeColor = "#6E441A"; dotColor = "#FFC46B"; signal = 0.4; break;
                 case FullAccessMode.Running:
                     stateText = I18n.T("state.full_running");
-                    detail = fullAccessTunnelStatus == FullAccessTunnelState.Connected
+                    detail = effectiveTunnel == FullAccessTunnelState.Connected
                         ? I18n.F("detail.full_running_connected", fullAccess.LocalAddress)
-                        : fullAccessTunnelStatus == FullAccessTunnelState.Checking
+                        : effectiveTunnel == FullAccessTunnelState.Reconnecting
+                            ? (fullAccess.TunnelPhase == "reclaiming"
+                                ? I18n.F("detail.full_running_reclaiming", attempt)
+                                : fullAccess.TunnelReason == "remote-port-busy"
+                                    ? I18n.F("detail.full_running_remote_port_busy", attempt)
+                                    : I18n.F("detail.full_running_reconnecting", attempt))
+                        : effectiveTunnel == FullAccessTunnelState.Checking
                             ? I18n.F("detail.full_running_checking", fullAccess.LocalAddress)
-                            : fullAccessTunnelStatus == FullAccessTunnelState.Unconfigured
+                            : effectiveTunnel == FullAccessTunnelState.Unconfigured
                                 ? I18n.T("detail.full_running_unconfigured")
                                 : I18n.T("detail.full_running_disconnected");
                     badgeColor = "#7A4A16"; dotColor = "#FFE1B0"; signal = 1; break;
@@ -1465,11 +1511,14 @@ namespace GeminiMcpDesktop
             {
                 if (FullAccess)
                 {
-                    addressFeedback.Text = fullAccessTunnelStatus == FullAccessTunnelState.Connected
+                    var effectiveTunnel = EffectiveFullAccessTunnelState();
+                    addressFeedback.Text = effectiveTunnel == FullAccessTunnelState.Connected
                         ? I18n.T("address.full_feedback_connected")
-                        : fullAccessTunnelStatus == FullAccessTunnelState.Checking
+                        : effectiveTunnel == FullAccessTunnelState.Reconnecting
+                            ? I18n.F("address.full_feedback_reconnecting", EffectiveFullAccessReconnectAttempt())
+                        : effectiveTunnel == FullAccessTunnelState.Checking
                             ? I18n.T("address.full_feedback_checking")
-                            : fullAccessTunnelStatus == FullAccessTunnelState.Unconfigured
+                            : effectiveTunnel == FullAccessTunnelState.Unconfigured
                                 ? I18n.T("address.full_feedback_unconfigured")
                                 : I18n.T("address.full_feedback_disconnected");
                 }
@@ -1527,8 +1576,10 @@ namespace GeminiMcpDesktop
             var tunnelAddress = Find<TextBlock>("TunnelAddress");
             var mask = Find<TextBlock>("AddressMask");
             var hint = Find<TextBlock>("AddressHint");
+            var effectiveTunnel = EffectiveFullAccessTunnelState();
+            var attempt = EffectiveFullAccessReconnectAttempt();
 
-            switch (fullAccessTunnelStatus)
+            switch (effectiveTunnel)
             {
                 case FullAccessTunnelState.Connected:
                     tunnel.Text = I18n.T("state.connected");
@@ -1536,6 +1587,13 @@ namespace GeminiMcpDesktop
                     tunnelAddress.Text = I18n.T("tile.tunnel_shared_https");
                     mask.Text = I18n.T("address.mask_full_connected");
                     hint.Text = I18n.T("address.hint_full_connected");
+                    break;
+                case FullAccessTunnelState.Reconnecting:
+                    tunnel.Text = I18n.F("state.reconnecting_attempt", attempt);
+                    tunnel.Foreground = PendingInk;
+                    tunnelAddress.Text = I18n.T("tile.tunnel_shared_https");
+                    mask.Text = I18n.F("address.mask_full_reconnecting", attempt);
+                    hint.Text = I18n.T("address.hint_full_reconnecting");
                     break;
                 case FullAccessTunnelState.Checking:
                     tunnel.Text = I18n.T("state.checking");
@@ -1657,6 +1715,8 @@ namespace GeminiMcpDesktop
                 case "backend-exited": return I18n.T("explain.safe_backend_exited");
                 case "ssh-failed": return I18n.T("explain.safe_ssh_failed");
                 case "gateway-check": return I18n.T("explain.safe_gateway_check");
+                case "tunnel-blocked": return I18n.T("explain.safe_tunnel_blocked");
+                case "remote-port-busy": return I18n.T("explain.safe_remote_port_busy");
                 case "backend-timeout": return I18n.F("explain.safe_backend_timeout", fullAccess.LocalAddress);
                 case "job-failed": return I18n.T("explain.safe_job_failed");
                 case "shutdown-timeout": return I18n.T("explain.safe_shutdown_timeout");
@@ -2091,6 +2151,12 @@ namespace GeminiMcpDesktop
             public int ActiveTasks;
             public int RunningDispatches;
             public bool EmergencyStopped;
+            public bool SwarmPaused;
+            public int TaskPending;
+            public int TaskInProgress;
+            public int TaskDone;
+            public int TaskFailed;
+            public int OverallProgress;
             public string AgentsSummary;
             public string LocksSummary;
             public bool TunnelExtensionActive;
@@ -2179,6 +2245,26 @@ namespace GeminiMcpDesktop
                 snap.RunningDispatches = Convert.ToInt32(val);
             if (coord.TryGetValue("emergency_stopped", out val) && val is bool)
                 snap.EmergencyStopped = (bool)val;
+            if (coord.TryGetValue("swarm_paused", out val) && val is bool)
+                snap.SwarmPaused = (bool)val;
+            if (coord.TryGetValue("overall_progress", out val) && val != null)
+                snap.OverallProgress = Convert.ToInt32(val);
+            if (coord.TryGetValue("task_counts", out val))
+            {
+                var tc = val as Dictionary<string, object>;
+                if (tc != null)
+                {
+                    object tv;
+                    if (tc.TryGetValue("pending", out tv) && tv != null)
+                        snap.TaskPending = Convert.ToInt32(tv);
+                    if (tc.TryGetValue("in_progress", out tv) && tv != null)
+                        snap.TaskInProgress = Convert.ToInt32(tv);
+                    if (tc.TryGetValue("done", out tv) && tv != null)
+                        snap.TaskDone = Convert.ToInt32(tv);
+                    if (tc.TryGetValue("failed", out tv) && tv != null)
+                        snap.TaskFailed = Convert.ToInt32(tv);
+                }
+            }
 
             var agentNames = new List<string>();
             if (coord.TryGetValue("online_agents", out val))
@@ -2191,19 +2277,50 @@ namespace GeminiMcpDesktop
                         var agent = item as Dictionary<string, object>;
                         if (agent == null)
                             continue;
-                        object aid;
-                        object ctype;
-                        agent.TryGetValue("agent_id", out aid);
-                        agent.TryGetValue("client_type", out ctype);
-                        var aidStr = aid as string;
+                        var aidStr = JsonString(agent, "agent_id");
                         if (string.IsNullOrEmpty(aidStr))
                             continue;
-                        var ctypeStr = ctype as string;
-                        agentNames.Add(string.IsNullOrEmpty(ctypeStr) ? aidStr : string.Format("{0} ({1})", aidStr, ctypeStr));
+                        var stateStr = JsonString(agent, "state");
+                        var stateLabel = stateStr == "paused"
+                            ? I18n.T("coord.agent_state_paused")
+                            : stateStr == "busy"
+                                ? I18n.T("coord.agent_state_busy")
+                                : I18n.T("coord.agent_state_idle");
+                        var taskTitle = JsonString(agent, "current_task_title");
+                        var taskProgress = (int)JsonLong(agent, "current_task_progress");
+                        var extras = new List<string>();
+                        if (!string.IsNullOrEmpty(stateStr))
+                            extras.Add(stateLabel);
+                        if (!string.IsNullOrEmpty(taskTitle))
+                            extras.Add(taskTitle + " " + taskProgress.ToString(CultureInfo.InvariantCulture) + "%");
+                        object locksObj;
+                        if (agent.TryGetValue("held_locks", out locksObj))
+                        {
+                            var lockArr = locksObj as object[];
+                            if (lockArr != null && lockArr.Length > 0)
+                            {
+                                var heldList = new List<string>();
+                                foreach (var l in lockArr)
+                                {
+                                    var ls = l as string;
+                                    if (!string.IsNullOrEmpty(ls))
+                                        heldList.Add(ls);
+                                }
+                                if (heldList.Count > 0)
+                                    extras.Add(string.Join(",", heldList.ToArray()));
+                            }
+                        }
+                        if (extras.Count > 0)
+                            agentNames.Add(string.Format("{0} [{1}]", aidStr, string.Join(" · ", extras.ToArray())));
+                        else
+                        {
+                            var ctypeStr = JsonString(agent, "client_type");
+                            agentNames.Add(string.IsNullOrEmpty(ctypeStr) ? aidStr : string.Format("{0} ({1})", aidStr, ctypeStr));
+                        }
                     }
                 }
             }
-            snap.AgentsSummary = string.Join(", ", agentNames.ToArray());
+            snap.AgentsSummary = string.Join("\n", agentNames.ToArray());
 
             var lockLabels = new List<string>();
             if (coord.TryGetValue("active_locks", out val))
@@ -2319,6 +2436,7 @@ namespace GeminiMcpDesktop
                 coordinationSummary.Text = I18n.T("coord.summary_offline");
                 coordinationSummary.Foreground = Muted;
                 coordinationDetails.Text = I18n.T("coord.agents_none");
+                pauseResumeSwarmButton.IsEnabled = false;
                 releaseAllLocksButton.IsEnabled = false;
                 cancelAllDispatchesButton.IsEnabled = false;
                 tailscaleToggleButton.IsEnabled = !tailscaleActionInProgress && (FullAccess ? fullAccess.IsRunning : runtime.HasLocalEnv);
@@ -2334,6 +2452,9 @@ namespace GeminiMcpDesktop
                 tailscaleToggleLabel.Text = I18n.T("ts.btn_start");
                 return;
             }
+            swarmPaused = snapshot.SwarmPaused;
+            pauseResumeSwarmLabel.Text = swarmPaused ? I18n.T("coord.resume_swarm") : I18n.T("coord.pause_swarm");
+            pauseResumeSwarmButton.IsEnabled = !snapshot.EmergencyStopped;
             if (DateTime.UtcNow < coordinationFeedbackUntil && !string.IsNullOrEmpty(coordinationFeedbackOverride))
             {
                 coordinationSummary.Text = coordinationFeedbackOverride;
@@ -2343,6 +2464,16 @@ namespace GeminiMcpDesktop
             {
                 coordinationSummary.Text = I18n.F("coord.summary_emergency", snapshot.OnlineCount, snapshot.ActiveTasks);
                 coordinationSummary.Foreground = Paint.Brush("#A83A2A");
+            }
+            else if (snapshot.SwarmPaused)
+            {
+                coordinationSummary.Text = I18n.F(
+                    "coord.summary_paused",
+                    snapshot.OnlineCount,
+                    snapshot.LockCount,
+                    snapshot.ActiveTasks,
+                    snapshot.RunningDispatches);
+                coordinationSummary.Foreground = AmberInk;
             }
             else
             {
@@ -2356,13 +2487,24 @@ namespace GeminiMcpDesktop
                     ? Paint.Brush("#254A39")
                     : Paint.Brush("#2F3D36");
             }
+            var detailLines = new List<string>();
+            if (snapshot.TaskPending + snapshot.TaskInProgress + snapshot.TaskDone + snapshot.TaskFailed > 0)
+                detailLines.Add(I18n.F(
+                    "coord.tasks_progress",
+                    snapshot.TaskPending,
+                    snapshot.TaskInProgress,
+                    snapshot.TaskDone,
+                    snapshot.TaskFailed,
+                    snapshot.OverallProgress));
             var agentsPart = string.IsNullOrEmpty(snapshot.AgentsSummary)
                 ? I18n.T("coord.agents_none")
                 : I18n.F("coord.agents_list", snapshot.AgentsSummary);
+            detailLines.Add(agentsPart);
             var locksPart = string.IsNullOrEmpty(snapshot.LocksSummary)
                 ? I18n.T("coord.locks_none")
                 : I18n.F("coord.locks_list", snapshot.LocksSummary);
-            coordinationDetails.Text = agentsPart + " · " + locksPart;
+            detailLines.Add(locksPart);
+            coordinationDetails.Text = string.Join("\n", detailLines.ToArray());
             releaseAllLocksButton.IsEnabled = snapshot.LockCount > 0;
             cancelAllDispatchesButton.IsEnabled = snapshot.RunningDispatches > 0;
             ApplyTailscaleState(snapshot.TunnelExtensionActive, snapshot.TunnelExtensionMcpUrl);
@@ -2933,6 +3075,17 @@ namespace GeminiMcpDesktop
                     }
                 }));
             });
+        }
+
+        private void ToggleSwarmPause(object sender, RoutedEventArgs e)
+        {
+            var nextPause = !swarmPaused;
+            TriggerHubAdminAction(
+                pauseResumeSwarmButton,
+                nextPause ? "/_hub/admin/swarm/pause" : "/_hub/admin/swarm/resume",
+                "swarm_paused",
+                nextPause ? "coord.paused_ok" : "coord.resumed_ok",
+                "coord.pause_failed");
         }
 
         private void ReleaseAllHubLocks(object sender, RoutedEventArgs e)

@@ -63,6 +63,14 @@ def parse_lock_resource(resource: str) -> tuple[str, str, str]:
             raise ValueError(f"Lock window resource requires a positive integer HWND (got {raw!r}).")
         canonical = f"window:{int(hwnd_str)}"
         return canonical, "window", canonical
+    if raw.startswith("browser_tab:"):
+        tab_id = raw[12:].strip().lower()
+        if not tab_id or any(ch.isspace() for ch in tab_id):
+            raise ValueError(f"Lock browser_tab resource requires a compact non-empty tab id (got {raw!r}).")
+        if not all(ch.isalnum() or ch in "-_:" for ch in tab_id):
+            raise ValueError(f"Lock browser_tab resource contains invalid characters (got {raw!r}).")
+        canonical = f"browser_tab:{tab_id}"
+        return canonical, "browser_tab", canonical
     if raw.startswith("browser:"):
         scope = raw[8:].strip().lower()
         if not scope or any(ch.isspace() for ch in scope):
@@ -70,7 +78,7 @@ def parse_lock_resource(resource: str) -> tuple[str, str, str]:
         canonical = f"browser:{scope}"
         return canonical, "browser", canonical
     raise ValueError(
-        "Unsupported lock resource. Use 'foreground_input', 'clipboard', 'window:<hwnd>', 'browser:<scope>', or 'path:<absolute_path>'."
+        "Unsupported lock resource. Use 'foreground_input', 'clipboard', 'window:<hwnd>', 'browser:<scope>', 'browser_tab:<id>', or 'path:<absolute_path>'."
     )
 
 
@@ -113,6 +121,7 @@ class CoordinationHub:
         self._mail_waiters: list[_MailWaiter] = []
         self._task_waiters: list[_TaskWaiter] = []
         self._emergency_stopped = False
+        self._swarm_paused = False
         self._reaped_agents: set[str] = set()
 
     def _init_schema(self) -> None:
@@ -210,10 +219,29 @@ class CoordinationHub:
                 CREATE INDEX IF NOT EXISTS idx_dispatch_status ON dispatch_runs(status, started_at);
                 """
             )
+            self._migrate_tasks_schema_locked()
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id, priority DESC, created_at ASC)"
+            )
             # Clean any stale locks/offline state? Wait: preserve valid locks if another view exists,
             # just reap truly expired ones right away.
             self._cleanup_expired_locked(time.time())
             self._conn.commit()
+
+    def _migrate_tasks_schema_locked(self) -> None:
+        existing = {row["name"] for row in self._conn.execute("PRAGMA table_info(tasks)").fetchall()}
+        migrations = (
+            ("priority", "INTEGER NOT NULL DEFAULT 0"),
+            ("parent_task_id", "TEXT"),
+            ("required_resources_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("retry_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("max_retries", "INTEGER NOT NULL DEFAULT 2"),
+            ("last_error", "TEXT NOT NULL DEFAULT ''"),
+            ("progress", "INTEGER NOT NULL DEFAULT 0"),
+        )
+        for column, ddl in migrations:
+            if column not in existing:
+                self._conn.execute(f"ALTER TABLE tasks ADD COLUMN {column} {ddl}")
 
     def close(self) -> None:
         with self._lock:
@@ -258,11 +286,41 @@ class CoordinationHub:
         lock_removed = (cur.rowcount or 0) > 0
         if expired:
             placeholders = ",".join("?" * len(expired))
-            implicit = self._conn.execute(
-                f"DELETE FROM locks WHERE implicit = 1 AND holder_agent_id IN ({placeholders})",
+            held = self._conn.execute(
+                f"DELETE FROM locks WHERE holder_agent_id IN ({placeholders})",
                 expired,
             )
-            lock_removed = lock_removed or (implicit.rowcount or 0) > 0
+            lock_removed = lock_removed or (held.rowcount or 0) > 0
+            requeued = self._conn.execute(
+                f"""
+                UPDATE tasks
+                SET status = 'pending',
+                    assigned_to = CASE WHEN assigned_to = claimed_by THEN NULL ELSE assigned_to END,
+                    claimed_by = NULL,
+                    retry_count = retry_count + 1,
+                    last_error = 'agent_offline',
+                    updated_at = ?
+                WHERE status IN ('claimed', 'in_progress')
+                  AND claimed_by IN ({placeholders})
+                  AND retry_count < max_retries
+                """,
+                (now, *expired),
+            )
+            failed = self._conn.execute(
+                f"""
+                UPDATE tasks
+                SET status = 'failed',
+                    last_error = 'agent_offline_max_retries',
+                    completed_at = COALESCE(completed_at, ?),
+                    updated_at = ?
+                WHERE status IN ('claimed', 'in_progress')
+                  AND claimed_by IN ({placeholders})
+                  AND retry_count >= max_retries
+                """,
+                (now, now, *expired),
+            )
+            if (requeued.rowcount or 0) > 0 or (failed.rowcount or 0) > 0:
+                self._notify_all_task_waiters_locked()
             self._reaped_agents.update(expired)
         cutoff = now - MESSAGE_RETENTION_SECONDS
         self._conn.execute("DELETE FROM messages WHERE created_at < ?", (cutoff,))
@@ -330,6 +388,15 @@ class CoordinationHub:
                 self._conn.commit()
             self._notify_all_lock_waiters_locked()
         return released
+
+    def is_swarm_paused(self) -> bool:
+        with self._lock:
+            return self._swarm_paused
+
+    def set_swarm_paused(self, paused: bool) -> dict[str, Any]:
+        with self._lock:
+            self._swarm_paused = bool(paused)
+        return self.summary()
 
     def is_agent_active(self, agent_id: str) -> bool:
         """Return True if agent_id is currently registered and not expired."""
@@ -920,6 +987,8 @@ class CoordinationHub:
 
     @staticmethod
     def _serialize_task(row: sqlite3.Row) -> dict[str, Any]:
+        keys = set(row.keys())
+        req_json = row["required_resources_json"] if "required_resources_json" in keys else "[]"
         return {
             "task_id": row["id"],
             "title": row["title"],
@@ -929,6 +998,13 @@ class CoordinationHub:
             "assigned_to": row["assigned_to"],
             "claimed_by": row["claimed_by"],
             "depends_on": json.loads(row["depends_on_json"]),
+            "priority": int(row["priority"]) if "priority" in keys else 0,
+            "parent_task_id": row["parent_task_id"] if "parent_task_id" in keys else None,
+            "required_resources": json.loads(req_json) if req_json else [],
+            "retry_count": int(row["retry_count"]) if "retry_count" in keys else 0,
+            "max_retries": int(row["max_retries"]) if "max_retries" in keys else 2,
+            "last_error": str(row["last_error"]) if "last_error" in keys and row["last_error"] is not None else "",
+            "progress": int(row["progress"]) if "progress" in keys else 0,
             "repo_path": row["repo_path"],
             "worktree_mode": row["worktree_mode"],
             "base_ref": row["base_ref"],
@@ -974,6 +1050,10 @@ class CoordinationHub:
         repo_path: str | None = None,
         worktree_mode: str = "none",
         base_ref: str | None = None,
+        priority: int = 0,
+        parent_task_id: str | None = None,
+        required_resources: list[str] | None = None,
+        max_retries: int = 2,
     ) -> dict[str, Any]:
         clean_title = (title or "").strip()
         if not clean_title:
@@ -996,9 +1076,23 @@ class CoordinationHub:
             if text and text not in deps:
                 deps.append(text)
 
+        clean_resources: list[str] = []
+        for item in required_resources or []:
+            canonical, _, _ = parse_lock_resource(str(item))
+            if canonical not in clean_resources:
+                clean_resources.append(canonical)
+
+        clean_priority = max(-100, min(int(priority), 100))
+        clean_max_retries = max(0, min(int(max_retries), 10))
+        clean_parent = parent_task_id.strip() if parent_task_id and parent_task_id.strip() else None
+
         now = time.time()
         task_id = f"task-{secrets.token_hex(6)}"
         with self._lock:
+            if clean_parent:
+                parent_row = self._conn.execute("SELECT id FROM tasks WHERE id = ?", (clean_parent,)).fetchone()
+                if parent_row is None:
+                    raise ValueError(f"Unknown parent_task_id: {clean_parent}")
             if deps:
                 placeholders = ",".join("?" for _ in deps)
                 found = {
@@ -1014,10 +1108,12 @@ class CoordinationHub:
                 """
                 INSERT INTO tasks (
                     id, title, description, status, created_by, assigned_to, claimed_by,
-                    depends_on_json, repo_path, worktree_mode, base_ref, worktree_path, branch_name,
+                    depends_on_json, priority, parent_task_id, required_resources_json,
+                    retry_count, max_retries, last_error, progress,
+                    repo_path, worktree_mode, base_ref, worktree_path, branch_name,
                     summary, artifacts_json, result_json, created_at, updated_at, started_at, completed_at
                 )
-                VALUES (?, ?, ?, 'pending', ?, ?, NULL, ?, ?, ?, ?, NULL, NULL, '', '[]', NULL, ?, ?, NULL, NULL)
+                VALUES (?, ?, ?, 'pending', ?, ?, NULL, ?, ?, ?, ?, 0, ?, '', 0, ?, ?, ?, NULL, NULL, '', '[]', NULL, ?, ?, NULL, NULL)
                 """,
                 (
                     task_id,
@@ -1026,6 +1122,10 @@ class CoordinationHub:
                     created_by,
                     assigned_to.strip() if assigned_to and assigned_to.strip() else None,
                     json.dumps(deps, ensure_ascii=False),
+                    clean_priority,
+                    clean_parent,
+                    json.dumps(clean_resources, ensure_ascii=False),
+                    clean_max_retries,
                     clean_repo,
                     wt_mode,
                     clean_base_ref,
@@ -1037,6 +1137,62 @@ class CoordinationHub:
             row = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         assert row is not None
         return {"ok": True, "task": self._serialize_task(row)}
+
+    def split_tasks(
+        self,
+        *,
+        created_by: str,
+        subtasks: list[dict[str, Any]],
+        parent_task_id: str | None = None,
+        parent_title: str | None = None,
+        parent_description: str = "",
+    ) -> dict[str, Any]:
+        if not subtasks:
+            raise ValueError("subtasks must contain at least one item.")
+        parent_task: dict[str, Any] | None = None
+        resolved_parent_id = parent_task_id.strip() if parent_task_id and parent_task_id.strip() else None
+        if resolved_parent_id is None:
+            title = (parent_title or "").strip()
+            if not title:
+                raise ValueError("parent_title is required when parent_task_id is omitted.")
+            parent_res = self.create_task(
+                title=title,
+                description=parent_description,
+                created_by=created_by,
+            )
+            parent_task = parent_res["task"]
+            resolved_parent_id = parent_task["task_id"]
+        else:
+            existing = self.get_task(task_id=resolved_parent_id)
+            if not existing.get("ok"):
+                return existing
+            parent_task = existing["task"]
+
+        created_children: list[dict[str, Any]] = []
+        for entry in subtasks:
+            if not isinstance(entry, dict):
+                raise ValueError("Each subtask entry must be an object.")
+            sub_res = self.create_task(
+                title=str(entry.get("title") or ""),
+                description=str(entry.get("description") or ""),
+                created_by=created_by,
+                assigned_to=entry.get("assigned_to"),
+                depends_on=entry.get("depends_on"),
+                repo_path=entry.get("repo_path"),
+                worktree_mode=str(entry.get("worktree_mode") or "none"),
+                base_ref=entry.get("base_ref"),
+                priority=int(entry.get("priority", 0)),
+                parent_task_id=resolved_parent_id,
+                required_resources=entry.get("required_resources"),
+                max_retries=int(entry.get("max_retries", 2)),
+            )
+            created_children.append(sub_res["task"])
+        return {
+            "ok": True,
+            "parent_task": parent_task,
+            "subtasks": created_children,
+            "count": len(created_children),
+        }
 
     def get_task(self, *, task_id: str) -> dict[str, Any]:
         with self._lock:
@@ -1056,6 +1212,7 @@ class CoordinationHub:
         status: str | None = None,
         assigned_to: str | None = None,
         claimed_by: str | None = None,
+        parent_task_id: str | None = None,
         prefix: str | None = None,
         limit: int = 50,
     ) -> dict[str, Any]:
@@ -1072,6 +1229,9 @@ class CoordinationHub:
         if claimed_by:
             clauses.append("claimed_by = ?")
             params.append(claimed_by)
+        if parent_task_id:
+            clauses.append("parent_task_id = ?")
+            params.append(parent_task_id)
         if prefix:
             clauses.append("(id LIKE ? OR title LIKE ?)")
             like = f"{prefix}%"
@@ -1080,7 +1240,7 @@ class CoordinationHub:
         cap = max(1, min(int(limit), 200))
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT * FROM tasks {where} ORDER BY updated_at DESC LIMIT ?",
+                f"SELECT * FROM tasks {where} ORDER BY priority DESC, created_at ASC LIMIT ?",
                 (*params, cap),
             ).fetchall()
         tasks = [self._serialize_task(r) for r in rows]
@@ -1096,6 +1256,14 @@ class CoordinationHub:
                     "error_code": "EMERGENCY_STOP",
                     "task_id": task_id,
                     "reason": "Emergency stop is active; tasks cannot be claimed until restart.",
+                }
+            if self._swarm_paused:
+                return {
+                    "ok": False,
+                    "claimed": False,
+                    "error_code": "SWARM_PAUSED",
+                    "task_id": task_id,
+                    "reason": "Swarm mode is paused; resume before claiming tasks.",
                 }
             row = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
             if row is None:
@@ -1244,6 +1412,156 @@ class CoordinationHub:
             self._conn.commit()
             self._notify_task_waiters_locked(task_id)
 
+    async def claim_next_task_async(
+        self,
+        *,
+        agent_id: str,
+        session_key: str,
+        parent_task_id: str | None = None,
+        auto_lock: bool = True,
+    ) -> dict[str, Any]:
+        """Claim the highest-priority eligible pending task for agent_id, locking declared resources."""
+        now = time.time()
+        with self._lock:
+            lock_removed = self._cleanup_expired_locked(now)
+            self._conn.commit()
+            if lock_removed:
+                self._notify_all_lock_waiters_locked()
+            if self._emergency_stopped:
+                return {
+                    "ok": False,
+                    "claimed": False,
+                    "error_code": "EMERGENCY_STOP",
+                    "reason": "Emergency stop is active; tasks cannot be claimed until restart.",
+                }
+            if self._swarm_paused:
+                return {
+                    "ok": False,
+                    "claimed": False,
+                    "error_code": "SWARM_PAUSED",
+                    "reason": "Swarm mode is paused; resume before claiming tasks.",
+                }
+            clauses = ["status = 'pending'", "(assigned_to IS NULL OR assigned_to = ?)"]
+            params: list[Any] = [agent_id]
+            if parent_task_id:
+                clauses.append("parent_task_id = ?")
+                params.append(parent_task_id)
+            rows = self._conn.execute(
+                f"SELECT * FROM tasks WHERE {' AND '.join(clauses)} ORDER BY priority DESC, created_at ASC",
+                tuple(params),
+            ).fetchall()
+
+        last_lock_conflict: dict[str, Any] | None = None
+        for row in rows:
+            task_id = row["id"]
+            deps = json.loads(row["depends_on_json"])
+            with self._lock:
+                blocking = self._blocking_deps_locked(deps)
+            if blocking:
+                continue
+            resources = json.loads(row["required_resources_json"]) if row["required_resources_json"] else []
+            acquired_locks: list[str] = []
+            if auto_lock and resources:
+                conflict: dict[str, Any] | None = None
+                for res_name in resources:
+                    lock_res = self.try_acquire_lock(
+                        resource=res_name,
+                        agent_id=agent_id,
+                        session_key=session_key,
+                        ttl_s=MAX_LOCK_TTL_SECONDS,
+                    )
+                    if not lock_res.get("ok"):
+                        conflict = lock_res
+                        break
+                    acquired_locks.append(lock_res["resource"])
+                if conflict is not None:
+                    for held in acquired_locks:
+                        self.release_lock(resource=held, agent_id=agent_id)
+                    last_lock_conflict = conflict
+                    continue
+            claimed = await self.claim_task_async(task_id=task_id, agent_id=agent_id, session_key=session_key)
+            if claimed.get("ok"):
+                claimed["locks"] = acquired_locks
+                return claimed
+            for held in acquired_locks:
+                self.release_lock(resource=held, agent_id=agent_id)
+
+        if last_lock_conflict is not None:
+            return {
+                "ok": False,
+                "claimed": False,
+                "error_code": "LOCK_HELD",
+                "conflicting_resource": last_lock_conflict.get("conflicting_resource") or last_lock_conflict.get("resource"),
+                "holder_agent_id": last_lock_conflict.get("holder_agent_id"),
+                "reason": last_lock_conflict.get("reason") or "All eligible tasks are blocked by resource locks.",
+            }
+        return {
+            "ok": True,
+            "claimed": False,
+            "task": None,
+            "reason": "No eligible pending task available.",
+        }
+
+    def reassign_task(
+        self,
+        *,
+        task_id: str,
+        agent_id: str,
+        target_agent_id: str | None = None,
+        reason: str = "",
+    ) -> dict[str, Any]:
+        """Return a failed/claimed/in_progress task to pending for retry or reassignment."""
+        now = time.time()
+        clean_target = target_agent_id.strip() if target_agent_id and target_agent_id.strip() else None
+        released_locks = 0
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            if row is None:
+                return {
+                    "ok": False,
+                    "error_code": "TASK_NOT_FOUND",
+                    "task_id": task_id,
+                    "reason": f"Task {task_id!r} does not exist.",
+                }
+            if row["status"] in {"done", "canceled"}:
+                return {
+                    "ok": False,
+                    "error_code": "TASK_TERMINAL",
+                    "task_id": task_id,
+                    "reason": f"Task {task_id} is already {row['status']} and cannot be reassigned.",
+                }
+            previous_holder = row["claimed_by"]
+            if previous_holder:
+                cur_locks = self._conn.execute("DELETE FROM locks WHERE holder_agent_id = ?", (previous_holder,))
+                released_locks = cur_locks.rowcount or 0
+            next_error = (reason or row["last_error"] or "reassigned").strip()
+            self._conn.execute(
+                """
+                UPDATE tasks
+                SET status = 'pending',
+                    claimed_by = NULL,
+                    assigned_to = ?,
+                    retry_count = retry_count + 1,
+                    last_error = ?,
+                    progress = 0,
+                    completed_at = NULL,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (clean_target, next_error, now, task_id),
+            )
+            self._conn.commit()
+            updated = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            self._notify_task_waiters_locked(task_id)
+            if released_locks:
+                self._notify_all_lock_waiters_locked()
+        assert updated is not None
+        return {
+            "ok": True,
+            "task": self._serialize_task(updated),
+            "released_locks": released_locks,
+        }
+
     def update_task(
         self,
         *,
@@ -1254,6 +1572,8 @@ class CoordinationHub:
         artifacts: list[str] | None = None,
         assigned_to: str | None = None,
         result: dict[str, Any] | None = None,
+        progress: int | None = None,
+        last_error: str | None = None,
     ) -> dict[str, Any]:
         now = time.time()
         with self._lock:
@@ -1273,16 +1593,20 @@ class CoordinationHub:
             new_summary = summary if summary is not None else row["summary"]
             new_artifacts = json.dumps([str(a) for a in artifacts if str(a).strip()], ensure_ascii=False) if artifacts is not None else row["artifacts_json"]
             new_result = json.dumps(result, ensure_ascii=False) if result is not None else row["result_json"]
+            new_progress = int(row["progress"]) if progress is None else max(0, min(int(progress), 100))
+            if next_status == "done" and progress is None:
+                new_progress = 100
+            new_error = row["last_error"] if last_error is None else str(last_error)
             started_at = row["started_at"] or (now if next_status == "in_progress" else None)
             completed_at = row["completed_at"] or (now if next_status in TERMINAL_TASK_STATUSES else None)
             self._conn.execute(
                 """
                 UPDATE tasks
                 SET status = ?, claimed_by = ?, assigned_to = ?, summary = ?, artifacts_json = ?, result_json = ?,
-                    updated_at = ?, started_at = ?, completed_at = ?
+                    progress = ?, last_error = ?, updated_at = ?, started_at = ?, completed_at = ?
                 WHERE id = ?
                 """,
-                (next_status, claimed_by, new_assigned, new_summary, new_artifacts, new_result, now, started_at, completed_at, task_id),
+                (next_status, claimed_by, new_assigned, new_summary, new_artifacts, new_result, new_progress, new_error, now, started_at, completed_at, task_id),
             )
             self._conn.commit()
             updated = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
@@ -1299,10 +1623,38 @@ class CoordinationHub:
         summary: str | None = None,
         artifacts: list[str] | None = None,
         result: dict[str, Any] | None = None,
+        auto_retry: bool = False,
     ) -> dict[str, Any]:
         final_status = (status or "done").strip().lower()
         if final_status not in {"done", "failed"}:
             raise ValueError("complete_task status must be 'done' or 'failed'.")
+        if final_status == "failed" and auto_retry:
+            now = time.time()
+            with self._lock:
+                row = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+                if row is not None and int(row["retry_count"]) < int(row["max_retries"]):
+                    next_assigned = None if row["assigned_to"] == row["claimed_by"] else row["assigned_to"]
+                    self._conn.execute(
+                        """
+                        UPDATE tasks
+                        SET status = 'pending',
+                            claimed_by = NULL,
+                            assigned_to = ?,
+                            retry_count = retry_count + 1,
+                            last_error = ?,
+                            summary = COALESCE(?, summary),
+                            progress = 0,
+                            completed_at = NULL,
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (next_assigned, summary or "failed", summary, now, task_id),
+                    )
+                    self._conn.commit()
+                    updated = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+                    self._notify_task_waiters_locked(task_id)
+                    assert updated is not None
+                    return {"ok": True, "requeued": True, "task": self._serialize_task(updated)}
         return self.update_task(
             task_id=task_id,
             agent_id=agent_id,
@@ -1310,7 +1662,76 @@ class CoordinationHub:
             summary=summary,
             artifacts=artifacts,
             result=result,
+            progress=100 if final_status == "done" else None,
+            last_error=summary if final_status == "failed" and summary is not None else None,
         )
+
+    def summarize_tasks(
+        self,
+        *,
+        parent_task_id: str | None = None,
+        task_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Aggregate status, progress, artifacts, and results across a group of tasks."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if parent_task_id:
+            clauses.append("parent_task_id = ?")
+            params.append(parent_task_id)
+        elif task_ids:
+            clean_ids = [str(tid).strip() for tid in task_ids if str(tid).strip()]
+            if not clean_ids:
+                raise ValueError("task_ids must contain at least one task ID.")
+            placeholders = ",".join("?" for _ in clean_ids)
+            clauses.append(f"id IN ({placeholders})")
+            params.extend(clean_ids)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM tasks {where} ORDER BY priority DESC, created_at ASC",
+                tuple(params),
+            ).fetchall()
+        tasks = [self._serialize_task(r) for r in rows]
+        counts = {"pending": 0, "in_progress": 0, "done": 0, "failed": 0, "canceled": 0}
+        artifacts: list[str] = []
+        results: list[dict[str, Any]] = []
+        progress_total = 0
+        for t in tasks:
+            st = t["status"]
+            if st in {"claimed", "in_progress", "in_review"}:
+                counts["in_progress"] += 1
+            elif st in counts:
+                counts[st] += 1
+            else:
+                counts["pending"] += 1
+            progress_total += 100 if st == "done" else int(t.get("progress") or 0)
+            for art in t.get("artifacts") or []:
+                if art not in artifacts:
+                    artifacts.append(art)
+            results.append({
+                "task_id": t["task_id"],
+                "title": t["title"],
+                "status": st,
+                "claimed_by": t["claimed_by"],
+                "priority": t["priority"],
+                "progress": 100 if st == "done" else int(t.get("progress") or 0),
+                "summary": t["summary"],
+                "result": t["result"],
+                "last_error": t["last_error"],
+            })
+        total = len(tasks)
+        overall_progress = int(round(progress_total / total)) if total > 0 else 0
+        all_completed = total > 0 and all(t["status"] in TERMINAL_TASK_STATUSES for t in tasks)
+        return {
+            "ok": True,
+            "parent_task_id": parent_task_id,
+            "total": total,
+            "counts": counts,
+            "overall_progress": overall_progress,
+            "all_completed": all_completed,
+            "artifacts": artifacts,
+            "results": results,
+        }
 
     def cancel_task(self, *, task_id: str, agent_id: str, summary: str | None = None) -> dict[str, Any]:
         return self.update_task(
@@ -1571,9 +1992,9 @@ class CoordinationHub:
             lock_rows = self._conn.execute(
                 "SELECT resource, lock_kind, holder_agent_id, implicit, acquired_at, expires_at FROM locks ORDER BY acquired_at ASC"
             ).fetchall()
-            active_tasks_row = self._conn.execute(
-                "SELECT COUNT(*) AS cnt FROM tasks WHERE status IN ('pending', 'claimed', 'in_progress', 'in_review')"
-            ).fetchone()
+            task_rows = self._conn.execute(
+                "SELECT id, title, status, claimed_by, progress FROM tasks"
+            ).fetchall()
             running_dispatches_row = self._conn.execute(
                 "SELECT COUNT(*) AS cnt FROM dispatch_runs WHERE status = 'running'"
             ).fetchone()
@@ -1581,22 +2002,62 @@ class CoordinationHub:
             if lock_removed:
                 self._notify_all_lock_waiters_locked()
 
-        agents = [
-            {
-                "agent_id": r["agent_id"],
+        locks = [self._serialize_lock(r, now) for r in lock_rows]
+        locks_by_agent: dict[str, list[str]] = {}
+        for lk in locks:
+            locks_by_agent.setdefault(lk["holder_agent_id"], []).append(lk["resource"])
+
+        task_counts = {"pending": 0, "in_progress": 0, "done": 0, "failed": 0, "canceled": 0}
+        active_task_by_agent: dict[str, sqlite3.Row] = {}
+        progress_total = 0
+        for tr in task_rows:
+            st = tr["status"]
+            if st in {"claimed", "in_progress", "in_review"}:
+                task_counts["in_progress"] += 1
+                holder = tr["claimed_by"]
+                if holder and holder not in active_task_by_agent:
+                    active_task_by_agent[holder] = tr
+            elif st in task_counts:
+                task_counts[st] += 1
+            else:
+                task_counts["pending"] += 1
+            progress_total += 100 if st == "done" else int(tr["progress"] or 0)
+        total_tasks = len(task_rows)
+        overall_progress = int(round(progress_total / total_tasks)) if total_tasks > 0 else 0
+        active_tasks = task_counts["pending"] + task_counts["in_progress"]
+
+        agents = []
+        for r in agent_rows:
+            aid = r["agent_id"]
+            held = locks_by_agent.get(aid, [])
+            cur_task = active_task_by_agent.get(aid)
+            if self._swarm_paused:
+                state = "paused"
+            elif cur_task is not None or held:
+                state = "busy"
+            else:
+                state = "idle"
+            agents.append({
+                "agent_id": aid,
                 "client_type": r["client_type"],
                 "workspace": r["workspace"],
                 "expires_in_s": round(max(0.0, r["expires_at"] - now), 2),
-            }
-            for r in agent_rows
-        ]
-        locks = [self._serialize_lock(r, now) for r in lock_rows]
+                "state": state,
+                "current_task_id": cur_task["id"] if cur_task is not None else None,
+                "current_task_title": cur_task["title"] if cur_task is not None else None,
+                "current_task_progress": int(cur_task["progress"] or 0) if cur_task is not None else 0,
+                "held_locks": held,
+            })
+
         return {
             "online_count": len(agents),
             "online_agents": agents,
             "lock_count": len(locks),
             "active_locks": locks,
-            "active_tasks": int(active_tasks_row["cnt"]) if active_tasks_row else 0,
+            "active_tasks": active_tasks,
             "running_dispatches": int(running_dispatches_row["cnt"]) if running_dispatches_row else 0,
             "emergency_stopped": self._emergency_stopped,
+            "swarm_paused": self._swarm_paused,
+            "task_counts": task_counts,
+            "overall_progress": overall_progress,
         }
