@@ -159,11 +159,11 @@ namespace GeminiMcpDesktop
         private const string PlayShape = "M 2,1 L 12,7 L 2,13 Z";
         private const string StopShape = "M 2,2 H 12 V 12 H 2 Z";
 
-        private static readonly Brush Muted = Paint.Brush("#52665D");
-        private static readonly Brush OnlineInk = Paint.Brush("#1D5B44");
-        private static readonly Brush PendingInk = Paint.Brush("#71551B");
-        private static readonly Brush ErrorInk = Paint.Brush("#954635");
-        private static readonly Brush AmberInk = Paint.Brush("#8A4A12");
+        private static readonly Brush Muted = Paint.Brush("#44574E");
+        private static readonly Brush OnlineInk = Paint.Brush("#1F6E47");
+        private static readonly Brush PendingInk = Paint.Brush("#1E5EA8");
+        private static readonly Brush ErrorInk = Paint.Brush("#B33232");
+        private static readonly Brush AmberInk = Paint.Brush("#B26212");
 
         private readonly Window window;
         private readonly RuntimeController runtime;
@@ -195,6 +195,31 @@ namespace GeminiMcpDesktop
         private readonly TextBlock coordinationTitle;
         private readonly TextBlock coordinationSummary;
         private readonly TextBlock coordinationDetails;
+        private readonly Border swarmStateBadge;
+        private readonly TextBlock swarmStateBadgeText;
+        private readonly TextBlock swarmKpiOnlineValue;
+        private readonly TextBlock swarmKpiLocksValue;
+        private readonly TextBlock swarmKpiTasksValue;
+        private readonly TextBlock swarmKpiDispatchValue;
+        private readonly Border swarmProgressFill;
+        private readonly TextBlock swarmProgressSummary;
+        private readonly StackPanel swarmAgentRows;
+        private readonly Border addressEntryBadge;
+        private readonly Ellipse addressEntryDot;
+        private readonly TextBlock addressEntryText;
+        private readonly Border authorizationProgressCard;
+        private readonly Border requestCard;
+        private readonly TextBlock advancedTitle;
+        private readonly StackPanel localAgentRows;
+        private readonly TextBlock localAgentEmptyText;
+        private readonly TextBlock localAgentFeedback;
+        private readonly Button agentTransportStdioButton;
+        private readonly Button agentTransportHttpButton;
+        private readonly Button localAgentRefreshButton;
+        private LocalAgentTransport selectedAgentTransport = LocalAgentTransport.Stdio;
+        private List<LocalAgentDescriptor> detectedAgents = new List<LocalAgentDescriptor>();
+        private readonly Dictionary<string, bool> agentTestingIds = new Dictionary<string, bool>(StringComparer.Ordinal);
+        private bool suppressAgentToggleEvents;
         private readonly TextBlock authorizationProgressTitle;
         private readonly TextBlock authorizationProgressStage;
         private readonly TextBlock authorizationProgressDetail;
@@ -306,6 +331,27 @@ namespace GeminiMcpDesktop
             coordinationTitle = Find<TextBlock>("CoordinationTitle");
             coordinationSummary = Find<TextBlock>("CoordinationSummary");
             coordinationDetails = Find<TextBlock>("CoordinationDetails");
+            swarmStateBadge = Find<Border>("SwarmStateBadge");
+            swarmStateBadgeText = Find<TextBlock>("SwarmStateBadgeText");
+            swarmKpiOnlineValue = Find<TextBlock>("SwarmKpiOnlineValue");
+            swarmKpiLocksValue = Find<TextBlock>("SwarmKpiLocksValue");
+            swarmKpiTasksValue = Find<TextBlock>("SwarmKpiTasksValue");
+            swarmKpiDispatchValue = Find<TextBlock>("SwarmKpiDispatchValue");
+            swarmProgressFill = Find<Border>("SwarmProgressFill");
+            swarmProgressSummary = Find<TextBlock>("SwarmProgressSummary");
+            swarmAgentRows = Find<StackPanel>("SwarmAgentRows");
+            addressEntryBadge = Find<Border>("AddressEntryBadge");
+            addressEntryDot = Find<Ellipse>("AddressEntryDot");
+            addressEntryText = Find<TextBlock>("AddressEntryText");
+            authorizationProgressCard = Find<Border>("AuthorizationProgressCard");
+            requestCard = Find<Border>("RequestCard");
+            advancedTitle = Find<TextBlock>("AdvancedTitle");
+            localAgentRows = Find<StackPanel>("LocalAgentRows");
+            localAgentEmptyText = Find<TextBlock>("LocalAgentEmptyText");
+            localAgentFeedback = Find<TextBlock>("LocalAgentFeedback");
+            agentTransportStdioButton = Find<Button>("AgentTransportStdioButton");
+            agentTransportHttpButton = Find<Button>("AgentTransportHttpButton");
+            localAgentRefreshButton = Find<Button>("LocalAgentRefreshButton");
             authorizationProgressTitle = Find<TextBlock>("AuthorizationProgressTitle");
             authorizationProgressStage = Find<TextBlock>("AuthorizationProgressStage");
             authorizationProgressDetail = Find<TextBlock>("AuthorizationProgressDetail");
@@ -378,6 +424,12 @@ namespace GeminiMcpDesktop
             LoadMode();
             LoadPersistFullTokensSetting();
             ApplyMode(animate: false);
+            UpdateAgentTransportButtons();
+            RefreshLocalAgents(true);
+
+            agentTransportStdioButton.Click += delegate { SelectAgentTransport(LocalAgentTransport.Stdio); };
+            agentTransportHttpButton.Click += delegate { SelectAgentTransport(LocalAgentTransport.LocalHttp); };
+            localAgentRefreshButton.Click += delegate { RefreshLocalAgents(true); };
 
             action.Click += ToggleConnection;
             control.Click += ToggleControl;
@@ -543,6 +595,25 @@ namespace GeminiMcpDesktop
             Find<TextBlock>("AddressTitle").Text = I18n.T("address.title");
             AutomationProperties.SetName(address, I18n.T("address.box_name"));
             Find<TextBlock>("ConnectorTitle").Text = I18n.T("connector.title");
+            Find<TextBlock>("BarModeLabel").Text = I18n.T("bar.mode");
+            Find<TextBlock>("BarLocalLabel").Text = I18n.T("tile.local_label");
+            Find<TextBlock>("BarTunnelLabel").Text = I18n.T("tile.tunnel_label");
+            Find<TextBlock>("BarEntryLabel").Text = I18n.T("bar.entry");
+            Find<TextBlock>("LocalAgentTitle").Text = I18n.T("agent.title");
+            Find<TextBlock>("LocalAgentHint").Text = I18n.T("agent.hint");
+            Find<TextBlock>("AgentTransportStdioLabel").Text = I18n.T("agent.transport_stdio");
+            Find<TextBlock>("AgentTransportHttpLabel").Text = I18n.T("agent.transport_http");
+            Find<TextBlock>("LocalAgentRefreshLabel").Text = I18n.T("agent.refresh");
+            Find<TextBlock>("LocalAgentTransportNote").Text = selectedAgentTransport == LocalAgentTransport.LocalHttp
+                ? I18n.T("agent.note_http")
+                : I18n.T("agent.note_stdio");
+            localAgentEmptyText.Text = I18n.T("agent.empty");
+            Find<TextBlock>("SwarmKpiOnlineLabel").Text = I18n.T("coord.kpi_online");
+            Find<TextBlock>("SwarmKpiLocksLabel").Text = I18n.T("coord.kpi_locks");
+            Find<TextBlock>("SwarmKpiTasksLabel").Text = I18n.T("coord.kpi_tasks");
+            Find<TextBlock>("SwarmKpiDispatchLabel").Text = I18n.T("coord.kpi_dispatches");
+            advancedTitle.Text = I18n.T("advanced.title");
+            RenderLocalAgentRows();
             coordinationTitle.Text = I18n.T("coord.title");
             authorizationProgressTitle.Text = I18n.T("oauth.card.title");
             RenderOAuthProgress(lastOAuthProgress);
@@ -800,48 +871,32 @@ namespace GeminiMcpDesktop
         private void FitLayout()
         {
             var width = window.ActualWidth > 0 ? window.ActualWidth : window.Width;
-            var compact = width < 860;
-            var tight = width < 620;
-            var pageMargin = compact ? 20 : 32;
+            var compact = width < 760;
+            var pageMargin = compact ? 18 : 28;
             var page = Find<Grid>("Page");
-            page.Margin = new Thickness(pageMargin, 4, pageMargin, 28);
-            page.Width = Math.Min(1180, Math.Max(240, width - pageMargin * 2 - 14));
-            Find<Grid>("Header").Margin = compact ? new Thickness(20, 0, 10, 0) : new Thickness(32, 0, 16, 0);
-            var iconOnly = width < 520;
+            page.Margin = new Thickness(pageMargin, 12, pageMargin, 28);
+            page.Width = Math.Min(960, Math.Max(260, width - pageMargin * 2 - 14));
+            Find<Grid>("Header").Margin = compact ? new Thickness(18, 0, 10, 0) : new Thickness(28, 0, 14, 0);
+            Find<Border>("StatusBarStrip").Padding = compact ? new Thickness(18, 8, 18, 8) : new Thickness(28, 8, 28, 8);
+            var iconOnly = width < 560;
             authorization.Width = iconOnly ? 36 : double.NaN;
             Find<TextBlock>("AuthorizationLabel").Visibility = iconOnly ? Visibility.Collapsed : Visibility.Visible;
-            Find<Border>("HeaderModeChip").Visibility = width < 760 ? Visibility.Collapsed : Visibility.Visible;
+            Find<Border>("HeaderModeChip").Visibility = width < 720 ? Visibility.Collapsed : Visibility.Visible;
 
             var heroContent = Find<StackPanel>("HeroContent");
-            heroContent.Margin = compact ? new Thickness(24, 22, 16, 22) : new Thickness(32, 26, 24, 24);
-            heroContent.MaxWidth = tight ? Math.Max(220, width - 90) : compact ? 420 : 520;
-            Find<TextBlock>("HeroTitle").FontSize = width < 420 ? 28 : compact ? 32 : 36;
-            Find<TextBlock>("HeroTitle").Margin = new Thickness(0, 12, 0, 0);
-            Find<WrapPanel>("HeroActions").Margin = new Thickness(0, compact ? 12 : 14, 0, 0);
-            Find<Grid>("TraceHost").Width = compact ? Math.Max(170, width - 340) : Math.Min(560, width * 0.48);
-            Find<Grid>("TraceHost").Opacity = tight ? 0.35 : compact ? 0.6 : 1;
+            heroContent.Margin = compact ? new Thickness(20, 18, 16, 16) : new Thickness(26, 20, 24, 18);
+            heroContent.MaxWidth = Math.Max(260, page.Width - 60);
+            Find<TextBlock>("HeroTitle").FontSize = compact ? 24 : 30;
+            Find<Grid>("TraceHost").Width = compact ? 180 : Math.Min(340, width * 0.34);
+            Find<Grid>("TraceHost").Opacity = compact ? 0.45 : 0.9;
 
-            var content = Math.Max(240, width - pageMargin * 2);
-            var twoColumn = width >= 860;
-            ArrangeBody(twoColumn);
+            ArrangeBody(false);
 
-            var padding = compact ? new Thickness(18, 16, 18, 16) : new Thickness(24, 18, 24, 18);
-            Find<Border>("ModeCard").Padding = padding;
-            Find<Border>("ScopeCard").Padding = padding;
-            Find<Border>("AddressCard").Padding = padding;
-
-            var modeWidth = (twoColumn ? content / 2.16 : content) - padding.Left - padding.Right;
-            var stackSwitch = modeWidth < 460;
-            Grid.SetRow(modeSwitchHost, stackSwitch ? 1 : 0);
-            Grid.SetColumn(modeSwitchHost, stackSwitch ? 0 : 1);
-            Grid.SetColumnSpan(modeSwitchHost, stackSwitch ? 2 : 1);
-            modeSwitchHost.Margin = stackSwitch ? new Thickness(0, 10, 0, 0) : new Thickness(0);
             modeSwitchHost.Width = double.NaN;
             modeSwitchHost.UpdateLayout();
             AnimateThumb(FullAccess, animate: false);
 
-            var statusWidth = (twoColumn ? content * 1.16 / 2.16 : content) - 8;
-            var singleColumn = statusWidth < 400;
+            var singleColumn = page.Width < 560;
             var health = Find<Grid>("Health");
             Grid.SetColumn(Find<Border>("TunnelTile"), singleColumn ? 0 : 1);
             Grid.SetRow(Find<Border>("TunnelTile"), singleColumn ? 1 : 0);
@@ -850,66 +905,14 @@ namespace GeminiMcpDesktop
             health.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             if (singleColumn)
                 health.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Find<Border>("LocalTile").Margin = singleColumn ? new Thickness(0) : new Thickness(0, 0, 8, 0);
-            Find<Border>("TunnelTile").Margin = singleColumn ? new Thickness(0, 8, 0, 0) : new Thickness(8, 0, 0, 0);
+            Find<Border>("LocalTile").Margin = singleColumn ? new Thickness(0) : new Thickness(0, 0, 6, 0);
+            Find<Border>("TunnelTile").Margin = singleColumn ? new Thickness(0, 8, 0, 0) : new Thickness(6, 0, 0, 0);
         }
 
         private void ArrangeBody(bool twoColumn)
         {
-            if (twoColumn == arrangedWide)
-                return;
-            arrangedWide = twoColumn;
-            var body = Find<Grid>("Body");
-            var left = Find<StackPanel>("LeftColumn");
-            var right = Find<StackPanel>("RightColumn");
-            var modeCard = Find<Border>("ModeCard");
-            var scopeCard = Find<Border>("ScopeCard");
-            var addressCard = Find<Border>("AddressCard");
-            var health = Find<Grid>("Health");
-            var requestCard = Find<Border>("RequestCard");
-            var coordinationCard = Find<Border>("CoordinationCard");
-            var tailscaleCard = Find<Border>("TailscaleExtensionCard");
-            foreach (var element in new FrameworkElement[] { modeCard, scopeCard, addressCard, health, requestCard, coordinationCard, tailscaleCard })
-            {
-                var parent = element.Parent as Panel;
-                if (parent != null)
-                    parent.Children.Remove(element);
-            }
-            modeCard.Margin = new Thickness(0);
-            scopeCard.Margin = new Thickness(0, 12, 0, 0);
-            health.Margin = new Thickness(0, 12, 0, 0);
-            requestCard.Margin = new Thickness(0, 12, 0, 0);
-            coordinationCard.Margin = new Thickness(0, 12, 0, 0);
-            tailscaleCard.Margin = new Thickness(0, 12, 0, 0);
-            body.ColumnDefinitions.Clear();
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            if (twoColumn)
-            {
-                body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.16, GridUnitType.Star) });
-                left.Children.Add(modeCard);
-                left.Children.Add(scopeCard);
-                right.Children.Add(addressCard);
-                right.Children.Add(health);
-                right.Children.Add(requestCard);
-                right.Children.Add(coordinationCard);
-                right.Children.Add(tailscaleCard);
-                left.Margin = new Thickness(0, 0, 8, 0);
-                right.Margin = new Thickness(8, 0, 0, 0);
-                right.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                addressCard.Margin = new Thickness(0, 12, 0, 0);
-                left.Children.Add(modeCard);
-                left.Children.Add(addressCard);
-                left.Children.Add(health);
-                left.Children.Add(requestCard);
-                left.Children.Add(coordinationCard);
-                left.Children.Add(tailscaleCard);
-                left.Children.Add(scopeCard);
-                left.Margin = new Thickness(0);
-                right.Visibility = Visibility.Collapsed;
-            }
+            // Keep single-column priority order declared in View.xaml so Advanced cards stay inside the Expander.
+            arrangedWide = false;
         }
 
         private async void ToggleConnection(object sender, RoutedEventArgs e)
@@ -1307,6 +1310,17 @@ namespace GeminiMcpDesktop
             tunnel.Text = tunnelText;
             tunnel.Foreground = state == LauncherMode.Online ? OnlineInk :
                 state == LauncherMode.Connecting || state == LauncherMode.Reconnecting ? PendingInk : Muted;
+            UpdateTopStatusBar(
+                false,
+                local.Text,
+                runtime.LocalReady ? SemanticTone.Ok : (state == LauncherMode.Starting ? SemanticTone.Progress : SemanticTone.Neutral),
+                tunnelText,
+                state == LauncherMode.Online ? SemanticTone.Ok : (state == LauncherMode.Connecting || state == LauncherMode.Reconnecting ? SemanticTone.Progress : SemanticTone.Neutral),
+                state == LauncherMode.Online ? I18n.T("bar.entry_verified") : I18n.T("bar.entry_unverified"),
+                state == LauncherMode.Online ? SemanticTone.Ok : SemanticTone.Neutral);
+            UpdateEntryBadge(
+                state == LauncherMode.Online ? I18n.T("bar.entry_verified") : I18n.T("bar.entry_unverified"),
+                state == LauncherMode.Online ? SemanticTone.Ok : SemanticTone.Neutral);
 
             var idle = state == LauncherMode.Idle || state == LauncherMode.Faulted;
             var actionLabel = state == LauncherMode.Stopping ? I18n.T("action.stopping") :
@@ -1433,11 +1447,27 @@ namespace GeminiMcpDesktop
                 state == FullAccessMode.Launching ? I18n.T("state.starting_short") :
                 state == FullAccessMode.Stopping ? I18n.T("state.stopping_short") :
                 state == FullAccessMode.Faulted ? I18n.T("state.failed") : I18n.T("state.not_running");
-            local.Foreground = state == FullAccessMode.Running || externalListener ? AmberInk :
+            local.Foreground = state == FullAccessMode.Running || externalListener ? OnlineInk :
                 state == FullAccessMode.Launching ? PendingInk :
                 state == FullAccessMode.Faulted ? ErrorInk : Muted;
 
             UpdateFullAccessTunnelView();
+            var faLocalTone = (state == FullAccessMode.Running || externalListener) ? SemanticTone.Ok :
+                state == FullAccessMode.Launching ? SemanticTone.Progress :
+                state == FullAccessMode.Faulted ? SemanticTone.Error : SemanticTone.Neutral;
+            var faTunnelText = Find<TextBlock>("TunnelState").Text;
+            var faTunnelTone = effectiveTunnel == FullAccessTunnelState.Connected ? SemanticTone.Ok :
+                (effectiveTunnel == FullAccessTunnelState.Reconnecting || effectiveTunnel == FullAccessTunnelState.Checking) ? SemanticTone.Progress :
+                effectiveTunnel == FullAccessTunnelState.Unconfigured ? SemanticTone.Neutral : SemanticTone.Warn;
+            var faEntryText = effectiveTunnel == FullAccessTunnelState.Connected ? I18n.T("bar.entry_verified") :
+                effectiveTunnel == FullAccessTunnelState.Reconnecting ? I18n.T("bar.entry_reconnecting") :
+                effectiveTunnel == FullAccessTunnelState.Checking ? I18n.T("bar.entry_checking") :
+                I18n.T("bar.entry_unverified");
+            var faEntryTone = effectiveTunnel == FullAccessTunnelState.Connected ? SemanticTone.Ok :
+                (effectiveTunnel == FullAccessTunnelState.Reconnecting || effectiveTunnel == FullAccessTunnelState.Checking) ? SemanticTone.Progress :
+                SemanticTone.Neutral;
+            UpdateTopStatusBar(true, local.Text, faLocalTone, faTunnelText, faTunnelTone, faEntryText, faEntryTone);
+            UpdateEntryBadge(faEntryText, faEntryTone);
 
             var idle = (state == FullAccessMode.Idle || state == FullAccessMode.Faulted) && !externalListener;
             var actionLabel = state == FullAccessMode.Stopping ? I18n.T("action.stopping_full") :
@@ -1451,6 +1481,7 @@ namespace GeminiMcpDesktop
             control.Visibility = Visibility.Collapsed;
             controlStatus.Visibility = Visibility.Collapsed;
             connectorStatus.Text = I18n.T("connector.full_shared");
+            UpdateRequestCardVisibility(connectorStatus.Text);
 
             if (lastFullMode != state)
             {
@@ -1590,7 +1621,7 @@ namespace GeminiMcpDesktop
                     tunnel.Text = I18n.T("state.connected");
                     tunnel.Foreground = OnlineInk;
                     tunnelAddress.Text = I18n.T("tile.tunnel_shared_https");
-                    mask.Text = I18n.T("address.mask_full_connected");
+                    mask.Text = "https://••••••••••••/mcp";
                     hint.Text = I18n.T("address.hint_full_connected");
                     break;
                 case FullAccessTunnelState.Reconnecting:
@@ -1665,6 +1696,7 @@ namespace GeminiMcpDesktop
             var text = runtime.ReadConnectorStatus();
             if (connectorStatus.Text != text)
                 connectorStatus.Text = text;
+            UpdateRequestCardVisibility(text);
         }
 
         private void UpdateControlActivity()
@@ -1869,6 +1901,30 @@ namespace GeminiMcpDesktop
                 return;
             }
 
+            var allowGitOverwrite = false;
+            if (UpdateManager.IsGitWorkingTree(runtime.Root))
+            {
+                var gitWarn = MessageBox.Show(
+                    window,
+                    I18n.F("update.git_repo_warn_body", runtime.Root),
+                    I18n.T("update.git_repo_warn_title"),
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning,
+                    MessageBoxResult.No);
+                if (gitWarn != MessageBoxResult.Yes)
+                    return;
+                var gitForce = MessageBox.Show(
+                    window,
+                    I18n.F("update.git_repo_force_body", runtime.Root),
+                    I18n.T("update.git_repo_force_title"),
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning,
+                    MessageBoxResult.No);
+                if (gitForce != MessageBoxResult.Yes)
+                    return;
+                allowGitOverwrite = true;
+            }
+
             var confirmResult = MessageBox.Show(
                 window,
                 I18n.F("update.confirm_body", snap.LatestVersion, snap.CurrentVersion),
@@ -1900,7 +1956,8 @@ namespace GeminiMcpDesktop
                     DisposeTrayIcon();
                     closeApproved = true;
                     window.Close();
-                });
+                },
+                allowGitOverwrite);
 
             if (!string.IsNullOrEmpty(err))
             {
@@ -2149,6 +2206,15 @@ namespace GeminiMcpDesktop
             window.Close();
         }
 
+        private sealed class SwarmAgentRowInfo
+        {
+            public string AgentId;
+            public string State;
+            public string TaskTitle;
+            public int TaskProgress;
+            public string LocksText;
+        }
+
         private sealed class CoordinationSnapshot
         {
             public int OnlineCount;
@@ -2164,6 +2230,7 @@ namespace GeminiMcpDesktop
             public int OverallProgress;
             public string AgentsSummary;
             public string LocksSummary;
+            public List<SwarmAgentRowInfo> Agents = new List<SwarmAgentRowInfo>();
             public bool TunnelExtensionActive;
             public string TunnelExtensionMcpUrl;
             public OAuthProgressSnapshot OAuthProgress;
@@ -2298,6 +2365,7 @@ namespace GeminiMcpDesktop
                             extras.Add(stateLabel);
                         if (!string.IsNullOrEmpty(taskTitle))
                             extras.Add(taskTitle + " " + taskProgress.ToString(CultureInfo.InvariantCulture) + "%");
+                        var lockJoined = "";
                         object locksObj;
                         if (agent.TryGetValue("held_locks", out locksObj))
                         {
@@ -2312,9 +2380,20 @@ namespace GeminiMcpDesktop
                                         heldList.Add(ls);
                                 }
                                 if (heldList.Count > 0)
+                                {
+                                    lockJoined = string.Join(", ", heldList.ToArray());
                                     extras.Add(string.Join(",", heldList.ToArray()));
+                                }
                             }
                         }
+                        snap.Agents.Add(new SwarmAgentRowInfo
+                        {
+                            AgentId = aidStr,
+                            State = stateStr ?? "",
+                            TaskTitle = taskTitle ?? "",
+                            TaskProgress = taskProgress,
+                            LocksText = lockJoined
+                        });
                         if (extras.Count > 0)
                             agentNames.Add(string.Format("{0} [{1}]", aidStr, string.Join(" · ", extras.ToArray())));
                         else
@@ -2441,6 +2520,14 @@ namespace GeminiMcpDesktop
                 coordinationSummary.Text = I18n.T("coord.summary_offline");
                 coordinationSummary.Foreground = Muted;
                 coordinationDetails.Text = I18n.T("coord.agents_none");
+                swarmKpiOnlineValue.Text = "0";
+                swarmKpiLocksValue.Text = "0";
+                swarmKpiTasksValue.Text = "0";
+                swarmKpiDispatchValue.Text = "0";
+                ApplySemanticPill(swarmStateBadge, null, swarmStateBadgeText, I18n.T("coord.badge_offline"), SemanticTone.Neutral);
+                swarmProgressFill.Width = 0;
+                swarmProgressSummary.Text = "0%";
+                swarmAgentRows.Children.Clear();
                 pauseResumeSwarmButton.IsEnabled = false;
                 releaseAllLocksButton.IsEnabled = false;
                 cancelAllDispatchesButton.IsEnabled = false;
@@ -2457,18 +2544,41 @@ namespace GeminiMcpDesktop
                 tailscaleToggleLabel.Text = I18n.T("ts.btn_start");
                 return;
             }
+            swarmKpiOnlineValue.Text = snapshot.OnlineCount.ToString(CultureInfo.InvariantCulture);
+            swarmKpiLocksValue.Text = snapshot.LockCount.ToString(CultureInfo.InvariantCulture);
+            swarmKpiTasksValue.Text = snapshot.ActiveTasks.ToString(CultureInfo.InvariantCulture);
+            swarmKpiDispatchValue.Text = snapshot.RunningDispatches.ToString(CultureInfo.InvariantCulture);
+            if (snapshot.EmergencyStopped)
+                ApplySemanticPill(swarmStateBadge, null, swarmStateBadgeText, I18n.T("coord.badge_emergency"), SemanticTone.Error);
+            else if (snapshot.SwarmPaused)
+                ApplySemanticPill(swarmStateBadge, null, swarmStateBadgeText, I18n.T("coord.badge_paused"), SemanticTone.Warn);
+            else if (snapshot.OnlineCount > 0 || snapshot.LockCount > 0 || snapshot.RunningDispatches > 0)
+                ApplySemanticPill(swarmStateBadge, null, swarmStateBadgeText, I18n.T("coord.badge_running"), SemanticTone.Ok);
+            else
+                ApplySemanticPill(swarmStateBadge, null, swarmStateBadgeText, I18n.T("coord.badge_idle"), SemanticTone.Neutral);
+
+            var pct = Math.Max(0, Math.Min(100, snapshot.OverallProgress));
+            var barParent = swarmProgressFill.Parent as FrameworkElement;
+            var barWidth = barParent != null && barParent.ActualWidth > 0 ? barParent.ActualWidth : 300;
+            swarmProgressFill.Width = Math.Round(barWidth * pct / 100.0);
+            swarmProgressFill.Background = snapshot.TaskFailed > 0 ? AmberInk : OnlineInk;
+            var totalTasks = snapshot.TaskPending + snapshot.TaskInProgress + snapshot.TaskDone + snapshot.TaskFailed;
+            swarmProgressSummary.Text = totalTasks > 0
+                ? I18n.F("coord.tasks_progress", snapshot.TaskPending, snapshot.TaskInProgress, snapshot.TaskDone, snapshot.TaskFailed, pct)
+                : pct.ToString(CultureInfo.InvariantCulture) + "%";
+            RenderSwarmAgentRows(snapshot.Agents);
             swarmPaused = snapshot.SwarmPaused;
             pauseResumeSwarmLabel.Text = swarmPaused ? I18n.T("coord.resume_swarm") : I18n.T("coord.pause_swarm");
             pauseResumeSwarmButton.IsEnabled = !snapshot.EmergencyStopped;
             if (DateTime.UtcNow < coordinationFeedbackUntil && !string.IsNullOrEmpty(coordinationFeedbackOverride))
             {
                 coordinationSummary.Text = coordinationFeedbackOverride;
-                coordinationSummary.Foreground = Paint.Brush("#254A39");
+                coordinationSummary.Foreground = OnlineInk;
             }
             else if (snapshot.EmergencyStopped)
             {
                 coordinationSummary.Text = I18n.F("coord.summary_emergency", snapshot.OnlineCount, snapshot.ActiveTasks);
-                coordinationSummary.Foreground = Paint.Brush("#A83A2A");
+                coordinationSummary.Foreground = ErrorInk;
             }
             else if (snapshot.SwarmPaused)
             {
@@ -2488,23 +2598,13 @@ namespace GeminiMcpDesktop
                     snapshot.LockCount,
                     snapshot.ActiveTasks,
                     snapshot.RunningDispatches);
-                coordinationSummary.Foreground = (snapshot.LockCount > 0 || snapshot.RunningDispatches > 0)
-                    ? Paint.Brush("#254A39")
-                    : Paint.Brush("#2F3D36");
+                coordinationSummary.Foreground = (snapshot.LockCount > 0 || snapshot.RunningDispatches > 0 || snapshot.OnlineCount > 0)
+                    ? OnlineInk
+                    : Muted;
             }
             var detailLines = new List<string>();
-            if (snapshot.TaskPending + snapshot.TaskInProgress + snapshot.TaskDone + snapshot.TaskFailed > 0)
-                detailLines.Add(I18n.F(
-                    "coord.tasks_progress",
-                    snapshot.TaskPending,
-                    snapshot.TaskInProgress,
-                    snapshot.TaskDone,
-                    snapshot.TaskFailed,
-                    snapshot.OverallProgress));
-            var agentsPart = string.IsNullOrEmpty(snapshot.AgentsSummary)
-                ? I18n.T("coord.agents_none")
-                : I18n.F("coord.agents_list", snapshot.AgentsSummary);
-            detailLines.Add(agentsPart);
+            if (snapshot.Agents.Count == 0)
+                detailLines.Add(I18n.T("coord.agents_none"));
             var locksPart = string.IsNullOrEmpty(snapshot.LocksSummary)
                 ? I18n.T("coord.locks_none")
                 : I18n.F("coord.locks_list", snapshot.LocksSummary);
@@ -2538,8 +2638,12 @@ namespace GeminiMcpDesktop
                 authorizationProgressStage.Text = I18n.T("oauth.card.empty");
                 authorizationProgressStage.Foreground = Muted;
                 authorizationProgressDetail.Text = "";
+                if (authorizationProgressCard != null)
+                    authorizationProgressCard.Visibility = Visibility.Collapsed;
                 return;
             }
+            if (authorizationProgressCard != null)
+                authorizationProgressCard.Visibility = Visibility.Visible;
 
             var stage = progress.Stage;
             Brush ink;
@@ -3120,6 +3224,447 @@ namespace GeminiMcpDesktop
             var button = Find<Button>("MaximizeButton");
             button.ToolTip = restore ? I18n.T("app.restore") : I18n.T("app.maximize");
             AutomationProperties.SetName(button, restore ? I18n.T("app.restore_name") : I18n.T("app.maximize"));
+        }
+
+        private enum SemanticTone
+        {
+            Neutral,
+            Ok,
+            Progress,
+            Warn,
+            Error
+        }
+
+        private static Brush SemanticFg(SemanticTone tone)
+        {
+            switch (tone)
+            {
+                case SemanticTone.Ok: return OnlineInk;
+                case SemanticTone.Progress: return PendingInk;
+                case SemanticTone.Warn: return AmberInk;
+                case SemanticTone.Error: return ErrorInk;
+                default: return Muted;
+            }
+        }
+
+        private static Brush SemanticDotBrush(SemanticTone tone)
+        {
+            switch (tone)
+            {
+                case SemanticTone.Ok: return Paint.Brush("#1F6E47");
+                case SemanticTone.Progress: return Paint.Brush("#1E5EA8");
+                case SemanticTone.Warn: return Paint.Brush("#B26212");
+                case SemanticTone.Error: return Paint.Brush("#B33232");
+                default: return Paint.Brush("#6B7D73");
+            }
+        }
+
+        private static Brush SemanticBg(SemanticTone tone)
+        {
+            switch (tone)
+            {
+                case SemanticTone.Ok: return Paint.Brush("#E5F2EB");
+                case SemanticTone.Progress: return Paint.Brush("#E7F0FA");
+                case SemanticTone.Warn: return Paint.Brush("#FDF0DF");
+                case SemanticTone.Error: return Paint.Brush("#FBEAEA");
+                default: return Paint.Brush("#EFF2EA");
+            }
+        }
+
+        private static Brush SemanticBorder(SemanticTone tone)
+        {
+            switch (tone)
+            {
+                case SemanticTone.Ok: return Paint.Brush("#B8DBC8");
+                case SemanticTone.Progress: return Paint.Brush("#B9D2EE");
+                case SemanticTone.Warn: return Paint.Brush("#E8C496");
+                case SemanticTone.Error: return Paint.Brush("#E8BABA");
+                default: return Paint.Brush("#DCE1D5");
+            }
+        }
+
+        private void ApplySemanticPill(Border pill, Ellipse dot, TextBlock textBlock, string text, SemanticTone tone)
+        {
+            if (pill != null)
+            {
+                pill.Background = SemanticBg(tone);
+                pill.BorderBrush = SemanticBorder(tone);
+            }
+            if (dot != null)
+                dot.Fill = SemanticDotBrush(tone);
+            if (textBlock != null)
+            {
+                textBlock.Text = text ?? "";
+                textBlock.Foreground = SemanticFg(tone);
+            }
+        }
+
+        private void UpdateTopStatusBar(
+            bool isFullMode,
+            string localText, SemanticTone localTone,
+            string tunnelText, SemanticTone tunnelTone,
+            string entryText, SemanticTone entryTone)
+        {
+            ApplySemanticPill(
+                Find<Border>("BarModePill"),
+                Find<Ellipse>("BarModeDot"),
+                Find<TextBlock>("BarModeValue"),
+                isFullMode ? I18n.T("mode.full") : I18n.T("mode.safe"),
+                isFullMode ? SemanticTone.Warn : SemanticTone.Ok);
+            ApplySemanticPill(Find<Border>("BarLocalPill"), Find<Ellipse>("BarLocalDot"), Find<TextBlock>("BarLocalValue"), localText, localTone);
+            ApplySemanticPill(Find<Border>("BarTunnelPill"), Find<Ellipse>("BarTunnelDot"), Find<TextBlock>("BarTunnelValue"), tunnelText, tunnelTone);
+            ApplySemanticPill(Find<Border>("BarEntryPill"), Find<Ellipse>("BarEntryDot"), Find<TextBlock>("BarEntryValue"), entryText, entryTone);
+        }
+
+        private void UpdateEntryBadge(string text, SemanticTone tone)
+        {
+            ApplySemanticPill(addressEntryBadge, addressEntryDot, addressEntryText, text, tone);
+        }
+
+        private void UpdateRequestCardVisibility(string text)
+        {
+            if (requestCard == null)
+                return;
+            var trimmed = (text ?? "").Trim();
+            var isEmpty = trimmed.Length == 0 ||
+                          trimmed == I18n.T("connector.full_shared") ||
+                          trimmed.IndexOf("暂无", StringComparison.Ordinal) >= 0;
+            requestCard.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private void RenderSwarmAgentRows(List<SwarmAgentRowInfo> agents)
+        {
+            if (swarmAgentRows == null)
+                return;
+            swarmAgentRows.Children.Clear();
+            if (agents == null || agents.Count == 0)
+                return;
+
+            // Header row for alignment
+            var header = new Grid { Margin = new Thickness(6, 0, 6, 4) };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.6, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.1, GridUnitType.Star) });
+            string[] cols = new string[] {
+                I18n.T("coord.col_agent"),
+                I18n.T("coord.col_state"),
+                I18n.T("coord.col_task"),
+                I18n.T("coord.col_progress"),
+                I18n.T("coord.col_locks")
+            };
+            for (int c = 0; c < cols.Length; c++)
+            {
+                var h = new TextBlock
+                {
+                    Text = cols[c],
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Muted
+                };
+                Grid.SetColumn(h, c);
+                header.Children.Add(h);
+            }
+            swarmAgentRows.Children.Add(header);
+
+            foreach (var ag in agents)
+            {
+                var rowBorder = new Border
+                {
+                    Background = Paint.Brush("#F2F4EB"),
+                    BorderBrush = Paint.Brush("#DCE1D5"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(8, 6, 8, 6),
+                    Margin = new Thickness(0, 0, 0, 4)
+                };
+                var grid = new Grid();
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.6, GridUnitType.Star) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.1, GridUnitType.Star) });
+
+                var idTb = new TextBlock { Text = ag.AgentId, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Paint.Brush("#182A23"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+                var stLabel = ag.State == "paused" ? I18n.T("coord.agent_state_paused") : ag.State == "busy" ? I18n.T("coord.agent_state_busy") : I18n.T("coord.agent_state_idle");
+                var stTone = ag.State == "paused" ? SemanticTone.Warn : ag.State == "busy" ? SemanticTone.Progress : SemanticTone.Ok;
+                var stTb = new TextBlock { Text = stLabel, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = SemanticFg(stTone), VerticalAlignment = VerticalAlignment.Center };
+                var taskTb = new TextBlock { Text = string.IsNullOrEmpty(ag.TaskTitle) ? "-" : ag.TaskTitle, FontSize = 12, Foreground = Muted, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+                var progTb = new TextBlock { Text = string.IsNullOrEmpty(ag.TaskTitle) ? "-" : ag.TaskProgress.ToString(CultureInfo.InvariantCulture) + "%", FontSize = 12, Foreground = Muted, VerticalAlignment = VerticalAlignment.Center };
+                var lockTb = new TextBlock { Text = string.IsNullOrEmpty(ag.LocksText) ? "-" : ag.LocksText, FontSize = 12, Foreground = Muted, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetColumn(idTb, 0);
+                Grid.SetColumn(stTb, 1);
+                Grid.SetColumn(taskTb, 2);
+                Grid.SetColumn(progTb, 3);
+                Grid.SetColumn(lockTb, 4);
+                grid.Children.Add(idTb);
+                grid.Children.Add(stTb);
+                grid.Children.Add(taskTb);
+                grid.Children.Add(progTb);
+                grid.Children.Add(lockTb);
+                rowBorder.Child = grid;
+                swarmAgentRows.Children.Add(rowBorder);
+            }
+        }
+
+        // ---------------- Local Agent Connection Card ----------------
+
+        private void SelectAgentTransport(LocalAgentTransport transport)
+        {
+            selectedAgentTransport = transport;
+            UpdateAgentTransportButtons();
+            Find<TextBlock>("LocalAgentTransportNote").Text = transport == LocalAgentTransport.LocalHttp
+                ? I18n.T("agent.note_http")
+                : I18n.T("agent.note_stdio");
+        }
+
+        private void UpdateAgentTransportButtons()
+        {
+            if (agentTransportStdioButton == null || agentTransportHttpButton == null)
+                return;
+            bool isStdio = selectedAgentTransport == LocalAgentTransport.Stdio;
+            agentTransportStdioButton.Background = isStdio ? Paint.Brush("#FCFCF7") : Brushes.Transparent;
+            agentTransportHttpButton.Background = !isStdio ? Paint.Brush("#FCFCF7") : Brushes.Transparent;
+        }
+
+        private void RefreshLocalAgents(bool rescan)
+        {
+            if (rescan)
+            {
+                var verifiedMap = new Dictionary<string, bool>(StringComparer.Ordinal);
+                foreach (var old in detectedAgents)
+                {
+                    if (old.VerifiedConnected)
+                        verifiedMap[old.Id] = true;
+                }
+                detectedAgents = LocalAgentConnector.DetectInstalledAgents();
+                foreach (var ag in detectedAgents)
+                {
+                    bool wasVerified;
+                    if (verifiedMap.TryGetValue(ag.Id, out wasVerified) && wasVerified &&
+                        ag.State == LocalAgentConfigState.ConfiguredUnverified)
+                    {
+                        ag.VerifiedConnected = true;
+                        ag.State = LocalAgentConfigState.Connected;
+                    }
+                }
+            }
+            RenderLocalAgentRows();
+        }
+
+        private void RenderLocalAgentRows()
+        {
+            if (localAgentRows == null)
+                return;
+            suppressAgentToggleEvents = true;
+            try
+            {
+                localAgentRows.Children.Clear();
+                if (detectedAgents == null || detectedAgents.Count == 0)
+                {
+                    localAgentEmptyText.Visibility = Visibility.Visible;
+                    return;
+                }
+                localAgentEmptyText.Visibility = Visibility.Collapsed;
+
+                foreach (var ag in detectedAgents)
+                {
+                    var agentRef = ag;
+                    var rowBorder = new Border
+                    {
+                        Background = Paint.Brush("#F7F8F1"),
+                        BorderBrush = Paint.Brush("#D8DDD0"),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(10),
+                        Padding = new Thickness(12, 9, 12, 9),
+                        Margin = new Thickness(0, 0, 0, 8),
+                        ToolTip = agentRef.ConfigPath
+                    };
+                    var grid = new Grid();
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var leftStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+                    var nameTb = new TextBlock
+                    {
+                        Text = agentRef.DisplayName,
+                        FontSize = 13.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = Paint.Brush("#182A23")
+                    };
+                    var pathTb = new TextBlock
+                    {
+                        Text = agentRef.ConfigPath,
+                        FontSize = 12,
+                        Foreground = Muted,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    };
+                    leftStack.Children.Add(nameTb);
+                    leftStack.Children.Add(pathTb);
+
+                    string statusText;
+                    SemanticTone statusTone;
+                    switch (agentRef.State)
+                    {
+                        case LocalAgentConfigState.Connected:
+                            statusText = I18n.T("agent.state_connected");
+                            statusTone = SemanticTone.Ok;
+                            break;
+                        case LocalAgentConfigState.ConfiguredUnverified:
+                            statusText = I18n.T("agent.state_configured");
+                            statusTone = SemanticTone.Progress;
+                            break;
+                        case LocalAgentConfigState.ConfigError:
+                            statusText = I18n.T("agent.state_error");
+                            statusTone = SemanticTone.Error;
+                            break;
+                        default:
+                            statusText = I18n.T("agent.state_disconnected");
+                            statusTone = SemanticTone.Neutral;
+                            break;
+                    }
+                    var badge = new Border
+                    {
+                        CornerRadius = new CornerRadius(10),
+                        Padding = new Thickness(9, 3, 9, 3),
+                        Margin = new Thickness(0, 0, 10, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        BorderThickness = new Thickness(1)
+                    };
+                    var badgeTb = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold };
+                    ApplySemanticPill(badge, null, badgeTb, statusText, statusTone);
+                    badge.Child = badgeTb;
+
+                    bool testing = agentTestingIds.ContainsKey(agentRef.Id) && agentTestingIds[agentRef.Id];
+                    var testBtn = new Button
+                    {
+                        Style = (Style)window.FindResource("SmallActionButton"),
+                        Margin = new Thickness(0, 0, 10, 0),
+                        IsEnabled = !testing && !closing,
+                        Content = new TextBlock
+                        {
+                            Text = testing ? I18n.T("agent.testing") : I18n.T("agent.test_btn"),
+                            FontSize = 12
+                        }
+                    };
+                    testBtn.Click += delegate { HandleAgentTestConnection(agentRef); };
+
+                    var toggle = new CheckBox
+                    {
+                        Style = (Style)window.FindResource("SwitchToggle"),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        IsChecked = agentRef.State == LocalAgentConfigState.Connected || agentRef.State == LocalAgentConfigState.ConfiguredUnverified,
+                        IsEnabled = !testing && !closing
+                    };
+                    AutomationProperties.SetName(toggle, agentRef.DisplayName);
+                    toggle.Click += delegate { HandleAgentToggle(agentRef, toggle.IsChecked == true); };
+
+                    Grid.SetColumn(leftStack, 0);
+                    Grid.SetColumn(badge, 1);
+                    Grid.SetColumn(testBtn, 2);
+                    Grid.SetColumn(toggle, 3);
+                    grid.Children.Add(leftStack);
+                    grid.Children.Add(badge);
+                    grid.Children.Add(testBtn);
+                    grid.Children.Add(toggle);
+                    rowBorder.Child = grid;
+                    localAgentRows.Children.Add(rowBorder);
+                }
+            }
+            finally
+            {
+                suppressAgentToggleEvents = false;
+            }
+        }
+
+        private void HandleAgentToggle(LocalAgentDescriptor agent, bool enable)
+        {
+            if (suppressAgentToggleEvents || agent == null)
+                return;
+
+            string confirmMsg = enable
+                ? I18n.F("agent.confirm_enable_body", agent.DisplayName, agent.ConfigPath,
+                    selectedAgentTransport == LocalAgentTransport.LocalHttp ? I18n.T("agent.transport_http") : I18n.T("agent.transport_stdio"))
+                : I18n.F("agent.confirm_disable_body", agent.DisplayName, agent.ConfigPath);
+
+            var ans = MessageBox.Show(
+                window,
+                confirmMsg,
+                I18n.T("agent.confirm_title"),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question,
+                MessageBoxResult.No);
+            if (ans != MessageBoxResult.Yes)
+            {
+                RenderLocalAgentRows();
+                return;
+            }
+
+            LocalAgentOpResult op = enable
+                ? LocalAgentConnector.EnableAgent(agent, selectedAgentTransport, LocalAgentConnector.DefaultHttpUrl, LocalAgentConnector.DefaultBackupDir())
+                : LocalAgentConnector.DisableAgent(agent, LocalAgentConnector.DefaultBackupDir());
+
+            if (!op.Ok)
+            {
+                ShowLocalAgentFeedback(I18n.F("agent.write_failed", agent.DisplayName, op.Message), SemanticTone.Error);
+                LocalAgentConnector.RefreshAgentConfigState(agent);
+                RenderLocalAgentRows();
+                return;
+            }
+
+            agent.VerifiedConnected = false;
+            LocalAgentConnector.RefreshAgentConfigState(agent);
+            RenderLocalAgentRows();
+            ShowLocalAgentFeedback(
+                enable
+                    ? I18n.F("agent.enabled_restart_hint", agent.DisplayName)
+                    : I18n.F("agent.disabled_restart_hint", agent.DisplayName),
+                SemanticTone.Ok);
+        }
+
+        private async void HandleAgentTestConnection(LocalAgentDescriptor agent)
+        {
+            if (agent == null)
+                return;
+            agentTestingIds[agent.Id] = true;
+            RenderLocalAgentRows();
+            ShowLocalAgentFeedback(I18n.F("agent.testing_detail", agent.DisplayName), SemanticTone.Progress);
+
+            var transport = (agent.State == LocalAgentConfigState.ConfiguredUnverified || agent.State == LocalAgentConfigState.Connected)
+                ? agent.DetectedTransport
+                : selectedAgentTransport;
+
+            var result = await LocalAgentConnector.TestConnectionAsync(agent, transport, LocalAgentConnector.DefaultHttpUrl);
+            agentTestingIds[agent.Id] = false;
+            if (result.Ok)
+            {
+                if (agent.State == LocalAgentConfigState.ConfiguredUnverified || agent.State == LocalAgentConfigState.Connected)
+                {
+                    agent.VerifiedConnected = true;
+                    agent.State = LocalAgentConfigState.Connected;
+                }
+                ShowLocalAgentFeedback(I18n.F("agent.test_ok", agent.DisplayName, result.Message), SemanticTone.Ok);
+            }
+            else
+            {
+                agent.VerifiedConnected = false;
+                LocalAgentConnector.RefreshAgentConfigState(agent);
+                ShowLocalAgentFeedback(I18n.F("agent.test_fail", agent.DisplayName, result.Message), SemanticTone.Error);
+            }
+            RenderLocalAgentRows();
+        }
+
+        private void ShowLocalAgentFeedback(string message, SemanticTone tone)
+        {
+            if (localAgentFeedback == null)
+                return;
+            localAgentFeedback.Text = message ?? "";
+            localAgentFeedback.Foreground = SemanticFg(tone);
+            localAgentFeedback.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+            Notify(localAgentFeedback);
         }
 
         private void UseSystemCorners()
