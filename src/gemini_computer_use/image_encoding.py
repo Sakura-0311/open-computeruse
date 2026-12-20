@@ -1,9 +1,17 @@
 """Encode a captured PNG for transport without changing the stored observation."""
 
 from io import BytesIO
-from typing import Literal
+from typing import Any, Literal
 
-from PIL import Image
+
+def _load_pil_image():
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise RuntimeError(
+            "缺少图像处理依赖 Pillow，无法编码截图。请安装 pillow 后重试（pip install pillow）。"
+        ) from exc
+    return Image
 
 
 ScreenshotFormat = Literal["png", "webp", "jpeg"]
@@ -14,6 +22,7 @@ DEFAULT_IMAGE_MAX_EDGE = 1280
 def encode_capture(
     data: bytes, image_format: ScreenshotFormat, quality: int, max_edge: int | None,
 ) -> tuple[bytes, tuple[int, int]]:
+    Image = _load_pil_image()
     with Image.open(BytesIO(data), formats=["PNG"]) as image:
         resize = max_edge is not None and max(image.size) > max_edge
         if image_format == "png" and not resize:
@@ -27,6 +36,7 @@ def encode_capture_auto(
     data: bytes, quality: int, max_edge: int | None,
 ) -> tuple[bytes, tuple[int, int], ScreenshotFormat]:
     """Choose a smaller PNG or WebP without exceeding the requested dimensions."""
+    Image = _load_pil_image()
     with Image.open(BytesIO(data), formats=["PNG"]) as source:
         if max_edge is None or max(source.size) <= max_edge:
             webp = _encode_image(source, "webp", quality)
@@ -55,7 +65,8 @@ def encode_capture_auto(
         return png, size, "png"
 
 
-def _encode_image(image: Image.Image, image_format: ScreenshotFormat, quality: int) -> bytes:
+def _encode_image(image: Any, image_format: ScreenshotFormat, quality: int) -> bytes:
+    Image = _load_pil_image()
     with BytesIO() as output:
         if image_format == "webp":
             image.save(output, "WEBP", quality=quality, method=2)

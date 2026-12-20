@@ -11,8 +11,17 @@ import subprocess
 import sys
 import threading
 import time
+from typing import Any
 
-from PIL import Image
+
+def _load_pil_image():
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise RuntimeError(
+            "缺少图像处理依赖 Pillow，无法编码窗口截图。请安装 pillow 后重试（pip install pillow）。"
+        ) from exc
+    return Image
 
 from .ocr_worker import _read_packet, _watch_parent, _write_packet
 from .worker_job import WorkerJob, start_python_worker
@@ -282,6 +291,7 @@ def _wgc_frame(
             if geometry is not None and crop is None:
                 geometry_unverified = True
                 return
+            Image = _load_pil_image()
             with Image.frombytes("RGB", frame_size, frame.frame_buffer.tobytes(), "raw", "BGRX") as screenshot:
                 if crop is None:
                     png, size, original_size = _encode_wgc_image(screenshot)
@@ -310,7 +320,8 @@ def _wgc_frame(
     return png, size, original_size
 
 
-def _encode_wgc_image(image: Image.Image) -> tuple[bytes | None, tuple[int, int], tuple[int, int]]:
+def _encode_wgc_image(image: Any) -> tuple[bytes | None, tuple[int, int], tuple[int, int]]:
+    Image = _load_pil_image()
     original_size = image.size
     if not image.getbbox():
         return None, image.size, original_size

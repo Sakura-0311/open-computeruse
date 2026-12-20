@@ -3,7 +3,15 @@
 from io import BytesIO
 from math import ceil, floor
 
-from PIL import Image, ImageDraw, ImageFont
+
+def _load_pillow():
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError as exc:
+        raise RuntimeError(
+            "缺少图像处理依赖 Pillow，无法绘制控件编号标注。请安装 pillow 后重试（pip install pillow）。"
+        ) from exc
+    return Image, ImageDraw, ImageFont
 
 
 _CONTROLS = {
@@ -105,6 +113,7 @@ def ocr_marks(metadata: dict, ocr: dict) -> list[dict]:
 
 def annotate_capture(data: bytes, metadata: dict, marks: list[dict], source: str) -> tuple[bytes, dict]:
     """Draw numbered boxes in capture pixels, retaining physical coordinates for input."""
+    Image, ImageDraw, ImageFont = _load_pillow()
     with Image.open(BytesIO(data), formats=["PNG"]) as original, original.convert("RGB") as image:
         width, height = image.size
         if not marks:

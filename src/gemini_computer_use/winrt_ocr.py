@@ -5,7 +5,15 @@ from io import BytesIO
 from itertools import islice
 from threading import local
 
-from PIL import Image
+
+def _load_pil_image():
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise RuntimeError(
+            "缺少图像处理依赖 Pillow，无法执行 WinRT OCR。请安装 pillow 后重试（pip install pillow）。"
+        ) from exc
+    return Image
 
 
 _local = local()
@@ -58,6 +66,7 @@ def recognize(image: bytes, *, local_region: bool, cancelled=None):
     engine, limit = selected
     if cancelled and cancelled():
         raise InterruptedError
+    Image = _load_pil_image()
     with Image.open(BytesIO(image)) as source:
         width, height = source.size
         scale = 2 if local_region and width < 1200 and height < 400 and max(source.size) * 2 <= limit else 1

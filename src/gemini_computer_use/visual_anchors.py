@@ -12,14 +12,37 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageStat
+_UNSET = object()
+cv2: Any = _UNSET
+np: Any = _UNSET
 
-try:
-    import cv2  # type: ignore[import-not-found]
-    import numpy as np  # type: ignore[import-not-found]
-except Exception:  # pragma: no cover - optional runtime fallback
-    cv2 = None  # type: ignore[assignment]
-    np = None  # type: ignore[assignment]
+
+def _load_pillow():
+    try:
+        from PIL import Image, ImageStat
+    except ImportError as exc:
+        raise VisualAnchorError(
+            "缺少图像处理依赖 Pillow，无法裁剪或读取视觉锚点截图。请安装 pillow 后重试（pip install pillow）。",
+            code="PILLOW_UNAVAILABLE",
+        ) from exc
+    return Image, ImageStat
+
+
+def _load_opencv():
+    global cv2, np
+    if cv2 is _UNSET or np is _UNSET:
+        try:
+            import cv2 as _cv2  # type: ignore[import-not-found]
+            import numpy as _np  # type: ignore[import-not-found]
+        except Exception:  # pragma: no cover - optional runtime fallback
+            cv2 = None
+            np = None
+        else:
+            if cv2 is _UNSET:
+                cv2 = _cv2
+            if np is _UNSET:
+                np = _np
+    return cv2, np
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +74,8 @@ class _Candidate:
 
 def opencv_available() -> bool:
     """Return True when OpenCV and NumPy are importable."""
-    return cv2 is not None and np is not None
+    cv2_mod, np_mod = _load_opencv()
+    return cv2_mod is not None and np_mod is not None
 
 
 def validate_icon_id(icon_id: str) -> str:
@@ -84,6 +108,7 @@ def crop_icon_slice(
             f"Icon slice size must be between {MIN_ICON_SIZE} and {MAX_ICON_SIZE} pixels.",
             code="INVALID_ICON_SLICE",
         )
+    Image, ImageStat = _load_pillow()
     try:
         with Image.open(io.BytesIO(image_bytes)) as img:
             img_w, img_h = img.size
@@ -171,18 +196,19 @@ def match_icon(
     iou_threshold: float = 0.35,
 ) -> dict[str, Any]:
     """Run multi-scale normalized cross-correlation template matching with NMS."""
-    if not opencv_available():
+    cv2_mod, np_mod = _load_opencv()
+    if cv2_mod is None or np_mod is None:
         raise VisualAnchorError(
-            "OpenCV (cv2) is not available in this environment.",
+            "当前环境未安装 OpenCV/NumPy（cv2/numpy），无法执行视觉锚点匹配。请安装 opencv-python-headless numpy 后重试。",
             code="VISUAL_ANCHOR_UNAVAILABLE",
         )
     if not (0.6 <= float(threshold) <= 0.99):
         raise VisualAnchorError("threshold must be between 0.6 and 0.99.", code="INVALID_THRESHOLD")
 
-    screen_arr = np.frombuffer(screenshot_bytes, dtype=np.uint8)
-    tmpl_arr = np.frombuffer(template_bytes, dtype=np.uint8)
-    screen_img = cv2.imdecode(screen_arr, cv2.IMREAD_GRAYSCALE)
-    tmpl_img = cv2.imdecode(tmpl_arr, cv2.IMREAD_GRAYSCALE)
+    screen_arr = np_mod.frombuffer(screenshot_bytes, dtype=np_mod.uint8)
+    tmpl_arr = np_mod.frombuffer(template_bytes, dtype=np_mod.uint8)
+    screen_img = cv2_mod.imdecode(screen_arr, cv2_mod.IMREAD_GRAYSCALE)
+    tmpl_img = cv2_mod.imdecode(tmpl_arr, cv2_mod.IMREAD_GRAYSCALE)
     if screen_img is None or tmpl_img is None:
         raise VisualAnchorError("Failed to decode screenshot or icon template.", code="INVALID_ICON_SLICE")
 
@@ -190,7 +216,7 @@ def match_icon(
     th, tw = tmpl_img.shape[:2]
     if th <= 0 or tw <= 0 or sh <= 0 or sw <= 0:
         raise VisualAnchorError("Empty screenshot or icon template.", code="INVALID_ICON_SLICE")
-    if float(np.std(tmpl_img)) < 1e-3:
+    if float(np_mod.std(tmpl_img)) < 1e-3:
         raise VisualAnchorError(
             "Icon template has zero texture variance and cannot be matched reliably.",
             code="INVALID_ICON_SLICE",
@@ -204,20 +230,20 @@ def match_icon(
         rh = int(round(th * scale))
         if rw < 8 or rh < 8 or rw > sw or rh > sh:
             continue
-        interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
-        resized = tmpl_img if (rw == tw and rh == th) else cv2.resize(tmpl_img, (rw, rh), interpolation=interp)
-        res = cv2.matchTemplate(screen_img, resized, cv2.TM_CCOEFF_NORMED)
-        res = np.nan_to_num(res, nan=0.0, posinf=0.0, neginf=0.0)
-        _, max_val, _, _ = cv2.minMaxLoc(res)
+        interp = cv2_mod.INTER_AREA if scale < 1.0 else cv2_mod.INTER_LINEAR
+        resized = tmpl_img if (rw == tw and rh == th) else cv2_mod.resize(tmpl_img, (rw, rh), interpolation=interp)
+        res = cv2_mod.matchTemplate(screen_img, resized, cv2_mod.TM_CCOEFF_NORMED)
+        res = np_mod.nan_to_num(res, nan=0.0, posinf=0.0, neginf=0.0)
+        _, max_val, _, _ = cv2_mod.minMaxLoc(res)
         if float(max_val) > best_score:
             best_score = float(max_val)
 
-        ys, xs = np.where(res >= float(threshold))
+        ys, xs = np_mod.where(res >= float(threshold))
         if len(xs) == 0:
             continue
         scores = res[ys, xs]
         if len(scores) > 200:
-            top_idx = np.argpartition(scores, -200)[-200:]
+            top_idx = np_mod.argpartition(scores, -200)[-200:]
             xs = xs[top_idx]
             ys = ys[top_idx]
             scores = scores[top_idx]

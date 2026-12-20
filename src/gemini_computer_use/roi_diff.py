@@ -18,7 +18,15 @@ on the strength of this check alone.
 
 from io import BytesIO
 
-from PIL import Image, ImageChops
+
+def _load_pillow():
+    try:
+        from PIL import Image, ImageChops
+    except ImportError as exc:
+        raise RuntimeError(
+            "缺少图像处理依赖 Pillow，无法执行画面变化比对。请安装 pillow 后重试（pip install pillow）。"
+        ) from exc
+    return Image, ImageChops
 
 
 DEFAULT_MARGIN_RATIO = 0.5
@@ -76,6 +84,7 @@ def roi_changed(
     left, top, right, bottom = roi
     if right <= left or bottom <= top:
         return True
+    Image, ImageChops = _load_pillow()
     with Image.open(BytesIO(before_png)) as before_image, Image.open(BytesIO(after_png)) as after_image:
         if before_image.size != after_image.size:
             return True

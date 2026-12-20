@@ -16,7 +16,15 @@ import threading
 import time
 from typing import Any, Callable
 
-from PIL import Image, ImageDraw, ImageFont
+
+def _load_pillow():
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError as exc:
+        raise RuntimeError(
+            "缺少图像处理依赖 Pillow，无法处理 macOS 截图或 OCR。请安装 pillow 后重试（pip install pillow）。"
+        ) from exc
+    return Image, ImageDraw, ImageFont
 
 from .macos_permissions import (
     MACOS_ACCESSIBILITY_DENIED,
@@ -275,6 +283,7 @@ def recognize_text_from_image_bytes(
     if not is_macos():
         raise RuntimeError("Vision OCR is only available on macOS.")
     started = time.monotonic()
+    Image, _, _ = _load_pillow()
     with Image.open(BytesIO(image_bytes)) as img:
         working = img
         offset_x, offset_y = 0, 0
@@ -355,7 +364,8 @@ def recognize_text_from_image_bytes(
     }
 
 
-def _find_macos_test_font(size: int = 28) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
+def _find_macos_test_font(size: int = 28) -> Any:
+    _, _, ImageFont = _load_pillow()
     for candidate in _MACOS_CJK_FONT_CANDIDATES:
         if Path(candidate).is_file():
             try:
@@ -371,6 +381,7 @@ def run_vision_ocr_self_test() -> dict[str, Any]:
         return {"ok": False, "skipped": True, "reason": "Not running on macOS.", "elapsed_ms": 0.0}
     started = time.monotonic()
     try:
+        Image, ImageDraw, _ = _load_pillow()
         img = Image.new("RGB", (480, 120), color=(255, 255, 255))
         draw = ImageDraw.Draw(img)
         font = _find_macos_test_font(30)
@@ -814,6 +825,7 @@ class MacOSBackend:
         if not png_bytes:
             raise RuntimeError(f"Failed to capture macOS window {window_id}.")
 
+        Image, _, _ = _load_pillow()
         with Image.open(BytesIO(png_bytes)) as img:
             w_px, h_px = img.size
 

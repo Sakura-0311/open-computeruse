@@ -16,7 +16,17 @@ import subprocess
 import threading
 import time
 from urllib.parse import urlsplit
-from PIL import Image
+
+
+def _load_pil_image():
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise ActionRejected(
+            "缺少图像处理依赖 Pillow，无法处理截图像素。请安装 pillow 后重试（pip install pillow）。",
+            code="pillow_unavailable",
+        ) from exc
+    return Image
 
 from .adapter_registry import load_adapter_selector, requires_ocr
 from .application_policy import (
@@ -132,6 +142,7 @@ def point_pixels(png: bytes, rect: list[int], x: int, y: int) -> tuple:
     left, top, right, bottom = rect
     if not (left <= x < right and top <= y < bottom):
         raise ActionRejected("Select a coordinate inside the captured client area.")
+    Image = _load_pil_image()
     with Image.open(BytesIO(png)) as image:
         column = (x - left) * image.width // (right - left)
         row = (y - top) * image.height // (bottom - top)
@@ -2059,6 +2070,7 @@ class Desktop:
         auto_icon = None
         if not is_pwd and isinstance(saved.get("image"), (bytes, bytearray)) and isinstance(saved.get("rect"), (list, tuple)):
             try:
+                Image = _load_pil_image()
                 with Image.open(BytesIO(saved["image"])) as cap_img:
                     cap_size = cap_img.size
                 cx, cy = _capture_point(cap_size, saved["rect"], x, y)
@@ -2136,6 +2148,7 @@ class Desktop:
         rect = metadata.get("rect") or window.get("rect")
         if not isinstance(rect, (list, tuple)) or len(rect) != 4:
             raise ActionRejected("Window capture did not include a valid rect.", code="INVALID_ICON_SLICE")
+        Image = _load_pil_image()
         with Image.open(BytesIO(image_bytes)) as img:
             cap_w, cap_h = img.size
         cx, cy = _capture_point((int(cap_w), int(cap_h)), list(rect), x, y)

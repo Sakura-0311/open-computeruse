@@ -1596,7 +1596,13 @@ class CdpAttachedBrowser:
 
     def connect(self, cdp_url: str, *, tab_hint: str | None = None) -> dict[str, Any]:
         safe_url = validate_cdp_url(cdp_url)
-        from playwright.sync_api import Error as PlaywrightError, sync_playwright
+        try:
+            from playwright.sync_api import Error as PlaywrightError, sync_playwright
+        except ImportError:
+            raise BrowserError(
+                "当前环境未安装 Playwright，无法连接浏览器 CDP。请先安装 playwright 后重试（pip install playwright）。",
+                code="PLAYWRIGHT_UNAVAILABLE",
+            ) from None
         self._playwright_error = PlaywrightError
         try:
             pw = sync_playwright().start()

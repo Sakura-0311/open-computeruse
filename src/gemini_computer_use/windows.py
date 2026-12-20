@@ -23,7 +23,16 @@ import subprocess
 import sys
 import time
 
-from PIL import Image, ImageGrab
+
+def _load_pillow():
+    try:
+        from PIL import Image, ImageGrab
+    except ImportError as exc:
+        raise WindowsObservationError(
+            "pillow_unavailable",
+            "缺少图像处理依赖 Pillow，无法截图或裁剪 OCR 区域。请安装 pillow 后重试（pip install pillow）。",
+        ) from exc
+    return Image, ImageGrab
 
 from .application_policy import observed_executable_identity
 from .background_worker import BackgroundError, request_background
@@ -1312,6 +1321,7 @@ class WindowsObserver:
         width, height = bounds[2] - bounds[0], bounds[3] - bounds[1]
         if min(width, height) <= 0 or width * height > 40_000_000:
             raise WindowsObservationError("capture_size", "The window has an unsupported capture size.")
+        Image, ImageGrab = _load_pillow()
         try:
             with ImageGrab.grab(window=hwnd) as screenshot:
                 original_size = screenshot.size
@@ -1451,6 +1461,7 @@ class WindowsObserver:
         left, top, right, bottom = region
         if not (0 <= left < right <= width and 0 <= top < bottom <= height):
             raise WindowsObservationError("invalid_ocr_region", "The OCR region must be nonempty and inside the PNG.")
+        Image, _ = _load_pillow()
         try:
             with Image.open(BytesIO(image)) as frame:
                 if frame.size != (width, height):
