@@ -99,7 +99,7 @@ def test_get_app_state_dir_windows_and_macos(monkeypatch: pytest.MonkeyPatch, tm
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
     with patch.object(platform_compat.sys, "platform", "win32"):
         win_dir = platform_compat.get_app_state_dir()
-        assert win_dir == (tmp_path / "LocalAppData" / "GeminiComputerUseMCP").resolve()
+        assert win_dir == (tmp_path / "LocalAppData" / "OpenComputerUse").resolve()
 
     with (
         patch.object(platform_compat.sys, "platform", "darwin"),
@@ -107,7 +107,7 @@ def test_get_app_state_dir_windows_and_macos(monkeypatch: pytest.MonkeyPatch, tm
     ):
         mac_dir = platform_compat.get_app_state_dir()
         assert mac_dir == (
-            tmp_path / "Users" / "alice" / "Library" / "Application Support" / "GeminiComputerUseMCP"
+            tmp_path / "Users" / "alice" / "Library" / "Application Support" / "OpenComputerUse"
         ).resolve()
 
     override = tmp_path / "custom-state"
