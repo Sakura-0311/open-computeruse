@@ -26,6 +26,7 @@ from .browser_executor import BrowserExecutors, IsolatedLease
 from .browser_routing import BrowserRoutes
 from .cli_dispatcher import CliDispatcher
 from .coordination import CoordinationHub
+from .gemini_subagent import GeminiSubagentManager
 from .endpoint import load_tunnel_extension_config
 from .oauth import default_user_data_dir
 from .tab_leases import TabError
@@ -105,11 +106,12 @@ class Controls:
                     coordination_db_path = state.folder / "coordination.db"
         self.hub = CoordinationHub(db_path=coordination_db_path)
         self.dispatcher = CliDispatcher(self.hub)
+        self.gemini_subagents = GeminiSubagentManager(controls=self, state=state, hub=self.hub)
         self.tailscale_funnel = TailscaleFunnelManager()
         self._active_public_base_url: str | None = None
         self._funnel_owned: bool = False
         self._public_url_listener = None
-        self._emergency_stop_listeners: list = []
+        self._emergency_stop_listeners: list = [self.gemini_subagents.emergency_stop]
         self._session_aliases: dict[str, str] = {}
         approval_settings = ApprovalSettings.from_config(state.config)
         self.desktop_backend = create_desktop_backend(tesseract_path=state.optional_path("tesseract_path"))
@@ -475,6 +477,8 @@ class Controls:
                 self.worker.submit(self._release_browser)
             self._control_changed.notify_all()
         self.update_monitor.stop()
+        with suppress(Exception):
+            self.gemini_subagents.shutdown()
         try:
             if self.shell_worker is not None:
                 self.shell_worker.shutdown(wait=True, cancel_futures=False)

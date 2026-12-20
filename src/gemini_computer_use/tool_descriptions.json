@@ -275,6 +275,10 @@
     "group": "desktop_core",
     "description": "Spawn, inspect, list, stream logs from, or cancel controlled local CLI agent adapters (codex, claude, agy, gemini) inside isolated Job Objects."
   },
+  "gemini_subagent": {
+    "group": "desktop_core",
+    "description": "Queue strictly serial, isolated Gemini subagent tasks per account (concurrency hardcoded to 1, exclusive gemini_account Swarm lock, immediate full-queue halt on rate limits/challenges), with audited Full Access data_roots file edits and one-click rollback."
+  },
   "click_text": {
     "group": "desktop_core",
     "description": "Click visible text in the leased window using local OCR (no image uploaded), returning uia_delta."
@@ -289,7 +293,7 @@
   },
   "call_extended_tool": {
     "group": "desktop_core",
-    "description": "Invoke any hidden tool via tool_name + arguments_json. Groups: [coord] agent_register, hub_lock, hub_mail, hub_task, hub_dispatch [background] inspect_background_window, background_invoke, background_toggle, background_expand_collapse, background_set_value, background_scroll [desktop] list_windows, select_window, select_foreground, focus_window, get_screen_state, observe_window, observe_compact, click_element, click, capture_icon_anchor, drag, scroll, type_text, press_keys, fill_field, select_menu_item, read_window_ocr, match_template, match_screen, read_clipboard, write_clipboard, paste_text [browser] browser_run, browser_isolated_start, browser_isolated_navigate, browser_isolated_snapshot, browser_isolated_screenshot, browser_isolated_click, browser_isolated_type, browser_isolated_select, browser_isolated_scroll, browser_isolated_batch_actions, browser_isolated_download, browser_isolated_handoff, browser_isolated_close [system] begin_desktop_session, get_audit_log, emergency_stop, read_workspace_file, create_workspace_file, workspace_read, workspace_write, move_workspace_file, run_powershell, set_application_policy, add_trusted_app, remove_trusted_app."
+    "description": "Invoke any hidden tool via tool_name + arguments_json. Groups: [coord] agent_register, hub_lock, hub_mail, hub_task, hub_dispatch, gemini_subagent [background] inspect_background_window, background_invoke, background_toggle, background_expand_collapse, background_set_value, background_scroll [desktop] list_windows, select_window, select_foreground, focus_window, get_screen_state, observe_window, observe_compact, click_element, click, capture_icon_anchor, drag, scroll, type_text, press_keys, fill_field, select_menu_item, read_window_ocr, match_template, match_screen, read_clipboard, write_clipboard, paste_text [browser] browser_run, browser_isolated_start, browser_isolated_navigate, browser_isolated_snapshot, browser_isolated_screenshot, browser_isolated_click, browser_isolated_type, browser_isolated_select, browser_isolated_scroll, browser_isolated_batch_actions, browser_isolated_download, browser_isolated_handoff, browser_isolated_close [system] begin_desktop_session, get_audit_log, emergency_stop, read_workspace_file, create_workspace_file, workspace_read, workspace_write, move_workspace_file, run_powershell, set_application_policy, add_trusted_app, remove_trusted_app."
   },
   "capture_icon_anchor": {
     "group": "desktop_core",

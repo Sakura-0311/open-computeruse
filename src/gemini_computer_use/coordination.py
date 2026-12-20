@@ -77,8 +77,16 @@ def parse_lock_resource(resource: str) -> tuple[str, str, str]:
             raise ValueError(f"Lock browser resource requires a compact non-empty scope (got {raw!r}).")
         canonical = f"browser:{scope}"
         return canonical, "browser", canonical
+    if raw.startswith("gemini_account:"):
+        acct = raw[15:].strip().lower()
+        if not acct or any(ch.isspace() for ch in acct):
+            raise ValueError(f"Lock gemini_account resource requires a non-empty account id (got {raw!r}).")
+        if not all(ch.isalnum() or ch in "-_@." for ch in acct):
+            raise ValueError(f"Lock gemini_account resource contains invalid characters (got {raw!r}).")
+        canonical = f"gemini_account:{acct}"
+        return canonical, "gemini_account", canonical
     raise ValueError(
-        "Unsupported lock resource. Use 'foreground_input', 'clipboard', 'window:<hwnd>', 'browser:<scope>', 'browser_tab:<id>', or 'path:<absolute_path>'."
+        "Unsupported lock resource. Use 'foreground_input', 'clipboard', 'window:<hwnd>', 'browser:<scope>', 'browser_tab:<id>', 'gemini_account:<id>', or 'path:<absolute_path>'."
     )
 
 

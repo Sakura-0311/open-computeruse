@@ -14,7 +14,7 @@ REAL_TAB_PROFILE = "gemini_v1_real_tab"
 REAL_TAB_GROUP = "browser_real_tab"
 _ESSENTIAL = frozenset({
     "get_status", "get_audit_log", "emergency_stop", "end_desktop_session",
-    "agent_register", "hub_lock", "hub_mail", "hub_task", "hub_dispatch",
+    "agent_register", "hub_lock", "hub_mail", "hub_task", "hub_dispatch", "gemini_subagent",
 })
 _LEAN = frozenset({
     "select_and_observe", "batch_actions", "click_text", "wait_text", "end_desktop_session",
@@ -28,7 +28,7 @@ _PROFILE_ALIASES = {
 _COMPACT = frozenset({
     "get_status", "list_windows", "select_window", "select_and_observe", "observe_window", "read_window_ocr",
     "click_element", "click", "batch_actions", "playbook", "end_desktop_session",
-    "agent_register", "hub_lock", "hub_mail", "hub_task", "hub_dispatch",
+    "agent_register", "hub_lock", "hub_mail", "hub_task", "hub_dispatch", "gemini_subagent",
 })
 _OPTIONAL = frozenset({"browser_run", "paste_text", "workspace_read", "workspace_write"})
 _TEMPLATE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
