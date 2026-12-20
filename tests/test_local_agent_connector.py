@@ -1,12 +1,16 @@
-"""Tests for LocalAgentConnector.cs (stdio-only, absolute uvx, Claude CLI), UpdateManager .git guard, and serve_stdio full-access fallback."""
+"""Tests for LocalAgentConnector.cs (stdio + local HTTP, absolute uvx, Claude CLI, ACL tightening, rotate sync, revoke cleanup, real ProbeHttp), UpdateManager .git guard, and serve_stdio full-access fallback."""
 
 from __future__ import annotations
 
+import http.server
+import json
 import os
 from pathlib import Path
+import socketserver
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -19,6 +23,8 @@ TEST_HARNESS_CS = r"""
 using System;
 using System.IO;
 using System.Collections.Generic;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using GeminiMcpDesktop;
 
 namespace GeminiMcpDesktop {
@@ -47,27 +53,27 @@ class Harness {
 
     static int RunAll(string[] args) {
         string tmp = args[0];
+        string httpUrl = args.Length > 1 ? args[1] : "";
         string bakDir = Path.Combine(tmp, "backups");
 
-        // Create a dummy executable file to represent an installed uvx absolute path.
         string binDir = Path.Combine(tmp, "bin");
         Directory.CreateDirectory(binDir);
         string fakeUvx = Path.Combine(binDir, "uvx.exe");
         File.WriteAllText(fakeUvx, "stub");
 
-        // 1. Undetected agents => empty list (even if stale ~/.claude.json exists without claude CLI)
+        // 1. Undetected agents => empty list
         string emptyHome = Path.Combine(tmp, "empty-home");
         Directory.CreateDirectory(emptyHome);
         File.WriteAllText(Path.Combine(emptyHome, ".claude.json"), "{}\n");
         var none = LocalAgentConnector.DetectInstalledAgents(emptyHome, emptyHome, emptyHome, "");
         Assert(none.Count == 0, "Expected 0 agents when no CLI/app installed, got " + none.Count);
 
-        // 2. Missing uvx => ResolveUvxAbsolutePath returns null & EnableAgent refuses without touching file
+        // 2. Missing uvx => ResolveUvxAbsolutePath returns null
         Assert(LocalAgentConnector.ResolveUvxAbsolutePath("", emptyHome, emptyHome) == null, "Expected null uvx when missing");
         Assert(string.Equals(LocalAgentConnector.ResolveUvxAbsolutePath(binDir, emptyHome, emptyHome), fakeUvx, StringComparison.OrdinalIgnoreCase),
             "Expected absolute uvx path from PATH");
 
-        // 3. Codex: missing uvx refuses write; valid absolute uvx writes absolute path + --no-bridge; disable restores byte-for-byte
+        // 3. Codex stdio: missing uvx refuses write; valid absolute uvx writes absolute path + --no-bridge; disable restores verbatim
         string codexHome = Path.Combine(tmp, "codex-home");
         Directory.CreateDirectory(Path.Combine(codexHome, ".codex"));
         string codexPath = Path.Combine(codexHome, ".codex", "config.toml");
@@ -76,11 +82,11 @@ class Harness {
         var detected = LocalAgentConnector.DetectInstalledAgents(codexHome, codexHome, codexHome, "");
         Assert(detected.Count == 1 && detected[0].Id == "codex", "Expected only codex");
 
-        var rMissing = LocalAgentConnector.EnableAgent(detected[0], (string)null, bakDir);
+        var rMissing = LocalAgentConnector.EnableAgent(detected[0], LocalAgentTransport.Stdio, null, null, null, bakDir);
         Assert(!rMissing.Ok && rMissing.Message.Contains("uvx"), "Expected missing uvx error");
         Assert(File.ReadAllText(codexPath) == origToml, "File must not change when uvx is missing");
 
-        var rOn = LocalAgentConnector.EnableAgent(detected[0], fakeUvx, bakDir);
+        var rOn = LocalAgentConnector.EnableAgent(detected[0], LocalAgentTransport.Stdio, fakeUvx, null, null, bakDir);
         Assert(rOn.Ok, "Codex enable failed: " + rOn.Message);
         Assert(!string.IsNullOrEmpty(rOn.BackupPath) && File.Exists(rOn.BackupPath), "Backup missing for Codex");
         string afterTomlOn = File.ReadAllText(codexPath);
@@ -94,7 +100,37 @@ class Harness {
         Assert(rOff.Ok, "Codex disable failed: " + rOff.Message);
         Assert(File.ReadAllText(codexPath) == origToml, "Codex TOML not restored verbatim after disable");
 
-        // 4. Antigravity JSON merge preserves key order, writes absolute uvx, removes only open-computeruse, rejects broken JSON
+        // 3b. Codex HTTP: writes local_http token, tightens NTFS ACL to current user, syncs after rotation, cleans up after revocation
+        string tok1 = "gcu-fal.TOKEN_ONE_123456";
+        string tok2 = "gcu-fal.TOKEN_TWO_654321";
+        var rHttpEmpty = LocalAgentConnector.EnableAgent(detected[0], LocalAgentTransport.LocalHttp, null, "", httpUrl, bakDir);
+        Assert(!rHttpEmpty.Ok, "Empty HTTP token must be refused");
+
+        var rHttpOn = LocalAgentConnector.EnableAgent(detected[0], LocalAgentTransport.LocalHttp, null, tok1, httpUrl, bakDir);
+        Assert(rHttpOn.Ok, "Codex HTTP enable failed: " + rHttpOn.Message);
+        string codexHttpText = File.ReadAllText(codexPath);
+        Assert(codexHttpText.Contains("url = \"" + httpUrl + "\""), "Codex HTTP url missing: " + codexHttpText);
+        Assert(codexHttpText.Contains("Bearer " + tok1), "Codex HTTP token missing");
+        LocalAgentConnector.RefreshAgentConfigState(detected[0]);
+        Assert(detected[0].DetectedTransport == LocalAgentTransport.LocalHttp, "Expected detected transport LocalHttp");
+
+        var acl = File.GetAccessControl(codexPath);
+        Assert(acl.AreAccessRulesProtected, "NTFS ACL inheritance must be disabled after HTTP token write");
+        var rules = acl.GetAccessRules(true, false, typeof(SecurityIdentifier));
+        var currentSid = WindowsIdentity.GetCurrent().User;
+        Assert(rules.Count == 1 && ((FileSystemAccessRule)rules[0]).IdentityReference.Equals(currentSid),
+            "Expected only current user in NTFS ACL after HTTP write, count=" + rules.Count);
+
+        var syncRes = LocalAgentConnector.SyncHttpAgentsAfterRotation(detected, tok2, httpUrl, bakDir);
+        Assert(syncRes.Count == 1 && File.ReadAllText(codexPath).Contains(tok2) && !File.ReadAllText(codexPath).Contains(tok1),
+            "Rotate sync did not replace old token with new token");
+
+        var cleanRes = LocalAgentConnector.CleanupHttpAgentsAfterRevocation(detected, bakDir);
+        Assert(cleanRes.Count == 1 && !File.ReadAllText(codexPath).Contains("open-computeruse"),
+            "Revoke cleanup did not remove HTTP entry");
+        Assert(File.ReadAllText(codexPath) == origToml, "Codex TOML not restored after HTTP revoke cleanup");
+
+        // 4. Antigravity JSON merge (stdio + HTTP) preserves key order, rejects broken JSON
         string agHome = Path.Combine(tmp, "ag-home");
         string agCfgDir = Path.Combine(agHome, ".gemini", "config");
         Directory.CreateDirectory(agCfgDir);
@@ -103,13 +139,20 @@ class Harness {
         File.WriteAllText(agCfgPath, origJson);
         var agAgents = LocalAgentConnector.DetectInstalledAgents(agHome, agHome, agHome, "");
         Assert(agAgents.Count == 1 && agAgents[0].Id == "antigravity", "Expected antigravity");
-        var agOn = LocalAgentConnector.EnableAgent(agAgents[0], fakeUvx, bakDir);
+        var agOn = LocalAgentConnector.EnableAgent(agAgents[0], LocalAgentTransport.Stdio, fakeUvx, null, null, bakDir);
         Assert(agOn.Ok, "AG enable failed: " + agOn.Message);
         string agAfterOn = File.ReadAllText(agCfgPath);
         Assert(agAfterOn.IndexOf("\"zeta\"") < agAfterOn.IndexOf("\"alpha\""), "Existing key order changed!");
         Assert(agAfterOn.Contains("\"customTop\": 42"), "Top-level key lost!");
         Assert(agAfterOn.Contains(fakeUvx.Replace("\\", "\\\\")), "Absolute uvx path not written in JSON");
         Assert(agAfterOn.Contains("\"--no-bridge\""), "--no-bridge missing in JSON");
+
+        var agHttpOn = LocalAgentConnector.EnableAgent(agAgents[0], LocalAgentTransport.LocalHttp, null, tok1, httpUrl, bakDir);
+        Assert(agHttpOn.Ok, "AG HTTP enable failed: " + agHttpOn.Message);
+        string agHttpText = File.ReadAllText(agCfgPath);
+        Assert(agHttpText.Contains("\"serverUrl\"") && agHttpText.Contains("Bearer " + tok1), "AG HTTP entry missing: " + agHttpText);
+        LocalAgentConnector.RefreshAgentConfigState(agAgents[0]);
+        Assert(agAgents[0].DetectedTransport == LocalAgentTransport.LocalHttp, "Expected AG detected transport LocalHttp");
 
         var agOff = LocalAgentConnector.DisableAgent(agAgents[0], bakDir);
         Assert(agOff.Ok, "AG disable failed: " + agOff.Message);
@@ -118,11 +161,11 @@ class Harness {
 
         string brokenJson = "{ broken json ::: ";
         File.WriteAllText(agCfgPath, brokenJson);
-        var agBroken = LocalAgentConnector.EnableAgent(agAgents[0], fakeUvx, bakDir);
+        var agBroken = LocalAgentConnector.EnableAgent(agAgents[0], LocalAgentTransport.Stdio, fakeUvx, null, null, bakDir);
         Assert(!agBroken.Ok, "Broken JSON should fail");
         Assert(File.ReadAllText(agCfgPath) == brokenJson, "Broken JSON was mutated!");
 
-        // 5. Claude Code uses `claude mcp add --scope user` / `claude mcp remove --scope user` and never edits ~/.claude.json directly
+        // 5. Claude Code uses `claude mcp add` (stdio & HTTP) / `claude mcp remove` and never edits ~/.claude.json directly
         string claudeHome = Path.Combine(tmp, "claude-home");
         Directory.CreateDirectory(claudeHome);
         string claudeJsonPath = Path.Combine(claudeHome, ".claude.json");
@@ -134,18 +177,30 @@ class Harness {
 
         var claudeAgents = LocalAgentConnector.DetectInstalledAgents(claudeHome, claudeHome, claudeHome, binDir);
         Assert(claudeAgents.Count == 1 && claudeAgents[0].Id == "claude-code" && claudeAgents[0].UsesClaudeCli, "Expected claude-code CLI descriptor");
-        var clOn = LocalAgentConnector.EnableAgent(claudeAgents[0], fakeUvx, bakDir);
-        Assert(clOn.Ok, "Claude enable failed: " + clOn.Message);
+        var clOn = LocalAgentConnector.EnableAgent(claudeAgents[0], LocalAgentTransport.Stdio, fakeUvx, null, null, bakDir);
+        Assert(clOn.Ok, "Claude stdio enable failed: " + clOn.Message);
+        var clHttp = LocalAgentConnector.EnableAgent(claudeAgents[0], LocalAgentTransport.LocalHttp, null, tok1, httpUrl, bakDir);
+        Assert(clHttp.Ok, "Claude HTTP enable failed: " + clHttp.Message);
         var clOff = LocalAgentConnector.DisableAgent(claudeAgents[0], bakDir);
         Assert(clOff.Ok, "Claude disable failed: " + clOff.Message);
         Assert(File.ReadAllText(claudeJsonPath) == sentinelClaudeJson, "~/.claude.json must NOT be modified directly!");
         string logText = File.ReadAllText(claudeLog);
         Assert(logText.Contains("mcp add --scope user open-computeruse -- " + fakeUvx + " --from open-computeruse open-computeruse --stdio --no-bridge"),
             "Unexpected claude add args: " + logText);
+        Assert(logText.Contains("mcp add --transport http --scope user open-computeruse " + httpUrl),
+            "Unexpected claude http add args: " + logText);
         Assert(logText.Contains("mcp remove --scope user open-computeruse"),
             "Unexpected claude remove args: " + logText);
 
-        // 6. UpdateManager.IsGitWorkingTree checks directory, worktree file, and normal dir
+        // 6. Real HTTP probe against local mock MCP endpoint (valid token succeeds, bad token fails 401)
+        if (!string.IsNullOrEmpty(httpUrl)) {
+            var pOk = LocalAgentConnector.ProbeHttp(httpUrl, tok2);
+            Assert(pOk.Ok && pOk.Message.Contains("get_status"), "Expected ProbeHttp to call get_status and succeed: " + pOk.Message);
+            var pBad = LocalAgentConnector.ProbeHttp(httpUrl, "gcu-fal.WRONG");
+            Assert(!pBad.Ok && pBad.Message.Contains("401"), "Expected ProbeHttp to fail with 401 on wrong token: " + pBad.Message);
+        }
+
+        // 7. UpdateManager.IsGitWorkingTree checks directory, worktree file, and normal dir
         string normDir = Path.Combine(tmp, "norm-dir");
         Directory.CreateDirectory(normDir);
         Assert(!UpdateManager.IsGitWorkingTree(normDir), "Normal dir falsely flagged as git");
@@ -164,36 +219,88 @@ class Harness {
 """
 
 
+def _start_mock_mcp_server(expected_token: str):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            auth = self.headers.get("Authorization", "")
+            if auth != f"Bearer {expected_token}":
+                body = b'{"error":"unauthorized"}'
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8")
+            msg = json.loads(raw)
+            method = msg.get("method", "")
+            if method == "initialize":
+                resp = {"jsonrpc": "2.0", "id": msg.get("id"), "result": {"protocolVersion": "2025-03-26", "capabilities": {}}}
+            elif method == "notifications/initialized":
+                self.send_response(202)
+                self.end_headers()
+                return
+            elif method == "tools/list":
+                resp = {"jsonrpc": "2.0", "id": msg.get("id"), "result": {"tools": [{"name": "get_status"}]}}
+            elif method == "tools/call":
+                resp = {"jsonrpc": "2.0", "id": msg.get("id"), "result": {"content": [{"type": "text", "text": "ok"}], "isError": False}}
+            else:
+                resp = {"jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": -32601, "message": "not found"}}
+            data = json.dumps(resp).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Mcp-Session-Id", "sess-test-1")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    srv = socketserver.TCPServer(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    return srv, f"http://127.0.0.1:{port}/mcp"
+
+
 @unittest.skipUnless(sys.platform == "win32" and CSC_PATH.is_file(), "Requires Windows .NET Framework csc.exe")
 class LocalAgentConnectorTests(unittest.TestCase):
     def test_csharp_connector_and_git_guard(self):
-        with TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            harness_cs = tmp_path / "Harness.cs"
-            harness_exe = tmp_path / "Harness.exe"
-            harness_cs.write_text(TEST_HARNESS_CS, encoding="utf-8")
+        srv, url = _start_mock_mcp_server("gcu-fal.TOKEN_TWO_654321")
+        try:
+            with TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                harness_cs = tmp_path / "Harness.cs"
+                harness_exe = tmp_path / "Harness.exe"
+                harness_cs.write_text(TEST_HARNESS_CS, encoding="utf-8")
 
-            fw_dir = CSC_PATH.parent
-            cmd = [
-                str(CSC_PATH),
-                "/nologo",
-                "/target:exe",
-                "/platform:x64",
-                "/langversion:5",
-                "/codepage:65001",
-                f"/out:{harness_exe}",
-                f"/reference:{fw_dir / 'System.Web.Extensions.dll'}",
-                f"/reference:{fw_dir / 'System.IO.Compression.FileSystem.dll'}",
-                str(REPO_ROOT / "desktop" / "LocalAgentConnector.cs"),
-                str(REPO_ROOT / "desktop" / "UpdateManager.cs"),
-                str(harness_cs),
-            ]
-            compile_res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-            self.assertEqual(compile_res.returncode, 0, msg=compile_res.stdout + "\n" + compile_res.stderr)
+                fw_dir = CSC_PATH.parent
+                cmd = [
+                    str(CSC_PATH),
+                    "/nologo",
+                    "/target:exe",
+                    "/platform:x64",
+                    "/langversion:5",
+                    "/codepage:65001",
+                    f"/out:{harness_exe}",
+                    f"/reference:{fw_dir / 'System.Web.Extensions.dll'}",
+                    f"/reference:{fw_dir / 'System.IO.Compression.FileSystem.dll'}",
+                    str(REPO_ROOT / "desktop" / "AppPaths.cs"),
+                    str(REPO_ROOT / "desktop" / "LocalAgentConnector.cs"),
+                    str(REPO_ROOT / "desktop" / "UpdateManager.cs"),
+                    str(harness_cs),
+                ]
+                compile_res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                self.assertEqual(compile_res.returncode, 0, msg=compile_res.stdout + "\n" + compile_res.stderr)
 
-            run_res = subprocess.run([str(harness_exe), str(tmp_path)], capture_output=True, text=True, timeout=30)
-            self.assertEqual(run_res.returncode, 0, msg=run_res.stdout + "\n" + run_res.stderr)
-            self.assertIn("ALL_CSHARP_TESTS_OK", run_res.stdout)
+                run_res = subprocess.run([str(harness_exe), str(tmp_path), url], capture_output=True, text=True, timeout=30)
+                self.assertEqual(run_res.returncode, 0, msg=run_res.stdout + "\n" + run_res.stderr)
+                self.assertIn("ALL_CSHARP_TESTS_OK", run_res.stdout)
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 class ServeStdioFullAccessFallbackTests(unittest.TestCase):

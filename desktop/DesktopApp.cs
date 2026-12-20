@@ -214,6 +214,30 @@ namespace GeminiMcpDesktop
         private readonly TextBlock localAgentEmptyText;
         private readonly TextBlock localAgentFeedback;
         private readonly Button localAgentRefreshButton;
+        private readonly Button agentTransportStdioButton;
+        private readonly Button agentTransportHttpButton;
+        private LocalAgentTransport selectedAgentTransport = LocalAgentTransport.Stdio;
+        private readonly Border fullAccessTokensCard;
+        private readonly Button tokensRefreshButton;
+        private readonly CheckBox remoteAccessSwitchToggle;
+        private readonly ComboBox remoteAccessHoursCombo;
+        private readonly TextBlock remoteAccessStatusText;
+        private readonly Border localTokenBadge;
+        private readonly TextBlock localTokenBadgeText;
+        private readonly TextBlock localTokenPreview;
+        private readonly TextBlock localTokenAudit;
+        private readonly Button localTokenCopyButton;
+        private readonly Button localTokenRotateButton;
+        private readonly Button localTokenRevokeButton;
+        private readonly Border tunnelTokenBadge;
+        private readonly TextBlock tunnelTokenBadgeText;
+        private readonly TextBlock tunnelTokenPreview;
+        private readonly TextBlock tunnelTokenAudit;
+        private readonly Button tunnelTokenCopyButton;
+        private readonly Button tunnelTokenRotateButton;
+        private readonly Button tunnelTokenRevokeButton;
+        private readonly TextBlock tokensFeedback;
+        private bool suppressRemoteSwitchEvents;
         private List<LocalAgentDescriptor> detectedAgents = new List<LocalAgentDescriptor>();
         private readonly Dictionary<string, bool> agentTestingIds = new Dictionary<string, bool>(StringComparer.Ordinal);
         private bool suppressAgentToggleEvents;
@@ -347,6 +371,28 @@ namespace GeminiMcpDesktop
             localAgentEmptyText = Find<TextBlock>("LocalAgentEmptyText");
             localAgentFeedback = Find<TextBlock>("LocalAgentFeedback");
             localAgentRefreshButton = Find<Button>("LocalAgentRefreshButton");
+            agentTransportStdioButton = Find<Button>("AgentTransportStdioButton");
+            agentTransportHttpButton = Find<Button>("AgentTransportHttpButton");
+            fullAccessTokensCard = Find<Border>("FullAccessTokensCard");
+            tokensRefreshButton = Find<Button>("TokensRefreshButton");
+            remoteAccessSwitchToggle = Find<CheckBox>("RemoteAccessSwitchToggle");
+            remoteAccessHoursCombo = Find<ComboBox>("RemoteAccessHoursCombo");
+            remoteAccessStatusText = Find<TextBlock>("RemoteAccessStatusText");
+            localTokenBadge = Find<Border>("LocalTokenBadge");
+            localTokenBadgeText = Find<TextBlock>("LocalTokenBadgeText");
+            localTokenPreview = Find<TextBlock>("LocalTokenPreview");
+            localTokenAudit = Find<TextBlock>("LocalTokenAudit");
+            localTokenCopyButton = Find<Button>("LocalTokenCopyButton");
+            localTokenRotateButton = Find<Button>("LocalTokenRotateButton");
+            localTokenRevokeButton = Find<Button>("LocalTokenRevokeButton");
+            tunnelTokenBadge = Find<Border>("TunnelTokenBadge");
+            tunnelTokenBadgeText = Find<TextBlock>("TunnelTokenBadgeText");
+            tunnelTokenPreview = Find<TextBlock>("TunnelTokenPreview");
+            tunnelTokenAudit = Find<TextBlock>("TunnelTokenAudit");
+            tunnelTokenCopyButton = Find<Button>("TunnelTokenCopyButton");
+            tunnelTokenRotateButton = Find<Button>("TunnelTokenRotateButton");
+            tunnelTokenRevokeButton = Find<Button>("TunnelTokenRevokeButton");
+            tokensFeedback = Find<TextBlock>("TokensFeedback");
             authorizationProgressTitle = Find<TextBlock>("AuthorizationProgressTitle");
             authorizationProgressStage = Find<TextBlock>("AuthorizationProgressStage");
             authorizationProgressDetail = Find<TextBlock>("AuthorizationProgressDetail");
@@ -406,7 +452,11 @@ namespace GeminiMcpDesktop
             connectorTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
             connectorTimer.Tick += delegate { UpdateConnectorStatus(); };
             coordinationTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-            coordinationTimer.Tick += delegate { RefreshCoordinationStatusAsync(); };
+            coordinationTimer.Tick += delegate
+            {
+                RefreshCoordinationStatusAsync();
+                if (FullAccess) RefreshFullAccessTokensUi(false);
+            };
             oauthCountdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             oauthCountdownTimer.Tick += delegate { TickOAuthConsentWindow(); };
             fullAccessTunnelTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
@@ -422,6 +472,16 @@ namespace GeminiMcpDesktop
             RefreshLocalAgents(true);
 
             localAgentRefreshButton.Click += delegate { RefreshLocalAgents(true); };
+            agentTransportStdioButton.Click += delegate { SetAgentTransport(LocalAgentTransport.Stdio); };
+            agentTransportHttpButton.Click += delegate { SetAgentTransport(LocalAgentTransport.LocalHttp); };
+            tokensRefreshButton.Click += delegate { RefreshFullAccessTokensUi(true); };
+            remoteAccessSwitchToggle.Click += delegate { HandleRemoteSwitchToggle(remoteAccessSwitchToggle.IsChecked == true); };
+            localTokenCopyButton.Click += delegate { HandleTokenCopy("local_http"); };
+            localTokenRotateButton.Click += delegate { HandleTokenRotate("local_http"); };
+            localTokenRevokeButton.Click += delegate { HandleTokenRevoke("local_http"); };
+            tunnelTokenCopyButton.Click += delegate { HandleTokenCopy("public_tunnel"); };
+            tunnelTokenRotateButton.Click += delegate { HandleTokenRotate("public_tunnel"); };
+            tunnelTokenRevokeButton.Click += delegate { HandleTokenRevoke("public_tunnel"); };
 
             action.Click += ToggleConnection;
             control.Click += ToggleControl;
@@ -509,6 +569,13 @@ namespace GeminiMcpDesktop
             updateCheckTimer.Start();
             updateManager.CheckSilentAsync();
             FitLayout();
+            if (!string.IsNullOrEmpty(AppPaths.LastMigrationWarning))
+            {
+                window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(delegate
+                {
+                    MessageBox.Show(window, AppPaths.LastMigrationWarning, I18n.T("migration.warning_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                }));
+            }
         }
 
         private void InitializeLanguageSelector()
@@ -594,8 +661,25 @@ namespace GeminiMcpDesktop
             Find<TextBlock>("LocalAgentTitle").Text = I18n.T("agent.title");
             Find<TextBlock>("LocalAgentHint").Text = I18n.T("agent.hint");
             Find<TextBlock>("LocalAgentRefreshLabel").Text = I18n.T("agent.refresh");
-            Find<TextBlock>("LocalAgentTransportNote").Text = I18n.T("agent.note_stdio");
+            Find<TextBlock>("AgentTransportStdioLabel").Text = I18n.T("agent.transport_stdio");
+            Find<TextBlock>("AgentTransportHttpLabel").Text = I18n.T("agent.transport_http");
+            UpdateAgentTransportUi();
             localAgentEmptyText.Text = I18n.T("agent.empty");
+            Find<TextBlock>("TokensCardTitle").Text = I18n.T("tokens.title");
+            Find<TextBlock>("TokensCardHint").Text = I18n.T("tokens.hint");
+            Find<TextBlock>("TokensRefreshLabel").Text = I18n.T("agent.refresh");
+            Find<TextBlock>("RemoteAccessSwitchLabel").Text = I18n.T("tokens.remote_switch_label");
+            Find<TextBlock>("RemoteAutoCloseLabel").Text = I18n.T("tokens.auto_close_label");
+            Find<TextBlock>("LocalTokenTitle").Text = I18n.T("tokens.local_title");
+            Find<TextBlock>("TunnelTokenTitle").Text = I18n.T("tokens.tunnel_title");
+            Find<TextBlock>("LocalTokenCopyLabel").Text = I18n.T("tokens.copy");
+            Find<TextBlock>("LocalTokenRotateLabel").Text = I18n.T("tokens.rotate");
+            Find<TextBlock>("LocalTokenRevokeLabel").Text = I18n.T("tokens.revoke");
+            Find<TextBlock>("TunnelTokenCopyLabel").Text = I18n.T("tokens.copy");
+            Find<TextBlock>("TunnelTokenRotateLabel").Text = I18n.T("tokens.rotate");
+            Find<TextBlock>("TunnelTokenRevokeLabel").Text = I18n.T("tokens.revoke");
+            Find<TextBlock>("LegacyCredsNoticeText").Text = I18n.T("tokens.legacy_notice");
+            RefreshFullAccessTokensUi(false);
             Find<TextBlock>("SwarmKpiOnlineLabel").Text = I18n.T("coord.kpi_online");
             Find<TextBlock>("SwarmKpiLocksLabel").Text = I18n.T("coord.kpi_locks");
             Find<TextBlock>("SwarmKpiTasksLabel").Text = I18n.T("coord.kpi_tasks");
@@ -813,6 +897,11 @@ namespace GeminiMcpDesktop
             Find<TextBlock>("HeroModeText").Foreground = Paint.Brush(full ? "#FFD9A0" : "#CFE3D4");
             Find<TextBlock>("HeroTitle").Text = full ? I18n.T("hero.title_full") : I18n.T("hero.title_safe");
             Find<Border>("FullAccessNotice").Visibility = full ? Visibility.Visible : Visibility.Collapsed;
+            if (fullAccessTokensCard != null)
+            {
+                fullAccessTokensCard.Visibility = full ? Visibility.Visible : Visibility.Collapsed;
+                if (full) RefreshFullAccessTokensUi(true);
+            }
             Find<TextBlock>("SafeModeLabel").Foreground = full ? Muted : Paint.Brush("#1E322B");
             Find<TextBlock>("FullModeLabel").Foreground = full ? Paint.Brush("#5A2E0C") : Muted;
             Find<TextBlock>("SafeModeLabel").FontWeight = full ? FontWeights.Normal : FontWeights.SemiBold;
@@ -2248,10 +2337,7 @@ namespace GeminiMcpDesktop
             var overridePath = Environment.GetEnvironmentVariable("GEMINI_MCP_HUB_RUNTIME_PATH");
             if (!string.IsNullOrEmpty(overridePath) && !string.IsNullOrEmpty(overridePath.Trim()))
                 return overridePath.Trim();
-            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (string.IsNullOrEmpty(localAppData))
-                localAppData = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            return System.IO.Path.Combine(System.IO.Path.Combine(localAppData, "GeminiComputerUseMCP"), "hub-runtime.json");
+            return System.IO.Path.Combine(AppPaths.GetUserDataDir(), "hub-runtime.json");
         }
 
         private static bool TryReadHubEndpoint(out int port, out string token)
@@ -3396,7 +3482,255 @@ namespace GeminiMcpDesktop
             }
         }
 
+        // ---------------- Full Access Long-Lived Tokens & Remote Switch ----------------
+
+        private double SelectedAutoCloseHours()
+        {
+            if (remoteAccessHoursCombo != null && remoteAccessHoursCombo.SelectedItem is ComboBoxItem)
+            {
+                var item = (ComboBoxItem)remoteAccessHoursCombo.SelectedItem;
+                double h;
+                if (item.Tag != null && double.TryParse(item.Tag.ToString(), out h) && h > 0)
+                    return h;
+            }
+            return 8.0;
+        }
+
+        private void RefreshFullAccessTokensUi(bool ensure)
+        {
+            if (fullAccessTokensCard == null)
+                return;
+            try
+            {
+                var snap = FullAccessTokenClient.EnsureAndLoadStatus();
+                ApplyTokensSnapshot(snap);
+            }
+            catch (Exception ex)
+            {
+                ShowTokensFeedback(ex.Message, SemanticTone.Error);
+            }
+        }
+
+        private void ApplyTokensSnapshot(FullAccessTokensSnapshot snap)
+        {
+            if (snap == null) return;
+            suppressRemoteSwitchEvents = true;
+            try
+            {
+                remoteAccessSwitchToggle.IsChecked = snap.RemoteEnabled && snap.RemoteAllowed;
+                if (snap.RemoteEnabled && snap.RemoteAllowed)
+                {
+                    int mins = Math.Max(1, snap.RemoteRemainingSeconds / 60);
+                    int hrs = mins / 60;
+                    int remM = mins % 60;
+                    string leftText = hrs > 0 ? (hrs + "h " + remM + "m") : (mins + "m");
+                    remoteAccessStatusText.Text = I18n.F("tokens.remote_on_status", leftText);
+                    remoteAccessStatusText.Foreground = SemanticFg(SemanticTone.Ok);
+                }
+                else if (string.Equals(snap.RemoteReason, "remote_access_expired", StringComparison.Ordinal))
+                {
+                    remoteAccessStatusText.Text = I18n.T("tokens.remote_expired_status");
+                    remoteAccessStatusText.Foreground = SemanticFg(SemanticTone.Warn);
+                }
+                else
+                {
+                    remoteAccessStatusText.Text = I18n.T("tokens.remote_off_status");
+                    remoteAccessStatusText.Foreground = Muted;
+                }
+                RenderScopedTokenRow(snap.LocalHttp, localTokenBadge, localTokenBadgeText, localTokenPreview, localTokenAudit);
+                RenderScopedTokenRow(snap.PublicTunnel, tunnelTokenBadge, tunnelTokenBadgeText, tunnelTokenPreview, tunnelTokenAudit);
+            }
+            finally
+            {
+                suppressRemoteSwitchEvents = false;
+            }
+        }
+
+        private void RenderScopedTokenRow(ScopedTokenInfo info, Border badge, TextBlock badgeText, TextBlock preview, TextBlock audit)
+        {
+            if (info != null && info.Active)
+            {
+                ApplySemanticPill(badge, null, badgeText, I18n.T("tokens.state_active"), SemanticTone.Ok);
+                preview.Text = string.IsNullOrEmpty(info.Preview) ? "••••" : info.Preview;
+            }
+            else
+            {
+                ApplySemanticPill(badge, null, badgeText, I18n.T("tokens.state_revoked"), SemanticTone.Error);
+                preview.Text = "—";
+            }
+            if (info != null && info.LastUsedAt.HasValue)
+            {
+                var dt = DateTimeOffset.FromUnixTimeSeconds((long)info.LastUsedAt.Value).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+                string src = string.IsNullOrEmpty(info.LastSource) ? "-" : info.LastSource;
+                string tool = string.IsNullOrEmpty(info.LastTool) ? "-" : info.LastTool;
+                audit.Text = I18n.F("tokens.audit_used", dt, src, tool);
+            }
+            else
+            {
+                audit.Text = I18n.T("tokens.audit_unused");
+            }
+        }
+
+        private void HandleRemoteSwitchToggle(bool enable)
+        {
+            if (suppressRemoteSwitchEvents)
+                return;
+            double hours = SelectedAutoCloseHours();
+            if (enable)
+            {
+                var ans = MessageBox.Show(
+                    window,
+                    I18n.F("tokens.confirm_remote_on", hours.ToString("0.#")),
+                    I18n.T("tokens.confirm_remote_title"),
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning,
+                    MessageBoxResult.No);
+                if (ans != MessageBoxResult.Yes)
+                {
+                    RefreshFullAccessTokensUi(false);
+                    return;
+                }
+            }
+            var snap = FullAccessTokenClient.SetRemoteSwitch(enable, hours);
+            ApplyTokensSnapshot(snap);
+            ShowTokensFeedback(
+                enable ? I18n.F("tokens.remote_enabled_msg", hours.ToString("0.#")) : I18n.T("tokens.remote_disabled_msg"),
+                enable ? SemanticTone.Ok : SemanticTone.Neutral);
+        }
+
+        private void HandleTokenCopy(string scope)
+        {
+            string tok = FullAccessTokenClient.GetActiveToken(scope);
+            if (string.IsNullOrEmpty(tok))
+            {
+                ShowTokensFeedback(I18n.T("tokens.copy_missing"), SemanticTone.Error);
+                return;
+            }
+            try
+            {
+                Clipboard.SetText(tok);
+                ShowTokensFeedback(I18n.T("tokens.copied"), SemanticTone.Ok);
+            }
+            catch (Exception ex)
+            {
+                ShowTokensFeedback(ex.Message, SemanticTone.Error);
+            }
+        }
+
+        private void HandleTokenRotate(string scope)
+        {
+            string label = scope == "local_http" ? I18n.T("tokens.local_title") : I18n.T("tokens.tunnel_title");
+            var ans = MessageBox.Show(
+                window,
+                I18n.F("tokens.confirm_rotate", label),
+                I18n.T("tokens.rotate"),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question,
+                MessageBoxResult.No);
+            if (ans != MessageBoxResult.Yes)
+                return;
+
+            var snap = FullAccessTokenClient.Rotate(scope);
+            ApplyTokensSnapshot(snap);
+            ShowTokensFeedback(I18n.F("tokens.rotated_msg", label), SemanticTone.Ok);
+
+            if (scope == "local_http")
+            {
+                var httpAgents = new List<LocalAgentDescriptor>();
+                foreach (var ag in detectedAgents)
+                {
+                    LocalAgentConnector.RefreshAgentConfigState(ag);
+                    if ((ag.State == LocalAgentConfigState.ConfiguredUnverified || ag.State == LocalAgentConfigState.Connected) &&
+                        ag.DetectedTransport == LocalAgentTransport.LocalHttp)
+                    {
+                        httpAgents.Add(ag);
+                    }
+                }
+                if (httpAgents.Count > 0)
+                {
+                    var names = new List<string>();
+                    foreach (var ag in httpAgents) names.Add(ag.DisplayName);
+                    var syncAns = MessageBox.Show(
+                        window,
+                        I18n.F("agent.sync_prompt_body", string.Join("、", names.ToArray())),
+                        I18n.T("agent.sync_prompt_title"),
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Question,
+                        MessageBoxResult.Yes);
+                    if (syncAns == MessageBoxResult.Yes)
+                    {
+                        string newTok = FullAccessTokenClient.GetActiveToken("local_http");
+                        var results = LocalAgentConnector.SyncHttpAgentsAfterRotation(
+                            httpAgents, newTok, LocalAgentConnector.DefaultHttpUrl, LocalAgentConnector.DefaultBackupDir());
+                        RenderLocalAgentRows();
+                        ShowLocalAgentFeedback(I18n.F("agent.sync_done", string.Join("；", results.ToArray())), SemanticTone.Ok);
+                    }
+                }
+            }
+        }
+
+        private void HandleTokenRevoke(string scope)
+        {
+            string label = scope == "local_http" ? I18n.T("tokens.local_title") : I18n.T("tokens.tunnel_title");
+            var ans = MessageBox.Show(
+                window,
+                I18n.F("tokens.confirm_revoke", label),
+                I18n.T("tokens.revoke"),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                MessageBoxResult.No);
+            if (ans != MessageBoxResult.Yes)
+                return;
+
+            var snap = FullAccessTokenClient.Revoke(scope);
+            ApplyTokensSnapshot(snap);
+            ShowTokensFeedback(I18n.F("tokens.revoked_msg", label), SemanticTone.Warn);
+
+            if (scope == "local_http")
+            {
+                var results = LocalAgentConnector.CleanupHttpAgentsAfterRevocation(
+                    detectedAgents, LocalAgentConnector.DefaultBackupDir());
+                RenderLocalAgentRows();
+                if (results.Count > 0)
+                    ShowLocalAgentFeedback(I18n.F("agent.revoke_cleaned", string.Join("；", results.ToArray())), SemanticTone.Warn);
+            }
+        }
+
+        private void ShowTokensFeedback(string message, SemanticTone tone)
+        {
+            if (tokensFeedback == null) return;
+            tokensFeedback.Text = message ?? "";
+            tokensFeedback.Foreground = SemanticFg(tone);
+            tokensFeedback.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+            Notify(tokensFeedback);
+        }
+
         // ---------------- Local Agent Connection Card ----------------
+
+        private void SetAgentTransport(LocalAgentTransport transport)
+        {
+            selectedAgentTransport = transport;
+            UpdateAgentTransportUi();
+            RenderLocalAgentRows();
+        }
+
+        private void UpdateAgentTransportUi()
+        {
+            bool isHttp = selectedAgentTransport == LocalAgentTransport.LocalHttp;
+            if (agentTransportStdioButton != null)
+            {
+                agentTransportStdioButton.Background = isHttp ? Brushes.Transparent : Paint.Brush("#FCFCF7");
+                agentTransportStdioButton.BorderBrush = isHttp ? Brushes.Transparent : Paint.Brush("#C3CBB9");
+            }
+            if (agentTransportHttpButton != null)
+            {
+                agentTransportHttpButton.Background = isHttp ? Paint.Brush("#FCFCF7") : Brushes.Transparent;
+                agentTransportHttpButton.BorderBrush = isHttp ? Paint.Brush("#C3CBB9") : Brushes.Transparent;
+            }
+            var noteTb = Find<TextBlock>("LocalAgentTransportNote");
+            if (noteTb != null)
+                noteTb.Text = isHttp ? I18n.T("agent.note_http") : I18n.T("agent.note_stdio");
+        }
 
         private void RefreshLocalAgents(bool rescan)
         {
@@ -3467,7 +3801,9 @@ namespace GeminiMcpDesktop
                     };
                     var pathTb = new TextBlock
                     {
-                        Text = agentRef.TargetDescription,
+                        Text = agentRef.TargetDescription + ((agentRef.State == LocalAgentConfigState.Connected || agentRef.State == LocalAgentConfigState.ConfiguredUnverified)
+                            ? (" · " + (agentRef.DetectedTransport == LocalAgentTransport.LocalHttp ? I18n.T("agent.transport_http") : I18n.T("agent.transport_stdio")))
+                            : ""),
                         FontSize = 12,
                         Foreground = Muted,
                         TextTrimming = TextTrimming.CharacterEllipsis
@@ -3555,21 +3891,42 @@ namespace GeminiMcpDesktop
             if (suppressAgentToggleEvents || agent == null)
                 return;
 
+            LocalAgentTransport transport = selectedAgentTransport;
             string uvxPath = null;
+            string localToken = null;
+            string httpUrl = LocalAgentConnector.DefaultHttpUrl;
+            string confirmMsg;
+
             if (enable)
             {
-                uvxPath = LocalAgentConnector.ResolveUvxAbsolutePath();
-                if (string.IsNullOrEmpty(uvxPath))
+                if (transport == LocalAgentTransport.LocalHttp)
                 {
-                    ShowLocalAgentFeedback(I18n.T("agent.uvx_missing"), SemanticTone.Error);
-                    RenderLocalAgentRows();
-                    return;
+                    FullAccessTokenClient.EnsureAndLoadStatus();
+                    localToken = FullAccessTokenClient.GetActiveToken("local_http");
+                    if (string.IsNullOrEmpty(localToken))
+                    {
+                        ShowLocalAgentFeedback(I18n.T("agent.http_token_missing"), SemanticTone.Error);
+                        RenderLocalAgentRows();
+                        return;
+                    }
+                    confirmMsg = I18n.F("agent.confirm_enable_http_body", agent.DisplayName, agent.TargetDescription, httpUrl);
+                }
+                else
+                {
+                    uvxPath = LocalAgentConnector.ResolveUvxAbsolutePath();
+                    if (string.IsNullOrEmpty(uvxPath))
+                    {
+                        ShowLocalAgentFeedback(I18n.T("agent.uvx_missing"), SemanticTone.Error);
+                        RenderLocalAgentRows();
+                        return;
+                    }
+                    confirmMsg = I18n.F("agent.confirm_enable_body", agent.DisplayName, agent.TargetDescription, uvxPath);
                 }
             }
-
-            string confirmMsg = enable
-                ? I18n.F("agent.confirm_enable_body", agent.DisplayName, agent.TargetDescription, uvxPath)
-                : I18n.F("agent.confirm_disable_body", agent.DisplayName, agent.TargetDescription);
+            else
+            {
+                confirmMsg = I18n.F("agent.confirm_disable_body", agent.DisplayName, agent.TargetDescription);
+            }
 
             var ans = MessageBox.Show(
                 window,
@@ -3585,7 +3942,7 @@ namespace GeminiMcpDesktop
             }
 
             LocalAgentOpResult op = enable
-                ? LocalAgentConnector.EnableAgent(agent, uvxPath, LocalAgentConnector.DefaultBackupDir())
+                ? LocalAgentConnector.EnableAgent(agent, transport, uvxPath, localToken, httpUrl, LocalAgentConnector.DefaultBackupDir())
                 : LocalAgentConnector.DisableAgent(agent, LocalAgentConnector.DefaultBackupDir());
 
             if (!op.Ok)
@@ -3614,7 +3971,13 @@ namespace GeminiMcpDesktop
             RenderLocalAgentRows();
             ShowLocalAgentFeedback(I18n.F("agent.testing_detail", agent.DisplayName), SemanticTone.Progress);
 
-            var result = await LocalAgentConnector.TestConnectionAsync(agent);
+            LocalAgentTransport probeTransport = (agent.State == LocalAgentConfigState.ConfiguredUnverified || agent.State == LocalAgentConfigState.Connected)
+                ? agent.DetectedTransport
+                : selectedAgentTransport;
+            string localToken = probeTransport == LocalAgentTransport.LocalHttp
+                ? FullAccessTokenClient.GetActiveToken("local_http")
+                : null;
+            var result = await LocalAgentConnector.TestConnectionAsync(agent, probeTransport, localToken, LocalAgentConnector.DefaultHttpUrl);
             agentTestingIds[agent.Id] = false;
             if (result.Ok)
             {

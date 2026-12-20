@@ -669,6 +669,23 @@
                                         <TextBlock x:Name="LocalAgentRefreshLabel" Text="刷新" FontSize="12"/>
                                     </Button>
                                 </Grid>
+                                <Grid Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" CornerRadius="9" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="2">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="AgentTransportStdioButton" Style="{StaticResource SegmentButton}" Height="30" Padding="12,0,12,0" FontSize="12"
+                                                    Background="{StaticResource Paper}" BorderBrush="{StaticResource LineStrong}">
+                                                <TextBlock x:Name="AgentTransportStdioLabel" Text="stdio 直连" VerticalAlignment="Center"/>
+                                            </Button>
+                                            <Button x:Name="AgentTransportHttpButton" Style="{StaticResource SegmentButton}" Height="30" Padding="12,0,12,0" FontSize="12">
+                                                <TextBlock x:Name="AgentTransportHttpLabel" Text="本地 HTTP" VerticalAlignment="Center"/>
+                                            </Button>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
                                 <TextBlock x:Name="LocalAgentTransportNote" Margin="0,8,0,0" FontSize="12" Foreground="{StaticResource Faint}" TextWrapping="Wrap"
                                            Text="固定写入本机 uvx 绝对路径并启动独立安全 stdio 实例，不依赖完全访问凭据；未安装 uvx 时不修改配置。"/>
                                 <StackPanel x:Name="LocalAgentRows" Margin="0,10,0,0"/>
@@ -780,6 +797,129 @@
                                 <TextBlock x:Name="ModeStatus" Margin="0,6,0,0" FontSize="12"
                                            Foreground="{StaticResource Muted}" TextWrapping="Wrap"
                                            AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Full Access Long-Lived Tokens & Remote Access Master Switch -->
+                        <Border x:Name="FullAccessTokensCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0" Visibility="Collapsed">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock x:Name="TokensCardTitle" Text="完全访问长期令牌与远程总开关" FontSize="16" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="TokensCardHint" Text="长期令牌经 DPAPI 加密保存，重启控制台不失效；本地 HTTP 与公网隧道分作用域隔离，互不通用。"
+                                                   FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <Button x:Name="TokensRefreshButton" Grid.Column="1" Style="{StaticResource SmallActionButton}"
+                                            MinHeight="32" Padding="11,4,11,4" VerticalAlignment="Top">
+                                        <TextBlock x:Name="TokensRefreshLabel" Text="刷新" FontSize="12"/>
+                                    </Button>
+                                </Grid>
+
+                                <!-- Remote Access Master Switch -->
+                                <Border CornerRadius="11" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                        Padding="14,10,14,10" Margin="0,12,0,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,12,0">
+                                            <CheckBox x:Name="RemoteAccessSwitchToggle" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
+                                                      AutomationProperties.Name="远程访问总开关">
+                                                <TextBlock x:Name="RemoteAccessSwitchLabel" Text="远程访问总开关（公网隧道放行）" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+                                            </CheckBox>
+                                            <TextBlock x:Name="RemoteAccessStatusText" Text="已关闭 · 即使令牌正确也拒绝公网连接" Margin="50,3,0,0"
+                                                       FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="RemoteAutoCloseLabel" Grid.Column="1" Text="自动关闭" FontSize="12" Foreground="{StaticResource Muted}"
+                                                   VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <ComboBox x:Name="RemoteAccessHoursCombo" Grid.Column="2" Style="{StaticResource CompactLanguageCombo}"
+                                                  MinWidth="86" Height="32" VerticalAlignment="Center">
+                                            <ComboBoxItem Content="1 小时" Tag="1"/>
+                                            <ComboBoxItem Content="4 小时" Tag="4"/>
+                                            <ComboBoxItem Content="8 小时" Tag="8" IsSelected="True"/>
+                                            <ComboBoxItem Content="24 小时" Tag="24"/>
+                                        </ComboBox>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Scoped token row: local_http -->
+                                <Border CornerRadius="10" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                        Padding="12,9,12,9" Margin="0,10,0,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,10,0">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock x:Name="LocalTokenTitle" Text="本地 HTTP 令牌（127.0.0.1）" FontSize="13" FontWeight="SemiBold"/>
+                                                <Border x:Name="LocalTokenBadge" CornerRadius="9" Padding="8,2,8,2" Margin="8,0,0,0" BorderThickness="1"
+                                                        Background="#EFF2EA" BorderBrush="#DCE1D5">
+                                                    <TextBlock x:Name="LocalTokenBadgeText" Text="未生成" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource Muted}"/>
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock x:Name="LocalTokenPreview" Text="—" FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12"
+                                                       Foreground="{StaticResource Ink}" Margin="0,3,0,0"/>
+                                            <TextBlock x:Name="LocalTokenAudit" Text="尚未使用" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button x:Name="LocalTokenCopyButton" Style="{StaticResource SmallActionButton}" Margin="0,0,6,0">
+                                                <TextBlock x:Name="LocalTokenCopyLabel" Text="复制" FontSize="12"/>
+                                            </Button>
+                                            <Button x:Name="LocalTokenRotateButton" Style="{StaticResource SmallActionButton}" Margin="0,0,6,0">
+                                                <TextBlock x:Name="LocalTokenRotateLabel" Text="轮换" FontSize="12"/>
+                                            </Button>
+                                            <Button x:Name="LocalTokenRevokeButton" Style="{StaticResource SmallActionButton}">
+                                                <TextBlock x:Name="LocalTokenRevokeLabel" Text="撤销" FontSize="12" Foreground="#B33232"/>
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Scoped token row: public_tunnel -->
+                                <Border CornerRadius="10" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                        Padding="12,9,12,9" Margin="0,8,0,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,10,0">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock x:Name="TunnelTokenTitle" Text="公网隧道令牌（受总开关控制）" FontSize="13" FontWeight="SemiBold"/>
+                                                <Border x:Name="TunnelTokenBadge" CornerRadius="9" Padding="8,2,8,2" Margin="8,0,0,0" BorderThickness="1"
+                                                        Background="#EFF2EA" BorderBrush="#DCE1D5">
+                                                    <TextBlock x:Name="TunnelTokenBadgeText" Text="未生成" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource Muted}"/>
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock x:Name="TunnelTokenPreview" Text="—" FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12"
+                                                       Foreground="{StaticResource Ink}" Margin="0,3,0,0"/>
+                                            <TextBlock x:Name="TunnelTokenAudit" Text="尚未使用" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button x:Name="TunnelTokenCopyButton" Style="{StaticResource SmallActionButton}" Margin="0,0,6,0">
+                                                <TextBlock x:Name="TunnelTokenCopyLabel" Text="复制" FontSize="12"/>
+                                            </Button>
+                                            <Button x:Name="TunnelTokenRotateButton" Style="{StaticResource SmallActionButton}" Margin="0,0,6,0">
+                                                <TextBlock x:Name="TunnelTokenRotateLabel" Text="轮换" FontSize="12"/>
+                                            </Button>
+                                            <Button x:Name="TunnelTokenRevokeButton" Style="{StaticResource SmallActionButton}">
+                                                <TextBlock x:Name="TunnelTokenRevokeLabel" Text="撤销" FontSize="12" Foreground="#B33232"/>
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+
+                                <TextBlock x:Name="TokensFeedback" Margin="0,8,0,0" FontSize="12" Foreground="{StaticResource Muted}"
+                                           Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock x:Name="LegacyCredsNoticeText" Margin="0,6,0,0" FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap"
+                                           Text="旧方式：一次性启动凭据路径仅作兼容保留一个版本，下一版移除。"/>
                             </StackPanel>
                         </Border>
 
