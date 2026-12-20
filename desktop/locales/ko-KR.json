@@ -415,6 +415,7 @@
   "agent.doubao_copy": "Doubao 연결 정보 복사",
   "agent.doubao_hint": "Doubao 데스크톱 → 스킬 및 커넥터 → 새 사용자 지정 커넥터 → 붙여넣기.",
   "agent.doubao_copied": "로컬 주소와 토큰 헤더를 복사했습니다. 공유하지 말고 토큰 교체 후 다시 붙여넣으세요.",
+  "agent.experimental": "{0} (실험적)",
   "agent.workbuddy_trust": "WorkBuddy에서 신뢰를 클릭해야 활성화됩니다.",
   "agent.open_config": "설정 파일 열기",
   "agent.opencode_unknown": "OpenCode 버전을 확인할 수 없습니다. CLI 또는 mcp 구조를 확인하세요.",

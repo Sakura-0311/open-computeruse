@@ -415,6 +415,7 @@
   "agent.doubao_copy": "Copia i dati di Doubao",
   "agent.doubao_hint": "Doubao desktop → Competenze e connettori → Nuovo connettore personalizzato → Incolla.",
   "agent.doubao_copied": "URL locale e intestazione del token copiati. Non condividerli e incollali di nuovo dopo la rotazione.",
+  "agent.experimental": "{0} (sperimentale)",
   "agent.workbuddy_trust": "Fai clic su Autorizza in WorkBuddy per attivare la connessione.",
   "agent.open_config": "Apri configurazione",
   "agent.opencode_unknown": "Versione OpenCode sconosciuta. Verifica la CLI o la struttura mcp.",

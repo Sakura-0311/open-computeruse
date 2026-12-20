@@ -415,6 +415,7 @@
   "agent.doubao_copy": "豆包の接続情報をコピー",
   "agent.doubao_hint": "豆包デスクトップ → スキルとコネクタ → カスタムコネクタを新規作成 → 貼り付け。",
   "agent.doubao_copied": "ローカル URL とトークンヘッダーをコピーしました。共有せず、更新後に再度貼り付けてください。",
+  "agent.experimental": "{0}（試験的）",
   "agent.workbuddy_trust": "WorkBuddy で「信頼」をクリックすると有効になります。",
   "agent.open_config": "設定ファイルを開く",
   "agent.opencode_unknown": "OpenCode のバージョンを判別できません。CLI または mcp の構造を確認してください。",

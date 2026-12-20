@@ -3683,7 +3683,7 @@ namespace GeminiMcpDesktop
                 if (httpAgents.Count > 0)
                 {
                     var names = new List<string>();
-                    foreach (var ag in httpAgents) names.Add(ag.DisplayName);
+                    foreach (var ag in httpAgents) names.Add(ag.DisplayLabel);
                     var syncAns = MessageBox.Show(
                         window,
                         I18n.F("agent.sync_prompt_body", string.Join("、", names.ToArray())),
@@ -3827,7 +3827,8 @@ namespace GeminiMcpDesktop
                     var leftStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
                     var nameTb = new TextBlock
                     {
-                        Text = agentRef.DisplayName,
+                        Text = agentRef.DisplayLabel,
+                        TextWrapping = TextWrapping.Wrap,
                         FontSize = 13.5,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = Paint.Brush("#182A23")
@@ -3924,7 +3925,7 @@ namespace GeminiMcpDesktop
                         IsChecked = agentRef.State == LocalAgentConfigState.Connected || agentRef.State == LocalAgentConfigState.ConfiguredUnverified,
                         IsEnabled = !testing && !closing
                     };
-                    AutomationProperties.SetName(toggle, agentRef.DisplayName);
+                    AutomationProperties.SetName(toggle, agentRef.DisplayLabel);
                     toggle.Click += delegate { HandleAgentToggle(agentRef, toggle.IsChecked == true); };
 
                     Grid.SetColumn(leftStack, 0);
@@ -3968,7 +3969,7 @@ namespace GeminiMcpDesktop
                         RenderLocalAgentRows();
                         return;
                     }
-                    confirmMsg = I18n.F("agent.confirm_enable_http_body", agent.DisplayName, agent.TargetDescription, httpUrl);
+                    confirmMsg = I18n.F("agent.confirm_enable_http_body", agent.DisplayLabel, agent.TargetDescription, httpUrl);
                 }
                 else
                 {
@@ -3979,12 +3980,12 @@ namespace GeminiMcpDesktop
                         RenderLocalAgentRows();
                         return;
                     }
-                    confirmMsg = I18n.F("agent.confirm_enable_body", agent.DisplayName, agent.TargetDescription, uvxPath);
+                    confirmMsg = I18n.F("agent.confirm_enable_body", agent.DisplayLabel, agent.TargetDescription, uvxPath);
                 }
             }
             else
             {
-                confirmMsg = I18n.F("agent.confirm_disable_body", agent.DisplayName, agent.TargetDescription);
+                confirmMsg = I18n.F("agent.confirm_disable_body", agent.DisplayLabel, agent.TargetDescription);
             }
 
             var ans = MessageBox.Show(
@@ -4006,7 +4007,7 @@ namespace GeminiMcpDesktop
 
             if (!op.Ok)
             {
-                ShowLocalAgentFeedback(I18n.F("agent.write_failed", agent.DisplayName, op.Message), SemanticTone.Error);
+                ShowLocalAgentFeedback(I18n.F("agent.write_failed", agent.DisplayLabel, op.Message), SemanticTone.Error);
                 LocalAgentConnector.RefreshAgentConfigState(agent);
                 RenderLocalAgentRows();
                 return;
@@ -4017,8 +4018,8 @@ namespace GeminiMcpDesktop
             RenderLocalAgentRows();
             ShowLocalAgentFeedback(
                 enable
-                    ? I18n.F("agent.enabled_restart_hint", agent.DisplayName)
-                    : I18n.F("agent.disabled_restart_hint", agent.DisplayName),
+                    ? I18n.F("agent.enabled_restart_hint", agent.DisplayLabel)
+                    : I18n.F("agent.disabled_restart_hint", agent.DisplayLabel),
                 SemanticTone.Ok);
         }
 
@@ -4028,7 +4029,7 @@ namespace GeminiMcpDesktop
                 return;
             agentTestingIds[agent.Id] = true;
             RenderLocalAgentRows();
-            ShowLocalAgentFeedback(I18n.F("agent.testing_detail", agent.DisplayName), SemanticTone.Progress);
+            ShowLocalAgentFeedback(I18n.F("agent.testing_detail", agent.DisplayLabel), SemanticTone.Progress);
 
             LocalAgentTransport probeTransport = (agent.State == LocalAgentConfigState.ConfiguredUnverified || agent.State == LocalAgentConfigState.Connected)
                 ? agent.DetectedTransport
@@ -4045,13 +4046,13 @@ namespace GeminiMcpDesktop
                     agent.VerifiedConnected = true;
                     agent.State = LocalAgentConfigState.Connected;
                 }
-                ShowLocalAgentFeedback(I18n.F("agent.test_ok", agent.DisplayName, result.Message), SemanticTone.Ok);
+                ShowLocalAgentFeedback(I18n.F("agent.test_ok", agent.DisplayLabel, result.Message), SemanticTone.Ok);
             }
             else
             {
                 agent.VerifiedConnected = false;
                 LocalAgentConnector.RefreshAgentConfigState(agent);
-                ShowLocalAgentFeedback(I18n.F("agent.test_fail", agent.DisplayName, result.Message), SemanticTone.Error);
+                ShowLocalAgentFeedback(I18n.F("agent.test_fail", agent.DisplayLabel, result.Message), SemanticTone.Error);
             }
             RenderLocalAgentRows();
         }

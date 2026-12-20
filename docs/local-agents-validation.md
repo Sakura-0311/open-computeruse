@@ -11,7 +11,7 @@
 | OpenCode | ~/.config/opencode/opencode.json，已有 .jsonc 时也可识别 | [路径](https://opencode.ai/docs/config/)与 [MCP](https://opencode.ai/docs/mcp-servers/)。本机 CLI 1.18.34 用 mcp，桌面内置 2.0.32 用 mcp.servers。优先识别现有层级，空配置优先 PATH CLI，找不到再查内置 CLI。无法判定时拒写。local 用命令数组，remote 用 url、headers、oauth=false。 |
 | Trae CN | %APPDATA%/Trae CN/User/mcp.json | [Trae 官方 JSON 和 HTTP 格式](https://docs.trae.cn/ide_add-mcp-servers)。本机国内版 resources/app/out/main.js 的迁移逻辑明确使用 User/mcp.json。 |
 | Trae | %APPDATA%/Trae/User/mcp.json | 本机国际版程序也使用 User/mcp.json。格式沿用同一份 Trae 指南，未取得独立国际版路径文档。 |
-| Qoder CN | ~/.qoder-cn/mcp.json | [Qoder IDE](https://docs.qoder.com/zh/user-guide/chat/model-context-protocol) 确认 mcpServers 和 HTTP URL。国内版目录及应用存在，原来没有 mcp.json。文件名按需求，官方文档未证实此版本实际读取该文件。 |
+| Qoder CN（实验性） | ~/.qoder-cn/mcp.json | [Qoder IDE](https://docs.qoder.com/zh/user-guide/chat/model-context-protocol) 确认 mcpServers 和 HTTP URL。国内版目录及应用存在，原来没有 mcp.json。使用本机启动器在隔离目录启动国内版 0.5.14，分别在 mcp.json 和 settings.json 放入独立的本机测试服务。应用进入登录页，登录前两者都未启动，无法确认有效路径。按需求使用 mcp.json，界面与发版说明均标注实验性。 |
 | Qoder | ~/.qoder/settings.json | [用户级设置](https://docs.qoder.com/cli/mcp-reference)与 [CLI](https://docs.qoder.com/cli/mcp-servers)。本机文件有两个原有条目。HTTP 用 type=http。 |
 | WorkBuddy | ~/.workbuddy/mcp.json | [用户级配置](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide)及[请求头支持](https://www.codebuddy.cn/docs/workbuddy/Changelog)。本机已有文件。HTTP 用 type=http，开启后同一行提示点「信任」。 |
 | CodeBuddy | ~/.codebuddy/mcp.json | 按 [IDE 配置](https://www.codebuddy.cn/docs/ide/User-guide/MCP) 使用指定文件。[独立 CLI](https://www.codebuddy.ai/docs/cli/mcp) 优先读取 .mcp.json，已有该文件时 CLI 和 IDE 可能不同步。不会覆盖隐藏文件。 |

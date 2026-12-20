@@ -41,6 +41,10 @@ namespace GeminiMcpDesktop
         public LocalAgentKind Kind;
         public string Id;
         public string DisplayName;
+        public string DisplayLabel
+        {
+            get { return Kind == LocalAgentKind.QoderCN ? I18n.F("agent.experimental", DisplayName) : DisplayName; }
+        }
         public string ConfigPath;
         public string TargetDescription;
         public string CliPath;

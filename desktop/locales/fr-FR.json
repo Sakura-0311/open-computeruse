@@ -415,6 +415,7 @@
   "agent.doubao_copy": "Copier les paramètres Doubao",
   "agent.doubao_hint": "Doubao sur ordinateur → Compétences et connecteurs → Nouveau connecteur personnalisé → Coller.",
   "agent.doubao_copied": "URL locale et en-tête du jeton copiés. Gardez-les secrets et recollez-les après rotation.",
+  "agent.experimental": "{0} (expérimental)",
   "agent.workbuddy_trust": "Cliquez sur « Faire confiance » dans WorkBuddy pour activer la connexion.",
   "agent.open_config": "Ouvrir la configuration",
   "agent.opencode_unknown": "Version OpenCode inconnue. Vérifiez la CLI ou la structure mcp.",

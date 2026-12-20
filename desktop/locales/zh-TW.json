@@ -415,6 +415,7 @@
   "agent.doubao_copy": "複製豆包連線資訊",
   "agent.doubao_hint": "豆包桌面版 → 技能·連接器 → 新增自訂連接器 → 貼上。",
   "agent.doubao_copied": "已複製本機位址和權杖標頭。請勿分享，輪替後請重新貼上。",
+  "agent.experimental": "{0}（實驗性）",
   "agent.workbuddy_trust": "請在 WorkBuddy 按一下「信任」才會啟用。",
   "agent.open_config": "開啟設定檔",
   "agent.opencode_unknown": "無法判斷 OpenCode 版本，請檢查 CLI 或現有 mcp 結構。",

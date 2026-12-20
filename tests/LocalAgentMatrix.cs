@@ -46,6 +46,8 @@ internal static class LocalAgentMatrix
             if (pair.Key == "gemini-cli") File.WriteAllText(file, "{}");
             var agent = scan().Find(x => x.Id == pair.Key);
             Check(agent != null && agent.ConfigPath == file, pair.Key + " path");
+            Check(agent.DisplayLabel.Contains("agent.experimental") == (pair.Key == "qoder-cn"),
+                "Only Qoder CN needs the experimental label");
             if (pair.Key == "dsh")
             {
                 const string patch = "- name: '@deepseek-ai/dsh-mcp-manager/server'\n";

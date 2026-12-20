@@ -415,6 +415,7 @@
   "agent.doubao_copy": "Copy Doubao connection details",
   "agent.doubao_hint": "Doubao desktop → Skills & connectors → New custom connector → Paste.",
   "agent.doubao_copied": "Local URL and token header copied. Keep them private and paste again after rotation.",
+  "agent.experimental": "{0} (experimental)",
   "agent.workbuddy_trust": "Click Trust in WorkBuddy to activate this connection.",
   "agent.open_config": "Open configuration file",
   "agent.opencode_unknown": "Cannot determine the OpenCode version. Check the CLI or the existing mcp structure.",
