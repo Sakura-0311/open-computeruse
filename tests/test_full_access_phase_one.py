@@ -371,7 +371,8 @@ class IndependentInstanceTests(TestCase):
             client = Client(auto.port, auto.credential)
             try:
                 tools = {entry["name"] for entry in client.result("tools/list", {})["tools"]}
-                self.assertEqual(len(tools), 67)
+                self.assertEqual(len(tools), 68)
+                self.assertIn("gemini_subagent", tools)
                 self.assertNotIn("begin_desktop_session", tools)
                 client.tool("begin_desktop_session", denied=True, policy_mode="policy_full_access")
                 self.assertNotEqual(client.tool("get_status")["policy_mode"], "policy_full_access")
