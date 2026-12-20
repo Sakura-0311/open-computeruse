@@ -411,12 +411,9 @@
   "bar.entry_checking": "Prüfung",
   "bar.entry_reconnecting": "Neuverbindung",
   "agent.title": "Lokale Agent-Verbindungen",
-  "agent.hint": "Erkennt installierte Agents automatisch und führt nach Backup nur open-computeruse zusammen.",
-  "agent.transport_stdio": "stdio",
-  "agent.transport_http": "Lokales HTTP",
+  "agent.hint": "Erkennt installierte Agents und verbindet per isolierter Safe-Mode-stdio-Instanz (Claude Code nutzt die CLI).",
   "agent.refresh": "Aktualisieren",
-  "agent.note_stdio": "Standard: uvx --from open-computeruse open-computeruse --stdio. Keine Klartext-Tokens.",
-  "agent.note_http": "Schreibt http://127.0.0.1:8001/mcp ohne Klartext-Anmeldedaten; Auth nutzt weiterhin Einmal-Token / OAuth.",
+  "agent.note_stdio": "Schreibt den absoluten lokalen uvx-Pfad für eine isolierte Safe-Mode-stdio-Instanz unabhängig von Vollzugriff-Tokens; keine Änderung ohne uvx.",
   "agent.empty": "Kein Antigravity, Codex, Claude Code oder Cursor erkannt.",
   "agent.state_connected": "Verbunden",
   "agent.state_configured": "Konfiguriert (ungeprüft)",
@@ -426,7 +423,7 @@
   "agent.testing": "Teste…",
   "agent.testing_detail": "Rufe echtes Tool auf, um {0} zu prüfen…",
   "agent.confirm_title": "Konfigurationsänderung bestätigen",
-  "agent.confirm_enable_body": "open-computeruse für {0} hinzufügen ({2}).\n\nDatei:\n{1}\n\nVorher wird ein Backup erstellt. Fortfahren?",
+  "agent.confirm_enable_body": "open-computeruse für {0} hinzufügen (isolierte Safe-Mode-stdio).\n\nZiel:\n{1}\n\nBefehl:\n{2}\n\nVorab wird ein Backup erstellt (Claude Code nutzt seine CLI). Fortfahren?",
   "agent.confirm_disable_body": "open-computeruse aus {0} entfernen.\n\nDatei:\n{1}\n\nVorher wird ein Backup erstellt. Fortfahren?",
   "agent.write_failed": "Fehler beim Schreiben für {0} (zurückgerollt): {1}",
   "agent.enabled_restart_hint": "{0} aktualisiert. Starten Sie {0} neu und klicken Sie auf Testen.",
@@ -452,5 +449,6 @@
   "update.git_repo_warn_title": "Git-Repository erkannt",
   "update.git_repo_warn_body": "Dieser Ordner enthält .git:\n{0}\n\nDas Update überschreibt lokale Dateien. Bitte abbrechen und git pull verwenden.\n\nTrotzdem überschreiben? (Standard: Nein)",
   "update.git_repo_force_title": "Überschreiben bestätigen",
-  "update.git_repo_force_body": "Endgültige Bestätigung: Dateien dieses Git-Repositorys überschreiben?\n{0}\n\n.git bleibt erhalten, Quellcode und Doku werden ersetzt."
+  "update.git_repo_force_body": "Endgültige Bestätigung: Dateien dieses Git-Repositorys überschreiben?\n{0}\n\n.git bleibt erhalten, Quellcode und Doku werden ersetzt.",
+  "agent.uvx_missing": "uvx wurde nicht gefunden. Installieren Sie zuerst uv / uvx (z. B. winget install astral-sh.uv); keine Datei wurde geändert."
 }

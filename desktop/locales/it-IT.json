@@ -411,12 +411,9 @@
   "bar.entry_checking": "Verifica",
   "bar.entry_reconnecting": "Riconnessione",
   "agent.title": "Connessioni Agent locali",
-  "agent.hint": "Rileva gli agent installati e unisce solo open-computeruse dopo il backup del file.",
-  "agent.transport_stdio": "stdio",
-  "agent.transport_http": "HTTP locale",
+  "agent.hint": "Rileva gli agent installati e collega tramite istanza stdio sicura isolata (Claude Code usa la CLI).",
   "agent.refresh": "Aggiorna",
-  "agent.note_stdio": "Predefinito: uvx --from open-computeruse open-computeruse --stdio. Nessun token in chiaro salvato.",
-  "agent.note_http": "Scrive http://127.0.0.1:8001/mcp senza credenziali in chiaro; l'autenticazione resta su token monouso / OAuth.",
+  "agent.note_stdio": "Scrive il percorso assoluto di uvx per una istanza stdio sicura indipendente dai token di accesso completo; nessuna modifica se uvx manca.",
   "agent.empty": "Nessun Antigravity, Codex, Claude Code o Cursor rilevato.",
   "agent.state_connected": "Connesso",
   "agent.state_configured": "Configurato (non verificato)",
@@ -426,7 +423,7 @@
   "agent.testing": "Test…",
   "agent.testing_detail": "Chiamata strumento reale per verificare {0}…",
   "agent.confirm_title": "Conferma modifica config",
-  "agent.confirm_enable_body": "Aggiungere open-computeruse a {0} ({2}).\n\nFile:\n{1}\n\nViene creato un backup prima della modifica. Continuare?",
+  "agent.confirm_enable_body": "Aggiungere open-computeruse a {0} (stdio isolato in modalità sicura).\n\nDestinazione:\n{1}\n\nComando:\n{2}\n\nViene creato un backup prima della modifica (Claude Code usa la sua CLI). Continuare?",
   "agent.confirm_disable_body": "Rimuovere open-computeruse da {0}.\n\nFile:\n{1}\n\nViene creato un backup prima della rimozione. Continuare?",
   "agent.write_failed": "Scrittura fallita per {0} (ripristinato): {1}",
   "agent.enabled_restart_hint": "Config {0} aggiornata. Riavvia {0} e clicca Testa per verificare.",
@@ -452,5 +449,6 @@
   "update.git_repo_warn_title": "Repository Git rilevato",
   "update.git_repo_warn_body": "Questa cartella contiene .git:\n{0}\n\nL'aggiornamento sovrascriverà i file locali. Usa git pull.\n\nSovrascrivere comunque? (Predefinito: No)",
   "update.git_repo_force_title": "Conferma sovrascrittura Git",
-  "update.git_repo_force_body": "Conferma finale: sovrascrivere i file di questo repository Git?\n{0}\n\nLa cartella .git verrà preservata, ma codice e docs verranno sostituiti."
+  "update.git_repo_force_body": "Conferma finale: sovrascrivere i file di questo repository Git?\n{0}\n\nLa cartella .git verrà preservata, ma codice e docs verranno sostituiti.",
+  "agent.uvx_missing": "uvx non trovato su questo PC. Installa prima uv / uvx (es. winget install astral-sh.uv); nessun file modificato."
 }

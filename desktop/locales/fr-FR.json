@@ -411,12 +411,9 @@
   "bar.entry_checking": "Vérification",
   "bar.entry_reconnecting": "Reconnexion",
   "agent.title": "Connexions Agents locaux",
-  "agent.hint": "Détecte les agents installés et fusionne uniquement open-computeruse après sauvegarde.",
-  "agent.transport_stdio": "stdio",
-  "agent.transport_http": "HTTP local",
+  "agent.hint": "Détecte les agents installés et connecte via stdio isolé en mode sûr (Claude Code utilise sa CLI).",
   "agent.refresh": "Actualiser",
-  "agent.note_stdio": "Par défaut : uvx --from open-computeruse open-computeruse --stdio. Aucun jeton en clair n'est écrit.",
-  "agent.note_http": "Écrit http://127.0.0.1:8001/mcp sans identifiant en clair ; l'authentification reste sur le flux OAuth / à usage unique.",
+  "agent.note_stdio": "Écrit le chemin absolu de uvx pour une instance stdio sûre indépendante des jetons d'accès complet ; aucune modification si uvx est absent.",
   "agent.empty": "Aucun Antigravity, Codex, Claude Code ou Cursor détecté.",
   "agent.state_connected": "Connecté",
   "agent.state_configured": "Configuré (non vérifié)",
@@ -426,7 +423,7 @@
   "agent.testing": "Test…",
   "agent.testing_detail": "Appel d'un outil réel pour vérifier {0}…",
   "agent.confirm_title": "Confirmer la modification",
-  "agent.confirm_enable_body": "Ajouter open-computeruse à {0} ({2}).\n\nFichier :\n{1}\n\nUne sauvegarde est créée avant la fusion. Continuer ?",
+  "agent.confirm_enable_body": "Ajouter open-computeruse à {0} (stdio isolé mode sûr).\n\nCible :\n{1}\n\nCommande :\n{2}\n\nUne sauvegarde est créée avant modification (Claude Code passe par sa CLI). Continuer ?",
   "agent.confirm_disable_body": "Retirer open-computeruse de {0}.\n\nFichier :\n{1}\n\nUne sauvegarde est créée avant suppression. Continuer ?",
   "agent.write_failed": "Échec d'écriture pour {0} (restauré) : {1}",
   "agent.enabled_restart_hint": "Configuration {0} mise à jour. Redémarrez {0} puis cliquez sur Tester.",
@@ -452,5 +449,6 @@
   "update.git_repo_warn_title": "Dépôt Git détecté",
   "update.git_repo_warn_body": "Ce dossier contient .git :\n{0}\n\nLa mise à jour écrasera les fichiers locaux. Préférez git pull.\n\nÉcraser quand même ? (Défaut : Non)",
   "update.git_repo_force_title": "Confirmer l'écrasement du dépôt Git",
-  "update.git_repo_force_body": "Dernière confirmation : écraser les fichiers de ce dépôt Git ?\n{0}\n\nLe dossier .git est conservé, mais le code et la doc seront remplacés."
+  "update.git_repo_force_body": "Dernière confirmation : écraser les fichiers de ce dépôt Git ?\n{0}\n\nLe dossier .git est conservé, mais le code et la doc seront remplacés.",
+  "agent.uvx_missing": "uvx est introuvable sur cette machine. Installez uv / uvx (ex. winget install astral-sh.uv) d'abord ; aucun fichier modifié."
 }

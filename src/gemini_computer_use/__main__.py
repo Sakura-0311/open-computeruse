@@ -25,6 +25,8 @@ from .hub_daemon import (
     clear_hub_runtime,
     default_hub_runtime_path,
     ensure_hub_daemon,
+    probe_hub_daemon,
+    read_hub_runtime,
     write_hub_runtime,
 )
 from .local_policy import initialize_policy, service_policy_path
@@ -197,11 +199,22 @@ def _env_hub_port() -> int | None:
 def serve_stdio(*, no_bridge: bool = False, hub_port: int | None = None) -> int:
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING, force=False)
     if not no_bridge and not _env_truthy("GEMINI_MCP_NO_HUB_BRIDGE"):
-        port = hub_port if hub_port is not None else _env_hub_port()
-        runtime_info = ensure_hub_daemon(port=port)
-        # If the hub later dies or rotates its token, the bridge re-runs
-        # ensure (re-read runtime, restart if needed) and retries once.
-        return run_stdio_bridge(runtime_info, recover_runtime=lambda: ensure_hub_daemon(port=port))
+        existing = read_hub_runtime()
+        # Full Access uses ephemeral one-time Bearer credentials on /mcp and must
+        # never be bridged by local stdio agents; fall back to an isolated safe-mode
+        # stdio instance instead of failing with HTTP 401.
+        full_access_active = (
+            existing is not None
+            and str(existing.get("access_mode") or "").strip().lower() == "full"
+            and probe_hub_daemon(existing) is not None
+        )
+        if not full_access_active:
+            port = hub_port if hub_port is not None else _env_hub_port()
+            runtime_info = ensure_hub_daemon(port=port)
+            if str(runtime_info.get("access_mode") or "").strip().lower() != "full":
+                # If the hub later dies or rotates its token, the bridge re-runs
+                # ensure (re-read runtime, restart if needed) and retries once.
+                return run_stdio_bridge(runtime_info, recover_runtime=lambda: ensure_hub_daemon(port=port))
     state = LocalState(default_state_dir())
     state.initialize()
     policy_path = service_policy_path(state.folder)

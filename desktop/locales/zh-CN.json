@@ -411,12 +411,9 @@
   "bar.entry_checking": "验证中",
   "bar.entry_reconnecting": "重连中",
   "agent.title": "本地 Agent 连接",
-  "agent.hint": "自动检测本机已安装 Agent；开启时仅合并 open-computeruse 条目并自动备份原文件。",
-  "agent.transport_stdio": "stdio 直连",
-  "agent.transport_http": "本地 HTTP",
+  "agent.hint": "自动检测本机已安装 Agent，通过独立安全模式 stdio 直连；开启前自动备份原配置（Claude Code 通过 CLI 管理）。",
   "agent.refresh": "刷新",
-  "agent.note_stdio": "默认使用 uvx --from open-computeruse open-computeruse --stdio；HTTP 模式仅写入地址，不保存明文凭据。",
-  "agent.note_http": "本地 HTTP 地址为 http://127.0.0.1:8001/mcp；不写入明文凭据，鉴权仍走一次性凭据 / OAuth 流程。",
+  "agent.note_stdio": "固定写入本机 uvx 绝对路径并启动独立安全 stdio 实例，不依赖完全访问凭据；未安装 uvx 时不修改配置。",
   "agent.empty": "未检测到已安装的 Antigravity、Codex、Claude Code 或 Cursor。",
   "agent.state_connected": "已连接",
   "agent.state_configured": "已配置（未验证）",
@@ -426,7 +423,7 @@
   "agent.testing": "测试中…",
   "agent.testing_detail": "正在真实调用工具验证 {0} 连接…",
   "agent.confirm_title": "确认修改 Agent 配置",
-  "agent.confirm_enable_body": "将为 {0} 添加 open-computeruse MCP 配置（方式：{2}）。\n\n目标文件：\n{1}\n\n修改前会自动备份原文件，仅合并本条记录，不覆盖其他配置。是否继续？",
+  "agent.confirm_enable_body": "将为 {0} 添加 open-computeruse MCP 配置（stdio 独立安全实例）。\n\n目标位置：\n{1}\n\n命令路径：\n{2}\n\n修改前自动备份（Claude Code 通过 CLI 执行），仅处理本条记录，不覆盖其他配置。是否继续？",
   "agent.confirm_disable_body": "将从 {0} 移除 open-computeruse MCP 配置。\n\n目标文件：\n{1}\n\n修改前会自动备份原文件，仅删除本条记录，不改动其他配置。是否继续？",
   "agent.write_failed": "{0} 配置写入失败（已回滚）：{1}",
   "agent.enabled_restart_hint": "已写入 {0} 配置。请重启 {0} 使其生效，再点击「测试连接」验证真实连通。",
@@ -452,5 +449,6 @@
   "update.git_repo_warn_title": "检测到 Git 开发仓库",
   "update.git_repo_warn_body": "当前目录包含 .git，疑似开发仓库：\n{0}\n\n自动热更新会覆盖本地仓库文件。建议取消并改用 git pull 或手动更新。\n\n仍要继续覆盖吗？（默认取消）",
   "update.git_repo_force_title": "二次确认：强制覆盖开发仓库",
-  "update.git_repo_force_body": "请再次确认：要强制用发行包覆盖以下 Git 仓库中的文件吗？\n{0}\n\n.git 目录会被保留，但源码与文档会被发行包覆盖。"
+  "update.git_repo_force_body": "请再次确认：要强制用发行包覆盖以下 Git 仓库中的文件吗？\n{0}\n\n.git 目录会被保留，但源码与文档会被发行包覆盖。",
+  "agent.uvx_missing": "未在本机找到 uvx，请先安装 uv / uvx（如 winget install astral-sh.uv）后再开启连接，本次未修改配置。"
 }

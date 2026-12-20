@@ -411,12 +411,9 @@
   "bar.entry_checking": "確認中",
   "bar.entry_reconnecting": "再接続中",
   "agent.title": "ローカル Agent 接続",
-  "agent.hint": "インストール済み Agent を自動検出し、元ファイルをバックアップしてから open-computeruse のみ統合します。",
-  "agent.transport_stdio": "stdio",
-  "agent.transport_http": "ローカル HTTP",
+  "agent.hint": "インストール済み Agent を自動検出し、独立した安全モード stdio で接続します（Claude Code は CLI 経由）。",
   "agent.refresh": "更新",
-  "agent.note_stdio": "既定は uvx --from open-computeruse open-computeruse --stdio。HTTP モードでも平文トークンは保存しません。",
-  "agent.note_http": "http://127.0.0.1:8001/mcp を書き込みます（平文認証情報は保存せず、ワンタイム / OAuth を使用）。",
+  "agent.note_stdio": "ローカル uvx の絶対パスを書き込み、完全アクセス認証に依存しない独立安全 stdio を起動します。uvx 未導入時は設定を変更しません。",
   "agent.empty": "Antigravity・Codex・Claude Code・Cursor は検出されませんでした。",
   "agent.state_connected": "接続済",
   "agent.state_configured": "設定済（未検証）",
@@ -426,7 +423,7 @@
   "agent.testing": "テスト中…",
   "agent.testing_detail": "ツールを実際に呼び出して {0} を検証中…",
   "agent.confirm_title": "Agent 設定変更の確認",
-  "agent.confirm_enable_body": "{0} に open-computeruse MCP 設定を追加します（{2}）。\n\n対象ファイル:\n{1}\n\n事前にバックアップを作成し、この項目のみ追加します。続行しますか？",
+  "agent.confirm_enable_body": "{0} に open-computeruse MCP 設定（独立安全 stdio）を追加します。\n\n対象:\n{1}\n\nコマンド:\n{2}\n\n更新前にバックアップを作成します（Claude Code は CLI を使用）。続行しますか？",
   "agent.confirm_disable_body": "{0} から open-computeruse MCP 設定を削除します。\n\n対象ファイル:\n{1}\n\n事前にバックアップを作成し、この項目のみ削除します。続行しますか？",
   "agent.write_failed": "{0} の設定更新に失敗しました（復元済）: {1}",
   "agent.enabled_restart_hint": "{0} の設定を保存しました。{0} を再起動してから接続テストを行ってください。",
@@ -452,5 +449,6 @@
   "update.git_repo_warn_title": "Git 開発リポジトリを検出",
   "update.git_repo_warn_body": "このフォルダには .git があり開発リポジトリと思われます:\n{0}\n\n自動更新はローカルファイルを上書きします。キャンセルして git pull の利用を推奨します。\n\nそれでも上書きしますか？（既定: いいえ）",
   "update.git_repo_force_title": "再確認: Git リポジトリを強制上書き",
-  "update.git_repo_force_body": "最終確認: リリースパッケージでこの Git リポジトリのファイルを上書きしますか？\n{0}\n\n.git は保持されますが、ソースとドキュメントは置き換えられます。"
+  "update.git_repo_force_body": "最終確認: リリースパッケージでこの Git リポジトリのファイルを上書きしますか？\n{0}\n\n.git は保持されますが、ソースとドキュメントは置き換えられます。",
+  "agent.uvx_missing": "uvx が見つかりません。先に uv / uvx（例: winget install astral-sh.uv）をインストールしてください。設定は変更されていません。"
 }

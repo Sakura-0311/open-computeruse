@@ -661,30 +661,16 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Margin="0,0,12,0">
                                         <TextBlock x:Name="LocalAgentTitle" Text="本地 Agent 连接" FontSize="16" FontWeight="SemiBold"/>
-                                        <TextBlock x:Name="LocalAgentHint" Text="自动检测本机已安装 Agent；开启时仅合并 open-computeruse 条目并自动备份原文件。"
+                                        <TextBlock x:Name="LocalAgentHint" Text="自动检测本机已安装 Agent，通过独立安全模式 stdio 直连；开启前自动备份原配置（Claude Code 通过 CLI 管理）。"
                                                    FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
-                                        <Border Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                                CornerRadius="10" Padding="3" Margin="0,0,8,0">
-                                            <StackPanel Orientation="Horizontal">
-                                                <Button x:Name="AgentTransportStdioButton" Style="{StaticResource SmallActionButton}"
-                                                        MinHeight="28" Padding="10,2,10,2" BorderThickness="0" Background="{StaticResource Paper}">
-                                                    <TextBlock x:Name="AgentTransportStdioLabel" Text="stdio 直连" FontSize="12"/>
-                                                </Button>
-                                                <Button x:Name="AgentTransportHttpButton" Style="{StaticResource SmallActionButton}"
-                                                        MinHeight="28" Padding="10,2,10,2" BorderThickness="0" Background="Transparent">
-                                                    <TextBlock x:Name="AgentTransportHttpLabel" Text="本地 HTTP" FontSize="12"/>
-                                                </Button>
-                                            </StackPanel>
-                                        </Border>
-                                        <Button x:Name="LocalAgentRefreshButton" Style="{StaticResource SmallActionButton}" MinHeight="34" Padding="10,4,10,4">
-                                            <TextBlock x:Name="LocalAgentRefreshLabel" Text="刷新" FontSize="12"/>
-                                        </Button>
-                                    </StackPanel>
+                                    <Button x:Name="LocalAgentRefreshButton" Grid.Column="1" Style="{StaticResource SmallActionButton}"
+                                            MinHeight="34" Padding="12,4,12,4" VerticalAlignment="Top">
+                                        <TextBlock x:Name="LocalAgentRefreshLabel" Text="刷新" FontSize="12"/>
+                                    </Button>
                                 </Grid>
                                 <TextBlock x:Name="LocalAgentTransportNote" Margin="0,8,0,0" FontSize="12" Foreground="{StaticResource Faint}" TextWrapping="Wrap"
-                                           Text="默认使用 uvx --from open-computeruse open-computeruse --stdio；HTTP 模式仅写入地址，不保存明文凭据。"/>
+                                           Text="固定写入本机 uvx 绝对路径并启动独立安全 stdio 实例，不依赖完全访问凭据；未安装 uvx 时不修改配置。"/>
                                 <StackPanel x:Name="LocalAgentRows" Margin="0,10,0,0"/>
                                 <TextBlock x:Name="LocalAgentEmptyText" Margin="0,6,0,0" FontSize="12" Foreground="{StaticResource Muted}"
                                            Visibility="Collapsed" Text="未检测到已安装的 Antigravity、Codex、Claude Code 或 Cursor。"/>

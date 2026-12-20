@@ -213,10 +213,7 @@ namespace GeminiMcpDesktop
         private readonly StackPanel localAgentRows;
         private readonly TextBlock localAgentEmptyText;
         private readonly TextBlock localAgentFeedback;
-        private readonly Button agentTransportStdioButton;
-        private readonly Button agentTransportHttpButton;
         private readonly Button localAgentRefreshButton;
-        private LocalAgentTransport selectedAgentTransport = LocalAgentTransport.Stdio;
         private List<LocalAgentDescriptor> detectedAgents = new List<LocalAgentDescriptor>();
         private readonly Dictionary<string, bool> agentTestingIds = new Dictionary<string, bool>(StringComparer.Ordinal);
         private bool suppressAgentToggleEvents;
@@ -349,8 +346,6 @@ namespace GeminiMcpDesktop
             localAgentRows = Find<StackPanel>("LocalAgentRows");
             localAgentEmptyText = Find<TextBlock>("LocalAgentEmptyText");
             localAgentFeedback = Find<TextBlock>("LocalAgentFeedback");
-            agentTransportStdioButton = Find<Button>("AgentTransportStdioButton");
-            agentTransportHttpButton = Find<Button>("AgentTransportHttpButton");
             localAgentRefreshButton = Find<Button>("LocalAgentRefreshButton");
             authorizationProgressTitle = Find<TextBlock>("AuthorizationProgressTitle");
             authorizationProgressStage = Find<TextBlock>("AuthorizationProgressStage");
@@ -424,11 +419,8 @@ namespace GeminiMcpDesktop
             LoadMode();
             LoadPersistFullTokensSetting();
             ApplyMode(animate: false);
-            UpdateAgentTransportButtons();
             RefreshLocalAgents(true);
 
-            agentTransportStdioButton.Click += delegate { SelectAgentTransport(LocalAgentTransport.Stdio); };
-            agentTransportHttpButton.Click += delegate { SelectAgentTransport(LocalAgentTransport.LocalHttp); };
             localAgentRefreshButton.Click += delegate { RefreshLocalAgents(true); };
 
             action.Click += ToggleConnection;
@@ -601,12 +593,8 @@ namespace GeminiMcpDesktop
             Find<TextBlock>("BarEntryLabel").Text = I18n.T("bar.entry");
             Find<TextBlock>("LocalAgentTitle").Text = I18n.T("agent.title");
             Find<TextBlock>("LocalAgentHint").Text = I18n.T("agent.hint");
-            Find<TextBlock>("AgentTransportStdioLabel").Text = I18n.T("agent.transport_stdio");
-            Find<TextBlock>("AgentTransportHttpLabel").Text = I18n.T("agent.transport_http");
             Find<TextBlock>("LocalAgentRefreshLabel").Text = I18n.T("agent.refresh");
-            Find<TextBlock>("LocalAgentTransportNote").Text = selectedAgentTransport == LocalAgentTransport.LocalHttp
-                ? I18n.T("agent.note_http")
-                : I18n.T("agent.note_stdio");
+            Find<TextBlock>("LocalAgentTransportNote").Text = I18n.T("agent.note_stdio");
             localAgentEmptyText.Text = I18n.T("agent.empty");
             Find<TextBlock>("SwarmKpiOnlineLabel").Text = I18n.T("coord.kpi_online");
             Find<TextBlock>("SwarmKpiLocksLabel").Text = I18n.T("coord.kpi_locks");
@@ -3410,24 +3398,6 @@ namespace GeminiMcpDesktop
 
         // ---------------- Local Agent Connection Card ----------------
 
-        private void SelectAgentTransport(LocalAgentTransport transport)
-        {
-            selectedAgentTransport = transport;
-            UpdateAgentTransportButtons();
-            Find<TextBlock>("LocalAgentTransportNote").Text = transport == LocalAgentTransport.LocalHttp
-                ? I18n.T("agent.note_http")
-                : I18n.T("agent.note_stdio");
-        }
-
-        private void UpdateAgentTransportButtons()
-        {
-            if (agentTransportStdioButton == null || agentTransportHttpButton == null)
-                return;
-            bool isStdio = selectedAgentTransport == LocalAgentTransport.Stdio;
-            agentTransportStdioButton.Background = isStdio ? Paint.Brush("#FCFCF7") : Brushes.Transparent;
-            agentTransportHttpButton.Background = !isStdio ? Paint.Brush("#FCFCF7") : Brushes.Transparent;
-        }
-
         private void RefreshLocalAgents(bool rescan)
         {
             if (rescan)
@@ -3479,7 +3449,7 @@ namespace GeminiMcpDesktop
                         CornerRadius = new CornerRadius(10),
                         Padding = new Thickness(12, 9, 12, 9),
                         Margin = new Thickness(0, 0, 0, 8),
-                        ToolTip = agentRef.ConfigPath
+                        ToolTip = agentRef.TargetDescription
                     };
                     var grid = new Grid();
                     grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -3497,7 +3467,7 @@ namespace GeminiMcpDesktop
                     };
                     var pathTb = new TextBlock
                     {
-                        Text = agentRef.ConfigPath,
+                        Text = agentRef.TargetDescription,
                         FontSize = 12,
                         Foreground = Muted,
                         TextTrimming = TextTrimming.CharacterEllipsis
@@ -3585,10 +3555,21 @@ namespace GeminiMcpDesktop
             if (suppressAgentToggleEvents || agent == null)
                 return;
 
+            string uvxPath = null;
+            if (enable)
+            {
+                uvxPath = LocalAgentConnector.ResolveUvxAbsolutePath();
+                if (string.IsNullOrEmpty(uvxPath))
+                {
+                    ShowLocalAgentFeedback(I18n.T("agent.uvx_missing"), SemanticTone.Error);
+                    RenderLocalAgentRows();
+                    return;
+                }
+            }
+
             string confirmMsg = enable
-                ? I18n.F("agent.confirm_enable_body", agent.DisplayName, agent.ConfigPath,
-                    selectedAgentTransport == LocalAgentTransport.LocalHttp ? I18n.T("agent.transport_http") : I18n.T("agent.transport_stdio"))
-                : I18n.F("agent.confirm_disable_body", agent.DisplayName, agent.ConfigPath);
+                ? I18n.F("agent.confirm_enable_body", agent.DisplayName, agent.TargetDescription, uvxPath)
+                : I18n.F("agent.confirm_disable_body", agent.DisplayName, agent.TargetDescription);
 
             var ans = MessageBox.Show(
                 window,
@@ -3604,7 +3585,7 @@ namespace GeminiMcpDesktop
             }
 
             LocalAgentOpResult op = enable
-                ? LocalAgentConnector.EnableAgent(agent, selectedAgentTransport, LocalAgentConnector.DefaultHttpUrl, LocalAgentConnector.DefaultBackupDir())
+                ? LocalAgentConnector.EnableAgent(agent, uvxPath, LocalAgentConnector.DefaultBackupDir())
                 : LocalAgentConnector.DisableAgent(agent, LocalAgentConnector.DefaultBackupDir());
 
             if (!op.Ok)
@@ -3633,11 +3614,7 @@ namespace GeminiMcpDesktop
             RenderLocalAgentRows();
             ShowLocalAgentFeedback(I18n.F("agent.testing_detail", agent.DisplayName), SemanticTone.Progress);
 
-            var transport = (agent.State == LocalAgentConfigState.ConfiguredUnverified || agent.State == LocalAgentConfigState.Connected)
-                ? agent.DetectedTransport
-                : selectedAgentTransport;
-
-            var result = await LocalAgentConnector.TestConnectionAsync(agent, transport, LocalAgentConnector.DefaultHttpUrl);
+            var result = await LocalAgentConnector.TestConnectionAsync(agent);
             agentTestingIds[agent.Id] = false;
             if (result.Ok)
             {

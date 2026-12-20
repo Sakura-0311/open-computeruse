@@ -411,12 +411,9 @@
   "bar.entry_checking": "Проверка",
   "bar.entry_reconnecting": "Переподкл.",
   "agent.title": "Локальные агенты",
-  "agent.hint": "Автоматически находит установленных агентов; добавляет только open-computeruse после резервной копии.",
-  "agent.transport_stdio": "stdio",
-  "agent.transport_http": "Лок. HTTP",
+  "agent.hint": "Находит установленных агентов и подключает через изолированный безопасный stdio (Claude Code через CLI).",
   "agent.refresh": "Обновить",
-  "agent.note_stdio": "По умолчанию: uvx --from open-computeruse open-computeruse --stdio. Токены не сохраняются в открытом виде.",
-  "agent.note_http": "Записывает http://127.0.0.1:8001/mcp без открытых учётных данных; вход остаётся через одноразовый код / OAuth.",
+  "agent.note_stdio": "Записывает абсолютный путь к uvx для изолированного безопасного stdio без зависимости от токенов полного доступа; без uvx конфиг не меняется.",
   "agent.empty": "Не найдены Antigravity, Codex, Claude Code или Cursor.",
   "agent.state_connected": "Подключён",
   "agent.state_configured": "Настроен (не проверен)",
@@ -426,7 +423,7 @@
   "agent.testing": "Проверка…",
   "agent.testing_detail": "Вызов инструмента для проверки {0}…",
   "agent.confirm_title": "Подтверждение изменения",
-  "agent.confirm_enable_body": "Добавить open-computeruse в {0} ({2}).\n\nФайл:\n{1}\n\nПеред изменением создаётся резервная копия. Продолжить?",
+  "agent.confirm_enable_body": "Добавить open-computeruse в {0} (изолированный безопасный stdio).\n\nЦель:\n{1}\n\nКоманда:\n{2}\n\nПеред изменением создаётся резервная копия (Claude Code использует CLI). Продолжить?",
   "agent.confirm_disable_body": "Удалить open-computeruse из {0}.\n\nФайл:\n{1}\n\nПеред удалением создаётся резервная копия. Продолжить?",
   "agent.write_failed": "Ошибка записи {0} (откачено): {1}",
   "agent.enabled_restart_hint": "Конфиг {0} обновлён. Перезапустите {0} и нажмите Проверить.",
@@ -452,5 +449,6 @@
   "update.git_repo_warn_title": "Обнаружен Git-репозиторий",
   "update.git_repo_warn_body": "Папка содержит .git:\n{0}\n\nОбновление перезапишет локальные файлы. Рекомендуется git pull.\n\nПерезаписать всё равно? (По умолчанию: Нет)",
   "update.git_repo_force_title": "Повторное подтверждение",
-  "update.git_repo_force_body": "Окончательно подтвердить перезапись файлов этого Git-репозитория?\n{0}\n\nПапка .git сохранится, но исходники и документы будут заменены."
+  "update.git_repo_force_body": "Окончательно подтвердить перезапись файлов этого Git-репозитория?\n{0}\n\nПапка .git сохранится, но исходники и документы будут заменены.",
+  "agent.uvx_missing": "Команда uvx не найдена. Сначала установите uv / uvx (например, winget install astral-sh.uv); файлы не изменялись."
 }

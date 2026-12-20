@@ -411,12 +411,9 @@
   "bar.entry_checking": "확인 중",
   "bar.entry_reconnecting": "재연결 중",
   "agent.title": "로컬 Agent 연결",
-  "agent.hint": "설치된 Agent를 자동 감지하며 원본을 백업한 뒤 open-computeruse 항목만 병합합니다.",
-  "agent.transport_stdio": "stdio",
-  "agent.transport_http": "로컬 HTTP",
+  "agent.hint": "설치된 Agent를 자동 감지해 독립 안전 모드 stdio로 연결합니다(Claude Code는 CLI 사용).",
   "agent.refresh": "새로고침",
-  "agent.note_stdio": "기본값: uvx --from open-computeruse open-computeruse --stdio. HTTP 모드도 평문 자격 증명을 저장하지 않습니다.",
-  "agent.note_http": "http://127.0.0.1:8001/mcp만 기록하며 평문 자격 증명은 저장하지 않습니다(일회성 / OAuth 인증 사용).",
+  "agent.note_stdio": "로컬 uvx 절대 경로를 기록해 전체 접근 자격 증명과 독립된 안전 stdio 인스턴스를 실행합니다. uvx가 없으면 설정을 수정하지 않습니다.",
   "agent.empty": "설치된 Antigravity, Codex, Claude Code 또는 Cursor가 감지되지 않았습니다.",
   "agent.state_connected": "연결됨",
   "agent.state_configured": "구성됨(미검증)",
@@ -426,7 +423,7 @@
   "agent.testing": "테스트 중…",
   "agent.testing_detail": "실제 도구를 호출해 {0} 연결을 확인하는 중…",
   "agent.confirm_title": "Agent 설정 변경 확인",
-  "agent.confirm_enable_body": "{0}에 open-computeruse MCP 항목을 추가합니다({2}).\n\n대상 파일:\n{1}\n\n백업 후 이 항목만 병합합니다. 계속하시겠습니까?",
+  "agent.confirm_enable_body": "{0}에 open-computeruse MCP 항목(독립 안전 stdio)을 추가합니다.\n\n대상:\n{1}\n\n명령 경로:\n{2}\n\n수정 전 백업을 생성합니다(Claude Code는 CLI 사용). 계속하시겠습니까?",
   "agent.confirm_disable_body": "{0}에서 open-computeruse MCP 항목을 제거합니다.\n\n대상 파일:\n{1}\n\n백업 후 이 항목만 삭제합니다. 계속하시겠습니까?",
   "agent.write_failed": "{0} 설정 쓰기 실패(복원됨): {1}",
   "agent.enabled_restart_hint": "{0} 설정을 저장했습니다. {0}을(를) 재시작한 뒤 연결 테스트를 실행하세요.",
@@ -452,5 +449,6 @@
   "update.git_repo_warn_title": "Git 개발 저장소 감지",
   "update.git_repo_warn_body": "이 디렉터리에 .git이 포함되어 있습니다:\n{0}\n\n자동 업데이트는 로컬 파일을 덮어씁니다. 취소하고 git pull을 사용하는 것이 좋습니다.\n\n그래도 덮어쓰시겠습니까?(기본: 아니요)",
   "update.git_repo_force_title": "재확인: Git 저장소 강제 덮어쓰기",
-  "update.git_repo_force_body": "최종 확인: 릴리스 패키지로 이 Git 저장소 파일을 덮어쓰시겠습니까?\n{0}\n\n.git 폴더는 유지되지만 소스와 문서는 교체됩니다."
+  "update.git_repo_force_body": "최종 확인: 릴리스 패키지로 이 Git 저장소 파일을 덮어쓰시겠습니까?\n{0}\n\n.git 폴더는 유지되지만 소스와 문서는 교체됩니다.",
+  "agent.uvx_missing": "이 PC에서 uvx를 찾을 수 없습니다. 먼저 uv / uvx(예: winget install astral-sh.uv)를 설치하세요. 설정은 변경되지 않았습니다."
 }

@@ -411,12 +411,9 @@
   "bar.entry_checking": "Checking",
   "bar.entry_reconnecting": "Reconnecting",
   "agent.title": "Local Agent Connections",
-  "agent.hint": "Auto-detects installed agents; enabling merges only open-computeruse after backing up the file.",
-  "agent.transport_stdio": "stdio",
-  "agent.transport_http": "Local HTTP",
+  "agent.hint": "Auto-detects installed agents and connects over an isolated safe-mode stdio instance (Claude Code uses its CLI).",
   "agent.refresh": "Refresh",
-  "agent.note_stdio": "Defaults to uvx --from open-computeruse open-computeruse --stdio. HTTP mode stores only the URL, never plaintext tokens.",
-  "agent.note_http": "Uses http://127.0.0.1:8001/mcp without saving plaintext credentials; authentication stays on the one-time / OAuth flow.",
+  "agent.note_stdio": "Writes the absolute local uvx path for an isolated safe-mode stdio instance independent of Full Access tokens; refuses to edit if uvx is missing.",
   "agent.empty": "No installed Antigravity, Codex, Claude Code, or Cursor detected.",
   "agent.state_connected": "Connected",
   "agent.state_configured": "Configured (unverified)",
@@ -426,7 +423,7 @@
   "agent.testing": "Testing…",
   "agent.testing_detail": "Calling a live tool to verify {0}…",
   "agent.confirm_title": "Confirm Agent Config Change",
-  "agent.confirm_enable_body": "Add open-computeruse MCP entry for {0} ({2}).\n\nFile:\n{1}\n\nA backup is created before merging only this entry. Continue?",
+  "agent.confirm_enable_body": "Add open-computeruse MCP entry for {0} (isolated safe-mode stdio).\n\nTarget:\n{1}\n\nCommand:\n{2}\n\nA backup is created before updating (Claude Code uses its CLI). Continue?",
   "agent.confirm_disable_body": "Remove open-computeruse MCP entry from {0}.\n\nFile:\n{1}\n\nA backup is created before removing only this entry. Continue?",
   "agent.write_failed": "Failed to update {0} config (rolled back): {1}",
   "agent.enabled_restart_hint": "Updated {0} config. Restart {0} to apply, then click Test Connection to verify.",
@@ -452,5 +449,6 @@
   "update.git_repo_warn_title": "Git Working Tree Detected",
   "update.git_repo_warn_body": "This folder contains .git and looks like a development repository:\n{0}\n\nAuto-update will overwrite local files. Please cancel and use git pull instead.\n\nOverwrite anyway? (Default: No)",
   "update.git_repo_force_title": "Confirm Overwrite of Git Repository",
-  "update.git_repo_force_body": "Final confirmation: overwrite files in this Git repository with the release package?\n{0}\n\nThe .git folder is preserved, but source files and docs will be replaced."
+  "update.git_repo_force_body": "Final confirmation: overwrite files in this Git repository with the release package?\n{0}\n\nThe .git folder is preserved, but source files and docs will be replaced.",
+  "agent.uvx_missing": "uvx was not found on this machine. Install uv / uvx (e.g. winget install astral-sh.uv) first; no config file was modified."
 }

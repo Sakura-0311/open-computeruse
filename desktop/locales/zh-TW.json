@@ -411,12 +411,9 @@
   "bar.entry_checking": "驗證中",
   "bar.entry_reconnecting": "重連中",
   "agent.title": "本機 Agent 連線",
-  "agent.hint": "自動偵測本機已安裝 Agent；開啟時僅合併 open-computeruse 項目並自動備份原檔。",
-  "agent.transport_stdio": "stdio 直連",
-  "agent.transport_http": "本機 HTTP",
+  "agent.hint": "自動偵測本機已安裝 Agent，透過獨立安全模式 stdio 直連；開啟前自動備份原設定（Claude Code 透過 CLI 管理）。",
   "agent.refresh": "重新整理",
-  "agent.note_stdio": "預設使用 uvx --from open-computeruse open-computeruse --stdio；HTTP 模式僅寫入位址，不儲存明文憑證。",
-  "agent.note_http": "本機 HTTP 位址為 http://127.0.0.1:8001/mcp；不寫入明文憑證，驗證仍走一次性憑證 / OAuth 流程。",
+  "agent.note_stdio": "固定寫入本機 uvx 絕對路徑並啟動獨立安全 stdio 執行個體，不依賴完全存取憑證；未安裝 uvx 時不修改設定。",
   "agent.empty": "未偵測到已安裝的 Antigravity、Codex、Claude Code 或 Cursor。",
   "agent.state_connected": "已連線",
   "agent.state_configured": "已設定（未驗證）",
@@ -426,7 +423,7 @@
   "agent.testing": "測試中…",
   "agent.testing_detail": "正在實際呼叫工具驗證 {0} 連線…",
   "agent.confirm_title": "確認修改 Agent 設定",
-  "agent.confirm_enable_body": "將為 {0} 新增 open-computeruse MCP 設定（方式：{2}）。\n\n目標檔案：\n{1}\n\n修改前會自動備份原檔，僅合併本筆紀錄，不覆蓋其他設定。是否繼續？",
+  "agent.confirm_enable_body": "將為 {0} 新增 open-computeruse MCP 設定（stdio 獨立安全執行個體）。\n\n目標位置：\n{1}\n\n命令路徑：\n{2}\n\n修改前自動備份（Claude Code 透過 CLI 執行），僅處理本筆紀錄，不覆蓋其他設定。是否繼續？",
   "agent.confirm_disable_body": "將從 {0} 移除 open-computeruse MCP 設定。\n\n目標檔案：\n{1}\n\n修改前會自動備份原檔，僅刪除本筆紀錄，不更動其他設定。是否繼續？",
   "agent.write_failed": "{0} 設定寫入失敗（已回復）：{1}",
   "agent.enabled_restart_hint": "已寫入 {0} 設定。請重新啟動 {0} 生效，再點選「測試連線」驗證實際連通。",
@@ -452,5 +449,6 @@
   "update.git_repo_warn_title": "偵測到 Git 開發倉庫",
   "update.git_repo_warn_body": "目前目錄包含 .git，疑似開發倉庫：\n{0}\n\n自動熱更新會覆蓋本機倉庫檔案。建議取消並改用 git pull 或手動更新。\n\n仍要繼續覆蓋嗎？（預設取消）",
   "update.git_repo_force_title": "二次確認：強制覆蓋開發倉庫",
-  "update.git_repo_force_body": "請再次確認：要強制用發行包覆蓋以下 Git 倉庫中的檔案嗎？\n{0}\n\n.git 目錄會保留，但原始碼與文件會被發行包覆蓋。"
+  "update.git_repo_force_body": "請再次確認：要強制用發行包覆蓋以下 Git 倉庫中的檔案嗎？\n{0}\n\n.git 目錄會保留，但原始碼與文件會被發行包覆蓋。",
+  "agent.uvx_missing": "未在本機找到 uvx，請先安裝 uv / uvx（如 winget install astral-sh.uv）後再開啟連線，本次未修改設定。"
 }
