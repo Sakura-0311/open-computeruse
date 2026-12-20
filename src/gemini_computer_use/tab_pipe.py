@@ -12,9 +12,7 @@ import pywintypes
 import win32api
 import win32con
 import win32file
-import os
 if os.name == "nt":
-    import win32con
     import win32pipe
     import win32security
 else:

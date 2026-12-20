@@ -1,6 +1,8 @@
 const host = "com.gemini_mcp.tab_fixture";
 const IDLE_POLL_MS = 400;
 const RECONNECT_MS = 1000;
+const RECONNECT_MAX_MS = 15000;
+const RESUME_RETRY_DELAYS_MS = [350, 800, 1500];
 const BIND_ERRORS = ["tab_pairing_denied", "foreground_changed", "browser_disconnected", "viewport_unverified"];
 let port;
 let waiting;
@@ -8,6 +10,7 @@ let lease;
 let timer;
 let idleTimer;
 let reconnectTimer;
+let reconnectAttempts = 0;
 let connecting = false;
 let manual = false;
 let epoch;
@@ -25,6 +28,7 @@ function connect() {
       if (port !== current) return;
       if (reply && reply.type === "ready") {
         epoch = reply.epoch;
+        reconnectAttempts = 0;
         return;
       }
       if (!waiting) return;
@@ -47,7 +51,7 @@ function connect() {
       clearTimeout(idleTimer);
       if (lease) {
         const suspended = lease;
-        timer = setTimeout(() => void resume(suspended), 350);
+        timer = setTimeout(() => void resume(suspended, 0), RESUME_RETRY_DELAYS_MS[0]);
       }
       scheduleReconnect();
     });
@@ -62,10 +66,12 @@ function connect() {
 
 function scheduleReconnect() {
   if (manual || reconnectTimer) return;
+  const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_MS * (2 ** reconnectAttempts));
+  reconnectAttempts++;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = undefined;
     connect();
-  }, RECONNECT_MS);
+  }, delay);
 }
 
 function scheduleIdlePoll() {
@@ -197,7 +203,7 @@ async function poll() {
   }
 }
 
-async function resume(saved) {
+async function resume(saved, attempt = 0) {
   if (connecting || port || !saved) return;
   connecting = true;
   lease = saved;
@@ -208,9 +214,16 @@ async function resume(saved) {
     connect();
     if (!port) throw new Error();
     if (!(await exchange("resume", saved)).ok) throw new Error();
+    reconnectAttempts = 0;
     void poll();
   } catch {
-    await clearLease();
+    if (lease === saved && attempt + 1 < RESUME_RETRY_DELAYS_MS.length) {
+      clearTimeout(timer);
+      const nextDelay = RESUME_RETRY_DELAYS_MS[attempt + 1];
+      timer = setTimeout(() => void resume(saved, attempt + 1), nextDelay);
+    } else {
+      await clearLease();
+    }
   } finally {
     connecting = false;
   }
@@ -321,6 +334,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.type === "reconnect") {
     manual = false;
+    reconnectAttempts = 0;
     connect();
     sendResponse({ok: true});
     return;

@@ -513,7 +513,8 @@ namespace GeminiMcpDesktop
 
         private static string ParseSha256(string text, string targetFileName)
         {
-            string fallback = null;
+            string bareFallback = null;
+            bool sawNamedEntry = false;
             string[] lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             foreach (string rawLine in lines)
             {
@@ -521,16 +522,23 @@ namespace GeminiMcpDesktop
                 if (parts.Length == 0) continue;
                 string digest = parts[0].ToLowerInvariant();
                 if (!Regex.IsMatch(digest, "^[0-9a-f]{64}$")) continue;
-                if (fallback == null) fallback = digest;
                 if (parts.Length == 1 || string.IsNullOrEmpty(targetFileName))
-                    return digest;
+                {
+                    if (string.IsNullOrEmpty(targetFileName))
+                        return digest;
+                    if (bareFallback == null)
+                        bareFallback = digest;
+                    continue;
+                }
+                sawNamedEntry = true;
                 string listed = parts[parts.Length - 1].TrimStart('*');
                 int slash = Math.Max(listed.LastIndexOf('/'), listed.LastIndexOf('\\'));
                 if (slash >= 0) listed = listed.Substring(slash + 1);
                 if (string.Equals(listed, targetFileName, StringComparison.OrdinalIgnoreCase))
                     return digest;
             }
-            if (fallback != null) return fallback;
+            if (!sawNamedEntry && bareFallback != null)
+                return bareFallback;
             throw new InvalidDataException(I18n.T("update.sha_missing"));
         }
 
