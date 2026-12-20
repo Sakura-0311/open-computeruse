@@ -277,8 +277,8 @@ class UpdaterTests(unittest.TestCase):
                 self.assertFalse(allowed)
                 self.assertIn(busy_state, reason)
 
-            # Unified user data dir path check
-            self.assertEqual(default_user_data_dir().name, "GeminiComputerUseMCP")
+            # Unified user data dir path check (new name or fallback legacy name)
+            self.assertIn(default_user_data_dir().name, {"OpenComputerUse", "GeminiComputerUseMCP"})
             self.assertEqual(default_oauth_clients_path().parent, default_user_data_dir())
 
     def test_get_status_exposes_non_breaking_update_fields(self):

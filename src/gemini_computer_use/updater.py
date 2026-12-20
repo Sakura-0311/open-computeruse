@@ -717,11 +717,14 @@ Write-Log "Updater started (TargetPid=$TargetPid, InstallDir=$InstallDir)"
 if (Test-Path -LiteralPath (Join-Path $InstallDir '.git')) {{
     Write-Log "WARN: InstallDir contains .git; proceeding only because overwrite was explicitly allowed."
 }}
-$TargetExe = [IO.Path]::GetFullPath((Join-Path $InstallDir 'Gemini MCP.exe'))
+$TargetExes = @(
+    [IO.Path]::GetFullPath((Join-Path $InstallDir 'Open Computer Use.exe')),
+    [IO.Path]::GetFullPath((Join-Path $InstallDir 'Gemini MCP.exe'))
+)
 function Get-InstallExeProcs() {{
     try {{
-        return @(Get-CimInstance Win32_Process -Filter "Name = 'Gemini MCP.exe'" -ErrorAction SilentlyContinue | Where-Object {{
-            $_.ExecutablePath -and [string]::Equals([IO.Path]::GetFullPath($_.ExecutablePath), $TargetExe, [StringComparison]::OrdinalIgnoreCase)
+        return @(Get-CimInstance Win32_Process -Filter "Name = 'Open Computer Use.exe' OR Name = 'Gemini MCP.exe'" -ErrorAction SilentlyContinue | Where-Object {{
+            $_.ExecutablePath -and ($TargetExes -contains [IO.Path]::GetFullPath($_.ExecutablePath))
         }})
     }} catch {{ return @() }}
 }}
@@ -778,12 +781,20 @@ try {{
     }}
     Write-Log "Applied $($copiedFiles.Count) updated file(s); backed up $($backedUpFiles.Count) file(s)."
 
-    if ($RestartExe) {{
-        Write-Log "Relaunching: $RestartExe $($RestartArgs -join ' ')"
+    $launchExe = $RestartExe
+    $newExe = Join-Path $InstallDir 'Open Computer Use.exe'
+    $oldExe = Join-Path $InstallDir 'Gemini MCP.exe'
+    if (Test-Path -LiteralPath $newExe) {{
+        $launchExe = $newExe
+    }} elseif ((-not $launchExe -or -not (Test-Path -LiteralPath $launchExe)) -and (Test-Path -LiteralPath $oldExe)) {{
+        $launchExe = $oldExe
+    }}
+    if ($launchExe) {{
+        Write-Log "Relaunching: $launchExe $($RestartArgs -join ' ')"
         if ($RestartArgs.Count -gt 0) {{
-            Start-Process -FilePath $RestartExe -ArgumentList $RestartArgs -WorkingDirectory $InstallDir | Out-Null
+            Start-Process -FilePath $launchExe -ArgumentList $RestartArgs -WorkingDirectory $InstallDir | Out-Null
         }} else {{
-            Start-Process -FilePath $RestartExe -WorkingDirectory $InstallDir | Out-Null
+            Start-Process -FilePath $launchExe -WorkingDirectory $InstallDir | Out-Null
         }}
     }}
     Write-Log "Update completed successfully."

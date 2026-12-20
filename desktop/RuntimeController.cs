@@ -133,10 +133,7 @@ namespace GeminiMcpDesktop
         {
             try
             {
-                var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                if (string.IsNullOrEmpty(localAppData))
-                    localAppData = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                var cfgPath = Path.Combine(Path.Combine(localAppData, "GeminiComputerUseMCP"), "tunnel-extension.json");
+                var cfgPath = Path.Combine(AppPaths.GetUserDataDir(), "tunnel-extension.json");
                 if (!File.Exists(cfgPath))
                     return false;
                 var raw = File.ReadAllText(cfgPath, Encoding.UTF8);

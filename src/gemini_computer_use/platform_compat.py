@@ -30,11 +30,16 @@ def is_macos() -> bool:
     return sys.platform == "darwin"
 
 
-def get_app_state_dir(app_name: str = "GeminiComputerUseMCP") -> Path:
-    """Return the fixed per-user state/configuration directory for the current OS."""
-    override = os.environ.get("GEMINI_MCP_STATE_DIR", "").strip()
-    if override and app_name == "GeminiComputerUseMCP":
-        return Path(override).expanduser().resolve()
+def get_app_state_dir(app_name: str | None = None) -> Path:
+    """Return the fixed per-user state/configuration directory for the current OS.
+
+    Defaults to ``OpenComputerUse`` and performs one-shot idempotent migration
+    from legacy ``GeminiComputerUseMCP`` when present.
+    """
+    from .state_migration import LEGACY_APP_DIR_NAME, NEW_APP_DIR_NAME, get_cached_state_dir
+
+    if app_name is None or app_name in (NEW_APP_DIR_NAME, LEGACY_APP_DIR_NAME):
+        return get_cached_state_dir().active_dir
 
     if is_macos():
         return (Path.home() / "Library" / "Application Support" / app_name).resolve()
@@ -342,6 +347,8 @@ def protected_system_roots(worktrees_root: Path | None = None) -> tuple[Path, ..
         roots.append(worktrees_root)
 
     app_dir_names = (
+        "OpenComputerUse",
+        "OpenComputerUse-FullAccess",
         "GeminiComputerUseMCP",
         "GeminiComputerUse-FullAccess",
         "GeminiComputerUse",

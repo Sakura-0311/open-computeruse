@@ -68,6 +68,7 @@ $IncludeFiles = @(
     'glama.json',
     'smithery.yaml',
     'llms.txt',
+    'Open Computer Use.exe',
     'Gemini MCP.exe'
 )
 

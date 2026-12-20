@@ -1,4 +1,7 @@
-param([string]$OutputPath = (Join-Path $PSScriptRoot '../Gemini MCP.exe'))
+param(
+    [string]$OutputPath = (Join-Path $PSScriptRoot '../Open Computer Use.exe'),
+    [switch]$SkipLegacyAlias
+)
 $ErrorActionPreference = 'Stop'
 $framework = Join-Path $env:SystemRoot 'Microsoft.NET/Framework64/v4.0.30319'
 $csc = Join-Path $framework 'csc.exe'
@@ -34,4 +37,8 @@ $options = @(
 ) + $localeResources
 & $csc @options @references @sources
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$legacyAlias = Join-Path (Split-Path -Parent $output) 'Gemini MCP.exe'
+if (-not $SkipLegacyAlias -and ([IO.Path]::GetFileName($output) -eq 'Open Computer Use.exe')) {
+    Copy-Item -LiteralPath $output -Destination $legacyAlias -Force
+}
 Get-Item -LiteralPath $output

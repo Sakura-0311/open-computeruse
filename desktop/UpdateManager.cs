@@ -47,10 +47,7 @@ namespace GeminiMcpDesktop
         internal UpdateManager(string rootDir)
         {
             this.rootDir = rootDir;
-            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (string.IsNullOrEmpty(localAppData))
-                localAppData = Path.GetTempPath();
-            userDataDir = Path.Combine(localAppData, "GeminiComputerUseMCP");
+            userDataDir = AppPaths.GetUserDataDir();
             stateFilePath = Path.Combine(userDataDir, "update-state.json");
             logFilePath = Path.Combine(userDataDir, "update.log");
             current = LoadCachedSnapshot();
@@ -263,7 +260,7 @@ namespace GeminiMcpDesktop
 
             string exeLocation = Assembly.GetEntryAssembly() != null
                 ? Assembly.GetEntryAssembly().Location
-                : Path.Combine(rootDir, "Gemini MCP.exe");
+                : (AppPaths.ResolveDesktopExe(rootDir) ?? Path.Combine(rootDir, AppPaths.CanonicalExeName));
             string workerScript = BuildWorkerScript(
                 Process.GetCurrentProcess().Id,
                 rootDir,
@@ -615,11 +612,11 @@ namespace GeminiMcpDesktop
             sb.AppendLine("}");
             sb.AppendLine("Write-Log \"Desktop updater started (TargetPid=$TargetPid, InstallDir=$InstallDir)\"");
             sb.AppendLine("if (Test-Path -LiteralPath (Join-Path $InstallDir '.git')) { Write-Log \"WARN: InstallDir contains .git; proceeding only because user explicitly confirmed overwrite.\" }");
-            sb.AppendLine("$TargetExe = [IO.Path]::GetFullPath((Join-Path $InstallDir 'Gemini MCP.exe'))");
+            sb.AppendLine("$TargetExes = @([IO.Path]::GetFullPath((Join-Path $InstallDir 'Open Computer Use.exe')), [IO.Path]::GetFullPath((Join-Path $InstallDir 'Gemini MCP.exe')))");
             sb.AppendLine("function Get-InstallExeProcs() {");
             sb.AppendLine("  try {");
-            sb.AppendLine("    return @(Get-CimInstance Win32_Process -Filter \"Name = 'Gemini MCP.exe'\" -ErrorAction SilentlyContinue | Where-Object {");
-            sb.AppendLine("      $_.ExecutablePath -and [string]::Equals([IO.Path]::GetFullPath($_.ExecutablePath), $TargetExe, [StringComparison]::OrdinalIgnoreCase)");
+            sb.AppendLine("    return @(Get-CimInstance Win32_Process -Filter \"Name = 'Open Computer Use.exe' OR Name = 'Gemini MCP.exe'\" -ErrorAction SilentlyContinue | Where-Object {");
+            sb.AppendLine("      $_.ExecutablePath -and ($TargetExes -contains [IO.Path]::GetFullPath($_.ExecutablePath))");
             sb.AppendLine("    })");
             sb.AppendLine("  } catch { return @() }");
             sb.AppendLine("}");
@@ -659,7 +656,12 @@ namespace GeminiMcpDesktop
             sb.AppendLine("    $copied.Add($rel)");
             sb.AppendLine("  }");
             sb.AppendLine("  Write-Log \"Applied $($copied.Count) files.\"");
-            sb.AppendLine("  if ($RestartExe -and (Test-Path -LiteralPath $RestartExe)) { Start-Process -FilePath $RestartExe -WorkingDirectory $InstallDir | Out-Null }");
+            sb.AppendLine("  $launchExe = $RestartExe");
+            sb.AppendLine("  $newExe = Join-Path $InstallDir 'Open Computer Use.exe'");
+            sb.AppendLine("  $oldExe = Join-Path $InstallDir 'Gemini MCP.exe'");
+            sb.AppendLine("  if (Test-Path -LiteralPath $newExe) { $launchExe = $newExe }");
+            sb.AppendLine("  elseif ((-not $launchExe -or -not (Test-Path -LiteralPath $launchExe)) -and (Test-Path -LiteralPath $oldExe)) { $launchExe = $oldExe }");
+            sb.AppendLine("  if ($launchExe -and (Test-Path -LiteralPath $launchExe)) { Start-Process -FilePath $launchExe -WorkingDirectory $InstallDir | Out-Null }");
             sb.AppendLine("  Write-Log \"Desktop update finished.\"");
             sb.AppendLine("} catch {");
             sb.AppendLine("  Write-Log \"ERROR: $($_.Exception.Message). Rolling back...\"");

@@ -229,7 +229,16 @@ public final class HubAdminClient: Sendable {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
                 .appendingPathComponent("Library/Application Support", isDirectory: true)
-        return appSupport.appendingPathComponent("GeminiComputerUseMCP", isDirectory: true)
+        let fm = FileManager.default
+        let canonical = appSupport.appendingPathComponent("OpenComputerUse", isDirectory: true)
+        let legacy = appSupport.appendingPathComponent("GeminiComputerUseMCP", isDirectory: true)
+        if fm.fileExists(atPath: canonical.appendingPathComponent("hub-runtime.json").path) || fm.fileExists(atPath: canonical.path) {
+            return canonical
+        }
+        if fm.fileExists(atPath: legacy.path) {
+            return legacy
+        }
+        return canonical
     }
 
     public func runtimeDescriptorURL() -> URL {

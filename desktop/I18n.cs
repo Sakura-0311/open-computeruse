@@ -144,13 +144,7 @@ namespace GeminiMcpDesktop
 
         internal static string GetUserPreferencesPath()
         {
-            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (string.IsNullOrEmpty(localAppData))
-            {
-                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                localAppData = Path.Combine(home, "AppData", "Local");
-            }
-            return Path.Combine(Path.Combine(localAppData, "GeminiComputerUseMCP"), "ui-preferences.json");
+            return Path.Combine(AppPaths.GetUserDataDir(), "ui-preferences.json");
         }
 
         internal static string GetInstallDirectory()
