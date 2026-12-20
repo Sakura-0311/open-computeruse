@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v3.0.1) — Guide de démarrage rapide
+# Open Computer Use MCP (v3.4.0) — Guide de démarrage rapide
 
 > Langue par défaut de cette archive : **Français (`fr-FR`)** via `package-locale.json`. Vous pouvez changer de langue à tout moment depuis le menu déroulant en haut à droite de `Gemini MCP.exe` ; la préférence est conservée dans `%LOCALAPPDATA%\GeminiComputerUseMCP\`.
 

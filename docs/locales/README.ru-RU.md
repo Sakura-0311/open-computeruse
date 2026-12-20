@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v3.0.1) — Краткое руководство
+# Open Computer Use MCP (v3.4.0) — Краткое руководство
 
 > Язык интерфейса по умолчанию для этого архива: **Русский (`ru-RU`)** (файл `package-locale.json`). Вы можете в любой момент переключить язык в верхнем меню `Gemini MCP.exe`; выбор сохраняется в `%LOCALAPPDATA%\GeminiComputerUseMCP\`.
 

@@ -19,23 +19,25 @@
 
 <!-- mcp-name: io.github.Sakura-0311/open-computeruse -->
 
+Windows v3.4.0 的[本地 Agent 连接](docs/local-agents-v3.4.0.md)新增 15 个可写目标，其中 Qoder 国内版为实验性支持。
+
 ## 📦 下载 / Downloads
 
 每个 Release 提供 9 个独立的 Windows x64 语言包，包内含本地化 `README.md` / `QuickStart.txt` 与 `package-locale.json`。`Gemini MCP.exe` 运行时可在 9 种语言间随时切换（保存在 `%LOCALAPPDATA%\GeminiComputerUseMCP\ui-preferences.json`），热更新按当前语言自动匹配对应包（回退 `en-US`），并以 `SHA256SUMS.txt` 校验完整性。
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
-| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
-| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
-| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64.zip) | — |
-| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-macOS-Beta.zip) | — |
+| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
+| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
+| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
+| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64.zip) | — |
+| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-macOS-Beta.zip) | — |
 
 - **最新版本 / Latest Release**：<https://github.com/Sakura-0311/open-computeruse/releases/latest>
 - **PyPI / `--stdio` CLI**：`pip install open-computeruse` → `open-computeruse --stdio`
@@ -157,7 +159,7 @@ MCP 传输追踪默认关闭。需要排查会话 404 或瞬断时，在 `.state
 
 ## 工具配置
 
-`gemini_v1_compact` 默认暴露 9 项工具。在本机 `.state/config.toml` 设置 `tool_profile = "gemini_v1_full"` 并重启可使用原有 53 项工具。旧的 `desktop_minimal`、`background_automation` 和 `web_isolated` 配置仍可选择。`get_status` 返回当前工具配置、审批模式和急停键。精简客户端可用任务结束工具主动释放租约，本机可用 Ctrl+Alt+F11 急停。
+安全模式下，`gemini_v1_lean` 列出 9 项工具，通过 `call_extended_tool` 调用 `gemini_subagent`。`gemini_v1_compact` 默认列出 17 项工具，包含 `gemini_subagent`。在本机 `.state/config.toml` 设置 `tool_profile = "gemini_v1_full"` 并重启可在安全模式下使用 68 项工具。旧的 `desktop_minimal`、`background_automation` 和 `web_isolated` 配置仍可选择。`get_status` 返回当前工具配置、审批模式和急停键。精简客户端可用任务结束工具主动释放租约，本机可用 Ctrl+Alt+F11 急停。
 
 默认说明由 `src/gemini_computer_use/tool_descriptions.json` 提供。可在 `.state/tool-descriptions` 放置命名的 JSON 对象，按工具名为每项填写一条说明，再用 `tool_description_template` 指定文件名，不含扩展名。模板只更改工具说明。
 
@@ -190,7 +192,7 @@ UIA 观察默认省略 `IsOffscreen=true` 的控件，仍在遍历限额内寻�
 - 本机审批策略位于 `%LOCALAPPDATA%\GeminiComputerUse\policy.json`，也可用 `GEMINI_CU_HOME` 指定其目录。已有 `.state/policy.json` 可继续使用，优先于默认的本机数据目录。进程名白名单须同时命中曾在本机允许的精确程序身份。低风险记事本标签切换可跳过逐次确认；原高危、后台和整任务权限继续单独检查。
 - 临时剪贴板仍需本机启用 `enable_clipboard_tools`，精简配置通过批次的 `paste_text` 使用。在完整配置中另启用 `enable_private_paste_tool` 可直接调用。对于无法安全备份的剪贴板格式，粘贴会在写入前停止。
 - 配置命名工作区并启用 `enable_compact_workspace` 可加入 `workspace_read` 和 `workspace_write`。写入要求有效任务、冻结策略可写挂载以及本机 `allowed_write_dirs` 命中。支持目录根内的 UTF-8 `.txt`、`.md` 和 `.csv` 的新建、覆盖与追加。
-- 已配置浏览器域名时，可用 `enable_compact_browser` 加入 `browser_run`。它复用现有隔离浏览器的域名、导航和任务授权，在临时会话中打开一个网址并返回快照后关闭浏览器。精简配置最多 12 项工具。
+- 已配置浏览器域名时，可用 `enable_compact_browser` 加入 `browser_run`。它复用现有隔离浏览器的域名、导航和任务授权，在临时会话中打开一个网址并返回快照后关闭浏览器。紧凑配置最多 20 项工具。
 - 派发前台输入时，目标窗口显示可点击穿透的边框。移动实体鼠标超过 25 个物理像素或按 Esc 会中止后续输入。如果已有部分输入送达，先重新观察结果。安全日常全局急停使用 Ctrl+Alt+F11；完全访问实例使用全局 Esc。
 - 已绑定窗口或隔离浏览器上的输入动作可传 `return_delta=true` 来核对操作前后的标题、焦点和画面是否变化。数据不可用的项目返回空值，回执中只给出画面是否变化。
 
@@ -220,7 +222,7 @@ UIA 观察默认省略 `IsOffscreen=true` 的控件，仍在遍历限额内寻�
 
 ### 可选的 Chrome 单标签页轨道
 
-默认 `gemini_v1_full` 保持 55 项工具，`browser_isolated_*` 仍只操作隔离浏览器。要显式启用真实标签页，在本地启动配置选择 `tool_profile = "gemini_v1_real_tab"`，并设置 `real_tab_allowed_origins` 为精确 HTTPS origin 列表。该 profile 增加 `browser_real_tab_bind`、`browser_real_tab_snapshot`、`browser_real_tab_click` 和 `browser_real_tab_release`。
+安全模式下 `gemini_v1_full` 默认列出 68 项工具，`browser_isolated_*` 仍只操作隔离浏览器。要显式启用真实标签页，在本地启动配置选择 `tool_profile = "gemini_v1_real_tab"`，并设置 `real_tab_allowed_origins` 为精确 HTTPS origin 列表。该 profile 增加 `browser_real_tab_bind`、`browser_real_tab_snapshot`、`browser_real_tab_click` 和 `browser_real_tab_release`。
 
 使用支持状态会话的 MCP 客户端，先授权 Chrome 窗口，再用窗口租约、任务令牌和 origin 请求配对。用户在目标标签页点扩展图标并输入一次性码。快照只提供脱敏按钮引用。点击要求新的快照、经验证的前台视口和本地敏感操作权限。表单及身份验证由用户处理。同源重载保留租约并使旧快照失效，跨 origin、关闭标签页、空闲超时和急停均撤销整个租约。Chrome 仍保持打开。
 

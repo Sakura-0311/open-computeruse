@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "open-computeruse"
-version = "3.3.0"
-description = "Cross-platform Computer Use MCP (Windows & macOS) with Lean 11-tool DSL, local OCR, Playbook replay, CDP browser bridge & OAuth 2.1"
+version = "3.4.0"
+description = "Cross-platform Computer Use MCP (Windows & macOS) with a lean tool profile, local OCR, Playbook replay, CDP browser bridge & OAuth 2.1"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 license = { text = "MIT" }
@@ -32,9 +32,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/Sakura-0311/Gemini-computeruse"
-Repository = "https://github.com/Sakura-0311/Gemini-computeruse"
-Issues = "https://github.com/Sakura-0311/Gemini-computeruse/issues"
+Homepage = "https://github.com/Sakura-0311/open-computeruse"
+Repository = "https://github.com/Sakura-0311/open-computeruse"
+Issues = "https://github.com/Sakura-0311/open-computeruse/issues"
 
 [project.scripts]
 open-computeruse = "gemini_computer_use.__main__:main"

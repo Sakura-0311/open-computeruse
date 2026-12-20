@@ -20,21 +20,23 @@
 
 ## 📦 Downloads
 
+Windows v3.4.0 adds [local agent connections](docs/local-agents-v3.4.0.md) for 15 more clients and editions. Qoder CN support is experimental.
+
 Each release ships 9 separate Windows x64 language packages, each containing a localized `README.md` / `QuickStart.txt` and `package-locale.json`. `Gemini MCP.exe` can switch between the 9 languages at runtime at any time (saved in `%LOCALAPPDATA%\GeminiComputerUseMCP\ui-preferences.json`); hot updates automatically match the package for the current language (falling back to `en-US`) and verify integrity against `SHA256SUMS.txt`.
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| English | `en-US` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-en-US.zip) | [Guide](docs/locales/README.en-US.md) |
-| 简体中文 | `zh-CN` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-zh-CN.zip) | [Guide](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-zh-TW.zip) | [Guide](docs/locales/README.zh-TW.md) |
-| 日本語 | `ja-JP` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-ja-JP.zip) | [Guide](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-ko-KR.zip) | [Guide](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-fr-FR.zip) | [Guide](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-de-DE.zip) | [Guide](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-it-IT.zip) | [Guide](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64-ru-RU.zip) | [Guide](docs/locales/README.ru-RU.md) |
-| Default (Simplified Chinese content, no locale suffix; for older updaters) | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-win64.zip) | — |
-| macOS Beta | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.0.7/Open-Computer-Use-v3.0.7-macOS-Beta.zip) | — |
+| English | `en-US` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-en-US.zip) | [Guide](docs/locales/README.en-US.md) |
+| 简体中文 | `zh-CN` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-zh-CN.zip) | [Guide](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-zh-TW.zip) | [Guide](docs/locales/README.zh-TW.md) |
+| 日本語 | `ja-JP` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-ja-JP.zip) | [Guide](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-ko-KR.zip) | [Guide](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-fr-FR.zip) | [Guide](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-de-DE.zip) | [Guide](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-it-IT.zip) | [Guide](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64-ru-RU.zip) | [Guide](docs/locales/README.ru-RU.md) |
+| Default (Simplified Chinese content, no locale suffix; for older updaters) | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-win64.zip) | — |
+| macOS Beta | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.4.0/Open-Computer-Use-v3.4.0-macOS-Beta.zip) | — |
 
 - **Latest Release**: <https://github.com/Sakura-0311/open-computeruse/releases/latest>
 - **PyPI / `--stdio` CLI**: `pip install open-computeruse` → `open-computeruse --stdio`
@@ -156,7 +158,7 @@ This EXE uses the V2 environment and credentials already deployed locally and ca
 
 ## Tool profiles
 
-`gemini_v1_compact` exposes 9 tools by default. Set `tool_profile = "gemini_v1_full"` in local `.state/config.toml` and restart to use the original 53 tools. The legacy `desktop_minimal`, `background_automation` and `web_isolated` profiles remain selectable. `get_status` returns the current tool profile, approval mode and emergency-stop key. Compact clients can proactively release leases with the task-end tool; locally, Ctrl+Alt+F11 is the emergency stop.
+In safe mode, `gemini_v1_lean` lists 9 tools. It exposes `gemini_subagent` through `call_extended_tool`. The compact profile lists 17 tools including `gemini_subagent`. Set `tool_profile = "gemini_v1_full"` in local `.state/config.toml` and restart to list 68 tools in safe mode. The legacy `desktop_minimal`, `background_automation` and `web_isolated` profiles remain selectable. `get_status` returns the current tool profile, approval mode and emergency-stop key. Compact clients can proactively release leases with the task-end tool; locally, Ctrl+Alt+F11 is the emergency stop.
 
 Default descriptions come from `src/gemini_computer_use/tool_descriptions.json`. You can place named JSON objects in `.state/tool-descriptions`, one description per tool name, then point `tool_description_template` at the filename without extension. Templates only change tool descriptions.
 
@@ -189,7 +191,7 @@ UIA observation omits `IsOffscreen=true` controls by default while still searchi
 - The local approval policy lives at `%LOCALAPPDATA%\GeminiComputerUse\policy.json`; `GEMINI_CU_HOME` can also specify its directory. An existing `.state/policy.json` keeps working and takes precedence over the default local data directory. The process-name allowlist must also match the exact program identity previously allowed locally. Low-risk Notepad tab switches can skip per-action confirmation; the original high-risk, background and whole-task permissions are still checked separately.
 - The temporary clipboard still requires locally enabling `enable_clipboard_tools`; the compact profile uses it via the batch `paste_text`. In the full profile, additionally enabling `enable_private_paste_tool` allows calling it directly. For clipboard formats that cannot be safely backed up, pasting stops before writing.
 - Configuring named workspaces and enabling `enable_compact_workspace` adds `workspace_read` and `workspace_write`. Writes require a valid task, a frozen-policy writable mount, and a hit in the local `allowed_write_dirs`. Creating, overwriting and appending UTF-8 `.txt`, `.md` and `.csv` inside the directory root are supported.
-- With browser domains configured, `enable_compact_browser` adds `browser_run`. It reuses the existing isolated browser's domain, navigation and task authorization, opens one URL in a temporary session, returns a snapshot, then closes the browser. The compact profile has at most 12 tools.
+- With browser domains configured, `enable_compact_browser` adds `browser_run`. It reuses the existing isolated browser's domain, navigation and task authorization, opens one URL in a temporary session, returns a snapshot, then closes the browser. The compact profile has at most 20 tools.
 - When dispatching foreground input, the target window shows a click-through border. Moving the physical mouse more than 25 physical pixels or pressing Esc aborts subsequent input. If some input was already delivered, re-observe the result first. Safe-daily global emergency stop is Ctrl+Alt+F11; the full-access instance uses global Esc.
 - Input actions on a bound window or the isolated browser can pass `return_delta=true` to verify whether title, focus and picture changed across the operation. Unavailable items return null; the receipt only reports whether the picture changed.
 
@@ -219,7 +221,7 @@ If the local machine can only reach the internet via a proxy (e.g. a TUN-mode cl
 
 ### Optional real Chrome tab track
 
-The default `gemini_v1_full` keeps 55 tools, and `browser_isolated_*` still operates only the isolated browser. To explicitly enable a real tab, choose `tool_profile = "gemini_v1_real_tab"` in the local start configuration and set `real_tab_allowed_origins` to a list of exact HTTPS origins. This profile adds `browser_real_tab_bind`, `browser_real_tab_snapshot`, `browser_real_tab_click` and `browser_real_tab_release`.
+In safe mode, `gemini_v1_full` lists 68 tools by default, and `browser_isolated_*` still operates only the isolated browser. To explicitly enable a real tab, choose `tool_profile = "gemini_v1_real_tab"` in the local start configuration and set `real_tab_allowed_origins` to a list of exact HTTPS origins. This profile adds `browser_real_tab_bind`, `browser_real_tab_snapshot`, `browser_real_tab_click` and `browser_real_tab_release`.
 
 Using an MCP client that supports stateful sessions, first authorize the Chrome window, then request pairing with the window lease, task token and origin. The user clicks the extension icon on the target tab and enters the one-time code. Snapshots provide only redacted button references. Clicks require a fresh snapshot, a verified foreground viewport and local sensitive-operation permission. Forms and authentication are handled by the user. Same-origin reloads keep the lease and invalidate old snapshots; cross-origin navigation, tab close, idle timeout and emergency stop all revoke the whole lease. Chrome stays open.
 

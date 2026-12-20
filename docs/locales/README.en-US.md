@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v3.0.1) — English Quick Start
+# Open Computer Use MCP (v3.4.0) — English Quick Start
 
 > Default UI language for this archive: **English (`en-US`)** via `package-locale.json`. You can switch between all 9 languages anytime using the top-right dropdown in `Gemini MCP.exe`; preferences persist under `%LOCALAPPDATA%\GeminiComputerUseMCP\`.
 
@@ -26,7 +26,7 @@
 
 - Tunnel config stays in `.state/`, while **OAuth 2.1 dynamically registered clients (`oauth-clients.json`), UI locale preferences, and updater state are persisted under `%LOCALAPPDATA%\GeminiComputerUseMCP\`**.
 - Missing `mcp-endpoint.json` is automatically generated on first launch (see `mcp-endpoint.example.json` for customization).
-- **`v3.0.1` defaults**: 11-tool `gemini_v1_lean` mode, background-first UIA calls without moving the mouse, zero-screenshot UIA/DOM DSL, local OCR `click_text`/`wait_text`, 50-step zero-token Playbooks, and client-side OpenCV `click_icon`.
+- **Lean profile** — `gemini_v1_lean` lists 9 tools in safe mode and 11 in Full Access, background-first UIA calls without moving the mouse, zero-screenshot UIA/DOM DSL, local OCR `click_text`/`wait_text`, 50-step zero-token Playbooks, and client-side OpenCV `click_icon`.
 - In-place hot updates verify `SHA256SUMS.txt` and never overwrite user settings or OAuth credentials, so existing MCP clients keep working without re-pairing.
 
 ## 3. Security Guardrails

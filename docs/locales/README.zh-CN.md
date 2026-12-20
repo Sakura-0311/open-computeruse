@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v3.0.1) — 简体中文使用指南
+# Open Computer Use MCP (v3.4.0) — 简体中文使用指南
 
 > 本压缩包默认界面语言为 **简体中文 (`zh-CN`)**（由同目录 `package-locale.json` 指定）。你也可随时在 `Gemini MCP.exe` 顶部语言下拉框中切换其他 8 种语言，设置会持久保存在 `%LOCALAPPDATA%\GeminiComputerUseMCP\`。
 
@@ -26,7 +26,7 @@
 
 - 隧道与加密 URL 配置保存在本目录 `.state/`；**OAuth 2.1 动态客户端注册记录（`oauth-clients.json`）、界面语言偏好与更新状态统一持久化在 `%LOCALAPPDATA%\GeminiComputerUseMCP\`**。
 - 首次运行时若缺少 `mcp-endpoint.json` 会自动安全生成，也可参考同目录的 `mcp-endpoint.example.json` 按需自定义监听端口与公网路径。
-- **v3.0.1 极速省流默认配置**：默认启用 11 工具 `gemini_v1_lean`、默认后台无鼠标 UIA 调用、零截图 UIA/DOM DSL、本机 OCR `click_text`/`wait_text`、Playbook 50 步零 Token 重放与 OpenCV 端侧图标锚点 `click_icon`。
+- **精简配置** `gemini_v1_lean` 在安全模式列出 9 项工具，完全访问模式列出 11 项。默认后台无鼠标 UIA 调用、零截图 UIA/DOM DSL、本机 OCR `click_text`/`wait_text`、Playbook 50 步零 Token 重放与 OpenCV 端侧图标锚点 `click_icon`。
 - 执行热更新时，安全更新器会自动跳过并保留所有用户配置与 OAuth 凭证，升级后无需删除或重连 MCP 客户端。
 
 ## 3. 安全护栏提示

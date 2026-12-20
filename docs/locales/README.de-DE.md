@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v3.0.1) — Schnellstartanleitung
+# Open Computer Use MCP (v3.4.0) — Schnellstartanleitung
 
 > Standardsprache dieses Pakets: **Deutsch (`de-DE`)** über `package-locale.json`. Sie können die Sprache jederzeit oben rechts in `Gemini MCP.exe` wechseln; Ihre Auswahl wird unter `%LOCALAPPDATA%\GeminiComputerUseMCP\` gespeichert.
 

@@ -1,6 +1,6 @@
 # Windows 本地 Agent 连接验收
 
-基线为 origin/main 的 e4bb099，包含 v3.3.0 之后两次测试修正。分支为 feature/local-agent-connectors。当前未改版本，未推送或发布。[发版清单和中英文草稿](local-agents-release-draft.md) 单独存放。
+基线为 origin/main 的 e4bb099，包含 v3.3.0 之后两次测试修正。[v3.4.0 说明与发版清单](local-agents-v3.4.0.md)
 
 ## 配置核对
 
@@ -51,12 +51,32 @@
 - Windows x64 桌面构建成功。FullAccessController.cs 的 CS4014 和 DesktopApp.cs 的 CS0414 仍存在。
 - 连接器、九语一致性、编译资源和 XAML 加载、分语言打包、令牌、stdio、Registry 和更新器共 19 项通过。追加 CLI 成功合并与锁定文件保护用例后，连接器和语言键、占位符检查再跑 3 项通过。
 - 配置矩阵在一个 C# 测试程序中逐项运行。覆盖 15 个可写目标，OpenCode 两种层级分别验证，另测 dsh 只读。覆盖安装痕迹、缺失配置、保留顺序、备份、BOM、JSONC、独立 YAML、关闭、HTTP ACL、轮换、旧令牌拒绝、撤销和回环测试端点的 get_status。无工具、工具返回错误、CLI 失败和文件锁定均不得报告成功。HTTP 用测试令牌和本机模拟 MCP 端点，未轮换或撤销用户的真实令牌。
-- 全仓在补齐 OCR、浏览器依赖、生成 UIAutomationCore 类型绑定并隔离测试进程的外部 Git 配置后复跑，487 通过、1 跳过、8 失败。另有 238 个子测试通过和一个 TestGuard 收集警告。对照干净的 e4bb099 时相同八项均可复现。
-- 失败涉及 test_full_access_phase_one.py、test_full_access_phase_two.py、test_p2_runtime.py、test_phase1_speed_token_opt.py。主线已加入 gemini_subagent，完整工具数为 68、紧凑工具数为 20，原断言仍按 67、19 或旧名单比较。本次没有修改工具目录和这些断言。发版前需维护者确认旧清单的兼容性要求。
+
+### 全仓回归
+
+先在 e4bb099 复现原有八项失败，再用相同的测试修复验证两份代码。Windows 全仓执行结果如下。
+
+| 代码 | 通过 | 子测试通过 | 跳过 | 失败 |
+|---|---:|---:|---:|---:|
+| main 基线加工具清单测试修复 312546e | 493 | 240 | 1 | 0 |
+| feature/local-agent-connectors 44ba716 | 493 | 240 | 1 | 0 |
+
+唯一跳过项需要 macOS 上的 Apple Vision 和 TCC。两次均有 TestGuard 测试辅助类的收集警告。八项失败均由旧清单引起。根据服务注册、配置策略、真实 MCP 返回值以及子代理的文件权限检查，保留运行时实现，修正以下断言。
+
+| 测试 | 验证内容 |
+|---|---|
+| test_full_access_phase_one | 安全模式完整列表含 68 项及 gemini_subagent，仍不可激活完全访问 |
+| test_full_access_phase_two | 68 项列表仍排除 shell_run 和 filesystem，直接调用仍被拒绝 |
+| test_p2_runtime 的 compact 子测试 | 17 项清单包含 gemini_subagent，调用 status 验证全局并发为 1 |
+| 同一测试的 full 子测试 | 68 项，验证注册清单、工具描述与子代理状态 |
+| test_optional_compact_tools_are_bounded | 加入三个可选工具后共 20 项，仍排除私有粘贴 |
+| test_real_tab_profile_is_explicit_and_keeps_the_frozen_catalog | 68 项基准上只多四个真实标签页工具 |
+| test_p2_and_pinned_p1_share_a_private_listener_and_state | 旧版 52 项保持不变，新版 68 项差集包含子代理，校验回退和状态保留 |
+| test_lean_profile_schema_reduction_and_env_switch | 完整 68 项，精简安全模式 9 项，精简完全访问 11 项。另测精简模式经 call_extended_tool 查询子代理状态 |
 
 ### 复跑方式
 
-使用 Windows PowerShell 或 PowerShell 7，在仓库根目录执行。构建会更新本地两个受 Git 跟踪的可执行文件，验收时已将测试产物另存并还原仓库内的二进制文件。
+使用 Windows PowerShell 或 PowerShell 7，在仓库根目录执行。构建会更新本地两个受 Git 跟踪的可执行文件。
 
 ```powershell
 ./desktop/build.ps1

@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v3.0.1) — Guida rapida
+# Open Computer Use MCP (v3.4.0) — Guida rapida
 
 > Lingua predefinita di questo pacchetto: **Italiano (`it-IT`)** impostata in `package-locale.json`. Puoi cambiare lingua in qualsiasi momento dal menu in alto a destra in `Gemini MCP.exe`; la scelta viene salvata in `%LOCALAPPDATA%\GeminiComputerUseMCP\`.
 
