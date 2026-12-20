@@ -144,6 +144,20 @@ jobs:
             dist/SHA256SUMS
           generate_release_notes: true
           body: |
+            ## v3.1.0 — 隧道自动重连与蜂群模式 / Tunnel Auto-Reconnect & Swarm Mode
+
+            ### 简体中文
+            - **公网隧道自动重连**：修复完全访问模式下 SSH 隧道断开后停在「等待按需隧道」不自动恢复的问题。新增半开连接超时检测、本地后端探活重试（避免短暂卡顿误断）、远端端口占用识别与 `.state/ssh-v2/tunnel.log` 诊断日志、带抖动指数退避重连及控制台「重连中（第 N 次）」状态提示；断线后立即切换状态，重连成功后自动恢复公网入口验证，无需重启或重新确认。
+            - **蜂群模式（Swarm Mode）**：在多 Agent 协同基础上支持任务批量拆分、优先级队列、自动领活与原子资源锁（新增 `browser_tab:<id>` 锁）、Agent 掉线回收全部锁并自动重排任务、失败重试/转派与结果汇总。控制台协同卡片新增各 Agent 状态/任务/进度/占用锁展示及「暂停全部 / 恢复全部」按钮，保留现有权限边界与审计日志。
+            - **稳定性与体验优化**：桌面端端口监听探测改为后台异步缓存以免阻塞 UI 线程；浏览器扩展桥重连改为有界指数退避并重试租约恢复；更新器多行 `SHA256SUMS.txt` 改为严格匹配文件名；修复隧道副标题省略号截断；清理 `tab_pipe.py` 重复导入。
+
+            ### English
+            - **Tunnel Auto-Reconnect**: Fixed an issue where Full Access stayed stuck on "waiting for on-demand tunnel" after the SSH tunnel dropped. Added half-open confirmation timeout, local backend probe retries (preventing false disconnects on brief stalls), remote port-busy detection with `.state/ssh-v2/tunnel.log` diagnostics, capped jittered exponential backoff, and instant "Reconnecting (#N)" console status. Public entry verification recovers automatically without restarting or re-confirming.
+            - **Swarm Mode**: Extended multi-agent coordination with task splitting, priority queues, automatic claiming with atomic resource locks (including `browser_tab:<id>`), offline reclaim of all locks plus automatic task requeuing, failure retry/reassignment, and result aggregation. The console card now displays per-agent status, active task/progress, held locks, and a one-click Pause/Resume All button while preserving all existing permission boundaries and audit logs.
+            - **Reliability & UI Improvements**: Moved console port-listening probes off the UI thread with async caching; added bounded exponential backoff and multi-retry lease resume to the browser extension bridge; tightened updater `SHA256SUMS.txt` parsing to require exact filename matches on multi-line files; added ellipsis trimming to the tunnel subtitle; removed duplicate imports in `tab_pipe.py`.
+
+            ---
+
             ### Multi-Language Windows Packages (9 Locales)
 
             Pick the package matching your preferred default UI language (all packages include the full 9-language runtime switcher inside `Gemini MCP.exe` and verify cleanly against `SHA256SUMS.txt`):
