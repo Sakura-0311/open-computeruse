@@ -46,6 +46,7 @@ FALLBACK_LOCALE = "en-US"
 
 # Relative top-level or filename patterns that must NEVER be overwritten or deleted during update.
 PRESERVED_TOP_LEVEL_DIRS = frozenset({
+    ".git",
     ".state",
     ".venv",
     ".venv-external-attempt",
@@ -116,6 +117,14 @@ def is_update_check_disabled(state_config: dict | object | None = None, *, user_
         except (OSError, ValueError):
             pass
     return False
+
+
+def is_git_working_tree(install_dir: Path) -> bool:
+    """Return True when install_dir contains a .git directory or worktree marker file."""
+    try:
+        return (Path(install_dir) / ".git").exists()
+    except OSError:
+        return False
 
 
 def can_trigger_update(control_activity: str) -> tuple[bool, str]:
@@ -705,6 +714,9 @@ function Test-Preserved([string]$RelPath) {{
 }}
 
 Write-Log "Updater started (TargetPid=$TargetPid, InstallDir=$InstallDir)"
+if (Test-Path -LiteralPath (Join-Path $InstallDir '.git')) {{
+    Write-Log "WARN: InstallDir contains .git; proceeding only because overwrite was explicitly allowed."
+}}
 $TargetExe = [IO.Path]::GetFullPath((Join-Path $InstallDir 'Gemini MCP.exe'))
 function Get-InstallExeProcs() {{
     try {{
@@ -808,10 +820,16 @@ def spawn_detached_updater(
     restart_exe: str | None = None,
     restart_args: list[str] | None = None,
     wait_timeout_seconds: int = 30,
+    allow_git_overwrite: bool = False,
 ) -> subprocess.Popen:
     """Launch a detached PowerShell updater that replaces files after target_pid exits."""
     pid = os.getpid() if target_pid is None else target_pid
     resolved_install = install_dir.resolve()
+    if is_git_working_tree(resolved_install) and not allow_git_overwrite:
+        raise RuntimeError(
+            f"检测到开发仓库目录（存在 .git）：{resolved_install}，已拒绝自动覆盖。"
+            "请改用 git pull 或手动更新；如确需覆盖，请显式确认 allow_git_overwrite=True。"
+        )
     migrate_legacy_oauth_clients(resolved_install)
 
     backup_dir = staging_dir / "backup"

@@ -166,14 +166,46 @@ namespace GeminiMcpDesktop
             }
         }
 
-        internal async Task<string> StageAndLaunchUpdateAsync(
+        internal static bool IsGitWorkingTree(string directory)
+        {
+            if (string.IsNullOrEmpty(directory))
+                return false;
+            try
+            {
+                string gitMarker = Path.Combine(directory, ".git");
+                return Directory.Exists(gitMarker) || File.Exists(gitMarker);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        internal bool IsInstallDirGitRepo()
+        {
+            return IsGitWorkingTree(rootDir);
+        }
+
+        internal Task<string> StageAndLaunchUpdateAsync(
             Func<bool> canProceedIdle,
             Func<Task> stopServicesAsync,
             Action exitForRestart)
         {
+            return StageAndLaunchUpdateAsync(canProceedIdle, stopServicesAsync, exitForRestart, false);
+        }
+
+        internal async Task<string> StageAndLaunchUpdateAsync(
+            Func<bool> canProceedIdle,
+            Func<Task> stopServicesAsync,
+            Action exitForRestart,
+            bool allowGitOverwrite)
+        {
             string reason;
             if (!canProceedIdle())
                 return I18n.T("update.busy_idle");
+
+            if (IsGitWorkingTree(rootDir) && !allowGitOverwrite)
+                return I18n.F("update.git_repo_blocked", rootDir);
 
             var snapshot = await Task.Run(delegate { return CheckWithETag(); });
             if (!snapshot.UpdateAvailable || string.IsNullOrEmpty(snapshot.ZipUrl) || string.IsNullOrEmpty(snapshot.Sha256Url))
@@ -568,7 +600,7 @@ namespace GeminiMcpDesktop
             sb.AppendLine("$BackupDir = '" + backupDir.Replace("'", "''") + "'");
             sb.AppendLine("$LogPath = '" + logPath.Replace("'", "''") + "'");
             sb.AppendLine("$RestartExe = '" + restartExe.Replace("'", "''") + "'");
-            sb.AppendLine("$PreservedDirs = @('.state', '.venv', '.venv-external-attempt', 'dist', 'work')");
+            sb.AppendLine("$PreservedDirs = @('.git', '.state', '.venv', '.venv-external-attempt', 'dist', 'work')");
             sb.AppendLine("$PreservedFiles = @('policy.json', 'mcp-endpoint.json', 'oauth-clients.json', 'oauth-access-tokens.json', 'tunnel-extension.json', '.env')");
             sb.AppendLine("$PreservedSuffixes = @('.dpapi', '.log', '.key', '.pem', '.sqlite', '.sqlite3', '.db')");
             sb.AppendLine("New-Item -ItemType Directory -Force -Path (Split-Path -Parent $LogPath) | Out-Null");
@@ -582,6 +614,7 @@ namespace GeminiMcpDesktop
             sb.AppendLine("  return $false");
             sb.AppendLine("}");
             sb.AppendLine("Write-Log \"Desktop updater started (TargetPid=$TargetPid, InstallDir=$InstallDir)\"");
+            sb.AppendLine("if (Test-Path -LiteralPath (Join-Path $InstallDir '.git')) { Write-Log \"WARN: InstallDir contains .git; proceeding only because user explicitly confirmed overwrite.\" }");
             sb.AppendLine("$TargetExe = [IO.Path]::GetFullPath((Join-Path $InstallDir 'Gemini MCP.exe'))");
             sb.AppendLine("function Get-InstallExeProcs() {");
             sb.AppendLine("  try {");

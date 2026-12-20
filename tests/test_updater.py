@@ -26,6 +26,7 @@ from gemini_computer_use.updater import (
     check_release_with_etag,
     download_and_stage_release,
     fetch_latest_release,
+    is_git_working_tree,
     is_newer_version,
     is_update_check_disabled,
     parse_sha256_text,
@@ -412,6 +413,88 @@ class UpdaterTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
+
+    def test_git_working_tree_protection(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1) Normal directory without .git is allowed
+            normal_dir = root / "install-normal"
+            normal_dir.mkdir()
+            self.assertFalse(is_git_working_tree(normal_dir))
+
+            staging = root / "staging"
+            payload = root / "payload"
+            (payload / ".git").mkdir(parents=True)
+            (payload / ".git" / "HEAD").write_text("bad", encoding="utf-8")
+            (payload / "app.txt").write_text("v2", encoding="utf-8")
+            staging.mkdir()
+            log_path = root / "update.log"
+
+            waiter = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.2)"])
+            proc = spawn_detached_updater(
+                install_dir=normal_dir,
+                staging_dir=staging,
+                payload_dir=payload,
+                target_pid=waiter.pid,
+                log_path=log_path,
+            )
+            waiter.wait(timeout=5)
+            self.assertEqual(proc.wait(timeout=15), 0)
+            self.assertEqual((normal_dir / "app.txt").read_text(encoding="utf-8"), "v2")
+
+            # 2) Directory containing .git folder is blocked by default
+            git_dir = root / "install-git"
+            (git_dir / ".git").mkdir(parents=True)
+            (git_dir / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+            (git_dir / "README.md").write_text("original", encoding="utf-8")
+            self.assertTrue(is_git_working_tree(git_dir))
+
+            staging2 = root / "staging2"
+            payload2 = root / "payload2"
+            (payload2 / ".git").mkdir(parents=True)
+            (payload2 / ".git" / "HEAD").write_text("overwritten", encoding="utf-8")
+            (payload2 / "README.md").write_text("release-copy", encoding="utf-8")
+            staging2.mkdir()
+            with self.assertRaises(RuntimeError) as ctx:
+                spawn_detached_updater(
+                    install_dir=git_dir,
+                    staging_dir=staging2,
+                    payload_dir=payload2,
+                    target_pid=999999,
+                    log_path=log_path,
+                )
+            self.assertIn(".git", str(ctx.exception))
+            self.assertEqual((git_dir / "README.md").read_text(encoding="utf-8"), "original")
+
+            # 3) Worktree .git file marker is also detected and blocked
+            wt_dir = root / "install-worktree"
+            wt_dir.mkdir()
+            (wt_dir / ".git").write_text("gitdir: ../.git/worktrees/wt\n", encoding="utf-8")
+            self.assertTrue(is_git_working_tree(wt_dir))
+            with self.assertRaises(RuntimeError):
+                spawn_detached_updater(
+                    install_dir=wt_dir,
+                    staging_dir=staging2,
+                    payload_dir=payload2,
+                    target_pid=999999,
+                    log_path=log_path,
+                )
+
+            # 4) Explicit override updates normal files while still preserving .git/
+            waiter2 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.2)"])
+            proc2 = spawn_detached_updater(
+                install_dir=git_dir,
+                staging_dir=staging2,
+                payload_dir=payload2,
+                target_pid=waiter2.pid,
+                log_path=log_path,
+                allow_git_overwrite=True,
+            )
+            waiter2.wait(timeout=5)
+            self.assertEqual(proc2.wait(timeout=15), 0)
+            self.assertEqual((git_dir / "README.md").read_text(encoding="utf-8"), "release-copy")
+            self.assertEqual((git_dir / ".git" / "HEAD").read_text(encoding="utf-8"), "ref: refs/heads/main\n")
+            self.assertIn("contains .git", log_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
