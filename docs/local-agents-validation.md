@@ -32,7 +32,7 @@
 - desktop/LocalAgentConnector.Formats.cs 和 desktop/LocalAgentConnector.Cli.cs 是同一个类的分文件实现。新增检测、不同层级的 JSON 与 JSONC 编辑、Continue 独立块和命令适配。OpenCode 2、VS Code、Qoder 国际版、CodeBuddy 和 Gemini CLI 有相应命令时先用隔离目录运行命令，校验后合并目标条目。新增 CLI 命令只接收占位令牌。OpenCode 1 不支持全局添加，OpenCode 和 VS Code 没有对应的删除命令。Claude Code 保留原来的 CLI 路径。
 - desktop/DesktopApp.cs、desktop/View.xaml 和 desktop/locales 下全部九份 JSON 更新控制台。刷新后重新验证连接状态，不复用旧的已连接标记。
 - tests/test_local_agent_connector.py 和 tests/LocalAgentMatrix.cs 覆盖新增配置、只读保护和工具调用。以上测试编译实际 C# 文件。
-- docs/local-agents-validation.md、docs/local-agents-release-draft.md 提供验收记录和发版草稿。
+- docs/local-agents-validation.md、docs/local-agents-v3.4.0.md 提供验收记录和中英文发版说明。
 
 ## Windows 真机记录
 
