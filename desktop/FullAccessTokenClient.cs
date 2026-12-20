@@ -1,0 +1,395 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Web.Script.Serialization;
+
+namespace GeminiMcpDesktop
+{
+    internal sealed class ScopedTokenInfo
+    {
+        public bool Active;
+        public string Preview;
+        public double? LastUsedAt;
+        public string LastSource;
+        public string LastTool;
+    }
+
+    internal sealed class FullAccessTokensSnapshot
+    {
+        public bool RemoteEnabled;
+        public bool RemoteAllowed;
+        public string RemoteReason;
+        public double AutoCloseHours = 8.0;
+        public int RemoteRemainingSeconds;
+        public ScopedTokenInfo LocalHttp = new ScopedTokenInfo();
+        public ScopedTokenInfo PublicTunnel = new ScopedTokenInfo();
+    }
+
+    /// <summary>
+    /// Reads and manages Full Access DPAPI-encrypted scoped tokens and the Remote Access Master Switch.
+    /// Talks to /_hub/admin/tokens/* when the local backend is online, and falls back directly to the
+    /// DPAPI-encrypted state files when offline so token operations work seamlessly before startup.
+    /// </summary>
+    internal static class FullAccessTokenClient
+    {
+        private const string SecretsFileName = "full-access-tokens.dpapi";
+        private const string MetaFileName = "full-access-tokens-meta.json";
+        private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
+
+        private static string SecretsPath() { return Path.Combine(AppPaths.GetUserDataDir(), SecretsFileName); }
+        private static string MetaPath() { return Path.Combine(AppPaths.GetUserDataDir(), MetaFileName); }
+
+        private static string NewToken(string prefix)
+        {
+            var buf = new byte[32];
+            using (var rng = RandomNumberGenerator.Create())
+                rng.GetBytes(buf);
+            string b64 = Convert.ToBase64String(buf).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+            return prefix + b64;
+        }
+
+        private static string Mask(string token)
+        {
+            if (string.IsNullOrEmpty(token)) return "";
+            int dot = token.IndexOf('.');
+            if (dot > 0 && token.Length > dot + 5)
+                return token.Substring(0, dot + 1) + "••••" + token.Substring(token.Length - 4);
+            return token.Length >= 4 ? "••••" + token.Substring(token.Length - 4) : "••••";
+        }
+
+        private static Dictionary<string, string> ReadSecretsOffline()
+        {
+            var res = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                { "local_http", null },
+                { "public_tunnel", null }
+            };
+            string path = SecretsPath();
+            if (!File.Exists(path))
+                return res;
+            try
+            {
+                byte[] cipher = File.ReadAllBytes(path);
+                if (cipher.Length == 0) return res;
+                byte[] plain = ProtectedData.Unprotect(cipher, null, DataProtectionScope.CurrentUser);
+                var dict = new JavaScriptSerializer().DeserializeObject(Encoding.UTF8.GetString(plain)) as Dictionary<string, object>;
+                if (dict != null)
+                {
+                    object lv, pv;
+                    if (dict.TryGetValue("local_http", out lv) && lv is string) res["local_http"] = (string)lv;
+                    if (dict.TryGetValue("public_tunnel", out pv) && pv is string) res["public_tunnel"] = (string)pv;
+                }
+            }
+            catch (Exception) { }
+            return res;
+        }
+
+        private static void WriteSecretsOffline(Dictionary<string, string> tokens)
+        {
+            string dir = AppPaths.GetUserDataDir();
+            Directory.CreateDirectory(dir);
+            string json = new JavaScriptSerializer().Serialize(tokens);
+            byte[] cipher = ProtectedData.Protect(Utf8NoBom.GetBytes(json), null, DataProtectionScope.CurrentUser);
+            AtomicWriteBytes(SecretsPath(), cipher);
+        }
+
+        private static Dictionary<string, object> ReadMetaOffline()
+        {
+            string path = MetaPath();
+            if (File.Exists(path))
+            {
+                try
+                {
+                    var d = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
+                    if (d != null) return d;
+                }
+                catch (Exception) { }
+            }
+            return new Dictionary<string, object>
+            {
+                { "schema_version", 1 },
+                { "remote_enabled", false },
+                { "auto_close_hours", 8.0 },
+                { "scopes", new Dictionary<string, object>() }
+            };
+        }
+
+        private static void WriteMetaOffline(Dictionary<string, object> meta)
+        {
+            string dir = AppPaths.GetUserDataDir();
+            Directory.CreateDirectory(dir);
+            string json = new JavaScriptSerializer().Serialize(meta);
+            AtomicWriteBytes(MetaPath(), Utf8NoBom.GetBytes(json + "\n"));
+        }
+
+        private static void AtomicWriteBytes(string target, byte[] data)
+        {
+            string tmp = target + ".gcu-tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+            try
+            {
+                File.WriteAllBytes(tmp, data);
+                if (File.Exists(target)) File.Replace(tmp, target, null);
+                else File.Move(tmp, target);
+            }
+            finally
+            {
+                if (File.Exists(tmp)) { try { File.Delete(tmp); } catch (Exception) { } }
+            }
+        }
+
+        private static Dictionary<string, object> EnsureScopeMeta(Dictionary<string, object> meta, string scope)
+        {
+            object scopesObj;
+            Dictionary<string, object> scopes;
+            if (!meta.TryGetValue("scopes", out scopesObj) || !(scopesObj is Dictionary<string, object>))
+            {
+                scopes = new Dictionary<string, object>();
+                meta["scopes"] = scopes;
+            }
+            else
+            {
+                scopes = (Dictionary<string, object>)scopesObj;
+            }
+            object entryObj;
+            if (!scopes.TryGetValue(scope, out entryObj) || !(entryObj is Dictionary<string, object>))
+            {
+                var entry = new Dictionary<string, object>
+                {
+                    { "active", false }, { "preview", "" }, { "created_at", null },
+                    { "rotated_at", null }, { "revoked_at", null },
+                    { "last_used_at", null }, { "last_source", "" }, { "last_tool", "" }
+                };
+                scopes[scope] = entry;
+                return entry;
+            }
+            return (Dictionary<string, object>)entryObj;
+        }
+
+        internal static FullAccessTokensSnapshot EnsureAndLoadStatus()
+        {
+            var secrets = ReadSecretsOffline();
+            var meta = ReadMetaOffline();
+            bool changed = false;
+            double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            foreach (string scope in new string[] { "local_http", "public_tunnel" })
+            {
+                var sm = EnsureScopeMeta(meta, scope);
+                object revObj;
+                bool wasRevoked = sm.TryGetValue("revoked_at", out revObj) && revObj != null;
+                if (string.IsNullOrEmpty(secrets[scope]) && !wasRevoked)
+                {
+                    secrets[scope] = NewToken(scope == "local_http" ? "gcu-fal." : "gcu-fap.");
+                    sm["active"] = true;
+                    sm["preview"] = Mask(secrets[scope]);
+                    sm["created_at"] = now;
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                WriteSecretsOffline(secrets);
+                WriteMetaOffline(meta);
+            }
+            return ParseSnapshot(meta, secrets);
+        }
+
+        internal static string GetActiveToken(string scope)
+        {
+            var secrets = ReadSecretsOffline();
+            string val;
+            return secrets.TryGetValue(scope, out val) ? val : null;
+        }
+
+        internal static FullAccessTokensSnapshot Rotate(string scope)
+        {
+            var adminResp = TryAdminPost("/_hub/admin/tokens/rotate", "{\"scope\":\"" + scope + "\"}");
+            if (adminResp != null)
+            {
+                var snap = ParseSnapshotFromApi(adminResp);
+                if (snap != null) return snap;
+            }
+            var secrets = ReadSecretsOffline();
+            var meta = ReadMetaOffline();
+            double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            string[] targets = scope == "both" ? new string[] { "local_http", "public_tunnel" } : new string[] { scope };
+            foreach (string t in targets)
+            {
+                string tok = NewToken(t == "local_http" ? "gcu-fal." : "gcu-fap.");
+                secrets[t] = tok;
+                var sm = EnsureScopeMeta(meta, t);
+                sm["active"] = true;
+                sm["preview"] = Mask(tok);
+                sm["rotated_at"] = now;
+                sm["revoked_at"] = null;
+            }
+            WriteSecretsOffline(secrets);
+            WriteMetaOffline(meta);
+            return ParseSnapshot(meta, secrets);
+        }
+
+        internal static FullAccessTokensSnapshot Revoke(string scope)
+        {
+            var adminResp = TryAdminPost("/_hub/admin/tokens/revoke", "{\"scope\":\"" + scope + "\"}");
+            if (adminResp != null)
+            {
+                var snap = ParseSnapshotFromApi(adminResp);
+                if (snap != null) return snap;
+            }
+            var secrets = ReadSecretsOffline();
+            var meta = ReadMetaOffline();
+            double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            string[] targets = scope == "both" ? new string[] { "local_http", "public_tunnel" } : new string[] { scope };
+            foreach (string t in targets)
+            {
+                secrets[t] = null;
+                var sm = EnsureScopeMeta(meta, t);
+                sm["active"] = false;
+                sm["preview"] = "";
+                sm["revoked_at"] = now;
+            }
+            WriteSecretsOffline(secrets);
+            WriteMetaOffline(meta);
+            return ParseSnapshot(meta, secrets);
+        }
+
+        internal static FullAccessTokensSnapshot SetRemoteSwitch(bool enabled, double autoCloseHours)
+        {
+            string body = new JavaScriptSerializer().Serialize(new { enabled = enabled, auto_close_hours = autoCloseHours });
+            var adminResp = TryAdminPost("/_hub/admin/tokens/remote-switch", body);
+            if (adminResp != null)
+            {
+                var snap = ParseSnapshotFromApi(adminResp);
+                if (snap != null) return snap;
+            }
+            var secrets = ReadSecretsOffline();
+            var meta = ReadMetaOffline();
+            double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            meta["auto_close_hours"] = autoCloseHours;
+            meta["remote_enabled"] = enabled;
+            if (enabled)
+            {
+                meta["remote_enabled_at"] = now;
+                meta["remote_expires_at"] = now + autoCloseHours * 3600.0;
+                meta["remote_auto_closed_at"] = null;
+            }
+            else
+            {
+                meta["remote_expires_at"] = null;
+            }
+            WriteMetaOffline(meta);
+            return ParseSnapshot(meta, secrets);
+        }
+
+        private static string TryAdminPost(string path, string jsonBody)
+        {
+            try
+            {
+                string rtPath = Environment.GetEnvironmentVariable("GEMINI_MCP_HUB_RUNTIME_PATH");
+                if (string.IsNullOrEmpty(rtPath))
+                    rtPath = Path.Combine(AppPaths.GetUserDataDir(), "hub-runtime.json");
+                if (!File.Exists(rtPath))
+                    return null;
+                var rt = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(rtPath, Encoding.UTF8)) as Dictionary<string, object>;
+                if (rt == null || !rt.ContainsKey("port") || !rt.ContainsKey("local_token"))
+                    return null;
+                int port = Convert.ToInt32(rt["port"]);
+                string tok = rt["local_token"] as string;
+                if (port <= 0 || string.IsNullOrEmpty(tok))
+                    return null;
+
+                var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + path);
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.Headers["Authorization"] = "Bearer " + tok;
+                req.Timeout = 2000;
+                req.ReadWriteTimeout = 2000;
+                byte[] bytes = Utf8NoBom.GetBytes(jsonBody);
+                req.ContentLength = bytes.Length;
+                using (var s = req.GetRequestStream()) s.Write(bytes, 0, bytes.Length);
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    return r.ReadToEnd();
+            }
+            catch (Exception) { return null; }
+        }
+
+        private static FullAccessTokensSnapshot ParseSnapshotFromApi(string json)
+        {
+            try
+            {
+                var root = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+                if (root == null) return null;
+                object inner;
+                var src = (root.TryGetValue("full_access_tokens", out inner) && inner is Dictionary<string, object>)
+                    ? (Dictionary<string, object>)inner
+                    : root;
+                return ParseSnapshot(src, null);
+            }
+            catch (Exception) { return null; }
+        }
+
+        private static FullAccessTokensSnapshot ParseSnapshot(Dictionary<string, object> meta, Dictionary<string, string> secrets)
+        {
+            var snap = new FullAccessTokensSnapshot();
+            object v;
+            if (meta.TryGetValue("remote_enabled", out v) && v is bool) snap.RemoteEnabled = (bool)v;
+            if (meta.TryGetValue("auto_close_hours", out v) && v != null) snap.AutoCloseHours = Convert.ToDouble(v);
+            if (meta.TryGetValue("remote_reason", out v) && v is string) snap.RemoteReason = (string)v;
+
+            double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            double? expiresAt = null;
+            if (meta.TryGetValue("remote_expires_at", out v) && v != null) expiresAt = Convert.ToDouble(v);
+            if (snap.RemoteEnabled && expiresAt.HasValue && now < expiresAt.Value)
+            {
+                snap.RemoteAllowed = true;
+                snap.RemoteRemainingSeconds = (int)Math.Max(0, expiresAt.Value - now);
+            }
+            else if (meta.TryGetValue("remote_allowed", out v) && v is bool)
+            {
+                snap.RemoteAllowed = (bool)v;
+                if (meta.TryGetValue("remote_remaining_s", out v) && v != null)
+                    snap.RemoteRemainingSeconds = Convert.ToInt32(v);
+            }
+            else if (snap.RemoteEnabled && expiresAt.HasValue && now >= expiresAt.Value)
+            {
+                snap.RemoteEnabled = false;
+                snap.RemoteAllowed = false;
+                snap.RemoteReason = "remote_access_expired";
+            }
+
+            snap.LocalHttp = ParseScope(meta, "local_http", secrets);
+            snap.PublicTunnel = ParseScope(meta, "public_tunnel", secrets);
+            return snap;
+        }
+
+        private static ScopedTokenInfo ParseScope(Dictionary<string, object> meta, string scope, Dictionary<string, string> secrets)
+        {
+            var info = new ScopedTokenInfo();
+            var sm = EnsureScopeMeta(meta, scope);
+            object v;
+            if (sm.TryGetValue("active", out v) && v is bool) info.Active = (bool)v;
+            if (sm.TryGetValue("preview", out v) && v is string) info.Preview = (string)v;
+            if (sm.TryGetValue("last_used_at", out v) && v != null) info.LastUsedAt = Convert.ToDouble(v);
+            if (sm.TryGetValue("last_source", out v) && v is string) info.LastSource = (string)v;
+            if (sm.TryGetValue("last_tool", out v) && v is string) info.LastTool = (string)v;
+            if (secrets != null)
+            {
+                string raw;
+                if (secrets.TryGetValue(scope, out raw) && !string.IsNullOrEmpty(raw))
+                {
+                    info.Active = true;
+                    info.Preview = Mask(raw);
+                }
+                else
+                {
+                    info.Active = false;
+                    info.Preview = "";
+                }
+            }
+            return info;
+        }
+    }
+}

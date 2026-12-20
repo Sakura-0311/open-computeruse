@@ -258,7 +258,7 @@ _CLIENT_STATE_KEY = "_gemini_authenticated_client"
 _OAUTH_CLIENT_ID_KEY = "_gemini_oauth_client_id"
 _DIRECT_CONNECTOR_TOOLS = frozenset({
     "get_status", "get_audit_log", "emergency_stop",
-    "agent_register", "hub_lock", "hub_mail", "hub_task", "hub_dispatch",
+    "agent_register", "hub_lock", "hub_mail", "hub_task", "hub_dispatch", "gemini_subagent",
 })
 
 
@@ -327,6 +327,8 @@ class BearerGate:
                  admin_tunnel_extension_handler=None,
                  admin_emergency_stop_handler=None,
                  admin_swarm_pause_handler=None,
+                 admin_tokens_handler=None,
+                 full_access_tokens=None,
                  transport_security: TransportSecuritySettings | None = None,
                  default_public_mcp_url: str | None = None):
         self.app = app
@@ -360,6 +362,8 @@ class BearerGate:
         self.admin_tunnel_extension_handler = admin_tunnel_extension_handler
         self.admin_emergency_stop_handler = admin_emergency_stop_handler
         self.admin_swarm_pause_handler = admin_swarm_pause_handler
+        self.admin_tokens_handler = admin_tokens_handler
+        self.full_access_tokens = full_access_tokens
         self.transport_security = transport_security
         self.default_public_mcp_url = default_public_mcp_url or (oauth.endpoints.public_mcp_url if oauth is not None else None)
         self.full_access = full_access
@@ -395,11 +399,37 @@ class BearerGate:
         host = str(client[0]).split("%", 1)[0]
         return host in {"127.0.0.1", "::1", "testclient"}
 
-    @classmethod
-    def _has_proxy_forwarding_headers(cls, headers: Headers) -> bool:
+    def _classify_request_scope(self, scope, headers: Headers) -> str:
+        hosts = headers.getlist("host")
+        is_local_host = len(hosts) == 1 and hosts[0].encode("latin-1") in self.base_hosts
+        if self._is_loopback_peer(scope) and not self._has_proxy_forwarding_headers(headers) and is_local_host:
+            return "local_http"
+        return "public_tunnel"
+
+    @staticmethod
+    def _extract_rpc_tool_name(body: bytes) -> str:
+        if not body:
+            return "mcp"
+        try:
+            payload = json.loads(body)
+        except (ValueError, UnicodeDecodeError):
+            return "mcp"
+        if isinstance(payload, list) and payload:
+            payload = payload[0]
+        if not isinstance(payload, dict):
+            return "mcp"
+        method = str(payload.get("method") or "mcp")
+        if method == "tools/call":
+            params = payload.get("params")
+            if isinstance(params, dict) and isinstance(params.get("name"), str) and params["name"].strip():
+                return params["name"].strip()[:80]
+        return method[:80]
+
+    @staticmethod
+    def _has_proxy_forwarding_headers(headers: Headers) -> bool:
         for name in headers.keys():
             lowered = name.lower()
-            if lowered in cls._PROXY_FORWARDING_HEADERS or lowered.startswith("tailscale-"):
+            if lowered in BearerGate._PROXY_FORWARDING_HEADERS or lowered.startswith("tailscale-"):
                 return True
         return False
 
@@ -529,6 +559,45 @@ class BearerGate:
                 status_code, payload = self.admin_tunnel_extension_handler(action, keep_config)
                 await JSONResponse(payload, status_code=status_code)(scope, receive, send)
                 return
+            if scope["path"].startswith("/_hub/admin/tokens/"):
+                action = scope["path"].rsplit("/", 1)[-1]
+                if self.admin_tokens_handler is None:
+                    await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404)(scope, receive, send)
+                    return
+                if action == "status":
+                    if method != "GET":
+                        await Response(status_code=405)(scope, receive, send)
+                        return
+                    status_code, payload = self.admin_tokens_handler(action, {})
+                    await JSONResponse(payload, status_code=status_code)(scope, receive, send)
+                    return
+                if method != "POST":
+                    await Response(status_code=405)(scope, receive, send)
+                    return
+                chunks_tok: list[bytes] = []
+                total_tok = 0
+                while True:
+                    event = await receive()
+                    if event["type"] != "http.request":
+                        break
+                    b = event.get("body", b"")
+                    total_tok += len(b)
+                    if total_tok > 4096:
+                        await JSONResponse({"ok": False, "error": "payload_too_large"}, status_code=413)(scope, receive, send)
+                        return
+                    chunks_tok.append(b)
+                    if not event.get("more_body", False):
+                        break
+                try:
+                    body_obj = json.loads(b"".join(chunks_tok).decode("utf-8")) if chunks_tok else {}
+                    if not isinstance(body_obj, dict):
+                        raise ValueError("Expected JSON object")
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                    await JSONResponse({"ok": False, "error": str(exc)}, status_code=400)(scope, receive, send)
+                    return
+                status_code, payload = self.admin_tokens_handler(action, body_obj)
+                await JSONResponse(payload, status_code=status_code)(scope, receive, send)
+                return
             if scope["path"] == "/_hub/admin/public-url":
                 chunks: list[bytes] = []
                 total = 0
@@ -563,9 +632,32 @@ class BearerGate:
             await Response(status_code=404)(scope, receive, send)
             return
 
+        matched_token_scope: str | None = None
         if self.full_access is not None:
-            client = self.full_access.authenticate(presented)
-            bearer_valid = client is not None
+            client = None
+            bearer_valid = False
+            if self.full_access_tokens is not None:
+                req_scope = self._classify_request_scope(scope, headers)
+                # Remote Access Master Switch blocks public tunnel traffic even when the token matches.
+                if req_scope == "public_tunnel":
+                    remote_ok, remote_reason = self.full_access_tokens.is_remote_allowed()
+                    if not remote_ok:
+                        await JSONResponse(
+                            {
+                                "error": remote_reason,
+                                "message": "远程访问总开关已关闭或已到期自动关闭，请在本机控制台重新开启。",
+                            },
+                            status_code=403,
+                        )(scope, receive, send)
+                        return
+                scoped_client, _ = self.full_access_tokens.authenticate(presented, req_scope)
+                if scoped_client is not None:
+                    client = scoped_client
+                    bearer_valid = True
+                    matched_token_scope = req_scope
+            if not bearer_valid:
+                client = self.full_access.authenticate(presented)
+                bearer_valid = client is not None
         else:
             client = self._named_client(presented) if self.client_credentials else None
             bearer_valid = client is not None if self.client_credentials else secrets.compare_digest(presented, self.expected)
@@ -596,6 +688,16 @@ class BearerGate:
         app = response if response is not None else self.google_app if google_client else self.app
         connector_status = self.connector_status if google_client and bearer_valid else None
         guard: tuple[asyncio.Lock, tuple[str, str]] | None = None
+        if response is None and matched_token_scope is not None and self.full_access_tokens is not None:
+            peer_raw = scope.get("client")
+            peer_str = str(peer_raw[0]) if peer_raw else "unknown"
+            host_vals = headers.getlist("host")
+            source_label = host_vals[0] if (matched_token_scope == "public_tunnel" and host_vals) else peer_str
+            tool_label = scope["method"]
+            if scope["method"] == "POST":
+                body_bytes, receive = await self._buffer_request_body(receive)
+                tool_label = self._extract_rpc_tool_name(body_bytes)
+            self.full_access_tokens.record_usage(matched_token_scope, source=source_label, tool=tool_label)
         if response is None and scope["method"] == "POST" and scope["path"] == "/mcp":
             busy, scope, receive, guard = await self._serialize_duplicate_id(scope, headers, receive)
             if busy is not None:
@@ -2730,6 +2832,68 @@ def _build_mcp_server(
         return res
 
     @register()
+    async def gemini_subagent(
+        ctx: Context,
+        action: Literal["enqueue", "status", "list", "wait", "rollback", "halt", "resume"],
+        prompt: Annotated[str, Field(min_length=1, max_length=16384)] | None = None,
+        account_id: Annotated[str, Field(min_length=1, max_length=64)] = "default",
+        backend: Literal["api", "cli"] | None = None,
+        model: Annotated[str, Field(min_length=1, max_length=64)] = "gemini-2.5-flash",
+        title: Annotated[str, Field(max_length=128)] | None = None,
+        run_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
+        file_edits: list[dict[str, str]] | None = None,
+        priority: Annotated[int, Field(ge=-100, le=100)] = 0,
+        timeout_s: Annotated[float, Field(ge=0.5, le=600.0)] = 60.0,
+        reason: Annotated[str, Field(max_length=256)] | None = None,
+    ) -> dict[str, Any]:
+        mgr = controls.gemini_subagents
+        try:
+            if action == "enqueue":
+                if not prompt:
+                    raise ToolError("prompt is required for gemini_subagent enqueue.")
+                res = await asyncio.to_thread(
+                    mgr.enqueue,
+                    prompt=prompt,
+                    account_id=account_id,
+                    backend=backend,
+                    model=model,
+                    title=title,
+                    file_edits=file_edits,
+                    priority=priority,
+                )
+            elif action == "status":
+                res = await asyncio.to_thread(mgr.get_run, run_id) if run_id else await asyncio.to_thread(mgr.status, account_id)
+            elif action == "list":
+                res = await asyncio.to_thread(mgr.status, None)
+            elif action == "wait":
+                if not run_id:
+                    raise ToolError("run_id is required for gemini_subagent wait.")
+                res = await asyncio.to_thread(mgr.wait, run_id, timeout_s)
+            elif action == "rollback":
+                if not run_id:
+                    raise ToolError("run_id is required for gemini_subagent rollback.")
+                res = await asyncio.to_thread(mgr.rollback, run_id)
+            elif action == "halt":
+                res = await asyncio.to_thread(mgr.halt, account_id, reason or "Manual halt")
+            elif action == "resume":
+                res = await asyncio.to_thread(mgr.resume, account_id)
+            else:
+                raise ToolError(f"Unsupported gemini_subagent action: {action}")
+        except ValueError as error:
+            raise ToolError(str(error)) from None
+        client = transport_for(ctx) if (
+            full_access is not None or state.config.get("require_distinct_client_credentials") is True
+        ) else None
+        target_label = run_id or (res.get("run", {}).get("run_id") if isinstance(res, dict) else None) or account_id
+        await asyncio.to_thread(
+            state.audit,
+            "gemini_subagent", "L2" if action in {"enqueue", "rollback"} else "L0", "success" if res.get("ok") else "denied", 0,
+            client_id=client.label if isinstance(client, ClientScope) else None,
+            detail=f"{action}:{target_label}",
+        )
+        return res
+
+    @register()
     async def click_text(
         ctx: Context,
         lease: Token,
@@ -3260,6 +3424,7 @@ def create_app(
     oauth_clients_path: Path | None = None,
     oauth_access_tokens_path: Path | None = None,
     hub_local_token: str | None = None,
+    full_access_tokens=None,
 ):
     mcp, profile, enabled = _build_mcp_server(
         state,
@@ -3323,11 +3488,13 @@ def create_app(
         # Esc hotkey and the admin endpoint both end in controls.stop();
         # persisted Full Access credentials must not survive either.
         controls.add_emergency_stop_listener(oauth.revoke_all_sessions)
+        if full_access_tokens is not None:
+            controls.add_emergency_stop_listener(lambda: full_access_tokens.set_remote_switch(False))
         if not persist_full_tokens:
             # Setting switched off: remove anything stored while it was on.
             oauth.purge_persisted_refresh_tokens()
     def admin_status() -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "ok": True,
             "pid": os.getpid(),
             "version": VERSION,
@@ -3337,6 +3504,39 @@ def create_app(
             "tunnel_extension": controls.tunnel_extension_status(),
             "oauth_authorization": oauth.authorization_progress(),
         }
+        if full_access_tokens is not None:
+            payload["full_access_tokens"] = full_access_tokens.status()
+        return payload
+
+    def admin_tokens(action: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if full_access_tokens is None:
+            return 404, {"ok": False, "error": "tokens_not_enabled"}
+        if action == "status":
+            return 200, {"ok": True, "full_access_tokens": full_access_tokens.status()}
+        if action == "reveal":
+            req_scope = str(body.get("scope") or "").strip()
+            if req_scope not in {"local_http", "public_tunnel"}:
+                return 400, {"ok": False, "error": "invalid_scope"}
+            tok = full_access_tokens.get_token(req_scope)
+            if not tok:
+                return 404, {"ok": False, "error": "token_revoked"}
+            return 200, {"ok": True, "scope": req_scope, "token": tok}
+        if action == "rotate":
+            req_scope = str(body.get("scope") or "both").strip()
+            if req_scope not in {"local_http", "public_tunnel", "both"}:
+                return 400, {"ok": False, "error": "invalid_scope"}
+            return 200, {"ok": True, "full_access_tokens": full_access_tokens.rotate(req_scope)}
+        if action == "revoke":
+            req_scope = str(body.get("scope") or "both").strip()
+            if req_scope not in {"local_http", "public_tunnel", "both"}:
+                return 400, {"ok": False, "error": "invalid_scope"}
+            return 200, {"ok": True, "full_access_tokens": full_access_tokens.revoke(req_scope)}
+        if action == "remote-switch":
+            enabled = bool(body.get("enabled", False))
+            raw_hours = body.get("auto_close_hours")
+            hours = float(raw_hours) if raw_hours is not None else None
+            return 200, {"ok": True, "full_access_tokens": full_access_tokens.set_remote_switch(enabled, auto_close_hours=hours)}
+        return 404, {"ok": False, "error": "unknown_action"}
 
     def admin_release_locks() -> dict[str, Any]:
         released = controls.hub.release_all_locks()
@@ -3462,6 +3662,8 @@ def create_app(
         admin_tunnel_extension_handler=admin_tunnel_extension,
         admin_emergency_stop_handler=admin_emergency_stop,
         admin_swarm_pause_handler=admin_swarm_pause,
+        admin_tokens_handler=admin_tokens,
+        full_access_tokens=full_access_tokens,
         transport_security=security,
         default_public_mcp_url=resolved_public_url,
     )

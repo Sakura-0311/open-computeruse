@@ -151,10 +151,17 @@ def serve_full_access(settings_path: Path | None) -> int:
     hub_local_token = secrets.token_urlsafe(32)
     runtime_path = default_hub_runtime_path()
     try:
+        from .full_access_tokens import FullAccessTokenStore
+
+        token_store = FullAccessTokenStore(state_dir=default_user_data_dir(), audit_fn=state.audit)
+        token_store.ensure_tokens()
         controls.hotkey_registered = hotkey.start()
         if not controls.hotkey_registered:
             raise ValueError(f"Full access requires {hotkey.label}. The hotkey could not be registered.")
-        app = create_app(state, controls, port=ENDPOINT.bind_port, hub_local_token=hub_local_token)
+        app = create_app(
+            state, controls, port=ENDPOINT.bind_port,
+            hub_local_token=hub_local_token, full_access_tokens=token_store,
+        )
         if not show_full_access_credential(activation) or controls.stopped.is_set():
             raise ValueError("Full access was cancelled before listening.")
         with listen(endpoint) as listener:
