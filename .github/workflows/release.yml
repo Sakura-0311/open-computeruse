@@ -144,25 +144,29 @@ jobs:
             dist/SHA256SUMS
           generate_release_notes: true
           body: |
-            ## v3.2.0 — 本地 Agent 一键连接、控制台重构、.git 保护与懒加载提速 / Local Agent Connections, Console UI Overhaul, .git Guard & Lazy Loading
+            ## v3.3.0 — 全局串行 Gemini 子代理、双名迁移、完全访问长期令牌与本地 Agent HTTP 开关 / Global Serial Gemini Subagent, Dual-Name Migration, Long-Lived Tokens & Local Agent HTTP Toggle
 
             ### 简体中文
-            - **本地 Agent 连接可视化开关**：控制台新增「本地 Agent 连接」卡片，自动检测本机已安装的 Antigravity、Codex、Claude Code 与 Cursor（未安装不显示）。开启时固定写入本机 `uvx` 绝对路径并走独立安全模式 `stdio` 实例（`--stdio --no-bridge`，不依赖完全访问凭据；`serve_stdio` 在完全访问运行时也会自动回退独立安全实例），仅合并/移除 `open-computeruse` 条目并自动备份、校验与回滚；Claude Code 严格走 `claude mcp add/remove --scope user`；未找到 `uvx` 时直接提示安装且不修改配置；「测试连接」真实调用工具验证连通。
-            - **控制台 UI 重构**：顶部新增固定 4 项实时状态栏（模式 / 本机服务 / 公网隧道 / 入口验证）；主体改为单列优先级布局，连接区置顶，低频项收入默认折叠的「高级」区；地址卡去重；全站统一绿/蓝/橙/红状态色；空状态卡自动收起；蜂群卡分层展示 4 项指标、独立进度条、对齐 Agent 列表与独立底部按钮栏；同步更新 9 份语言包（452 键全一致）。
-            - **更新器 `.git` 开发仓库保护**：热更新前检查目标目录是否存在 `.git`（含 worktree 标记文件），拒绝自动覆盖并弹窗提示改用 `git pull`，提供默认取消的二次确认；覆盖时仍保留 `.git/`。
-            - **重依赖懒加载**：`cv2`、`PIL`、`numpy` 与 `Playwright` 改为按需加载，`core` 冷启动导入耗时缩短约 52%（1.20s → 0.58s），缺失依赖时给出明确安装提示。
+            - **重要提示：远程访问总开关默认关闭，升级后需手动打开。**
+            - **全局串行内置 Gemini 子代理**：使用全局独占蜂群锁 `gemini_subagent_global`，任意账号同一时刻只允许一个子代理执行（并发固定为 `1`，多账号排队也不并行），任务间强制最小间隔；命中 429/配额/验证挑战立刻停队列并报告（零重试、不切账号）；完全访问模式下文件修改严格限缩在 `data_roots` 内，全程留 SHA-256 审计并支持一键回滚。
+            - **改名双名支持与状态目录迁移**：桌面端同时输出 `Open Computer Use.exe` 与兼容别名 `Gemini MCP.exe`，更新器与启动器双名识别；首次启动自动从 `GeminiComputerUseMCP` 备份并幂等迁移至 `OpenComputerUse`，失败自动回滚并继续使用旧目录。
+            - **完全访问长期令牌与远程总开关**：令牌改为 Windows DPAPI / macOS Keychain 加密保存，重启控制台不失效；`local_http` 与 `public_tunnel` 严格分作用域隔离；新增远程访问总开关（默认关闭，支持 1/4/8/24h 自动关闭），支持一键轮换/撤销与使用审计。旧的一次性凭据路径保留一个版本作兼容。
+            - **本地 Agent 补回 HTTP 连接开关**：在「本地 Agent 连接」卡片中恢复 `stdio`（默认）与 `本地 HTTP` 切换，写入前自动备份并收紧 NTFS ACL 至仅当前用户；令牌轮换后支持一键同步、撤销后自动清理，两种方式均以真实 `get_status` 调用验证连通。
+            - **控制台 UI 修复**：修复顶部语言下拉框空白未显示当前语言的问题；统一顶部大卡状态与主操作按钮文案联动（端口被外部占用时不再误显示「未运行 / 启动 MCP」）。
 
             ### English
-            - **Local Agent Connections**: Added a visual toggle card that auto-detects installed Antigravity, Codex, Claude Code, and Cursor (hiding undetected agents). Writes the absolute local `uvx` path for an isolated safe-mode `stdio` instance (`--stdio --no-bridge`, independent of Full Access credentials; `serve_stdio` also auto-falls back when Full Access is active), merges/removes only `open-computeruse` with backup, validation, and rollback, manages Claude Code via `claude mcp add/remove --scope user`, refuses to edit configs when `uvx` is missing, and verifies live connectivity with a real MCP tool call.
-            - **Console UI Overhaul**: Replaced the scrolled strip with a pinned 4-item live status bar (Mode, Local Service, Tunnel, Entry Verification); switched to a single-column priority layout with a collapsed "Advanced" section; deduplicated the address card; unified green/blue/orange/red semantic colors; auto-collapsed empty cards; structured the Swarm panel with 4 KPI tiles, progress bar, aligned agent rows, and separated action bar; updated all 9 locales (452 keys).
-            - **Updater `.git` Repository Guard**: Detects `.git` directories and worktree marker files before hot-update, blocks auto-overwrite with a `git pull` warning, and requires double opt-in confirmation (default No) while preserving `.git/`.
-            - **Lazy Loading for Heavy Dependencies**: Deferred `cv2`, `PIL`, `numpy`, and `Playwright` imports until first use (~52% faster `core` cold import, 1.20s → 0.58s) with actionable missing-dependency errors.
+            - **Important: The Remote Access Master Switch is OFF by default — you must manually turn it ON after upgrading.**
+            - **Globally Serial Built-in Gemini Subagent**: Uses a single global exclusive Swarm lock (`gemini_subagent_global`) so at most one subagent runs at a time across ALL accounts (hardcoded concurrency `1`, no multi-account overlap), with a configurable minimum gap. Rate limits or verification challenges immediately halt the account queue with zero retries and no account switching. Full Access file edits stay strictly inside `data_roots` with SHA-256 audit logs and one-click rollback.
+            - **Dual-Name Support & State Directory Migration**: Builds both `Open Computer Use.exe` and legacy alias `Gemini MCP.exe`, recognized seamlessly by the launcher and updater. First launch backs up and idempotently migrates `GeminiComputerUseMCP` to `OpenComputerUse`, rolling back cleanly on failure.
+            - **Full Access Long-Lived Tokens & Remote Master Switch**: DPAPI (Windows) / Keychain (macOS) encrypted tokens survive console restarts, strictly split into `local_http` and `public_tunnel` scopes. A default-off Remote Access Master Switch (1/4/8/24h auto-close) gates all public traffic, with rotate, revoke, and last-used auditing. Legacy one-time credentials stay for one release.
+            - **Local Agent HTTP Toggle Restored**: Choose between `stdio` (default) and `Local HTTP`, backed up with NTFS ACL tightened to the current user on HTTP writes. Supports one-click sync on rotation, automatic cleanup on revocation, and real `get_status` probes for both transports.
+            - **Console UI Fixes**: Fixed the language selector dropdown showing blank instead of the active language; synchronized Hero status and primary action button text (no longer shows "Not running / Start MCP" when the local port is already occupied).
 
             ---
 
             ### Multi-Language Windows Packages (9 Locales)
 
-            Pick the package matching your preferred default UI language (all packages include the full 9-language runtime switcher inside `Gemini MCP.exe` and verify cleanly against `SHA256SUMS.txt`):
+            Pick the package matching your preferred default UI language (all packages include the full 9-language runtime switcher inside `Open Computer Use.exe` / `Gemini MCP.exe` and verify cleanly against `SHA256SUMS.txt`):
 
             | Language | Locale | Windows Release ZIP |
             | --- | --- | --- |
