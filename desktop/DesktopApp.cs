@@ -599,6 +599,7 @@ namespace GeminiMcpDesktop
                 {
                     if (string.Equals(I18n.SupportedLocales[i].Code, locale, StringComparison.OrdinalIgnoreCase))
                     {
+                        languageSelector.SelectedItem = I18n.SupportedLocales[i];
                         languageSelector.SelectedIndex = i;
                         return;
                     }
@@ -645,6 +646,7 @@ namespace GeminiMcpDesktop
 
         private void ApplyLanguage()
         {
+            SelectLanguageInDropdown(I18n.CurrentLocale);
             window.Title = I18n.T("app.window_title");
             Find<TextBlock>("HeaderSubtitle").Text = I18n.T("app.subtitle");
             Find<TextBlock>("FullAccessNoticeTitle").Text = I18n.T("mode.banner_title");
@@ -1309,10 +1311,37 @@ namespace GeminiMcpDesktop
             UpdateAddressControls();
         }
 
+        private void SyncHeroActionButton(bool isFull, bool isRunning, bool isStopping, bool isExternalOccupied, bool observingExternal, bool canStart)
+        {
+            Find<TextBlock>("HeroTitle").Text = isFull ? I18n.T("hero.title_full") : I18n.T("hero.title_safe");
+            bool idle = !isRunning && !isStopping && !isExternalOccupied;
+            string actionLabel;
+            if (isStopping)
+                actionLabel = I18n.T(isFull ? "action.stopping_full" : "action.stopping");
+            else if (isExternalOccupied)
+                actionLabel = I18n.T("state.port_occupied");
+            else if (idle)
+                actionLabel = I18n.T(isFull ? "action.start_full" : "action.start_mcp");
+            else if (isFull)
+                actionLabel = I18n.T("action.stop_full");
+            else
+                actionLabel = observingExternal ? I18n.T("action.stop_monitor") : I18n.T("action.stop_mcp");
+
+            Find<TextBlock>("ActionLabel").Text = actionLabel;
+            AutomationProperties.SetName(action, actionLabel);
+            Find<Path>("ActionIcon").Data = Geometry.Parse(idle ? PlayShape : StopShape);
+            if (isFull)
+                actionBackground.To(idle ? "#FFC46B" : "#F3E3CB", animate: true);
+            else
+                actionBackground.To(idle ? "#E0F2A3" : "#E9ECE0", animate: true);
+            action.IsEnabled = !closing && !isExternalOccupied && !isStopping && (!idle || canStart);
+        }
+
         private void UpdateSafeView()
         {
             runtime.Recheck();
             var state = runtime.Mode;
+            var externalOccupied = state == LauncherMode.Idle && runtime.LocalReady;
             string stateText;
             string detail;
             string tunnelText;
@@ -1361,10 +1390,21 @@ namespace GeminiMcpDesktop
                     stateText = I18n.T("state.failed"); detail = Explain(runtime.Reason); tunnelText = I18n.T("state.disconnected");
                     badgeColor = "#604D3D"; dotColor = "#F1BBAB"; signal = 0; break;
                 default:
-                    stateText = I18n.T("state.not_running");
-                    detail = runtime.CanStart ? I18n.T("detail.safe_idle") : Explain(runtime.MissingReason());
-                    tunnelText = I18n.T("state.disconnected");
-                    badgeColor = "#315648"; dotColor = "#B4C9B7"; signal = 0; break;
+                    if (externalOccupied)
+                    {
+                        stateText = I18n.T("state.port_occupied");
+                        detail = I18n.F("detail.full_port_occupied", fullAccess.LocalAddress);
+                        tunnelText = I18n.T("state.disconnected");
+                        badgeColor = "#7A4A16"; dotColor = "#FFE1B0"; signal = 1;
+                    }
+                    else
+                    {
+                        stateText = I18n.T("state.not_running");
+                        detail = runtime.CanStart ? I18n.T("detail.safe_idle") : Explain(runtime.MissingReason());
+                        tunnelText = I18n.T("state.disconnected");
+                        badgeColor = "#315648"; dotColor = "#B4C9B7"; signal = 0;
+                    }
+                    break;
             }
 
             if (runtime.ObservingExternal)
@@ -1399,15 +1439,11 @@ namespace GeminiMcpDesktop
                 state == LauncherMode.Online ? I18n.T("bar.entry_verified") : I18n.T("bar.entry_unverified"),
                 state == LauncherMode.Online ? SemanticTone.Ok : SemanticTone.Neutral);
 
-            var idle = state == LauncherMode.Idle || state == LauncherMode.Faulted;
-            var actionLabel = state == LauncherMode.Stopping ? I18n.T("action.stopping") :
-                idle ? I18n.T("action.start_mcp") : runtime.ObservingExternal ? I18n.T("action.stop_monitor") : I18n.T("action.stop_mcp");
-            Find<TextBlock>("ActionLabel").Text = actionLabel;
-            AutomationProperties.SetName(action, actionLabel);
-            Find<Path>("ActionIcon").Data = Geometry.Parse(idle ? PlayShape : StopShape);
-            actionBackground.To(idle ? "#E0F2A3" : "#E9ECE0", animate: true);
-            action.IsEnabled = !closing && state != LauncherMode.Stopping && (!idle || runtime.CanStart);
+            bool safeRunning = state == LauncherMode.Starting || state == LauncherMode.Connecting ||
+                state == LauncherMode.Online || state == LauncherMode.Reconnecting;
+            SyncHeroActionButton(false, safeRunning, state == LauncherMode.Stopping, externalOccupied, runtime.ObservingExternal, runtime.CanStart);
 
+            var idle = !safeRunning && state != LauncherMode.Stopping && !externalOccupied;
             var showInstall = idle && !runtime.CanStart && runtime.MissingReason() == "missing-env";
             installButton.Visibility = showInstall ? Visibility.Visible : Visibility.Collapsed;
             installButton.IsEnabled = !closing && !installInProgress;
@@ -1546,14 +1582,8 @@ namespace GeminiMcpDesktop
             UpdateTopStatusBar(true, local.Text, faLocalTone, faTunnelText, faTunnelTone, faEntryText, faEntryTone);
             UpdateEntryBadge(faEntryText, faEntryTone);
 
-            var idle = (state == FullAccessMode.Idle || state == FullAccessMode.Faulted) && !externalListener;
-            var actionLabel = state == FullAccessMode.Stopping ? I18n.T("action.stopping_full") :
-                externalListener ? I18n.T("state.port_occupied") : idle ? I18n.T("action.start_full") : I18n.T("action.stop_full");
-            Find<TextBlock>("ActionLabel").Text = actionLabel;
-            AutomationProperties.SetName(action, actionLabel);
-            Find<Path>("ActionIcon").Data = Geometry.Parse(idle ? PlayShape : StopShape);
-            actionBackground.To(idle ? "#FFC46B" : "#F3E3CB", animate: true);
-            action.IsEnabled = !closing && !externalListener && state != FullAccessMode.Stopping && (!idle || fullAccess.CanStart);
+            bool fullRunning = state == FullAccessMode.Launching || state == FullAccessMode.Running;
+            SyncHeroActionButton(true, fullRunning, state == FullAccessMode.Stopping, externalListener, false, fullAccess.CanStart);
 
             control.Visibility = Visibility.Collapsed;
             controlStatus.Visibility = Visibility.Collapsed;

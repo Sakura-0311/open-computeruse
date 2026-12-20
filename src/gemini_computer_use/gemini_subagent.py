@@ -45,7 +45,9 @@ from .input_devices import ActionRejected
 
 logger = logging.getLogger(__name__)
 
-# Hardcoded invariant: never expose a knob to increase per-account concurrency.
+# Hardcoded invariants: never expose a knob to increase global or per-account concurrency.
+GLOBAL_LOCK_RESOURCE = "gemini_subagent_global"
+MAX_GLOBAL_CONCURRENCY = 1
 MAX_CONCURRENCY_PER_ACCOUNT = 1
 DEFAULT_MIN_INTERVAL_S = 5.0
 MIN_PROD_INTERVAL_S = 1.0
@@ -126,7 +128,9 @@ class _SubagentRun:
             "error": self.error,
             "edits": list(self.edits),
             "rollback_available": self.rollback_available,
+            "max_global_concurrency": MAX_GLOBAL_CONCURRENCY,
             "max_concurrency_per_account": MAX_CONCURRENCY_PER_ACCOUNT,
+            "global_lock_resource": GLOBAL_LOCK_RESOURCE,
         }
 
 
@@ -135,21 +139,18 @@ class _AccountQueue:
         self.account_id = account_id
         self.agent_id = agent_id
         self.session_key = session_key
-        self.lock_resource = f"gemini_account:{account_id}"
-        self.serial_lock = threading.Lock()
-        self.pending: deque[_SubagentRun] = deque()
-        self.cond = threading.Condition()
+        self.lock_resource = GLOBAL_LOCK_RESOURCE
         self.halted: bool = False
         self.halt_reason: str = ""
         self.last_finished_at: float = 0.0
         self.active_run: _SubagentRun | None = None
-        self.worker: threading.Thread | None = None
-        self.stopping: bool = False
 
 
 class GeminiSubagentManager:
-    """Manages strictly serial, isolated Gemini subagent queues."""
+    """Manages globally serial, isolated Gemini subagent execution across all accounts."""
 
+    GLOBAL_LOCK_RESOURCE = GLOBAL_LOCK_RESOURCE
+    MAX_GLOBAL_CONCURRENCY = MAX_GLOBAL_CONCURRENCY
     MAX_CONCURRENCY_PER_ACCOUNT = MAX_CONCURRENCY_PER_ACCOUNT
 
     def __init__(
@@ -173,15 +174,35 @@ class GeminiSubagentManager:
         self._lock = threading.RLock()
         self._accounts: dict[str, _AccountQueue] = {}
         self._runs: dict[str, _SubagentRun] = {}
+        # Single global FIFO queue & worker thread: strictly one run across ALL accounts.
+        self._global_pending: deque[_SubagentRun] = deque()
+        self._global_cond = threading.Condition()
+        self._global_serial_lock = threading.Lock()
+        self._global_last_finished_at: float = 0.0
+        self._active_run: _SubagentRun | None = None
+        self._stopping = False
+        self._global_worker: threading.Thread | None = None
         self._emergency_stopped = False
         self._runs_log_path: Path = Path(state.folder) / "gemini-subagent-runs.jsonl"
         self._rollback_dir: Path = Path(state.folder) / "subagent-rollbacks"
+
+    def _ensure_global_worker(self) -> None:
+        with self._lock:
+            if self._global_worker is not None and self._global_worker.is_alive():
+                return
+            self._global_worker = threading.Thread(
+                target=self._worker_loop,
+                name="gemini-subagent-global",
+                daemon=True,
+            )
+            self._global_worker.start()
 
     def _ensure_account(self, account_id: str) -> _AccountQueue:
         acct = _normalize_account_id(account_id)
         with self._lock:
             existing = self._accounts.get(acct)
             if existing is not None:
+                self._ensure_global_worker()
                 return existing
             agent_id = f"gemini-subagent-{acct}"
             session_key = f"gemini-subagent:{acct}:{secrets.token_hex(6)}"
@@ -190,19 +211,13 @@ class GeminiSubagentManager:
                 session_key=session_key,
                 agent_id=agent_id,
                 client_type="gemini",
-                capabilities=["gemini_subagent", "serial_only"],
+                capabilities=["gemini_subagent", "global_serial_only"],
                 ttl_s=3600,
             )
             aq = _AccountQueue(acct, agent_id, session_key)
-            aq.worker = threading.Thread(
-                target=self._worker_loop,
-                args=(aq,),
-                name=f"gemini-subagent-{acct}",
-                daemon=True,
-            )
             self._accounts[acct] = aq
-            aq.worker.start()
-            return aq
+        self._ensure_global_worker()
+        return aq
 
     def _audit(self, action: str, risk: str, outcome: str, detail: str) -> None:
         try:
@@ -268,7 +283,7 @@ class GeminiSubagentManager:
             }
 
         aq = self._ensure_account(acct)
-        with aq.cond:
+        with self._global_cond:
             if aq.halted:
                 return {
                     "ok": False,
@@ -276,8 +291,8 @@ class GeminiSubagentManager:
                     "account_id": acct,
                     "error": f"Account queue '{acct}' is halted: {aq.halt_reason}. Resolve manually and call resume.",
                 }
-            if aq.stopping:
-                return {"ok": False, "error_code": "QUEUE_STOPPING", "error": "Account queue is shutting down."}
+            if self._stopping:
+                return {"ok": False, "error_code": "QUEUE_STOPPING", "error": "Global subagent queue is shutting down."}
 
             run_id = f"gsub-{secrets.token_hex(6)}"
             task_res = self._hub.create_task(
@@ -286,7 +301,7 @@ class GeminiSubagentManager:
                 created_by="gemini-subagent-manager",
                 assigned_to=aq.agent_id,
                 priority=priority,
-                required_resources=[aq.lock_resource],
+                required_resources=[GLOBAL_LOCK_RESOURCE],
                 max_retries=0,  # Hard invariant: never retry rate-limit/challenge failures automatically.
             )
             task_id = task_res["task"]["task_id"]
@@ -302,21 +317,23 @@ class GeminiSubagentManager:
             )
             with self._lock:
                 self._runs[run_id] = run
-            aq.pending.append(run)
-            aq.cond.notify_all()
+            self._global_pending.append(run)
+            self._global_cond.notify_all()
 
-        self._audit("gemini_subagent_enqueue", "L0", "success", f"run={run_id} account={acct} task={task_id}")
+        self._audit("gemini_subagent_enqueue", "L0", "success", f"run={run_id} account={acct} task={task_id} lock={GLOBAL_LOCK_RESOURCE}")
         return {"ok": True, "run": run.to_dict()}
 
-    def _worker_loop(self, aq: _AccountQueue) -> None:
+    def _worker_loop(self) -> None:
         while True:
-            with aq.cond:
-                while not aq.pending and not aq.stopping:
-                    aq.cond.wait(timeout=0.5)
-                if aq.stopping and not aq.pending:
+            with self._global_cond:
+                while not self._global_pending and not self._stopping:
+                    self._global_cond.wait(timeout=0.5)
+                if self._stopping and not self._global_pending:
                     return
+                run = self._global_pending.popleft()
+                with self._lock:
+                    aq = self._accounts[run.account_id]
                 if aq.halted:
-                    run = aq.pending.popleft()
                     run.status = "halted"
                     run.error = f"Queue halted: {aq.halt_reason}"
                     run.finished_at = time.time()
@@ -324,7 +341,6 @@ class GeminiSubagentManager:
                     self._append_run_log(run)
                     run.done_event.set()
                     continue
-                run = aq.pending.popleft()
                 if self._emergency_stopped:
                     run.status = "cancelled"
                     run.error = "Emergency stop is active."
@@ -333,22 +349,22 @@ class GeminiSubagentManager:
                     self._append_run_log(run)
                     run.done_event.set()
                     continue
-                # Enforce minimum interval between previous task finish and next task start.
+                # Enforce minimum interval globally across ALL accounts.
                 wait_gap = 0.0
-                if aq.last_finished_at > 0.0 and self.min_interval_s > 0.0:
-                    elapsed = time.time() - aq.last_finished_at
+                if self._global_last_finished_at > 0.0 and self.min_interval_s > 0.0:
+                    elapsed = time.time() - self._global_last_finished_at
                     if elapsed < self.min_interval_s:
                         wait_gap = self.min_interval_s - elapsed
 
             if wait_gap > 0.0:
                 deadline = time.monotonic() + wait_gap
                 while time.monotonic() < deadline:
-                    if aq.stopping or aq.halted or self._emergency_stopped:
+                    if self._stopping or aq.halted or self._emergency_stopped:
                         break
                     time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
 
-            with aq.cond:
-                if aq.halted or aq.stopping or self._emergency_stopped:
+            with self._global_cond:
+                if aq.halted or self._stopping or self._emergency_stopped:
                     run.status = "halted" if aq.halted else "cancelled"
                     run.error = aq.halt_reason if aq.halted else "Emergency stop or shutdown."
                     run.finished_at = time.time()
@@ -357,7 +373,7 @@ class GeminiSubagentManager:
                     run.done_event.set()
                     continue
 
-            with aq.serial_lock:
+            with self._global_serial_lock:
                 self._execute_single_run(aq, run)
 
     def _safe_complete_task(self, run: _SubagentRun, status: str, summary: str) -> None:
@@ -377,10 +393,10 @@ class GeminiSubagentManager:
         except Exception:
             logger.debug("Task completion failed for %s", run.task_id, exc_info=True)
 
-    def _acquire_account_lock(self, aq: _AccountQueue) -> bool:
-        while not (aq.stopping or aq.halted or self._emergency_stopped):
+    def _acquire_global_lock(self, aq: _AccountQueue) -> bool:
+        while not (self._stopping or aq.halted or self._emergency_stopped):
             res = self._hub.try_acquire_lock(
-                resource=aq.lock_resource,
+                resource=GLOBAL_LOCK_RESOURCE,
                 agent_id=aq.agent_id,
                 session_key=aq.session_key,
                 ttl_s=LOCK_TTL_SECONDS,
@@ -393,28 +409,29 @@ class GeminiSubagentManager:
         return False
 
     def _execute_single_run(self, aq: _AccountQueue, run: _SubagentRun) -> None:
-        if not self._acquire_account_lock(aq):
-            run.status = "cancelled" if self._emergency_stopped or aq.stopping else "halted"
-            run.error = "Could not acquire exclusive gemini_account lock."
+        if not self._acquire_global_lock(aq):
+            run.status = "cancelled" if self._emergency_stopped or self._stopping else "halted"
+            run.error = "Could not acquire exclusive gemini_subagent_global lock."
             run.finished_at = time.time()
             self._safe_complete_task(run, "failed", run.error)
             self._append_run_log(run)
             run.done_event.set()
             return
 
-        # Re-enforce interval strictly after lock acquisition before stamping started_at.
-        if aq.last_finished_at > 0.0 and self.min_interval_s > 0.0:
-            rem = self.min_interval_s - (time.time() - aq.last_finished_at)
+        # Re-enforce global minimum interval strictly after lock acquisition before stamping started_at.
+        if self._global_last_finished_at > 0.0 and self.min_interval_s > 0.0:
+            rem = self.min_interval_s - (time.time() - self._global_last_finished_at)
             if rem > 0.0:
                 time.sleep(rem)
 
         try:
-            with aq.cond:
+            with self._global_cond:
                 if aq.halted or self._emergency_stopped:
                     run.status = "cancelled" if self._emergency_stopped else "halted"
                     run.error = "Aborted before start."
                     run.finished_at = time.time()
                     return
+                self._active_run = run
                 aq.active_run = run
                 run.status = "running"
                 run.started_at = time.time()
@@ -461,12 +478,15 @@ class GeminiSubagentManager:
                     self._halt_account_locked(aq, f"{marker} | {msg[:240]}")
         finally:
             run.finished_at = time.time()
+            self._global_last_finished_at = run.finished_at
             aq.last_finished_at = run.finished_at
-            with aq.cond:
+            with self._global_cond:
+                if self._active_run is run:
+                    self._active_run = None
                 if aq.active_run is run:
                     aq.active_run = None
             try:
-                self._hub.release_lock(resource=aq.lock_resource, agent_id=aq.agent_id)
+                self._hub.release_lock(resource=GLOBAL_LOCK_RESOURCE, agent_id=aq.agent_id)
             except Exception:
                 pass
             self._append_run_log(run)
@@ -663,19 +683,24 @@ class GeminiSubagentManager:
 
     def _halt_account_locked(self, aq: _AccountQueue, reason: str) -> int:
         cancelled_count = 0
-        with aq.cond:
+        with self._global_cond:
             aq.halted = True
             aq.halt_reason = reason
-            while aq.pending:
-                pending_run = aq.pending.popleft()
-                pending_run.status = "halted"
-                pending_run.error = f"Queue halted: {reason}"
-                pending_run.finished_at = time.time()
-                self._safe_complete_task(pending_run, "failed", pending_run.error)
-                self._append_run_log(pending_run)
-                pending_run.done_event.set()
-                cancelled_count += 1
-            aq.cond.notify_all()
+            kept: deque[_SubagentRun] = deque()
+            while self._global_pending:
+                pending_run = self._global_pending.popleft()
+                if pending_run.account_id == aq.account_id:
+                    pending_run.status = "halted"
+                    pending_run.error = f"Queue halted: {reason}"
+                    pending_run.finished_at = time.time()
+                    self._safe_complete_task(pending_run, "failed", pending_run.error)
+                    self._append_run_log(pending_run)
+                    pending_run.done_event.set()
+                    cancelled_count += 1
+                else:
+                    kept.append(pending_run)
+            self._global_pending = kept
+            self._global_cond.notify_all()
         self._audit("gemini_subagent_halted", "L0", "denied", f"account={aq.account_id} cancelled={cancelled_count} reason={reason[:200]}")
         return cancelled_count
 
@@ -692,10 +717,10 @@ class GeminiSubagentManager:
             aq = self._accounts.get(acct)
         if aq is None:
             return {"ok": True, "account_id": acct, "halted": False}
-        with aq.cond:
+        with self._global_cond:
             aq.halted = False
             aq.halt_reason = ""
-            aq.cond.notify_all()
+            self._global_cond.notify_all()
         self._audit("gemini_subagent_resumed", "L0", "success", f"account={acct}")
         return {"ok": True, "account_id": acct, "halted": False}
 
@@ -704,37 +729,36 @@ class GeminiSubagentManager:
         cancelled_total = 0
         with self._lock:
             accounts = list(self._accounts.values())
-        for aq in accounts:
-            with aq.cond:
+        with self._global_cond:
+            for aq in accounts:
                 aq.halted = True
                 aq.halt_reason = "Emergency stop"
-                while aq.pending:
-                    run = aq.pending.popleft()
-                    run.status = "cancelled"
-                    run.error = "Emergency stop"
-                    run.finished_at = time.time()
-                    self._safe_complete_task(run, "failed", "Emergency stop")
-                    self._append_run_log(run)
-                    run.done_event.set()
-                    cancelled_total += 1
-                aq.cond.notify_all()
+            while self._global_pending:
+                run = self._global_pending.popleft()
+                run.status = "cancelled"
+                run.error = "Emergency stop"
+                run.finished_at = time.time()
+                self._safe_complete_task(run, "failed", "Emergency stop")
+                self._append_run_log(run)
+                run.done_event.set()
+                cancelled_total += 1
+            self._global_cond.notify_all()
+        for aq in accounts:
             try:
-                self._hub.release_lock(resource=aq.lock_resource, agent_id=aq.agent_id)
+                self._hub.release_lock(resource=GLOBAL_LOCK_RESOURCE, agent_id=aq.agent_id)
             except Exception:
                 pass
         self._audit("gemini_subagent_emergency_stop", "L0", "success", f"accounts={len(accounts)} cancelled={cancelled_total}")
         return cancelled_total
 
     def shutdown(self) -> None:
+        with self._global_cond:
+            self._stopping = True
+            self._global_cond.notify_all()
         with self._lock:
-            accounts = list(self._accounts.values())
-        for aq in accounts:
-            with aq.cond:
-                aq.stopping = True
-                aq.cond.notify_all()
-        for aq in accounts:
-            if aq.worker is not None and aq.worker.is_alive():
-                aq.worker.join(timeout=2.0)
+            worker = self._global_worker
+        if worker is not None and worker.is_alive():
+            worker.join(timeout=2.0)
 
     def get_run(self, run_id: str) -> dict[str, Any]:
         with self._lock:
@@ -755,23 +779,30 @@ class GeminiSubagentManager:
         with self._lock:
             accounts = list(self._accounts.values())
             runs = list(self._runs.values())
+        with self._global_cond:
+            pending_snapshot = list(self._global_pending)
+            active_run = self._active_run
         if account_id:
             acct = _normalize_account_id(account_id)
             accounts = [a for a in accounts if a.account_id == acct]
             runs = [r for r in runs if r.account_id == acct]
         return {
             "ok": True,
+            "global_lock_resource": GLOBAL_LOCK_RESOURCE,
+            "max_global_concurrency": MAX_GLOBAL_CONCURRENCY,
             "max_concurrency_per_account": MAX_CONCURRENCY_PER_ACCOUNT,
             "min_interval_s": self.min_interval_s,
+            "global_pending_count": len(pending_snapshot),
+            "global_active_run_id": active_run.run_id if active_run else None,
             "emergency_stopped": self._emergency_stopped,
             "accounts": [
                 {
                     "account_id": a.account_id,
                     "agent_id": a.agent_id,
-                    "lock_resource": a.lock_resource,
+                    "lock_resource": GLOBAL_LOCK_RESOURCE,
                     "halted": a.halted,
                     "halt_reason": a.halt_reason,
-                    "pending_count": len(a.pending),
+                    "pending_count": sum(1 for r in pending_snapshot if r.account_id == a.account_id),
                     "active_run_id": a.active_run.run_id if a.active_run else None,
                     "last_finished_at": a.last_finished_at or None,
                 }

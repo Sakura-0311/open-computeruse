@@ -277,7 +277,7 @@
   },
   "gemini_subagent": {
     "group": "desktop_core",
-    "description": "Queue strictly serial, isolated Gemini subagent tasks per account (concurrency hardcoded to 1, exclusive gemini_account Swarm lock, immediate full-queue halt on rate limits/challenges), with audited Full Access data_roots file edits and one-click rollback."
+    "description": "Queue strictly serial, isolated Gemini subagent tasks (global concurrency hardcoded to 1 across all accounts via exclusive gemini_subagent_global Swarm lock, immediate account halt on rate limits/challenges), with audited Full Access data_roots file edits and one-click rollback."
   },
   "click_text": {
     "group": "desktop_core",

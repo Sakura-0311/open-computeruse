@@ -54,6 +54,8 @@ def parse_lock_resource(resource: str) -> tuple[str, str, str]:
         return "foreground_input", "foreground_input", "foreground_input"
     if raw == "clipboard":
         return "clipboard", "clipboard", "clipboard"
+    if raw == "gemini_subagent_global":
+        return "gemini_subagent_global", "gemini_subagent_global", "gemini_subagent_global"
     if raw.startswith("path:"):
         display, norm_key = normalize_windows_path(raw[5:])
         return f"path:{display}", "path", norm_key
@@ -86,7 +88,7 @@ def parse_lock_resource(resource: str) -> tuple[str, str, str]:
         canonical = f"gemini_account:{acct}"
         return canonical, "gemini_account", canonical
     raise ValueError(
-        "Unsupported lock resource. Use 'foreground_input', 'clipboard', 'window:<hwnd>', 'browser:<scope>', 'browser_tab:<id>', 'gemini_account:<id>', or 'path:<absolute_path>'."
+        "Unsupported lock resource. Use 'foreground_input', 'clipboard', 'gemini_subagent_global', 'window:<hwnd>', 'browser:<scope>', 'browser_tab:<id>', 'gemini_account:<id>', or 'path:<absolute_path>'."
     )
 
 

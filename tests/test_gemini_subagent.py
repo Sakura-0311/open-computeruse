@@ -13,8 +13,10 @@ import unittest
 from gemini_computer_use.coordination import CoordinationHub, parse_lock_resource
 from gemini_computer_use.full_access_files import FullAccessFiles
 from gemini_computer_use.gemini_subagent import (
+    GLOBAL_LOCK_RESOURCE,
     GeminiSubagentManager,
     MAX_CONCURRENCY_PER_ACCOUNT,
+    MAX_GLOBAL_CONCURRENCY,
 )
 
 
@@ -34,7 +36,9 @@ class _FakeControls:
 
 
 class GeminiSubagentTests(unittest.TestCase):
-    def test_lock_resource_parses_gemini_account(self):
+    def test_lock_resource_parses_global_and_gemini_account(self):
+        gc, gk, gkey = parse_lock_resource("gemini_subagent_global")
+        self.assertEqual((gc, gk, gkey), ("gemini_subagent_global", "gemini_subagent_global", "gemini_subagent_global"))
         canonical, kind, key = parse_lock_resource("gemini_account:Main_User@Example.COM")
         self.assertEqual(canonical, "gemini_account:main_user@example.com")
         self.assertEqual(kind, "gemini_account")
@@ -45,6 +49,7 @@ class GeminiSubagentTests(unittest.TestCase):
             parse_lock_resource("gemini_account:bad name")
 
     def test_serial_queue_no_overlap_and_min_interval(self):
+        self.assertEqual(MAX_GLOBAL_CONCURRENCY, 1)
         self.assertEqual(MAX_CONCURRENCY_PER_ACCOUNT, 1)
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -67,9 +72,8 @@ class GeminiSubagentTests(unittest.TestCase):
                     order.append(run.prompt)
                 if run.prompt == "task-1":
                     first_started.set()
-                    # Competing agent must be blocked by the global Swarm exclusive lock!
                     comp = hub.try_acquire_lock(
-                        resource="gemini_account:acct1",
+                        resource=GLOBAL_LOCK_RESOURCE,
                         agent_id="other-agent",
                         session_key="other-sess",
                         ttl_s=30,
@@ -229,8 +233,72 @@ class GeminiSubagentTests(unittest.TestCase):
                 self.assertFalse(refused["ok"])
                 self.assertEqual(refused["error_code"], "EMERGENCY_STOP")
 
-                lk = hub.lock_status(resource="gemini_account:acct-stop")
-                self.assertFalse(lk.get("held"), f"Expected lock released after emergency stop: {lk}")
+                lk = hub.lock_status(resource=GLOBAL_LOCK_RESOURCE)
+                self.assertFalse(lk.get("held"), f"Expected global lock released after emergency stop: {lk}")
+            finally:
+                mgr.shutdown()
+                hub.close()
+
+    def test_dual_account_tasks_strictly_serial_zero_overlap(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = _FakeState(root)
+            hub = CoordinationHub(db_path=root / "coord.db")
+            active_lock = threading.Lock()
+            active = 0
+            max_active = 0
+            seen: list[tuple[str, str]] = []
+            blocked_check: dict[str, object] = {}
+
+            def executor(run):
+                nonlocal active, max_active
+                with active_lock:
+                    active += 1
+                    max_active = max(max_active, active)
+                    seen.append((run.account_id, run.prompt))
+                if run.prompt == "A1":
+                    comp = hub.try_acquire_lock(
+                        resource=GLOBAL_LOCK_RESOURCE,
+                        agent_id="gemini-subagent-acct-beta",
+                        session_key="competing-beta",
+                        ttl_s=30,
+                    )
+                    blocked_check["ok"] = comp["ok"]
+                    blocked_check["error_code"] = comp.get("error_code")
+                time.sleep(0.06)
+                with active_lock:
+                    active -= 1
+                return {"output": f"ok:{run.prompt}"}
+
+            mgr = GeminiSubagentManager(
+                controls=_FakeControls(full_access=False),
+                state=state,
+                hub=hub,
+                _test_min_interval_s=0.10,
+                executor=executor,
+            )
+            try:
+                r1 = mgr.enqueue(prompt="A1", account_id="acct-alpha")
+                r2 = mgr.enqueue(prompt="B1", account_id="acct-beta")
+                r3 = mgr.enqueue(prompt="A2", account_id="acct-alpha")
+                r4 = mgr.enqueue(prompt="B2", account_id="acct-beta")
+                for r in (r1, r2, r3, r4):
+                    self.assertTrue(r["ok"])
+                    w = mgr.wait(r["run"]["run_id"], timeout_s=10.0)
+                    self.assertTrue(w["ok"])
+                    self.assertEqual(w["run"]["status"], "done")
+
+                self.assertEqual(max_active, 1, "Dual-account tasks overlapped!")
+                self.assertEqual(seen, [("acct-alpha", "A1"), ("acct-beta", "B1"), ("acct-alpha", "A2"), ("acct-beta", "B2")])
+                self.assertFalse(blocked_check.get("ok"), "acct-beta must be blocked by global lock while acct-alpha runs!")
+                self.assertEqual(blocked_check.get("error_code"), "LOCK_HELD")
+
+                log_path = root / "gemini-subagent-runs.jsonl"
+                rows = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+                self.assertEqual(len(rows), 4)
+                for i in range(3):
+                    gap = rows[i + 1]["started_at"] - rows[i]["finished_at"]
+                    self.assertGreaterEqual(gap, 0.08, f"Dual-account overlap/short gap between run {i} and {i+1}: {gap:.4f}s")
             finally:
                 mgr.shutdown()
                 hub.close()
