@@ -96,11 +96,16 @@ def test_core_modules_have_no_unguarded_windows_top_level_calls() -> None:
 def test_get_app_state_dir_windows_and_macos(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("GEMINI_MCP_STATE_DIR", raising=False)
 
+    from gemini_computer_use.state_migration import reset_state_dir_cache
+
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
+    reset_state_dir_cache()
     with patch.object(platform_compat.sys, "platform", "win32"):
         win_dir = platform_compat.get_app_state_dir()
         assert win_dir == (tmp_path / "LocalAppData" / "OpenComputerUse").resolve()
 
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    reset_state_dir_cache()
     with (
         patch.object(platform_compat.sys, "platform", "darwin"),
         patch.object(platform_compat.Path, "home", return_value=tmp_path / "Users" / "alice"),
@@ -110,6 +115,7 @@ def test_get_app_state_dir_windows_and_macos(monkeypatch: pytest.MonkeyPatch, tm
             tmp_path / "Users" / "alice" / "Library" / "Application Support" / "OpenComputerUse"
         ).resolve()
 
+    reset_state_dir_cache()
     override = tmp_path / "custom-state"
     monkeypatch.setenv("GEMINI_MCP_STATE_DIR", str(override))
     with patch.object(platform_compat.sys, "platform", "darwin"):
