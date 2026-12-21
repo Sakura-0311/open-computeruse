@@ -42,7 +42,10 @@ class I18nAndPackagingTests(unittest.TestCase):
         self.assertEqual(probe.count(r'\"version\":\"' + version + r'\"'), 2)
         workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
         self.assertEqual(workflow["jobs"]["publish-pypi"]["needs"], ["publish-github-release"])
-        self.assertIn("Full Windows test suite", [step.get("name") for step in workflow["jobs"]["build-windows-and-wheel"]["steps"]])
+        hosted = next(step for step in workflow["jobs"]["build-windows-and-wheel"]["steps"] if step.get("name") == "Run hosted Windows reproducible tests")
+        self.assertIn("--deselect=tests/test_full_access_phase_two.py::NativeShellTests", hosted["run"])
+        self.assertIn("--deselect=tests/test_p2_runtime.py::RollbackTests::test_p2_and_pinned_p1_share_a_private_listener_and_state", hosted["run"])
+        self.assertEqual(workflow["jobs"]["publish-github-release"]["if"], "github.ref_type == 'tag'")
         self.assertIn("Run macOS platform tests", [step.get("name") for step in workflow["jobs"]["build-macos"]["steps"]])
         for name in ("README.md", "README.zh-CN.md"):
             readme = (REPO_ROOT / name).read_text(encoding="utf-8")
