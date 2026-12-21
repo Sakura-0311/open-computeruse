@@ -29,8 +29,29 @@ namespace OpenComputerUseDesktop
         private readonly Button pause = Button("pause");
         private readonly Button stop = Button("stop");
         private readonly Button settings = Button("settings");
+        private readonly Button pinSubtitle = Button("subtitle_pin");
         private readonly StackPanel main = new StackPanel();
         private readonly StackPanel config = new StackPanel();
+        private readonly StackPanel detailSection = new StackPanel { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+        private readonly Button detailToggle = Button("detail_expand");
+        private readonly Button detailCopy = Button("detail_copy");
+        private readonly StackPanel detailBody = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 5, 0, 0) };
+        private readonly TextBox detailText = new TextBox
+        {
+            IsReadOnly = true, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 160,
+            FontSize = 12.5, Padding = new Thickness(8, 6, 8, 6),
+            Background = ColorOf("#F3F7F4"), BorderBrush = ColorOf("#C9DAD0"), BorderThickness = new Thickness(1)
+        };
+        private readonly CheckBox subtitleEnabledCheck = new CheckBox { Margin = new Thickness(0, 8, 0, 4) };
+        private readonly CheckBox subtitlePinCheck = new CheckBox { Margin = new Thickness(0, 2, 0, 4) };
+        private readonly Slider subtitleFontSlider = new Slider { Minimum = 18, Maximum = 36, TickFrequency = 2, IsSnapToTickEnabled = true, Margin = new Thickness(0, 2, 0, 6) };
+        private readonly Slider subtitleOpacitySlider = new Slider { Minimum = 0.45, Maximum = 0.98, TickFrequency = 0.05, Margin = new Thickness(0, 2, 0, 6) };
+        private readonly TextBlock subtitleFontValue = Label("");
+        private readonly TextBlock subtitleOpacityValue = Label("");
+        private SubtitleSettings subtitleSettings;
+        private SubtitleOverlay subtitle;
+        private bool detailExpanded;
         private readonly ComboBox provider = new ComboBox();
         private readonly TextBox endpoint = new TextBox { MaxLength = 400 };
         private readonly TextBox model = new TextBox { MaxLength = 120 };
@@ -88,7 +109,7 @@ namespace OpenComputerUseDesktop
             close.ToolTip = T("close");
             close.FontSize = 16;
             close.Click += delegate { Close(); };
-            var tools = Row(settings, close);
+            var tools = Row(pinSubtitle, settings, close);
             DockPanel.SetDock(tools, Dock.Right);
             header.Children.Add(tools);
             var grip = Label("⠿   " + Title);
@@ -111,11 +132,25 @@ namespace OpenComputerUseDesktop
             main.Children.Add(input);
             statusPanel.Child = state;
             panel.Children.Add(statusPanel);
+            BuildDetailSection();
+            panel.Children.Add(detailSection);
             state.Margin = new Thickness(0);
             start.Background = ColorOf("#195A45");
             start.Foreground = Brushes.White;
             stop.Background = ColorOf("#FBE7DD");
             stop.Foreground = ColorOf("#902E19");
+            subtitleSettings = SubtitleSettings.Read();
+            subtitle = new SubtitleOverlay(subtitleSettings);
+            subtitle.DetailAvailable += delegate(string fullText) {
+                Dispatcher.BeginInvoke(new Action(delegate { SetDetail(fullText, false); }));
+            };
+            UpdatePinButton();
+            pinSubtitle.Click += delegate {
+                subtitleSettings.Pinned = !subtitleSettings.Pinned;
+                try { subtitleSettings.Save(); } catch { }
+                subtitle.ApplySettings(subtitleSettings);
+                UpdatePinButton();
+            };
             settings.Click += delegate { Configure(); };
             start.Click += delegate { Begin(); };
             instruction.KeyDown += delegate(object sender, KeyEventArgs args) {
@@ -133,7 +168,10 @@ namespace OpenComputerUseDesktop
             inbox.Interval = TimeSpan.FromSeconds(1);
             inbox.Tick += delegate { CheckInbox(); };
             inbox.Start();
-            Closed += delegate { inbox.Stop(); };
+            Closed += delegate {
+                inbox.Stop();
+                if (subtitle != null) { subtitle.Close(); subtitle = null; }
+            };
             SourceInitialized += delegate {
                 var handle = new WindowInteropHelper(this).Handle;
                 if (!SetWindowDisplayAffinity(handle, 0x11) || !Excluded()) {
@@ -175,6 +213,87 @@ namespace OpenComputerUseDesktop
             config.Children.Add(field);
         }
 
+        private void BuildDetailSection()
+        {
+            var bar = new DockPanel { LastChildFill = false };
+            detailToggle.Margin = new Thickness(0);
+            detailToggle.Padding = new Thickness(10, 4, 10, 4);
+            detailToggle.MinHeight = 26;
+            detailToggle.FontSize = 12;
+            detailCopy.Padding = new Thickness(10, 4, 10, 4);
+            detailCopy.MinHeight = 26;
+            detailCopy.FontSize = 12;
+            detailCopy.Click += delegate {
+                try {
+                    if (!string.IsNullOrEmpty(detailText.Text))
+                        Clipboard.SetText(detailText.Text);
+                } catch { }
+            };
+            detailToggle.Click += delegate {
+                detailExpanded = !detailExpanded;
+                detailBody.Visibility = detailExpanded ? Visibility.Visible : Visibility.Collapsed;
+                detailToggle.Content = T(detailExpanded ? "detail_collapse" : "detail_expand");
+            };
+            DockPanel.SetDock(detailToggle, Dock.Left);
+            DockPanel.SetDock(detailCopy, Dock.Right);
+            bar.Children.Add(detailToggle);
+            bar.Children.Add(detailCopy);
+            detailBody.Children.Add(detailText);
+            detailSection.Children.Add(bar);
+            detailSection.Children.Add(detailBody);
+        }
+
+        internal void SetDetail(string text, bool autoExpand)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                detailText.Text = "";
+                detailSection.Visibility = Visibility.Collapsed;
+                return;
+            }
+            detailText.Text = text.Trim();
+            detailSection.Visibility = Visibility.Visible;
+            if (autoExpand) detailExpanded = true;
+            detailBody.Visibility = detailExpanded ? Visibility.Visible : Visibility.Collapsed;
+            detailToggle.Content = T(detailExpanded ? "detail_collapse" : "detail_expand");
+        }
+
+        private void UpdatePinButton()
+        {
+            pinSubtitle.Content = subtitleSettings.Pinned ? T("subtitle_pinned") : T("subtitle_pin");
+            pinSubtitle.Background = subtitleSettings.Pinned ? ColorOf("#DCEEE5") : ColorOf("#E4EDE8");
+        }
+
+        private void BuildSubtitleSettingsUI()
+        {
+            var header = Label(T("subtitle_title"));
+            header.FontWeight = FontWeights.SemiBold;
+            header.Margin = new Thickness(0, 10, 0, 2);
+            config.Children.Add(header);
+            subtitleEnabledCheck.Content = T("subtitle_enable");
+            subtitlePinCheck.Content = T("subtitle_pin_option");
+            config.Children.Add(subtitleEnabledCheck);
+            config.Children.Add(subtitlePinCheck);
+            var fontRow = new DockPanel();
+            DockPanel.SetDock(subtitleFontValue, Dock.Right);
+            fontRow.Children.Add(subtitleFontValue);
+            fontRow.Children.Add(Label(T("subtitle_font_size")));
+            config.Children.Add(fontRow);
+            config.Children.Add(subtitleFontSlider);
+            var opacityRow = new DockPanel();
+            DockPanel.SetDock(subtitleOpacityValue, Dock.Right);
+            opacityRow.Children.Add(subtitleOpacityValue);
+            opacityRow.Children.Add(Label(T("subtitle_opacity")));
+            config.Children.Add(opacityRow);
+            config.Children.Add(subtitleOpacitySlider);
+            subtitleFontSlider.ValueChanged += delegate {
+                subtitleFontValue.Text = ((int)Math.Round(subtitleFontSlider.Value)) + "px";
+            };
+            subtitleOpacitySlider.ValueChanged += delegate {
+                subtitleOpacityValue.Text = ((int)Math.Round(subtitleOpacitySlider.Value * 100.0)) + "%";
+            };
+        }
+
         private void BuildSettings()
         {
             provider.ItemsSource = new[] { "—", "OpenAI", "DeepSeek", "Alibaba Cloud · 百炼", "OpenAI compatible", T("agent") };
@@ -204,6 +323,7 @@ namespace OpenComputerUseDesktop
             config.Children.Add(model);
             Field("API key · DPAPI", password);
             config.Children.Add(pixels);
+            BuildSubtitleSettingsUI();
             var grants = Button("remember");
             grants.HorizontalAlignment = HorizontalAlignment.Left;
             grants.Margin = new Thickness(0, 7, 0, 0);
@@ -226,6 +346,13 @@ namespace OpenComputerUseDesktop
                     if (!next.Valid()) { SetStatus("invalid"); return; }
                     next.Save();
                     saved = next;
+                    subtitleSettings.Enabled = subtitleEnabledCheck.IsChecked == true;
+                    subtitleSettings.Pinned = subtitlePinCheck.IsChecked == true;
+                    subtitleSettings.FontSize = Math.Round(subtitleFontSlider.Value);
+                    subtitleSettings.Opacity = subtitleOpacitySlider.Value;
+                    subtitleSettings.Save();
+                    if (subtitle != null) subtitle.ApplySettings(subtitleSettings);
+                    UpdatePinButton();
                     ShowMain();
                 } catch { SetStatus("invalid"); }
             };
@@ -255,6 +382,12 @@ namespace OpenComputerUseDesktop
             password.Clear();
             model.Text = saved.Model ?? "";
             pixels.IsChecked = saved.Pixels;
+            subtitleEnabledCheck.IsChecked = subtitleSettings.Enabled;
+            subtitlePinCheck.IsChecked = subtitleSettings.Pinned;
+            subtitleFontSlider.Value = subtitleSettings.FontSize;
+            subtitleOpacitySlider.Value = subtitleSettings.Opacity;
+            subtitleFontValue.Text = ((int)Math.Round(subtitleSettings.FontSize)) + "px";
+            subtitleOpacityValue.Text = ((int)Math.Round(subtitleSettings.Opacity * 100.0)) + "%";
             Disclosure();
             Place(new WindowInteropHelper(this).Handle);
         }
@@ -334,7 +467,11 @@ namespace OpenComputerUseDesktop
         {
             if (cancel == null || stopping != null) return;
             lastState = op == "pause" ? "paused" : "stopped";
-            if (op == "stop") instruction.Clear();
+            if (op == "stop")
+            {
+                instruction.Clear();
+                if (subtitle != null) subtitle.ShowStopped();
+            }
             stopping = session == null ? Task.FromResult(new Json()) : session.Call(op, CancellationToken.None);
             cancel.Cancel();
         }

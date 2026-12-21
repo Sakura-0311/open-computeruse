@@ -590,5 +590,15 @@
   "tunnel.fallback_busy": "其他 Tailscale 服務已占用 Funnel，原設定未變更。",
   "tunnel.resume": "系統已喚醒，正在恢復連線…",
   "tunnel.switched": "已切換至 Tailscale Funnel。請複製新網址並重新連接用戶端。",
-  "tunnel.wait_recovery": "重連次數用完，備援無法使用或已關閉。本機服務仍運作，等待網路恢復；詳見通道日誌。"
+  "tunnel.wait_recovery": "重連次數用完，備援無法使用或已關閉。本機服務仍運作，等待網路恢復；詳見通道日誌。",
+  "bar.subtitle_title": "頂部字幕",
+  "bar.subtitle_enable": "開啟螢幕頂部字幕（預設開啟，滑鼠穿透，不進截圖）",
+  "bar.subtitle_pin": "常顯",
+  "bar.subtitle_pinned": "已常顯",
+  "bar.subtitle_pin_option": "固定常顯字幕（不自動淡出）",
+  "bar.subtitle_font_size": "字體大小",
+  "bar.subtitle_opacity": "透明度",
+  "bar.detail_expand": "展開詳情",
+  "bar.detail_collapse": "收合詳情",
+  "bar.detail_copy": "複製"
 }

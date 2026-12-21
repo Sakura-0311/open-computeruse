@@ -590,5 +590,15 @@
   "tunnel.fallback_busy": "다른 Tailscale 서비스가 Funnel을 사용 중입니다. 기존 설정은 변경하지 않았습니다.",
   "tunnel.resume": "절전 모드에서 복귀했습니다. 다시 연결 중…",
   "tunnel.switched": "Tailscale Funnel로 전환했습니다. 새 주소를 복사하고 클라이언트를 다시 연결하세요.",
-  "tunnel.wait_recovery": "재연결 한도에 도달했고 예비 경로를 사용할 수 없습니다. 로컬 서비스는 실행 중입니다. 네트워크 복구를 기다리며 로그를 확인하세요."
+  "tunnel.wait_recovery": "재연결 한도에 도달했고 예비 경로를 사용할 수 없습니다. 로컬 서비스는 실행 중입니다. 네트워크 복구를 기다리며 로그를 확인하세요.",
+  "bar.subtitle_title": "상단 자막",
+  "bar.subtitle_enable": "화면 상단 자막 표시(기본 켜짐, 클릭 통과, 캡처 제외)",
+  "bar.subtitle_pin": "고정",
+  "bar.subtitle_pinned": "고정됨",
+  "bar.subtitle_pin_option": "자막 항상 표시(자동 숨김 끄기)",
+  "bar.subtitle_font_size": "글자 크기",
+  "bar.subtitle_opacity": "불투명도",
+  "bar.detail_expand": "자세히 보기",
+  "bar.detail_collapse": "자세히 닫기",
+  "bar.detail_copy": "복사"
 }

@@ -590,5 +590,15 @@
   "tunnel.fallback_busy": "他の Tailscale サービスが Funnel を使用中です。既存設定は変更していません。",
   "tunnel.resume": "スリープから復帰しました。再接続しています…",
   "tunnel.switched": "Tailscale Funnel に切り替わりました。新しいアドレスをコピーしてクライアントを再接続してください。",
-  "tunnel.wait_recovery": "再試行上限に達し、予備経路も利用できません。ローカルサービスは動作中です。ネットワークの復旧を監視しています。ログを確認してください。"
+  "tunnel.wait_recovery": "再試行上限に達し、予備経路も利用できません。ローカルサービスは動作中です。ネットワークの復旧を監視しています。ログを確認してください。",
+  "bar.subtitle_title": "上部字幕",
+  "bar.subtitle_enable": "画面上部の字幕を表示（既定オン・クリック透過・キャプチャ除外）",
+  "bar.subtitle_pin": "固定",
+  "bar.subtitle_pinned": "固定中",
+  "bar.subtitle_pin_option": "字幕を常に表示（自動で消さない）",
+  "bar.subtitle_font_size": "文字サイズ",
+  "bar.subtitle_opacity": "不透明度",
+  "bar.detail_expand": "詳細を表示",
+  "bar.detail_collapse": "詳細を閉じる",
+  "bar.detail_copy": "コピー"
 }

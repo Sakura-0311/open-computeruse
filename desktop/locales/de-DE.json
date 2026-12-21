@@ -590,5 +590,15 @@
   "tunnel.fallback_busy": "Ein anderer Tailscale-Dienst verwendet Funnel. Vorhandene Konfiguration unverändert.",
   "tunnel.resume": "System wieder aktiv. Verbindung wird wiederhergestellt…",
   "tunnel.switched": "Zu Tailscale Funnel gewechselt. Neue Adresse kopieren und Client erneut verbinden.",
-  "tunnel.wait_recovery": "Wiederverbindungsversuche erschöpft, Ersatzroute nicht verfügbar. Lokaler Dienst läuft weiter; Netzwerk wird überwacht. Siehe Tunnelprotokoll."
+  "tunnel.wait_recovery": "Wiederverbindungsversuche erschöpft, Ersatzroute nicht verfügbar. Lokaler Dienst läuft weiter; Netzwerk wird überwacht. Siehe Tunnelprotokoll.",
+  "bar.subtitle_title": "Untertitel oben",
+  "bar.subtitle_enable": "Oberen Untertitel anzeigen (standardmäßig an, klickdurchlässig, nicht in Screenshots)",
+  "bar.subtitle_pin": "Anheften",
+  "bar.subtitle_pinned": "Angeheftet",
+  "bar.subtitle_pin_option": "Untertitel dauerhaft anzeigen (nicht ausblenden)",
+  "bar.subtitle_font_size": "Schriftgröße",
+  "bar.subtitle_opacity": "Deckkraft",
+  "bar.detail_expand": "Details zeigen",
+  "bar.detail_collapse": "Details ausblenden",
+  "bar.detail_copy": "Kopieren"
 }

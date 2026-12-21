@@ -590,5 +590,15 @@
   "tunnel.fallback_busy": "已有其他 Tailscale 服务占用 Funnel，原配置未改动。",
   "tunnel.resume": "系统已唤醒，正在恢复连接…",
   "tunnel.switched": "已切换至 Tailscale Funnel。请复制新地址，重新连接客户端。",
-  "tunnel.wait_recovery": "重连次数已用完，备用入口不可用或已关闭。本地服务仍运行，正在等待网络恢复；详情见隧道日志。"
+  "tunnel.wait_recovery": "重连次数已用完，备用入口不可用或已关闭。本地服务仍运行，正在等待网络恢复；详情见隧道日志。",
+  "bar.subtitle_title": "顶部字幕",
+  "bar.subtitle_enable": "开启屏幕顶部字幕（默认开，鼠标穿透，不进截图）",
+  "bar.subtitle_pin": "常显",
+  "bar.subtitle_pinned": "已常显",
+  "bar.subtitle_pin_option": "固定常显字幕（不自动淡出）",
+  "bar.subtitle_font_size": "字号",
+  "bar.subtitle_opacity": "透明度",
+  "bar.detail_expand": "展开详情",
+  "bar.detail_collapse": "收起详情",
+  "bar.detail_copy": "复制"
 }

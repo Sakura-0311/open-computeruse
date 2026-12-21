@@ -590,5 +590,15 @@
   "tunnel.fallback_busy": "Un altro servizio Tailscale usa Funnel. Configurazione esistente invariata.",
   "tunnel.resume": "Sistema riattivato. Riconnessione in corso…",
   "tunnel.switched": "Indirizzo passato a Tailscale Funnel. Copia il nuovo indirizzo e riconnetti il client.",
-  "tunnel.wait_recovery": "Tentativi esauriti e fallback indisponibile o disabilitato. Servizio locale attivo; attesa del ripristino di rete. Vedi il log."
+  "tunnel.wait_recovery": "Tentativi esauriti e fallback indisponibile o disabilitato. Servizio locale attivo; attesa del ripristino di rete. Vedi il log.",
+  "bar.subtitle_title": "Sottotitolo in alto",
+  "bar.subtitle_enable": "Mostra sottotitolo in alto (attivo di default, trasparente ai clic, escluso dagli screenshot)",
+  "bar.subtitle_pin": "Fissa",
+  "bar.subtitle_pinned": "Fissato",
+  "bar.subtitle_pin_option": "Mantieni visibile il sottotitolo (nessuna dissolvenza automatica)",
+  "bar.subtitle_font_size": "Dimensione testo",
+  "bar.subtitle_opacity": "Opacità",
+  "bar.detail_expand": "Mostra dettagli",
+  "bar.detail_collapse": "Nascondi dettagli",
+  "bar.detail_copy": "Copia"
 }

@@ -590,5 +590,15 @@
   "tunnel.fallback_busy": "Another Tailscale service is using Funnel. No existing configuration was changed.",
   "tunnel.resume": "System resumed. Re-establishing the connection…",
   "tunnel.switched": "Address switched to Tailscale Funnel. Copy the new address and reconnect your client.",
-  "tunnel.wait_recovery": "The retry budget is exhausted; the backup is unavailable or disabled. Local service remains running. Monitoring network recovery; see tunnel log."
+  "tunnel.wait_recovery": "The retry budget is exhausted; the backup is unavailable or disabled. Local service remains running. Monitoring network recovery; see tunnel log.",
+  "bar.subtitle_title": "Top Subtitle",
+  "bar.subtitle_enable": "Show top-of-screen subtitle (on by default, click-through, excluded from capture)",
+  "bar.subtitle_pin": "Pin",
+  "bar.subtitle_pinned": "Pinned",
+  "bar.subtitle_pin_option": "Keep subtitle visible (do not auto-fade)",
+  "bar.subtitle_font_size": "Font size",
+  "bar.subtitle_opacity": "Opacity",
+  "bar.detail_expand": "Show details",
+  "bar.detail_collapse": "Hide details",
+  "bar.detail_copy": "Copy"
 }
