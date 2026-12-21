@@ -220,9 +220,9 @@ jobs:
             ## What's new in v3.7.1
 
             - **Full Access in Chrome and Edge.** Enable the real-tab profile and specify trusted HTTPS origins. Matching read permissions can be reused. Each exposed webpage button click requires separate confirmation.
-            - **Independent plugin controls in nine languages.** Native Host registration is prepared during environment setup; the bundled extension still requires the browser-supported install step on stable Windows Chrome/Edge (no verified store listing). Plugin access and its Full Access permission are off by default; approve exact HTTPS sites in the console and grant each site in the extension. High-risk clicks require individual local approval or are denied. Turning the master switch off revokes active leases.
+            - **Independent plugin controls in nine languages.** Environment setup prepares Native Host and opens the selected Chrome/Edge extension manager when installation is needed. Follow the Developer mode, Load unpacked, copy-folder and refresh checks; the console distinguishes an installation record from a live bridge. Stable Windows Chrome/Edge still require the user's browser-supported install confirmation (no verified store listing). Plugin access and Full Access are off by default; approve exact HTTPS sites in the console and grant each site in the extension. High-risk clicks require individual local approval or are denied. Turning the master switch off revokes active leases.
             - **Native Host recovery.** The extension reconnects after an interruption. Refreshing the same site invalidates stale references. Closing the tab revokes access and requires a new binding.
-            - **Experimental EgoLite option (Windows, off by default).** Explicit risk acknowledgement required; local agents may invoke the vendor raw CDP outside OCU, which OCU cannot govern. OCU exposes only the guarded fixed offline synthetic read probe; ordinary web navigation, external site reads and writes are not implemented. Vendor-runtime read/cleanup proof has not yet passed live acceptance; do not rely on this experiment for production. No automatic browser installation or profile import.
+            - **Experimental EgoLite option (Windows, off by default).** Explicit risk acknowledgement required; local agents may invoke raw vendor CDP outside OCU, which OCU cannot govern. A guarded fixed offline synthetic test-page read and same-Space cleanup passed against the real Windows vendor runtime. Ordinary web navigation, external-site reads and writes remain unsupported; this is not a general browser backend. No automatic browser installation or profile import.
             - **Native custom domain mode.** Configure an existing HTTPS endpoint in the console. Separate indicators show local service, tunnel and endpoint status. Diagnostics distinguish DNS, certificate, proxy, timeout and backend failures.
 
             Windows tests used temporary Chrome and Edge profiles and local test pages. Custom domain checks used a local TLS reverse proxy. Live Cloudflare and Gemini were outside this test. macOS remains in beta.
@@ -230,9 +230,9 @@ jobs:
             ## 本版更新（v3.7.1）
 
             - **完全访问模式支持 Chrome 和 Edge 插件。** 显式开启真实标签页配置并填写可信 HTTPS 站点。匹配的读取授权可以复用，网页按钮点击逐次确认。
-            - **九语言插件独立权限。** 环境配置自动准备 Native Host；Windows 稳定版 Chrome/Edge 的附带解压插件仍需浏览器支持的安装步骤（未验证商店发布）。插件与完全访问默认关，控制台和插件分别批准明确的 HTTPS 站点；高风险点击逐次本地确认或拒绝。关闭总开关立即撤销旧租约。
+            - **九语言插件独立权限。** 环境配置自动准备 Native Host，缺少安装时打开所选 Chrome/Edge 扩展管理页；引导用户开启开发者模式、加载已解压扩展、复制目录并刷新检测，安装记录不等于实时桥接。Windows 稳定版仍需用户按浏览器流程确认安装（未验证商店发布）。插件和完全访问默认关闭，控制台和插件分别批准明确的 HTTPS 站点；高风险点击逐次本地确认或拒绝。关闭总开关立即撤销旧租约。
             - **Native Host 掉线自动重连。** 同源刷新后旧引用失效。关页撤销授权，新标签页需重新绑定。
-            - **EgoLite 实验选项（Windows，默认关）。** 启用须明确风险确认：本机 Agent 可绕过 OCU 直调厂商原始 CDP，OCU 无法约束外部调用。目前只提供经 OCU 授权的固定离线合成读探针，不支持普通网页导航、真实网站读取或写入；厂商运行时的真实读取与清理凭证尚未通过验收，不应用于生产任务。不自动安装浏览器、不迁移用户数据。
+            - **EgoLite 实验选项（Windows，默认关）。** 启用须明确风险确认：本机 Agent 可绕过 OCU 直调厂商原始 CDP，OCU 无法约束外部调用。已通过真实 Windows 厂商运行时的固定离线合成测试页读取及同一 Space 清理凭证验收；仍不支持普通网页导航、外部站点读取或写入，不是通用浏览器后端。不自动安装浏览器、不迁移用户数据。
             - **原生自有域名模式。** 控制台可配置已有 HTTPS 入口，分别显示本机服务、隧道和入口验证状态，区分 DNS、证书、代理、超时和后端无响应五类故障。
 
             Windows 使用 Chrome 和 Edge 临时配置及本地测试页验收。自有域名通过本机 TLS 反向代理验证，未实测外网 Cloudflare 与 Gemini 端到端链路。macOS 仍为 Beta。

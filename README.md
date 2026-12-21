@@ -26,7 +26,7 @@ Windows v3.4.0 adds [local agent connections](docs/local-agents-v3.4.0.md) for 1
 
 Windows v3.7.1 adds [Chrome and Edge tabs in Full Access](docs/browser-tabs-v3.7.1.md), setup checks, automatic reconnection and [native custom domain settings](docs/custom-domain-v3.7.1-validation.md).
 
-The console now defaults plugin and plugin Full Access off. Native Host preparation is automatic; the bundled extension still requires browser-supported installation and an explicit per-site grant. The optional [experimental EgoLite probe](docs/egolite-optional-v3.7.1.md) is off by default and is not a general-purpose browser backend.
+The console now defaults plugin and plugin Full Access off. Environment setup prepares Native Host and opens the selected extension manager when installation is needed; follow the guided unpacked-extension install and refresh checks. Stable Chrome/Edge still require user confirmation and a separate per-site grant. The optional [experimental EgoLite probe](docs/egolite-optional-v3.7.1.md) is off by default; the fixed synthetic test-page read and cleanup were live-verified on Windows, not general browser operations.
 
 Each release ships 9 separate Windows x64 language packages, each containing a localized `README.md` / `QuickStart.txt` and `package-locale.json`. `Open Computer Use.exe` can switch between the 9 languages at runtime at any time (saved in `%LOCALAPPDATA%\OpenComputerUse\ui-preferences.json`); hot updates automatically match the package for the current language (falling back to `en-US`) and verify integrity against `SHA256SUMS.txt`.
 
