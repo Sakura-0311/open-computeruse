@@ -39,6 +39,8 @@ class EgoSettingsTests(TestCase):
                 script = runner.call_args.args[0]
                 self.assertIn("createTaskSpace", script)
                 self.assertIn("task.finish", script)
+                self.assertIn("page.openedBy !== 'agent'", script)
+                self.assertLess(script.index("task.finish"), script.index("console.log"))
                 self.assertIn("data:text/html", script)
                 self.assertNotIn("listTaskSpaces", script)
                 self.assertIn(FIXTURE_TEXT, probe.snapshot()["accessibility_tree"])

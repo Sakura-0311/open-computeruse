@@ -138,14 +138,20 @@ class EgoReadOnlyBrowser:
         self._space = "OCU synthetic probe " + uuid.uuid4().hex
         name, url = json.dumps(self._space), json.dumps(FIXTURE_URL)
         script = f"""const task = await createTaskSpace({name});
+if (task.name !== {name} || task.ownership !== 'agent' || !Number.isSafeInteger(task.spaceId)) throw Error('space identity mismatch');
+const id = task.spaceId;
 try {{
  const page = task.page('p1');
+ if (page.label !== 'p1' || page.spaceId !== id || page.openedBy !== 'agent') throw Error('page identity mismatch');
  await page.goto({url});
  if ((await page.url()) !== {url}) throw Error('fixture origin mismatch');
  const snapshot = await page.snapshot();
- if ((await page.url()) !== {url} || !JSON.stringify(snapshot).includes({FIXTURE_TEXT!r})) throw Error('fixture mismatch');
- console.log({FRAME!r}+JSON.stringify({{fixture:true}}));
-}} finally {{ await task.finish({{keep:[]}}); }}"""
+ if ((await page.url()) !== {url} || task.ownership !== 'agent' || !JSON.stringify(snapshot).includes({FIXTURE_TEXT!r})) throw Error('fixture mismatch');
+}} finally {{
+ if (task.spaceId !== id || task.name !== {name} || task.ownership !== 'agent') throw Error('space no longer agent-owned');
+ await task.finish({{keep:[]}});
+}}
+console.log({FRAME!r}+JSON.stringify({{fixture:true}}));"""
         try:
             result = self._run(script)
             self._check()
