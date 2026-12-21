@@ -24,30 +24,30 @@ Python now uses `open_computeruse`. The old import `gemini_computer_use` forward
 
 Windows v3.4.0 adds [local agent connections](docs/local-agents-v3.4.0.md) for 15 more clients and editions. Qoder CN now uses `~/.qoder-cn/settings.json` directly.
 
-Windows v3.7.0: [Sidekick Mode page — unified controls for floating bar, subtitle, voice & Guide across 9 locales, task template library, locate-failure zoom self-rescue, local task replay, and 125% DPI cursor fix](docs/sidekick-v3.7-validation.md). Previous: [v3.6.0 Skydive Phase 2](docs/skydive-v3.6-validation.md), [v3.5.0 single-step text bar POC](docs/skydive-v3.5-preview.md).
+Windows v3.7.1 adds [Chrome and Edge tabs in Full Access](docs/browser-tabs-v3.7.1.md), setup checks, automatic reconnection and [native custom domain settings](docs/custom-domain-v3.7.1-validation.md).
 
 Each release ships 9 separate Windows x64 language packages, each containing a localized `README.md` / `QuickStart.txt` and `package-locale.json`. `Open Computer Use.exe` can switch between the 9 languages at runtime at any time (saved in `%LOCALAPPDATA%\OpenComputerUse\ui-preferences.json`); hot updates automatically match the package for the current language (falling back to `en-US`) and verify integrity against `SHA256SUMS.txt`.
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| English | `en-US` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-en-US.zip) | [Guide](docs/locales/README.en-US.md) |
-| 简体中文 | `zh-CN` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-zh-CN.zip) | [Guide](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-zh-TW.zip) | [Guide](docs/locales/README.zh-TW.md) |
-| 日本語 | `ja-JP` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-ja-JP.zip) | [Guide](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-ko-KR.zip) | [Guide](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-fr-FR.zip) | [Guide](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-de-DE.zip) | [Guide](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-it-IT.zip) | [Guide](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-ru-RU.zip) | [Guide](docs/locales/README.ru-RU.md) |
-| Default (Simplified Chinese content, no locale suffix; for older updaters) | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64.zip) | — |
-| macOS Beta | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-macOS-Beta.zip) | — |
+| English | `en-US` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-en-US.zip) | [Guide](docs/locales/README.en-US.md) |
+| 简体中文 | `zh-CN` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-zh-CN.zip) | [Guide](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-zh-TW.zip) | [Guide](docs/locales/README.zh-TW.md) |
+| 日本語 | `ja-JP` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-ja-JP.zip) | [Guide](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-ko-KR.zip) | [Guide](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-fr-FR.zip) | [Guide](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-de-DE.zip) | [Guide](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-it-IT.zip) | [Guide](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-ru-RU.zip) | [Guide](docs/locales/README.ru-RU.md) |
+| Default (Simplified Chinese content, no locale suffix; for older updaters) | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64.zip) | — |
+| macOS Beta | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-macOS-Beta.zip) | — |
 
 - **Latest Release**: <https://github.com/Sakura-0311/open-computeruse/releases/latest>
 - **PyPI / `--stdio` CLI**: `pip install open-computeruse` → `open-computeruse --stdio`
 
 > **⚠ Don't skip the browser extension (many people miss this step)**
 > The `extension/` folder in the release package is the companion Chrome / Edge tab-bridge extension. It is what lets the client operate **your real, already-signed-in browser tabs**; without it you can only use the isolated browser, which is easily blocked by Chrome's security policies and much harder to work with.
-> Loading it is a one-time step: in Chrome open `chrome://extensions` (in Edge, `edge://extensions`) → turn on "Developer mode" in the top-right → click "Load unpacked" → select the `extension` folder inside the extracted release directory. After that, click the extension icon on the target tab and enter the one-time code shown by the console to pair.
+> Loading it is a one-time step: in Chrome open `chrome://extensions` (in Edge, `edge://extensions`) → turn on "Developer mode" in the top-right → click "Load unpacked" → select the `extension` folder inside the extracted release directory. [Save trusted sites, register the Native Host and restart the service](docs/browser-tabs-v3.7.1.md). Once connected, click the extension icon on the target tab and enter the one-time code shown by the console to pair.
 
 ## Installation guide for Agents
 

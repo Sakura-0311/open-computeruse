@@ -49,6 +49,11 @@ namespace OpenComputerUseDesktop
             try
             {
                 if (String.IsNullOrEmpty(root)) throw new InvalidDataException();
+                // The initial read can start in the window constructor, before Application.Run.
+                // Resume on the UI dispatcher so the worker continuation can update WPF controls.
+                if (!(System.Threading.SynchronizationContext.Current is System.Windows.Threading.DispatcherSynchronizationContext))
+                    await System.Windows.Threading.Dispatcher.Yield();
+                if (serial != tabRead || closing) return;
                 var result = await Task.Run(() => new ApprovalScopeSettingsStore(root).Tabs(full, action, value, browser));
                 if (serial != tabRead || closing) return;
                 if (result.ContainsKey("error"))

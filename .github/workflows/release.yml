@@ -217,27 +217,23 @@ jobs:
           prerelease: false
           make_latest: true
           body: |
-            ## What's new in v3.7.0
+            ## What's new in v3.7.1
 
-            **Sidekick Mode control page + three enhancements for Windows.** Officially names the floating bar + subtitle + voice + Guide suite **Sidekick** (伴行模式), adds a dedicated 9-language Sidekick settings page to the desktop console, and ships task templates, locate-failure zoom self-rescue, local task replay, and a 125% DPI physical cursor fix. macOS remains Beta.
+            - **Full Access in Chrome and Edge.** Enable the real-tab profile and specify trusted HTTPS origins. Matching read permissions can be reused. Each exposed webpage button click requires separate confirmation.
+            - **Setup checks in nine languages.** The console identifies missing `tool_profile`, `real_tab_allowed_origins` and Native Host registration. Save the allowed sites, register the selected browser and restart the service. Pairing stays disabled until the bridge connects.
+            - **Native Host recovery.** The extension reconnects after an interruption. Refreshing the same site invalidates stale references. Closing the tab revokes access and requires a new binding.
+            - **Native custom domain mode.** Configure an existing HTTPS endpoint in the console. Separate indicators show local service, tunnel and endpoint status. Diagnostics distinguish DNS, certificate, proxy, timeout and backend failures.
 
-            - **A — Dedicated Sidekick page (9 languages):** master toggle in the page and top status bar (turning OFF stops floating bar, subtitle, voice hotkey/recorder, and Guide immediately); planner provider/endpoint/model/DPAPI API key with live **Test Connection**; voice route, local Whisper size + download progress, custom wake hotkey, voice-stop toggle, and UI-follow/manual language; subtitle toggle, font size, opacity, top/bottom position, pin or auto-fade seconds, streaming toggle with live screen preview; Guide overlay toggle, accent color, low-risk auto/confirm mode; multi-step max steps, human takeover pause toggle, and high-risk confirmation mode (`dialog` or `subtitle_bar` — cannot be disabled); local replay toggle, retention days, and open logs folder button. All changes apply immediately, persist across restarts, and migrate v3.6.0 configs cleanly.
-            - **B — Task template library:** built-in starter templates plus create/edit/delete and 1-click run from the Sidekick page or floating bar. Templates obey the same approval gate and high-risk confirmation rules and strictly reject bypass-confirmation directives.
-            - **C — Locate-failure self-rescue:** when visual/UIA targeting fails (`locate_failed`), automatically crops and zooms the ROI once (`zoom_observe`) to relocate; if the second attempt still misses, explicitly states not found on the subtitle and pauses for user guidance without blind clicking.
-            - **D — Local task replay:** records redacted step subtitles, actions, and local screenshots per task, browsable as a timeline inside the Sidekick page and auto-pruned by retention days. Replay screenshots stay strictly local and never enter any outbound payload when `pixels=False`.
-            - **DPI cursor fix:** switches the thread DPI awareness context to `PER_MONITOR_AWARE_V2` around `SetPhysicalCursorPos` and `GetPhysicalCursorPos` (`pointer_at` / `ForegroundGuard`), preventing 1.25x coordinate virtualization drift on 125% DPI displays.
-            - **Limitations:** verified on a single physical display (`1920×1080 @ 125% DPI`), without physical human-hand takeover input during automated runs, and with `Test Connection` verified against a local OpenAI-compatible loopback endpoint.
+            Windows tests used temporary Chrome and Edge profiles and local test pages. Custom domain checks used a local TLS reverse proxy. Live Cloudflare and Gemini were outside this test. macOS remains in beta.
 
-            ## 本版更新（v3.7.0）
+            ## 本版更新（v3.7.1）
 
-            **Windows 伴行模式功能页 + 三项补强正式版。** 将悬浮栏 + 字幕 + 语音 + Guide 正式命名为**「伴行模式」（Sidekick）**，在控制台新增 9 语言独立功能页集中控制，并新增任务模板库、定位失败放大重定位自救、本机任务回放时间线及 125% DPI 物理鼠标定位修复。macOS 保持 Beta。
+            - **完全访问模式支持 Chrome 和 Edge 插件。** 显式开启真实标签页配置并填写可信 HTTPS 站点。匹配的读取授权可以复用，网页按钮点击逐次确认。
+            - **九语言控制台逐项诊断三项前置。** 缺少 `tool_profile`、`real_tab_allowed_origins` 或 Native Host 注册时直接显示缺项。保存站点并注册对应浏览器后重启服务，桥接成功后再输入配对码。
+            - **Native Host 掉线自动重连。** 同源刷新后旧引用失效。关页撤销授权，新标签页需重新绑定。
+            - **原生自有域名模式。** 控制台可配置已有 HTTPS 入口，分别显示本机服务、隧道和入口验证状态，区分 DNS、证书、代理、超时和后端无响应五类故障。
 
-            - **A 伴行模式独立功能页（9 语言同步）：** 总开关（关闭后悬浮栏、字幕、语音热键、Guide 全部停下，顶部状态栏实时可见）；规划模型供应商/端点/模型/DPAPI 密钥（不回显明文）及真实**测试连接**；语音识别路线、本地 Whisper 模型大小与下载进度、自定义唤起热键、语音喊停开关与语言模式；字幕开关、字号、透明度、顶部/底部位置、常显或自动淡出秒数、流式开关及屏幕实时预览；Guide 标注开关、自定义颜色、低风险自动/确认执行模式；多步最大步数、人工抢占暂停开关、高风险确认方式（弹窗或字幕+悬浮栏内联确认，不可关闭）；任务回放开关、保留天数与打开日志目录按钮。全部设置即时生效、重启保留且无缝兼容升级 v3.6.0 配置。
-            - **B 任务模板库：** 预置常用模板并支持新增、编辑、删除与一键运行；执行仍严格走授权门与高风险确认，拒绝任何绕过确认的模板指令。
-            - **C 定位失败自救：** 视觉/UIA 定位失败时自动放大目标局部区域重定位一次；二轮仍未找到则在字幕明说没找到并停下等待用户指引，绝不盲点。
-            - **D 本机任务回放：** 每步仅在本机保存截图、脱敏后的字幕与动作记录，功能页按任务查看完整时间线并按保留天数自动清理，截图绝不进入任何外发通道。
-            - **125% DPI 物理鼠标定位修复：** 为 `SetPhysicalCursorPos` 与 `GetPhysicalCursorPos` 补上线程级 `PER_MONITOR_AWARE_V2` 上下文切换，解决高分屏点击坐标被虚拟化放大导致偏移的问题。
-            - **已知限制：** 本机仅接单屏（`1920×1080 @ 125%`），未在物理双屏上实测；自动化验收未包含真人手部物理键鼠抢占；规划模型连通性测试基于本机 OpenAI 兼容回环服务实测。
+            Windows 使用 Chrome 和 Edge 临时配置及本地测试页验收。自有域名通过本机 TLS 反向代理验证，未实测外网 Cloudflare 与 Gemini 端到端链路。macOS 仍为 Beta。
 
             ---
 

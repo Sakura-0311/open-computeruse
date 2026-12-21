@@ -410,7 +410,7 @@ namespace OpenComputerUseDesktop
             var asmVer = Assembly.GetExecutingAssembly().GetName().Version;
             if (asmVer != null)
                 return asmVer.Major + "." + asmVer.Minor + "." + asmVer.Build;
-            return "3.7.0";
+            return "3.7.1";
         }
 
         private static bool IsNewerVersion(string remote, string local)

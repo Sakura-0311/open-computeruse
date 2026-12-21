@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v3.7.0) — Schnellstartanleitung
+# Open Computer Use MCP (v3.7.1) — Schnellstartanleitung
 
 > Standardsprache dieses Pakets: **Deutsch (`de-DE`)** über `package-locale.json`. Sie können die Sprache jederzeit oben rechts in `Open Computer Use.exe` wechseln; Ihre Auswahl wird unter `%LOCALAPPDATA%\OpenComputerUse\` gespeichert.
 

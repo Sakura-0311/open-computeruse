@@ -23,7 +23,7 @@ Python 包已改为 `open_computeruse`。旧名 `gemini_computer_use` 会转发�
 
 Windows v3.4.0 的[本地 Agent 连接](docs/local-agents-v3.4.0.md)新增 15 个可写目标；Qoder 国内版已核实使用 `~/.qoder-cn/settings.json` 并移除实验性标注。
 
-v3.7.0 正式版（Windows）：[伴行模式功能页（9 语言集中控制悬浮栏/字幕/语音/Guide）、任务模板库、定位失败放大重定位自救、本机任务回放时间线、125% DPI 鼠标定位修复与验收记录](docs/sidekick-v3.7-validation.md)。上版：[v3.6.0 Skydive 第二阶段](docs/skydive-v3.6-validation.md)、[v3.5.0 单步文本悬浮栏 POC](docs/skydive-v3.5-preview.md)。
+Windows v3.7.1 新增[完全访问模式下的 Chrome 和 Edge 插件、三项前置诊断与自动重连](docs/browser-tabs-v3.7.1.md)，并支持[原生自有域名模式](docs/custom-domain-v3.7.1-validation.md)。
 
 ## 📦 下载 / Downloads
 
@@ -31,24 +31,24 @@ v3.7.0 正式版（Windows）：[伴行模式功能页（9 语言集中控制悬
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
-| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
-| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
-| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64.zip) | — |
-| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-macOS-Beta.zip) | — |
+| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
+| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
+| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
+| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64.zip) | — |
+| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-macOS-Beta.zip) | — |
 
 - **最新版本 / Latest Release**：<https://github.com/Sakura-0311/open-computeruse/releases/latest>
 - **PyPI / `--stdio` CLI**：`pip install open-computeruse` → `open-computeruse --stdio`
 
 > **⚠ 浏览器插件别漏装（很多人不知道这一步）**
 > 发行包里的 `extension/` 文件夹是配套的 Chrome / Edge 标签桥插件。让客户端操作你**已经登录好的真实浏览器标签页**靠的就是它；不装的话只能走隔离浏览器，很容易被 Chrome 的安全策略拦截，干活费劲。
-> 加载只需一次：Chrome 打开 `chrome://extensions`（Edge 打开 `edge://extensions`）→ 开启右上角「开发者模式」→ 点「加载已解压的扩展程序」→ 选择发行包解压目录里的 `extension` 文件夹。之后在目标标签页点扩展图标，输入控制台给出的一次性码即可配对。
+> 加载只需一次：Chrome 打开 `chrome://extensions`（Edge 打开 `edge://extensions`）→ 开启右上角「开发者模式」→ 点「加载已解压的扩展程序」→ 选择发行包解压目录里的 `extension` 文件夹。按[插件设置说明](docs/browser-tabs-v3.7.1.md)保存站点、注册 Native Host 并重启服务。桥接成功后，在目标标签页点扩展图标，输入控制台给出的一次性码即可配对。
 
 ## 给 Agent 的安装教程
 
