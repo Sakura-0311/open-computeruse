@@ -740,7 +740,7 @@ class WindowsObserver:
             before = self._target(hwnd)
             if self.window_at(x, y) != before:
                 return False
-            with _automation() as automation:
+            with _physical_coordinates(), _automation() as automation:
                 matched = self._point_matches_ui(automation, before, x, y, tuple(runtime_id))
                 del automation
             return matched and self._target(hwnd) == before and self.window_at(x, y) == before
@@ -754,7 +754,7 @@ class WindowsObserver:
             before = self._target(hwnd)
             if self.window_at(x, y) != before:
                 return []
-            with _automation() as automation:
+            with _physical_coordinates(), _automation() as automation:
                 from comtypes.gen import UIAutomationClient as uia
 
                 root = automation.ElementFromHandle(hwnd)
@@ -1269,7 +1269,7 @@ class WindowsObserver:
             raise WindowsObservationError("window_changed", "The target window changed before its capture could be checked.")
         self._verify_display_affinity(hwnd)
         try:
-            with _automation() as automation:
+            with _physical_coordinates(), _automation() as automation:
                 from comtypes.gen import UIAutomationClient as uia
 
                 if foreground:
