@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tomllib
 from tempfile import TemporaryDirectory
 import unittest
 import zipfile
@@ -20,6 +21,34 @@ PLACEHOLDER_RE = re.compile(r"\{\d+\}")
 
 
 class I18nAndPackagingTests(unittest.TestCase):
+    def test_release_version_consistency(self):
+        version = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        registry = json.loads((REPO_ROOT / "server.json").read_text(encoding="utf-8"))
+        self.assertEqual(registry["version"], version)
+        self.assertTrue(registry["packages"])
+        self.assertTrue(all(p["version"] == version for p in registry["packages"]))
+        lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
+        locked = [p["version"] for p in lock["package"] if p["name"] == "open-computeruse"]
+        self.assertEqual(locked, [version])
+        from open_computeruse import VERSION
+        self.assertEqual(VERSION, version)
+        assembly = (REPO_ROOT / "desktop" / "AssemblyInfo.cs").read_text(encoding="utf-8")
+        self.assertIn(f'AssemblyVersion("{version}.0")', assembly)
+        self.assertIn(f'AssemblyFileVersion("{version}.0")', assembly)
+        updater = (REPO_ROOT / "desktop" / "UpdateManager.cs").read_text(encoding="utf-8")
+        self.assertIn(f'return "{version}";', updater)
+        probe = (REPO_ROOT / "desktop" / "LocalAgentConnector.cs").read_text(encoding="utf-8")
+        self.assertEqual(probe.count(r'\"version\":\"' + version + r'\"'), 2)
+        workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+        self.assertEqual(workflow["jobs"]["publish-pypi"]["needs"], ["publish-github-release"])
+        self.assertIn("Full Windows test suite", [step.get("name") for step in workflow["jobs"]["build-windows-and-wheel"]["steps"]])
+        self.assertIn("Run macOS platform tests", [step.get("name") for step in workflow["jobs"]["build-macos"]["steps"]])
+        for name in ("README.md", "README.zh-CN.md"):
+            readme = (REPO_ROOT / name).read_text(encoding="utf-8")
+            for suffix in (*[f"win64-{locale}" for locale in LOCALES], "win64", "macOS-Beta"):
+                self.assertIn(f"/releases/download/v{version}/Open-Computer-Use-v{version}-{suffix}.zip", readme)
+
     def test_locale_json_dictionaries_parity_and_placeholders(self):
         locales_dir = REPO_ROOT / "desktop" / "locales"
         loaded: dict[str, dict[str, str]] = {}
@@ -83,9 +112,11 @@ class I18nAndPackagingTests(unittest.TestCase):
     def test_compiled_exe_embeds_all_locales_and_loads_xaml(self):
         exe_path = REPO_ROOT / "Open Computer Use.exe"
         self.assertTrue(exe_path.is_file(), "Open Computer Use.exe must be built before running smoke check.")
+        version = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
         ps_script = f"""
 $ErrorActionPreference = 'Stop'
 $asm = [Reflection.Assembly]::LoadFile('{str(exe_path).replace("'", "''")}')
+if ($asm.GetName().Version.ToString() -ne '{version}.0') {{ throw 'Compiled EXE version mismatch' }}
 $resources = $asm.GetManifestResourceNames()
 foreach ($loc in @({", ".join("'" + l + "'" for l in LOCALES)})) {{
     $expected = "OpenComputerUseDesktop.locales.$loc.json"
@@ -195,6 +226,7 @@ Write-Output 'OK'
                 with zipfile.ZipFile(zip_path, "r") as zf:
                     names = set(zf.namelist())
                     self.assertIn(f"{prefix}Open Computer Use.exe", names)
+                    self.assertEqual(zf.read(f"{prefix}LICENSE"), (REPO_ROOT / "LICENSE").read_bytes())
                     self.assertNotIn(f"{prefix}Gemini MCP.exe", names)
                     self.assertFalse(any(n.lower().endswith(".lnk") for n in names))
                     self.assertIn(f"{prefix}package-locale.json", names)

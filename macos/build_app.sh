@@ -70,6 +70,7 @@ MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_LOCALES="$CONTENTS_DIR/Resources/locales"
 
 mkdir -p "$MACOS_DIR" "$RESOURCES_LOCALES"
+cp "$REPO_ROOT/LICENSE" "$PACKAGE_DIR/LICENSE"
 
 echo "[2/4] Assembling Open Computer Use.app bundle..."
 cp "$BIN_PATH" "$MACOS_DIR/GeminiMCPApp"

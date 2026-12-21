@@ -1,6 +1,6 @@
 # 3.5 候选开发记录：文本悬浮栏与按范围授权
 
-**本地候选，未发版。** 正式下载链接继续指向已经发布的 3.4.0。此阶段不做语音、Guide 绘图、多步自动执行，也不声称复刻 Skydive 的私有实现。
+**v3.5.0（Windows，悬浮栏为单步 POC）。** 正式下载链接继续指向已经发布的 3.4.0。此阶段不做语音、Guide 绘图、多步自动执行，也不声称复刻 Skydive 的私有实现。
 
 ## 使用方式（Windows）
 
@@ -36,7 +36,7 @@ Run the console's safe local HTTP service, open the text bar under Local Agent c
 
 To pair a local agent, use python -m open_computeruse.text_agent as a stdio MCP server. Obtain a pairing code with connect_bar. The user chooses the target window in the bar; wait_for_step returns one authorized observation; propose_step submits one candidate. An agent can also request a step with request_step, but the user must accept it in the bar before observation. No second desktop executor is launched.
 
-Optional saved grants are **off by default**. A grant is bound to the application path and SHA-256, action category, risk, source and relevant boundary. First-use approval offers once, session, 7 days, 30 days (default), or forever; high-risk operations are per-action only. When MCP returns pending, poll get_status with the approval_id; do not submit the original operation again. The grant manager supports review and revocation. The current candidate is not a public release; real mixed-DPI dual-monitor testing remains outstanding.
+Optional saved grants are **off by default**. A grant is bound to the application path and SHA-256, action category, risk, source and relevant boundary. First-use approval offers once, session, 7 days, 30 days (default), or forever; high-risk operations are per-action only. When MCP returns pending, poll get_status with the approval_id; do not submit the original operation again. The grant manager supports review and revocation. This feature is a single-step POC in v3.5.0; real mixed-DPI dual-monitor testing remains outstanding.
 
 完整验收与待验证边界：[skydive-v3.5-validation.md](skydive-v3.5-validation.md)。
 

@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v3.4.0) — 日本語クイックスタート
+# Open Computer Use MCP (v3.5.0) — 日本語クイックスタート
 
 > このパッケージの初期表示言語は **日本語 (`ja-JP`)** です（`package-locale.json` で指定）。`Open Computer Use.exe` 右上の言語メニューからいつでも 9 言語を切り替え可能で、設定は `%LOCALAPPDATA%\OpenComputerUse\` に保存されます。
 

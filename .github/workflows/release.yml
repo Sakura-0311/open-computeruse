@@ -32,10 +32,29 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Validate version and release commit
+        shell: pwsh
+        run: |
+          $version = "${{ steps.meta.outputs.version }}"
+          $manifest = Get-Content -LiteralPath server.json -Raw | ConvertFrom-Json
+          if ($manifest.version -ne $version -or @($manifest.packages | Where-Object { $_.version -ne $version }).Count -ne 0) {
+            throw "MCP Registry manifest version mismatch"
+          }
+          $project = Get-Content -LiteralPath pyproject.toml -Raw
+          if ($project -notmatch ('(?m)^version\s*=\s*"' + [regex]::Escape($version) + '"\s*$')) { throw "Python package version mismatch" }
+          $main = ((git ls-remote origin refs/heads/main | Out-String).Trim() -split '\s+')[0]
+          if ($LASTEXITCODE -ne 0 -or $main -ne (git rev-parse HEAD).Trim()) { throw "Release tag is not the current main commit" }
+
       - name: Build Open Computer Use.exe (.NET Framework x64)
         shell: pwsh
         run: |
           .\desktop\build.ps1
+
+      - name: Full Windows test suite
+        shell: pwsh
+        run: |
+          uv sync --frozen --extra browser --extra ocr --extra capture
+          uv run --no-sync --with pytest --with pyyaml python -m pytest -p no:cacheprovider -q
 
       - name: Build per-locale Windows release zips (9 languages)
         shell: pwsh
@@ -68,13 +87,6 @@ jobs:
           [System.IO.File]::WriteAllText((Join-Path (Resolve-Path dist).Path 'SHA256SUMS.txt'), ($lines -join "`n") + "`n", $utf8NoBom)
           Get-Content -LiteralPath dist\SHA256SUMS.txt
 
-      - name: Run unit test smoke verification
-        shell: pwsh
-        run: |
-          uv sync --frozen --no-install-project
-          $env:PYTHONPATH = "src;tests;."
-          uv run --with pytest --with pyyaml pytest tests/test_oauth.py tests/test_updater.py tests/test_template_match.py tests/test_stdio_and_registry.py tests/test_i18n_and_packaging.py -v
-
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -96,6 +108,21 @@ jobs:
           VER="${TAG#v}"
           VER="${VER#V}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Set up uv & Python 3.13
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+
+      - name: Run macOS platform tests
+        run: |
+          uv sync --frozen
+          uv run --with pytest --with pyyaml python -m pytest \
+            tests/test_cross_platform_compat.py tests/test_macos_backend.py \
+            tests/test_multi_agent_coordination.py tests/test_phase_b_tasks_dispatch.py \
+            tests/test_tailscale_funnel_extension.py tests/test_oauth.py -v
+          uv run python -m open_computeruse --mac-doctor
+          swift test --package-path macos/GeminiMCPApp
 
       - name: Build, Ad-hoc sign, and package Open-Computer-Use-macOS-Beta.zip
         run: |
@@ -123,14 +150,32 @@ jobs:
           name: release-dist-macos
           path: dist
 
-      - name: Regenerate combined SHA256SUMS.txt
+      - name: Validate final asset contract and regenerate SHA256SUMS.txt
+        shell: bash
         run: |
+          set -euo pipefail
           cd dist
-          ls -1 *.zip *.whl *.tar.gz 2>/dev/null | sort | xargs sha256sum > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - name: Mirror the checksum list without an extension
-        run: cp dist/SHA256SUMS.txt dist/SHA256SUMS
+          version="${{ needs.build-windows-and-wheel.outputs.version }}"
+          for loc in zh-CN zh-TW en-US ja-JP ko-KR fr-FR de-DE it-IT ru-RU; do
+            test -s "Open-Computer-Use-v${version}-win64-${loc}.zip"
+          done
+          test -s "Open-Computer-Use-v${version}-win64.zip"
+          test -s "Open-Computer-Use-v${version}-macOS-Beta.zip"
+          test -s "open_computeruse-${version}-py3-none-any.whl"
+          test -s "open_computeruse-${version}.tar.gz"
+          shopt -s nullglob
+          zips=(*.zip)
+          wheels=(*.whl)
+          sdists=(*.tar.gz)
+          [[ ${#zips[@]} -eq 11 && ${#wheels[@]} -eq 1 && ${#sdists[@]} -eq 1 ]]
+          for artifact in "${zips[@]}"; do
+            sha256sum "$artifact" > "$artifact.sha256"
+            sha256sum -c "$artifact.sha256"
+          done
+          printf '%s\n' "${zips[@]}" "${wheels[@]}" "${sdists[@]}" | sort | xargs sha256sum > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt)" -eq 13
+          cp SHA256SUMS.txt SHA256SUMS
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -142,27 +187,31 @@ jobs:
             dist/*.tar.gz
             dist/SHA256SUMS.txt
             dist/SHA256SUMS
+          fail_on_unmatched_files: true
           generate_release_notes: true
+          draft: false
+          prerelease: false
+          make_latest: true
           body: |
-            ### v3.4.0 · 从控制台连接更多本地 Agent
+            ## What's new in v3.5.0
 
-            在 Windows 控制台的「本地 Agent 连接」中，选择独立 stdio 或本地 HTTP，再打开已安装工具旁的开关。新增 OpenCode、Trae 和 Qoder 的国内版与国际版、WorkBuddy、CodeBuddy、Windsurf、VS Code、Cline、Roo Code、Continue、Zed、Kimi Code 和 Gemini CLI。
+            **Recommended update for Windows users of local agents and public tunnels.** The approval boundary stays local; macOS remains Beta.
 
-            Qoder 国内版为实验性支持。尚未确认客户端会读取 `~/.qoder-cn/mcp.json`，请在重启后核对工具列表。
+            - **A — Rename:** the Python import is now open_computeruse (PyPI: open-computeruse). The legacy import is a one-release compatibility shim; the canonical executable is Open Computer Use.exe. The old executable is no longer packaged; existing local configuration is migrated/preserved.
+            - **B — Text bar POC (Windows):** choose a planning model/API key or local agent. One step observes, proposes, obtains local approval, executes at most once and checks the result; Pause/Stop invalidate stale candidates and human input can take over. API keys use DPAPI; screenshot forwarding is opt-in.
+            - **Optional saved grants:** disabled by default. Grants are scoped by exact app path/hash, operation, risk, source and boundary, with 30 days as the default duration when granted. They survive reboot, can be reviewed/revoked in the grant manager, and high-risk actions still require individual approval.
+            - **Public tunnel:** three consecutive misses (3 s timeout, 30/10 s polling), up to eight jittered exponential retries, verified automatic Tailscale Funnel fallback when available, system/environment proxy awareness, readable failure categories, timestamped local tunnel log and 20 s SSH keepalive with resume recovery. Funnel requires prior Tailscale sign-in and Funnel permission; a verified new address is shown for reconnecting clients.
+            - **Limitations:** real mixed-DPI dual-monitor testing was unavailable (single display); voice and Guide belong to the next text-bar phase. MIT remains the license; MITNC and a separately verified installer-window crash fix are **not included** in this release.
 
-            开启后请重启对应工具。WorkBuddy 还需要点一次「信任」。点击「测试连接」后，只有成功调用 `get_status` 才会显示已连接。HTTP 配置使用本机令牌，轮换时可同步，撤销后可自动清理。
+            ## 本版更新（v3.5.0）
 
-            DeepSeek Harness 只提供打开配置文件的入口，控制台不会修改补丁。豆包请使用「复制豆包连接信息」，在桌面端新建自定义连接器后粘贴。复制内容含令牌，请勿分享，令牌轮换后需重新粘贴。
+            **建议使用 Windows 本地 Agent 或公网隧道的用户升级。** 授权边界仍在本机；macOS 保持 Beta。
 
-            ### v3.4.0 · Connect more local agents from the console
-
-            In the Windows console, choose isolated stdio or local HTTP under Local Agent Connections and turn on an installed tool. New integrations include OpenCode, both regional editions of Trae and Qoder, WorkBuddy, CodeBuddy, Windsurf, VS Code, Cline, Roo Code, Continue, Zed, Kimi Code and Gemini CLI.
-
-            Qoder CN support is experimental. We could not confirm that the client reads `~/.qoder-cn/mcp.json`. Check its tool list after restarting.
-
-            Restart the client after enabling it. In WorkBuddy, also select Trust. Test Connection shows Connected only after a successful `get_status` call. Local HTTP connections can sync a rotated local token. Revoking the token removes managed HTTP entries.
-
-            For DeepSeek Harness, the console opens the configuration file without editing its patch. For Doubao, copy the connection details and paste them into a new custom connector in the desktop app. The clipboard includes a token. Keep it private and paste fresh details after rotation.
+            - **A 正式改名：** Python 包导入改为 open_computeruse（PyPI：open-computeruse），旧名 shim 保留一版。发行包仅含正式 Open Computer Use.exe，不再包含旧 EXE 别名；升级保留原本地配置。
+            - **B 文本悬浮栏 POC（Windows）：** 支持自选规划模型/API key 或本地 Agent，单步完成观察、提议、授权、执行一次与检查结果。暂停/停止使旧候选失效，真人操作可接管；API key 使用 DPAPI 保护，截图外发需主动开启。
+            - **长期授权：** 默认关闭，开启后按应用绝对路径及哈希、动作、风险、来源和边界批准，默认期限 30 天，重启保留，管理页可查看、撤销；高风险仍逐次确认。
+            - **公网隧道 7 项优化：** 探活三连失败才判断线（3 秒超时，正常/失败间隔 30/10 秒）、最多 8 次指数退避带抖动、可用时自动降级至已验证 Funnel、感知系统与环境代理、失败原因说人话、带时间戳的本地隧道日志、20 秒 SSH 保活和唤醒恢复。Funnel 需提前登录并授权 Tailscale，切换成功后显示新地址供客户端重连。
+            - **已知限制：** 单屏环境，未完成混合 DPI 双屏真机测试；悬浮栏语音、Guide 属于第二版。仍采用 MIT；MITNC 协议及独立验收的安装窗口闪退修复**未包含**。
 
             ---
 
@@ -194,7 +243,7 @@ jobs:
             - All checksums (`.zip`, `.whl`, `.tar.gz`) are verified in [`SHA256SUMS.txt`](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/SHA256SUMS.txt).
 
   publish-pypi:
-    needs: build-windows-and-wheel
+    needs: [publish-github-release]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

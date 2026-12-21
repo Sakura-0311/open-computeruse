@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v3.4.0) — 한국어 빠른 시작
+# Open Computer Use MCP (v3.5.0) — 한국어 빠른 시작
 
 > 이 배포 패키지의 기본 UI 언어는 **한국어 (`ko-KR`)**입니다(`package-locale.json` 참조). `Open Computer Use.exe` 우측 상단 드롭다운에서 언제든 9개 언어로 전환할 수 있으며, 설정은 `%LOCALAPPDATA%\OpenComputerUse\`에 저장됩니다.
 

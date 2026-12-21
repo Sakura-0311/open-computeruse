@@ -52,6 +52,7 @@ New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 # Explicit allowlist of runtime directories and root files
 $IncludeDirs = @('src', 'desktop', 'extension', 'native_host', 'scripts', 'docs')
 $IncludeFiles = @(
+    'LICENSE',
     'pyproject.toml',
     'uv.lock',
     'install.ps1',
