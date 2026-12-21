@@ -25,6 +25,8 @@ Windows v3.4.0 的[本地 Agent 连接](docs/local-agents-v3.4.0.md)新增 15 �
 
 Windows v3.7.1 新增[完全访问模式下的 Chrome 和 Edge 插件、三项前置诊断与自动重连](docs/browser-tabs-v3.7.1.md)，并支持[原生自有域名模式](docs/custom-domain-v3.7.1-validation.md)。
 
+控制台插件及插件完全访问默认关闭；Native Host 自动准备，附带扩展仍需浏览器支持的安装和逐站点授权。可选的 [EgoLite 实验探针](docs/egolite-optional-v3.7.1.md) 默认关闭，暂不属于通用浏览器后端。
+
 ## 📦 下载 / Downloads
 
 每个 Release 提供 9 个独立的 Windows x64 语言包，包内含本地化 `README.md` / `QuickStart.txt` 与 `package-locale.json`。`Open Computer Use.exe` 运行时可在 9 种语言间随时切换（保存在 `%LOCALAPPDATA%\OpenComputerUse\ui-preferences.json`），热更新按当前语言自动匹配对应包（回退 `en-US`），并以 `SHA256SUMS.txt` 校验完整性。

@@ -112,7 +112,7 @@ class GuideOverlayTests(unittest.TestCase):
                 str(REPO_ROOT / "desktop" / "GuideOverlay.cs"),
                 str(harness),
             ]
-            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            res = subprocess.run(cmd, capture_output=True, encoding="utf-8", check=False)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             run = subprocess.run([str(exe)], capture_output=True, text=True, check=False)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
