@@ -15,6 +15,7 @@ namespace OpenComputerUseDesktop
         private bool updatingTabControls;
         private bool tabBusy;
         private bool tabRefreshPending;
+        private bool tabSetupPending;
         private string tabFeedbackKey;
         private readonly HashSet<string> tabGuideOpened = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -78,7 +79,12 @@ namespace OpenComputerUseDesktop
         private async void LoadTabs(string action, bool enabled = false, bool fullEnabled = false, bool confirmed = false, string method = "local")
         {
             if (closing) return;
-            if (tabBusy) { if (action == "read") tabRefreshPending = true; return; }
+            if (tabBusy)
+            {
+                if (action == "setup") tabSetupPending = true;
+                else if (action == "read") tabRefreshPending = true;
+                return;
+            }
             tabBusy = true;
             var reconcile = false;
             var full = FullAccess;
@@ -94,7 +100,7 @@ namespace OpenComputerUseDesktop
             card.IsEnabled = false;
             feedback.Text = "";
             if (action != "verify") tabFeedbackKey = null;
-            if (action == "read" || action == "verify") tabChecks = null;
+            if (action == "read" || action == "verify" || action == "setup") tabChecks = null;
             UpdateTabStatus();
             try
             {
@@ -104,7 +110,7 @@ namespace OpenComputerUseDesktop
                 if (!(System.Threading.SynchronizationContext.Current is System.Windows.Threading.DispatcherSynchronizationContext))
                     await System.Windows.Threading.Dispatcher.Yield();
                 if (serial != tabRead || closing) return;
-                var result = await Task.Run(() => new ApprovalScopeSettingsStore(root).Tabs(full, action == "verify" ? "read" : action, value, browser, enabled, fullEnabled, confirmed, method));
+                var result = await Task.Run(() => new ApprovalScopeSettingsStore(root).Tabs(full, (action == "verify" || action == "setup") ? "read" : action, value, browser, enabled, fullEnabled, confirmed, method));
                 if (serial != tabRead || closing) return;
                 object errorCode;
                 if (result.TryGetValue("error", out errorCode))
@@ -113,12 +119,12 @@ namespace OpenComputerUseDesktop
                         "tabs.invalid" : String.Equals(errorCode as string, "confirm_full", StringComparison.Ordinal) ?
                         "tabs.confirm_required" : "tabs.failed";
                     tabChecks = null;
-                    reconcile = action != "read" && action != "verify";
+                    reconcile = action != "read" && action != "verify" && action != "setup";
                     return;
                 }
                 // Auto-prepare only on user/environment read if prerequisites are missing; this
                 // never enables the profile, grants origins or approves full access.
-                if (action == "read" && (!TabFlag(result, "host") || !TabFlag(result, "extension_present")))
+                if ((action == "read" || action == "setup") && (!TabFlag(result, "host") || !TabFlag(result, "extension_present")))
                 {
                     try
                     {
@@ -138,7 +144,7 @@ namespace OpenComputerUseDesktop
                 object install;
                 var installState = result.TryGetValue("extension_installation", out install) ? install as string : "unverified";
                 var guideKey = root + "|" + browser;
-                if ((action == "save" || action == "register" || (action == "set_switches" && enabled)) && TabFlag(result, "browser_installed") &&
+                if ((action == "save" || action == "register" || action == "setup" || (action == "set_switches" && enabled)) && TabFlag(result, "browser_installed") &&
                     TabFlag(result, "extension_present") && installState != "record_detected" &&
                     !String.Equals(result["extension_status"] as string, "connected", StringComparison.Ordinal) &&
                     tabGuideOpened.Add(guideKey))
@@ -175,7 +181,7 @@ namespace OpenComputerUseDesktop
                 if (serial == tabRead)
                 {
                     tabChecks = null; tabFeedbackKey = "tabs.failed";
-                    reconcile = action != "read" && action != "verify";
+                    reconcile = action != "read" && action != "verify" && action != "setup";
                 }
             }
             finally
@@ -188,6 +194,12 @@ namespace OpenComputerUseDesktop
                     {
                         // Verify what is persisted even if the write response was lost.
                         LoadTabs("verify");
+                    }
+                    else if (tabSetupPending && !closing)
+                    {
+                        tabSetupPending = false;
+                        tabRefreshPending = false;
+                        LoadTabs("setup");
                     }
                     else if (tabRefreshPending && !closing)
                     {

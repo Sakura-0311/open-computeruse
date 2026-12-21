@@ -95,6 +95,7 @@ class PluginGuideTests(unittest.TestCase):
         source = (ROOT / "desktop/BrowserTabs.cs").read_text(encoding="utf-8")
         self.assertIn('action == "save" || action == "register"', source)
         self.assertIn("tabGuideOpened.Add(guideKey)", source)
+        self.assertIn('action == "register" || action == "setup"', source)
         self.assertIn('LoadTabs("guide")', source)
         names = {e.get("{http://schemas.microsoft.com/winfx/2006/xaml}Name") for e in ET.parse(ROOT / "desktop/View.xaml").iter()}
         self.assertTrue({"TabGuide", "TabCopyPath", "TabGuideStatus", "TabExtensionPath"} <= names)
@@ -104,3 +105,19 @@ class PluginGuideTests(unittest.TestCase):
         self.assertEqual(len(locales), 9)
         for file in locales:
             self.assertTrue(keys <= json.loads(file.read_text(encoding="utf-8")).keys(), file.name)
+
+
+    def test_explicit_environment_setup_entry_retries_busy_and_never_auto_opens_on_read(self):
+        source = (ROOT / "desktop/BrowserTabs.cs").read_text(encoding="utf-8")
+        app = (ROOT / "desktop/DesktopApp.cs").read_text(encoding="utf-8")
+        self.assertIn('if (exitCode == 0 && runtime.HasLocalEnv) LoadTabs("setup");', app)
+        self.assertIn('if (action == "setup") tabSetupPending = true;', source)
+        self.assertIn('else if (tabSetupPending && !closing)', source)
+        self.assertIn('tabSetupPending = false;', source)
+        self.assertIn('LoadTabs("setup");', source)
+        self.assertIn('(action == "verify" || action == "setup") ? "read" : action', source)
+        self.assertIn('(action == "read" || action == "setup") && (!TabFlag(result, "host")', source)
+        auto = next(l for l in source.splitlines() if 'if ((action == "save"' in l)
+        self.assertIn('action == "setup"', auto)
+        self.assertNotIn('action == "read"', auto)
+        self.assertIn('tabGuideOpened.Add(guideKey)', source)

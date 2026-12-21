@@ -2231,7 +2231,7 @@ namespace OpenComputerUseDesktop
                     installInProgress = false;
                     runtime.Recheck();
                     UpdateView();
-                    if (exitCode == 0 && runtime.HasLocalEnv) LoadTabs("read");
+                    if (exitCode == 0 && runtime.HasLocalEnv) LoadTabs("setup");
                     if (exitCode != 0 || !runtime.HasLocalEnv)
                         description.Text = I18n.T("explain.safe_install_failed");
                 }));
