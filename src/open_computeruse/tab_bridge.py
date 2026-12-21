@@ -30,7 +30,7 @@ _FIELDS = {
     "document_lost": {"tab", "origin"},
     "document_ready": {"tab", "origin", "document"},
 }
-_BIND_ERRORS = frozenset({"tab_pairing_denied", "foreground_changed", "browser_disconnected",
+_BIND_ERRORS = frozenset({"browser_site_permission_required", "tab_pairing_denied", "foreground_changed", "browser_disconnected",
                           "viewport_unverified"})
 TAB_BRIDGE_LOST = "tab_bridge_lost"
 

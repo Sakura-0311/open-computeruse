@@ -15,7 +15,7 @@ The master switch and full-access companion switch default off; existing TOML al
 1. Load the unpacked `extension` folder in Chrome or Edge using Developer mode.
 2. In the console, choose Full Access and the matching browser. Save and enable 1–32 trusted HTTPS origins such as `https://example.com`. Omit paths and wildcards.
 3. Register the Native Host, restart the service for this mode and refresh diagnostics. Check `tool_profile`, `real_tab_allowed_origins` and Native Host registration separately. If you change modes, check registration again.
-4. With the intended tab in front, start binding in a stateful MCP session. Wait for the connected indicator before entering the one-time code. Review each button action locally. Complete sign-in and sensitive forms yourself.
+4. With the intended authorized tab in front, open the extension popup and click Allow this site, approve the browser prompt, then start binding in a stateful MCP session. Wait for the connected indicator before entering the one-time code. Review each button action locally. Complete sign-in and sensitive forms yourself.
 
 The extension reconnects after a host interruption. Take a new snapshot after a same-origin reload. Closing the tab or leaving the approved origin requires a new binding.
 
@@ -33,3 +33,9 @@ The extension reconnects after a host interruption. Take a new snapshot after a 
 Windows tests used isolated profiles in installed Chrome and Edge with a local HTTPS test page. Checks covered missing prerequisites, pairing, snapshot, a 3.5-second reload, Native Host termination and recovery, tab closure, rebinding and denial of a page action. No personal browser profile or live account was used.
 
 Windows 真机使用独立临时配置和本地测试页，覆盖三项缺失诊断、配对、快照、慢刷新、宿主中断恢复、关页重绑和拒绝点击。未使用个人浏览器配置或真实账号。
+
+## Browser site permission / 浏览器网站权限
+
+The extension no longer requests the mandatory tabs permission or blanket host access. On an approved site the user opens the extension popup, presses Allow this site and approves the browser permission prompt. The optional permission is scheme/hostname-scoped (Chrome match patterns do not distinguish ports); the native service still enforces the exact approved origin including port. A missing permission returns browser_site_permission_required without injecting scripts. A revocation clears the existing lease. Bridge connected means native connectivity only, not browser site consent. Prior blanket grant is removed on upgrade from extension 0.2.0; site permission must be requested again. A site grant in the browser is never equivalent to console approval or an L3 action approval. The console’s settings protection is an application boundary, not isolation against arbitrary programs or unrestricted same-user OS shell code.
+
+扩展不再预申请浏览历史或全部网站权限。请在控制台已授权的网站打开扩展弹窗，点击允许此网站，并确认浏览器弹出的权限请求。浏览器按协议和主机授权，原生服务仍按含端口的精确源限制；缺少授权时不会注入脚本。撤回浏览器权限使现有约束失效，须重新绑定。桥接在线不代表网站已授权。旧版扩展 0.2.0 升级时移除原有全域授权。浏览器网站权限不能代替控制台站点授权和逐次 L3 确认。设置保护属于应用层边界，不是对任意同用户进程或不限权系统命令的隔离。

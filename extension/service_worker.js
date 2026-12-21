@@ -2,7 +2,7 @@ const host = "com.gemini_mcp.tab_fixture";
 const IDLE_POLL_MS = 400;
 const RECONNECT_MS = 1000;
 const RECONNECT_MAX_MS = 15000;
-const BIND_ERRORS = ["tab_pairing_denied", "foreground_changed", "browser_disconnected", "viewport_unverified"];
+const BIND_ERRORS = ["browser_site_permission_required", "tab_pairing_denied", "foreground_changed", "browser_disconnected", "viewport_unverified"];
 let port;
 let waiting;
 let lease;
@@ -132,11 +132,24 @@ async function idlePoll() {
   scheduleIdlePoll();
 }
 
+// Browser permissions are independent from the exact-origin local console scope.
+function sitePattern(origin) {
+  const u = new URL(origin);
+  if (u.protocol === "https:" || (u.protocol === "http:" && u.hostname === "127.0.0.1" && u.port && u.port !== "8001"))
+    return u.protocol + "//" + u.hostname + "/*";
+  throw new Error("browser_site_permission_required");
+}
+async function requireSite(origin) {
+  if (!(await chrome.permissions.getAll()).origins?.includes(sitePattern(origin)))
+    throw new Error("browser_site_permission_required");
+}
 async function bindActive(task) {
   let code = "tab_pairing_denied";
   try {
     const [tab] = await chrome.tabs.query({active: true, lastFocusedWindow: true});
-    if (!tab || tab.id == null || !tab.url) throw new Error(code);
+    if (!tab || tab.id == null) throw new Error(code);
+    await requireSite(task.origin);
+    if (!tab.url) throw new Error(code);
     const origin = new URL(tab.url).origin;
     if (!/^https:\/\/[^/]+$/.test(origin) && !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error(code);
     if (origin !== task.origin) throw new Error(code);
@@ -175,6 +188,7 @@ async function poll() {
       return;
     }
     if (task.request && lease === current && !reloading) {
+      await requireSite(current.origin);
       const generation = focusGeneration;
       const tab = await chrome.tabs.get(current.tab);
       const window = await chrome.windows.get(tab.windowId);
@@ -201,6 +215,7 @@ async function poll() {
 async function resume(saved) {
   const current = port;
   try {
+    await requireSite(saved.origin);
     const ack = await chrome.tabs.sendMessage(saved.tab, {op: "identify"}, {documentId: saved.document});
     if (lease !== saved || port !== current) return;
     if (reloading || ack?.origin !== saved.origin || !(await exchange("resume", saved)).ok) {
@@ -224,6 +239,7 @@ async function pair(id, pairing) {
     const origin = new URL(tab.url).origin;
     if (!origin.startsWith("https://") &&
         (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || origin.endsWith(":8001"))) throw new Error();
+    await requireSite(origin);
     // Ask V2 to validate the code before injecting or reading the page DOM.
     const [frame] = await chrome.scripting.executeScript({
       target: {tabId: id}, func: () => null
@@ -293,6 +309,7 @@ async function documentUpdated(tab, change, info) {
       return;
     }
     clearTimeout(timer);
+    await requireSite(current.origin);
     const actual = await chrome.tabs.get(tab);
     if (new URL(actual.url).origin !== origin || actual.status !== "complete") throw new Error();
     const [frame] = await chrome.scripting.executeScript({
@@ -342,6 +359,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   void pair(message.tab, message.pairing).then(sendResponse);
   return true;
 });
+chrome.permissions.onRemoved.addListener(() => { if (lease) void clearLease(); });
 chrome.tabs.onRemoved.addListener(tab => { if (tab === lease?.tab) void clearLease(); });
 chrome.tabs.onActivated.addListener(() => { focusGeneration++; });
 chrome.windows.onFocusChanged.addListener(() => { focusGeneration++; });
@@ -362,5 +380,12 @@ if (chrome.alarms) {
   });
 }
 if (chrome.runtime.onStartup) chrome.runtime.onStartup.addListener(() => { if (!manual) connect(); });
-if (chrome.runtime.onInstalled) chrome.runtime.onInstalled.addListener(() => { if (!manual) connect(); });
+if (chrome.runtime.onInstalled) chrome.runtime.onInstalled.addListener(details => {
+  // A pre-0.2.1 install requested broad HTTPS and loopback permissions.
+  // Clear those inherited grants on upgrade, not on unrelated browser updates.
+  if (details.reason === "update" && details.previousVersion === "0.2.0") {
+    void chrome.permissions.remove({origins: ["https://*/*", "http://127.0.0.1/*"]}).catch(() => {});
+  }
+  if (!manual) connect();
+});
 connect();

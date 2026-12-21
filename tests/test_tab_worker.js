@@ -45,6 +45,7 @@ async function worker(options = {}) {
         return {origin: "http://127.0.0.1:54321"};
       }
     },
+    permissions: {onRemoved: event(), async getAll() { return {origins: options.permission === false ? [] : ["https://example.com/*", "http://127.0.0.1/*"]}; }},
     windows: {onFocusChanged: event(), async get() { return {focused: true}; }},
     scripting: {
       async executeScript(spec) {
@@ -222,4 +223,27 @@ test("a port alone cannot accept a pairing code", async () => {
   chrome.runtime.onMessage.trigger({type:"status"}, sender, s => {status=s;});
   assert.equal(status.reason, "host");
   vm.runInContext("clearTimeout(reconnectTimer)", context);
+});
+
+test("no exact site permission denies bind before any script or claim", async () => {
+  let failure;
+  const {sent, scripts, context} = await worker({permission: false,
+    reply(message) {
+      if (message.type === "poll") return {ok:true, request:"r", op:"bind", pairing:"p", origin:"https://example.com"};
+      failure = message.code;
+      return {ok:true};
+    }
+  });
+  await vm.runInContext("idlePoll()", context);
+  assert.deepEqual(sent, ["poll", "bind_reply"]);
+  assert.equal(failure, "browser_site_permission_required");
+  assert.equal(scripts.length, 0);
+  vm.runInContext("clearTimeout(idleTimer);", context);
+});
+test("manifest has no mandatory host-wide or browsing-history permission", () => {
+  const manifest = JSON.parse(readFileSync(join(__dirname, "../extension/manifest.json"), "utf8"));
+  assert.equal(manifest.host_permissions, undefined);
+  assert.ok(!manifest.permissions.includes("tabs"));
+  assert.ok(manifest.permissions.includes("activeTab"));
+  assert.ok(manifest.optional_host_permissions.includes("https://*/*"));
 });

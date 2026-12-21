@@ -46,5 +46,17 @@
   },
   "denied": {
     "message": "サイト、タブ、コードを確認してください。"
+  },
+  "allowSite": {
+    "message": "このサイトを許可"
+  },
+  "siteRequired": {
+    "message": "ブラウザーのサイト権限が必要："
+  },
+  "siteGranted": {
+    "message": "ブラウザーのサイト権限を許可済み："
+  },
+  "siteUnavailable": {
+    "message": "先に承認済みの HTTPS サイトを開いてください。"
   }
 }

@@ -113,7 +113,7 @@ def read_policy(path):
                 validate_origins(data[field])
             data[field] = tuple(data[field])
         return PluginPolicy(**data)
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RuntimeError):
         return PluginPolicy()
 
 

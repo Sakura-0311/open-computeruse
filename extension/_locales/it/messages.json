@@ -46,5 +46,17 @@
   },
   "denied": {
     "message": "Verifica sito, scheda e codice."
+  },
+  "allowSite": {
+    "message": "Consenti questo sito"
+  },
+  "siteRequired": {
+    "message": "Autorizzazione del sito necessaria:"
+  },
+  "siteGranted": {
+    "message": "Autorizzazione del sito concessa:"
+  },
+  "siteUnavailable": {
+    "message": "Apri prima il sito HTTPS autorizzato."
   }
 }

@@ -46,5 +46,17 @@
   },
   "denied": {
     "message": "Проверьте сайт, вкладку и код."
+  },
+  "allowSite": {
+    "message": "Разрешить этот сайт"
+  },
+  "siteRequired": {
+    "message": "Требуется разрешение сайта:"
+  },
+  "siteGranted": {
+    "message": "Разрешение сайта предоставлено:"
+  },
+  "siteUnavailable": {
+    "message": "Сначала откройте разрешённый HTTPS-сайт."
   }
 }

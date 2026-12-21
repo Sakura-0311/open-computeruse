@@ -269,7 +269,7 @@ class ShellPool:
                             if path != cwd and path.is_relative_to(cwd))
         if (_DESTRUCTIVE.search(command) or re.search(r"-verb\s+runas\b", normalized)
                 or re.search(r"\\\\\.\\|\\\\\?\\(?:physicaldrive|globalroot|volume\{)|\\device\\harddisk", normalized)
-                or re.search(r"(?<![\w.])(?:\.state|desktop-authorization\.json|credential-[\w-]+\.dpapi)(?![\w.])",
+                or re.search(r"(?<![\w.])(?:\.state|desktop-authorization\.json|plugin-control\.json|credential-[\w-]+\.dpapi)(?![\w.])",
                              normalized)
                 or any(path in normalized for path in direct_paths)):
             raise ActionRejected("The command explicitly targets a protected system or control-plane operation.",

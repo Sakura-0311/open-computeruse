@@ -63,12 +63,6 @@ def configure(project, request, remove_keys, replace):
         raise ValueError("Unknown companion setting action")
     control = control_path()
     policy = read_policy(control)
-    previous = path.read_bytes() if path.exists() else None
-    source = (previous or b"").decode("utf-8")
-    config = tomllib.loads(source)
-    override = os.getenv("GEMINI_MCP_TOOL_PROFILE", "").strip()
-    if full and set(config) - {"tool_profile", "real_tab_allowed_origins"}:
-        raise ValueError("Unexpected setting in tabs.toml")
     if action == "set_switches":
         checked = request.get("enabled")
         full_checked = request.get("full_access_enabled")
@@ -80,6 +74,20 @@ def configure(project, request, remove_keys, replace):
             return {"error": "confirm_full"}
         policy = update_policy(control, policy, replace, enabled=checked,
                                full_access_enabled=full_checked, confirmation_method=method)
+    config_error = ""
+    try:
+        previous = path.read_bytes() if path.exists() else None
+        source = (previous or b"").decode("utf-8")
+        config = tomllib.loads(source)
+        override = os.getenv("GEMINI_MCP_TOOL_PROFILE", "").strip()
+        if full and set(config) - {"tool_profile", "real_tab_allowed_origins"}:
+            raise ValueError("Unexpected setting in tabs.toml")
+    except (OSError, ValueError, RuntimeError):
+        # Global switch changes cannot be blocked by a broken per-mode config.
+        if action not in ("read", "set_switches"):
+            raise
+        config, override, previous, source = {}, "", None, ""
+        config_error = "mode_config_invalid"
     if action in ("save", "disable"):
         blocked = override and (action == "disable" or override != REAL_TAB_PROFILE)
         if root.resolve() != root or path.resolve() != path or blocked:
@@ -143,5 +151,6 @@ def configure(project, request, remove_keys, replace):
                  enabled=policy.enabled, full_access_enabled=policy.full_access_enabled,
                  confirmation_method=policy.confirmation_method, browser_installed=installed,
                  extension_supported_install=False, extension_status="connected" if connected else "manual_required",
-                 extension_directory=str(extension_directory), extension_present=extension_present, auto_error=auto_error)
+                 extension_directory=str(extension_directory), extension_present=extension_present, auto_error=auto_error,
+                 config_error=config_error)
     return state

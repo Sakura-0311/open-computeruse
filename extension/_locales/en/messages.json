@@ -46,5 +46,17 @@
   },
   "denied": {
     "message": "Pairing failed. Check the site, tab and code."
+  },
+  "allowSite": {
+    "message": "Allow this site"
+  },
+  "siteRequired": {
+    "message": "Browser permission required:"
+  },
+  "siteGranted": {
+    "message": "Browser site permission granted:"
+  },
+  "siteUnavailable": {
+    "message": "Open the authorized HTTPS site first."
   }
 }

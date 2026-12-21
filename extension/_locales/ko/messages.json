@@ -46,5 +46,17 @@
   },
   "denied": {
     "message": "사이트와 탭, 코드를 확인하세요."
+  },
+  "allowSite": {
+    "message": "이 사이트 허용"
+  },
+  "siteRequired": {
+    "message": "브라우저 사이트 권한 필요:"
+  },
+  "siteGranted": {
+    "message": "브라우저 사이트 권한 허용됨:"
+  },
+  "siteUnavailable": {
+    "message": "먼저 승인된 HTTPS 사이트를 여세요."
   }
 }

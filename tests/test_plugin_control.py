@@ -103,6 +103,54 @@ class EditorTests(unittest.TestCase):
             self.change(True, confirmation_method="auto")
 
 
+    def test_global_off_survives_malformed_mode_files(self):
+        self.edit("save", sites=ORIGIN)
+        self.change(True, True, True)
+        config = self.state / "config.toml"
+        config.write_text("bad = [", encoding="utf-8")
+        state = self.change(False)
+        self.assertFalse(state["enabled"])
+        self.assertEqual(state["config_error"], "mode_config_invalid")
+        self.assertFalse(read_policy(self.policy).enabled)
+        self.assertEqual(self.edit("read")["config_error"], "mode_config_invalid")
+        self.assertEqual(config.read_text(encoding="utf-8"), "bad = [")
+        private = self.local / "OpenComputerUse-FullAccess"
+        private.mkdir(exist_ok=True)
+        (private / "tabs.toml").write_text("unknown = true", encoding="utf-8")
+        self.change(True, True, True)
+        state = self.edit("set_switches", full=True, enabled=False,
+                          full_access_enabled=False, confirmation_method="local")
+        self.assertFalse(state["enabled"])
+        self.assertEqual(state["config_error"], "mode_config_invalid")
+        self.assertFalse(read_policy(self.policy).full_access_enabled)
+
+    def test_workspace_mount_cannot_expose_control_parent(self):
+        from open_computeruse.local_tools import WorkspaceFiles
+        self.policy.parent.mkdir(parents=True)
+        other = self.local / "other"
+        other.mkdir()
+        files = WorkspaceFiles(self.state / "workspace", Mock(),
+                               mounts={"private": str(self.policy.parent), "other": str(other)})
+        with patch("open_computeruse.local_tools.load_policy"), patch("open_computeruse.local_tools._resolved_roots",
+                return_value=(self.state, [self.policy.parent, other], [], [])):
+            with self.assertRaises(Exception):
+                files._root("private", write=True)
+            self.assertEqual(files._root("other", write=True).root, other)
+            # Dedicated internal workspace remains legitimate with the default
+            # local-appdata state location.
+            nested = WorkspaceFiles(self.policy.parent / "workspace", Mock())
+            self.assertEqual(nested._root().root, self.policy.parent / "workspace")
+
+    def test_shell_explicit_plugin_policy_targets_are_denied(self):
+        from open_computeruse.full_access_shell import ShellPool
+        shell = ShellPool((), memory_mib=64, process_limit=1, default_timeout=1, max_timeout=1)
+        for command in ("type plugin-control.json", 'type "%LOCALAPPDATA%/OpenComputerUse/plugin-control.json"',
+                        "Get-Content PLUGIN-CONTROL.JSON"):
+            with self.assertRaises(Exception) as error:
+                shell.run("task", "cmd", command, self.project, 1, lambda: True)
+            self.assertEqual(error.exception.code, "shell_policy_denied")
+
+
 class LivePolicyTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -154,6 +202,25 @@ class LivePolicyTests(unittest.TestCase):
             with self.assertRaises(TabError): bridge.leases.owned(lease.token,"client","session")
         finally:
             stop.set(); watcher.join(1)
+
+    def test_deep_json_and_redirect_loop_fail_closed(self):
+        self.update(enabled=True, ordinary_origins=(ORIGIN,))
+        bridge, lease, _ = self.pair()
+        stop = threading.Event()
+        watcher = threading.Thread(target=bridge._watch_policy, args=(stop,))
+        watcher.start()
+        try:
+            self.path.write_text("["*4000 + "]"*4000, encoding="utf-8")
+            deadline = time.monotonic()+1
+            while bridge.leases.lease is not None and time.monotonic()<deadline:
+                time.sleep(.01)
+            self.assertIsNone(bridge.leases.lease)
+            self.assertTrue(watcher.is_alive())
+            with patch.object(Path,"resolve",side_effect=RuntimeError("symlink loop")):
+                self.assertEqual(read_policy(self.path), PluginPolicy())
+        finally:
+            stop.set()
+            watcher.join(1)
 
     def test_fast_off_on_revokes_old_lease_even_when_no_watcher_runs(self):
         self.update(enabled=True, ordinary_origins=(ORIGIN,))

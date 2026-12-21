@@ -46,5 +46,17 @@
   },
   "denied": {
     "message": "配对失败，请检查站点、标签页和配对码。"
+  },
+  "allowSite": {
+    "message": "允许此网站"
+  },
+  "siteRequired": {
+    "message": "需要浏览器网站权限："
+  },
+  "siteGranted": {
+    "message": "已授予浏览器网站权限："
+  },
+  "siteUnavailable": {
+    "message": "请先打开已授权的 HTTPS 网站。"
   }
 }

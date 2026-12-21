@@ -46,5 +46,17 @@
   },
   "denied": {
     "message": "配對失敗，請檢查網站、分頁和配對碼。"
+  },
+  "allowSite": {
+    "message": "允許此網站"
+  },
+  "siteRequired": {
+    "message": "需要瀏覽器網站權限："
+  },
+  "siteGranted": {
+    "message": "已授予瀏覽器網站權限："
+  },
+  "siteUnavailable": {
+    "message": "請先開啟已授權的 HTTPS 網站。"
   }
 }

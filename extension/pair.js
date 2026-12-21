@@ -10,6 +10,40 @@ document.querySelector("label").firstChild.textContent = t("code") + " ";
 document.querySelector("form button").textContent = t("pair");
 for (const key of ["disconnect", "reconnect"]) document.getElementById(key).textContent = t(key);
 
+const allowSite = document.querySelector("#allowSite");
+const siteStatus = document.querySelector("#siteStatus");
+let site;
+allowSite.textContent = t("allowSite");
+async function refreshSite() {
+  site = undefined;
+  allowSite.disabled = true;
+  try {
+    const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
+    const u = new URL(tab.url);
+    if (!(u.protocol === "https:" || (u.protocol === "http:" && u.hostname === "127.0.0.1" && u.port && u.port !== "8001"))) {
+      siteStatus.textContent = t("siteUnavailable");
+      return;
+    }
+    const pattern = u.protocol + "//" + u.hostname + "/*";
+    const granted = (await chrome.permissions.getAll()).origins?.includes(pattern);
+    site = {pattern, origin: u.origin};
+    siteStatus.textContent = (granted ? t("siteGranted") : t("siteRequired")) + " " + u.origin;
+    allowSite.disabled = granted;
+  } catch {
+    siteStatus.textContent = t("siteUnavailable");
+  }
+}
+allowSite.addEventListener("click", () => {
+  const selected = site;
+  if (!selected || allowSite.disabled) return;
+  // Invoke directly in the user click handler, never from a native request
+  // or a background worker. Chrome match patterns have host, not port, scope;
+  // V2 independently requires the exact origin (including port).
+  allowSite.disabled = true;
+  chrome.permissions.request({origins: [selected.pattern]}).catch(() => false).finally(refreshSite);
+});
+void refreshSite();
+
 async function refresh() {
   try {
     const state = await chrome.runtime.sendMessage({type: "status"});

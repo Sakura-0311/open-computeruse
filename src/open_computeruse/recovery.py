@@ -74,6 +74,7 @@ _HINTS = {
     "background_timeout": ("inspect_background_window", "Read a fresh background window state once the provider is responsive."),
     "chrome_profile_required": ("local_chrome_profile", "Have the user finish choosing a Chrome profile or Guest, then observe again."),
     "browser_disconnected": ("browser_isolated_start", "Start a fresh isolated browser and inspect the page state."),
+    "browser_site_permission_required": ("local_pairing", "Open the extension on the approved site, choose Allow this site, then retry binding."),
     "viewport_unverified": ("local_focus", "Focus the paired browser tab, close any ambiguous panes, and take a fresh observation."),
     "tab_lease_revoked": ("local_pairing", "Pair the authorized fixture tab again before choosing a new action."),
     "browser_human_verification_required": (

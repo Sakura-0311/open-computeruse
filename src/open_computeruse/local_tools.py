@@ -122,6 +122,15 @@ class WorkspaceFiles:
         root = self.directory
         try:
             _, writable, readonly, denied = _resolved_roots(load_policy())
+            # The companion control plane, including atomic-write siblings,
+            # is never exposed through ordinary MCP workspace mounts.
+            from .plugin_control import control_path
+            private = control_path().parent.absolute()
+            # Ordinary default workspace may be a dedicated child of the app
+            # state root; its flat filenames cannot reach the sibling policy.
+            # Named mounts must never expose any of the control-plane tree.
+            if mount is not None or root == private or not root.is_relative_to(private):
+                denied = [*denied, private, private.resolve(strict=False)]
             if mount is not None:
                 if mount not in self.mounts:
                     raise ActionRejected("The requested workspace mount is not configured locally.")

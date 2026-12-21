@@ -46,5 +46,17 @@
   },
   "denied": {
     "message": "Website, Tab und Code prüfen."
+  },
+  "allowSite": {
+    "message": "Diese Website erlauben"
+  },
+  "siteRequired": {
+    "message": "Website-Berechtigung erforderlich:"
+  },
+  "siteGranted": {
+    "message": "Website-Berechtigung erteilt:"
+  },
+  "siteUnavailable": {
+    "message": "Zuerst die autorisierte HTTPS-Website öffnen."
   }
 }

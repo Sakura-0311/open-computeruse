@@ -46,5 +46,17 @@
   },
   "denied": {
     "message": "Vérifiez le site, l’onglet et le code."
+  },
+  "allowSite": {
+    "message": "Autoriser ce site"
+  },
+  "siteRequired": {
+    "message": "Autorisation du site requise :"
+  },
+  "siteGranted": {
+    "message": "Autorisation du site accordée :"
+  },
+  "siteUnavailable": {
+    "message": "Ouvrez d’abord le site HTTPS autorisé."
   }
 }
