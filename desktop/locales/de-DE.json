@@ -805,8 +805,8 @@
   "tabs.guide": "Installationshilfe öffnen",
   "tabs.copypath": "Ordner kopieren",
   "tabs.copy_failed": "Ordner konnte nicht kopiert werden. Bitte manuell kopieren.",
-  "tabs.guide_failed": "Erweiterungsseite konnte nicht geöffnet werden. Bitte manuell öffnen.",
-  "tabs.guide_opened": "Erweiterungsseite geöffnet. Schritte abschließen und aktualisieren.",
+  "tabs.guide_failed": "Lokale Hilfe konnte nicht angefordert werden. Erweiterungsadresse kopieren und manuell öffnen.",
+  "tabs.guide_opened": "Öffnen der lokalen Hilfe angefordert. Schritte abschließen und aktualisieren.",
   "tabs.guide_browser": "Zuerst gewählten Browser installieren oder einen anderen wählen.",
   "tabs.guide_connected": "Erweiterungsbrücke verbunden. Website-Berechtigung weiterhin separat bestätigen.",
   "tabs.guide_record": "Installation im zuletzt verwendeten Profil vermerkt. Erweiterung und Dienst aktivieren, um die Brücke zu prüfen.",
@@ -814,5 +814,8 @@
   "tabs.guide_update": "Ältere Version oder anderer Ordner erkannt. Richtigen Ordner unten laden und aktualisieren.",
   "tabs.guide_load": "Entwicklermodus aktiv. Entpackte Erweiterung laden, Ordner unten wählen und aktualisieren.",
   "tabs.guide_developer": "1. Entwicklermodus aktivieren. 2. Entpackte Erweiterung laden und Ordner unten wählen. 3. Zurückkehren und aktualisieren.",
-  "tabs.guide_unknown": "Installation im zuletzt verwendeten Profil nicht verifizierbar. Erweiterungen öffnen, Entwicklermodus aktivieren, fehlenden Ordner laden und aktualisieren."
+  "tabs.guide_unknown": "Installation im zuletzt verwendeten Profil nicht verifizierbar. Erweiterungen öffnen, Entwicklermodus aktivieren, fehlenden Ordner laden und aktualisieren.",
+  "tabs.copyaddress": "Adresse kopieren",
+  "tabs.guide_paste_address": "Adresse unten kopieren, in die Adressleiste des gewählten Browsers einfügen und Enter drücken.",
+  "tabs.guide_missing": "Lokale Hilfe fehlt. Adresse und Ordner unten manuell verwenden."
 }

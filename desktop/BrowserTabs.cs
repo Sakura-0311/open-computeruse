@@ -22,6 +22,12 @@ namespace OpenComputerUseDesktop
         private void InitializeTabs()
         {
             Find<Button>("TabGuide").Click += delegate { LoadTabs("guide"); };
+            Find<Button>("TabCopyAddress").Click += delegate {
+                var address = Find<TextBox>("TabExtensionAddress").Text;
+                if (!String.IsNullOrEmpty(address))
+                    try { Clipboard.SetText(address); }
+                    catch (System.Runtime.InteropServices.ExternalException) { Find<TextBlock>("TabFeedback").Text = I18n.T("tabs.copy_failed"); }
+            };
             Find<Button>("TabCopyPath").Click += delegate {
                 var path = Find<TextBox>("TabExtensionPath").Text;
                 if (!String.IsNullOrEmpty(path))
@@ -65,7 +71,7 @@ namespace OpenComputerUseDesktop
         {
             Find<TextBlock>("TabTitle").Text = I18n.T("tabs.title");
             Find<TextBlock>("TabHelp").Text = I18n.T("tabs.help") + " " + I18n.T("tabs.optional_site") + " " + I18n.T("tabs.os_boundary");
-            foreach (var key in new[] {"Save", "Register", "Refresh", "Disable", "Guide", "CopyPath"})
+            foreach (var key in new[] {"Save", "Register", "Refresh", "Disable", "Guide", "CopyPath", "CopyAddress"})
                 Find<Button>("Tab" + key).Content = I18n.T("tabs." + key.ToLowerInvariant());
             Find<CheckBox>("TabEnabled").Content = I18n.T("tabs.master");
             Find<CheckBox>("TabFullEnabled").Content = I18n.T("tabs.full");
@@ -145,19 +151,19 @@ namespace OpenComputerUseDesktop
                 var installState = result.TryGetValue("extension_installation", out install) ? install as string : "unverified";
                 var guideKey = root + "|" + browser;
                 if ((action == "save" || action == "register" || action == "setup" || (action == "set_switches" && enabled)) && TabFlag(result, "browser_installed") &&
-                    TabFlag(result, "extension_present") && installState != "record_detected" &&
+                    TabFlag(result, "extension_present") && TabFlag(result, "guide_present") && installState != "record_detected" &&
                     !String.Equals(result["extension_status"] as string, "connected", StringComparison.Ordinal) &&
                     tabGuideOpened.Add(guideKey))
                 {
                     var guided = await Task.Run(() => new ApprovalScopeSettingsStore(root).Tabs(full, "guide", value, browser));
                     if (serial != tabRead || closing) return;
                     if (!guided.ContainsKey("error")) result = guided;
-                    tabFeedbackKey = TabFlag(guided, "guide_opened") ? "tabs.guide_opened" : "tabs.guide_failed";
+                    tabFeedbackKey = TabFlag(guided, "guide_launch_requested") ? "tabs.guide_opened" : "tabs.guide_failed";
                 }
                 if (action == "guide")
                     tabGuideOpened.Add(guideKey);
                 if (action == "guide")
-                    tabFeedbackKey = TabFlag(result, "guide_opened") ? "tabs.guide_opened" : "tabs.guide_failed";
+                    tabFeedbackKey = TabFlag(result, "guide_launch_requested") ? "tabs.guide_opened" : "tabs.guide_failed";
                 tabChecks = result;
                 if (action != "register") sites.Text = (string)result["sites"];
                 if (action == "save" && String.IsNullOrEmpty(tabFeedbackKey)) tabFeedbackKey = "tabs.restart";
@@ -240,6 +246,10 @@ namespace OpenComputerUseDesktop
             var pathBox = Find<TextBox>("TabExtensionPath");
             var guideButton = Find<Button>("TabGuide");
             var copyButton = Find<Button>("TabCopyPath");
+            var addressBox = Find<TextBox>("TabExtensionAddress");
+            var copyAddress = Find<Button>("TabCopyAddress");
+            addressBox.Text = "";
+            copyAddress.IsEnabled = false;
             guideStatus.Text = "";
             pathBox.Text = "";
             guideButton.IsEnabled = false;
@@ -285,7 +295,11 @@ namespace OpenComputerUseDesktop
             state.TryGetValue("extension_installation", out installation);
             state.TryGetValue("developer_mode", out developer);
             var installState = installation as string ?? "unverified";
-            guideButton.IsEnabled = TabFlag(state, "browser_installed") && TabFlag(state, "extension_present");
+            guideButton.IsEnabled = TabFlag(state, "browser_installed") && TabFlag(state, "extension_present") && TabFlag(state, "guide_present");
+            object extensionAddress;
+            if (state.TryGetValue("extension_manager_url", out extensionAddress))
+                addressBox.Text = extensionAddress as string ?? "";
+            copyAddress.IsEnabled = !String.IsNullOrEmpty(addressBox.Text);
             pathBox.Text = TabFlag(state, "extension_present") ? extensionPath as string ?? "" : "";
             copyButton.IsEnabled = !String.IsNullOrEmpty(pathBox.Text);
             var installKey = !TabFlag(state, "browser_installed") ? "tabs.guide_browser" :
@@ -296,7 +310,9 @@ namespace OpenComputerUseDesktop
                 installState == "update_required" ? "tabs.guide_update" :
                 developer is bool && (bool)developer ? "tabs.guide_load" :
                 installState == "not_detected" ? "tabs.guide_developer" : "tabs.guide_unknown";
-            guideStatus.Text = I18n.T(installKey);
+            guideStatus.Text = I18n.T(installKey) + " " + I18n.T("tabs.guide_paste_address");
+            if (TabFlag(state, "extension_present") && !TabFlag(state, "guide_present"))
+                guideStatus.Text += " " + I18n.T("tabs.guide_missing");
             var reason = missing.Count > 0 ? I18n.T("tabs.missing") + " " + String.Join(", ", missing)
                 : !live ? I18n.T("tabs.service") : I18n.T(installKey);
             var missingSuffix = missing.Count > 0 ? " · " + I18n.T("tabs.missing") + " " + String.Join(", ", missing) : "";

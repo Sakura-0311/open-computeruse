@@ -805,8 +805,8 @@
   "tabs.guide": "開啟安裝引導",
   "tabs.copypath": "複製資料夾",
   "tabs.copy_failed": "無法複製資料夾，請手動選取複製。",
-  "tabs.guide_failed": "無法開啟擴充功能管理頁，請手動開啟。",
-  "tabs.guide_opened": "已開啟擴充功能管理頁，完成步驟後重新整理。",
+  "tabs.guide_failed": "無法請求開啟本機指引頁，請複製管理頁網址後手動開啟。",
+  "tabs.guide_opened": "已請求開啟本機安裝指引頁。依指引操作並重新整理。",
   "tabs.guide_browser": "請先安裝所選瀏覽器或選擇其他瀏覽器。",
   "tabs.guide_connected": "擴充功能橋接已連線；網站權限仍需親自授權。",
   "tabs.guide_record": "最近使用的設定檔有安裝記錄。啟用外掛並啟動服務後驗證橋接。",
@@ -814,5 +814,8 @@
   "tabs.guide_update": "記錄顯示舊版本或不同資料夾，請載入下方正確資料夾後重新整理。",
   "tabs.guide_load": "已開啟開發人員模式。點選載入未封裝項目，選取下方資料夾，再重新整理。",
   "tabs.guide_developer": "1. 開啟開發人員模式。2. 點選載入未封裝項目，選取下方資料夾。3. 返回重新整理。",
-  "tabs.guide_unknown": "無法驗證最近使用的設定檔。開啟管理頁及開發人員模式，若未安裝則載入下方資料夾，再重新整理。"
+  "tabs.guide_unknown": "無法驗證最近使用的設定檔。開啟管理頁及開發人員模式，若未安裝則載入下方資料夾，再重新整理。",
+  "tabs.copyaddress": "複製擴充功能頁網址",
+  "tabs.guide_paste_address": "複製下方網址，貼到所選瀏覽器網址列並按 Enter。",
+  "tabs.guide_missing": "本機安裝指引檔案遺失，請使用下方網址和資料夾手動安裝。"
 }

@@ -805,8 +805,8 @@
   "tabs.guide": "Apri guida di installazione",
   "tabs.copypath": "Copia cartella",
   "tabs.copy_failed": "Impossibile copiare la cartella. Copiala manualmente.",
-  "tabs.guide_failed": "Impossibile aprire la pagina delle estensioni. Aprila manualmente.",
-  "tabs.guide_opened": "Pagina delle estensioni aperta. Completa i passaggi e aggiorna.",
+  "tabs.guide_failed": "Impossibile richiedere la guida locale. Copia l’indirizzo delle estensioni e aprilo manualmente.",
+  "tabs.guide_opened": "Richiesta di apertura della guida locale inviata. Segui le istruzioni e aggiorna.",
   "tabs.guide_browser": "Installa il browser selezionato o scegline un altro.",
   "tabs.guide_connected": "Bridge connesso. L’autorizzazione del sito richiede ancora conferma.",
   "tabs.guide_record": "Installazione rilevata nell’ultimo profilo usato. Attiva il plugin e avvia il servizio per verificare il bridge.",
@@ -814,5 +814,8 @@
   "tabs.guide_update": "Versione precedente o cartella diversa rilevata. Carica la cartella corretta qui sotto e aggiorna.",
   "tabs.guide_load": "Modalità sviluppatore attiva. Carica l’estensione non pacchettizzata, scegli la cartella sotto e aggiorna.",
   "tabs.guide_developer": "1. Attiva la modalità sviluppatore. 2. Carica l’estensione non pacchettizzata dalla cartella sotto. 3. Torna e aggiorna.",
-  "tabs.guide_unknown": "Installazione non verificabile nell’ultimo profilo. Apri le estensioni, attiva la modalità sviluppatore, carica la cartella se assente e aggiorna."
+  "tabs.guide_unknown": "Installazione non verificabile nell’ultimo profilo. Apri le estensioni, attiva la modalità sviluppatore, carica la cartella se assente e aggiorna.",
+  "tabs.copyaddress": "Copia indirizzo",
+  "tabs.guide_paste_address": "Copia l’indirizzo sotto, incollalo nella barra del browser scelto e premi Invio.",
+  "tabs.guide_missing": "Guida locale mancante. Usa manualmente indirizzo e cartella qui sotto."
 }

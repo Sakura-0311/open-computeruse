@@ -805,8 +805,8 @@
   "tabs.guide": "Ouvrir le guide d’installation",
   "tabs.copypath": "Copier le dossier",
   "tabs.copy_failed": "Copie impossible. Sélectionnez et copiez le dossier manuellement.",
-  "tabs.guide_failed": "Impossible d’ouvrir la page des extensions. Ouvrez-la manuellement.",
-  "tabs.guide_opened": "Page des extensions ouverte. Terminez les étapes et actualisez.",
+  "tabs.guide_failed": "Impossible de demander l’ouverture du guide local. Copiez l’adresse des extensions et ouvrez-la manuellement.",
+  "tabs.guide_opened": "Ouverture du guide local demandée. Suivez les étapes, puis actualisez.",
   "tabs.guide_browser": "Installez le navigateur choisi ou sélectionnez-en un autre.",
   "tabs.guide_connected": "Pont de l’extension connecté. L’autorisation du site reste à confirmer.",
   "tabs.guide_record": "Installation enregistrée dans le dernier profil utilisé. Activez l’extension et le service pour vérifier le pont.",
@@ -814,5 +814,8 @@
   "tabs.guide_update": "Ancienne version ou dossier différent détecté. Chargez le bon dossier ci-dessous puis actualisez.",
   "tabs.guide_load": "Mode développeur activé. Chargez l’extension non empaquetée, choisissez le dossier ci-dessous, puis actualisez.",
   "tabs.guide_developer": "1. Activez le mode développeur. 2. Chargez l’extension non empaquetée et choisissez le dossier ci-dessous. 3. Revenez et actualisez.",
-  "tabs.guide_unknown": "Installation non vérifiée dans le dernier profil. Ouvrez les extensions, activez le mode développeur, chargez le dossier si absent et actualisez."
+  "tabs.guide_unknown": "Installation non vérifiée dans le dernier profil. Ouvrez les extensions, activez le mode développeur, chargez le dossier si absent et actualisez.",
+  "tabs.copyaddress": "Copier l’adresse",
+  "tabs.guide_paste_address": "Copiez l’adresse ci-dessous, collez-la dans la barre d’adresse du navigateur choisi et appuyez sur Entrée.",
+  "tabs.guide_missing": "Le guide local est absent. Utilisez manuellement l’adresse et le dossier ci-dessous."
 }

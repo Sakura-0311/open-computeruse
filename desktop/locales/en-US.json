@@ -805,8 +805,8 @@
   "tabs.guide": "Open installation guide",
   "tabs.copypath": "Copy folder",
   "tabs.copy_failed": "Could not copy the folder. Select and copy it manually.",
-  "tabs.guide_failed": "Could not open the browser extension page. Open it manually.",
-  "tabs.guide_opened": "Extension page opened. Complete the steps and refresh.",
+  "tabs.guide_failed": "Could not request the local guide. Copy the extension page address and open it manually.",
+  "tabs.guide_opened": "The local guide launch was requested. Follow its instructions and refresh detection.",
   "tabs.guide_browser": "Install the selected browser or select another browser first.",
   "tabs.guide_connected": "Extension bridge connected. Site permission still requires your approval.",
   "tabs.guide_record": "Installation record detected in the last-used profile. Enable the plugin and start the service to verify the bridge.",
@@ -814,5 +814,8 @@
   "tabs.guide_update": "An older or different extension folder is recorded. Reload the correct bundled folder, then refresh.",
   "tabs.guide_load": "Developer mode is enabled. Click Load unpacked, select the folder below, then return and refresh.",
   "tabs.guide_developer": "1. Enable Developer mode. 2. Click Load unpacked and select the folder below. 3. Return and refresh.",
-  "tabs.guide_unknown": "Installation cannot be verified from the last-used profile. Open extensions, enable Developer mode, load the folder below if missing, then refresh."
+  "tabs.guide_unknown": "Installation cannot be verified from the last-used profile. Open extensions, enable Developer mode, load the folder below if missing, then refresh.",
+  "tabs.copyaddress": "Copy address",
+  "tabs.guide_paste_address": "Copy the address below, paste it into the selected browser address bar, and press Enter.",
+  "tabs.guide_missing": "The bundled local guide is missing. Use the address and folder below manually."
 }

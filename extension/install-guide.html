@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open Computer Use · Browser installation</title>
+<style>
+:root{color-scheme:light dark;font-family:system-ui,sans-serif}body{max-width:760px;padding:30px;margin:auto;line-height:1.6}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px}h1{font-size:25px}section{padding:18px;border:1px solid #8888;border-radius:12px;margin:16px 0}
+input{width:100%;box-sizing:border-box;padding:12px;font:15px monospace;border:1px solid #888;border-radius:7px}button,select{padding:9px 13px;margin-top:8px;font:inherit;border-radius:7px}
+button{cursor:pointer}p{margin:0 0 10px}small{display:block;overflow-wrap:anywhere}
+</style>
+<header><h1 id="title">Open Computer Use · Browser installation</h1><select id="language" aria-label="Language"><option>de-DE</option><option>en-US</option><option>fr-FR</option><option>it-IT</option><option>ja-JP</option><option>ko-KR</option><option>ru-RU</option><option>zh-CN</option><option>zh-TW</option></select></header>
+<section><p id="paste"></p><input id="address" readonly aria-label="Extension manager address"><button id="copyAddress"></button></section>
+<section><p id="steps"></p><input id="folder" readonly aria-label="Extension folder"><button id="copyFolder"></button></section><small id="permission"></small><p id="status" aria-live="polite"></p>
+<script>
+"use strict";
+const translations={"en-US":{"guide":"Open installation guide","guide_paste_address":"Copy the address below, paste it into the selected browser address bar, and press Enter.","guide_developer":"1. Enable Developer mode. 2. Click Load unpacked and select the folder below. 3. Return and refresh.","copyaddress":"Copy address","copypath":"Copy folder","copy_failed":"Could not copy the folder. Select and copy it manually.","optional_site":"Bridge connected does not mean a site is permitted by the browser. On a site already authorized in OCU, open the installed extension popup and explicitly choose Allow this site."},"zh-CN":{"guide":"打开安装引导","guide_paste_address":"复制下方地址，粘贴到所选浏览器地址栏并回车。","guide_developer":"1. 开启开发者模式。2. 点击加载已解压的扩展程序，选择下方目录。3. 返回刷新检测。","copyaddress":"复制扩展页地址","copypath":"复制目录","copy_failed":"复制目录失败，请手动选中复制。","optional_site":"桥接已连接不等于浏览器站点权限已授权。请在 OCU 已授权站点打开已安装的扩展弹窗，明确选择「允许此网站」。"},"zh-TW":{"guide":"開啟安裝引導","guide_paste_address":"複製下方網址，貼到所選瀏覽器網址列並按 Enter。","guide_developer":"1. 開啟開發人員模式。2. 點選載入未封裝項目，選取下方資料夾。3. 返回重新整理。","copyaddress":"複製擴充功能頁網址","copypath":"複製資料夾","copy_failed":"無法複製資料夾，請手動選取複製。","optional_site":"橋接已連接不等於瀏覽器網站權限已授權。請在 OCU 已授權網站開啟已安裝的擴充功能彈窗，明確選擇「允許此網站」。"},"de-DE":{"guide":"Installationshilfe öffnen","guide_paste_address":"Adresse unten kopieren, in die Adressleiste des gewählten Browsers einfügen und Enter drücken.","guide_developer":"1. Entwicklermodus aktivieren. 2. Entpackte Erweiterung laden und Ordner unten wählen. 3. Zurückkehren und aktualisieren.","copyaddress":"Adresse kopieren","copypath":"Ordner kopieren","copy_failed":"Ordner konnte nicht kopiert werden. Bitte manuell kopieren.","optional_site":"Eine Bridge-Verbindung bedeutet keine Browser-Webseitenberechtigung. Öffnen Sie auf einer bereits in OCU freigegebenen Seite das Popup der installierten Erweiterung und wählen Sie ausdrücklich Diese Website erlauben."},"fr-FR":{"guide":"Ouvrir le guide d’installation","guide_paste_address":"Copiez l’adresse ci-dessous, collez-la dans la barre d’adresse du navigateur choisi et appuyez sur Entrée.","guide_developer":"1. Activez le mode développeur. 2. Chargez l’extension non empaquetée et choisissez le dossier ci-dessous. 3. Revenez et actualisez.","copyaddress":"Copier l’adresse","copypath":"Copier le dossier","copy_failed":"Copie impossible. Sélectionnez et copiez le dossier manuellement.","optional_site":"La connexion du pont ne signifie pas que le navigateur autorise le site. Sur un site déjà autorisé par OCU, ouvrez le popup de l’extension installée et sélectionnez explicitement Autoriser ce site."},"it-IT":{"guide":"Apri guida di installazione","guide_paste_address":"Copia l’indirizzo sotto, incollalo nella barra del browser scelto e premi Invio.","guide_developer":"1. Attiva la modalità sviluppatore. 2. Carica l’estensione non pacchettizzata dalla cartella sotto. 3. Torna e aggiorna.","copyaddress":"Copia indirizzo","copypath":"Copia cartella","copy_failed":"Impossibile copiare la cartella. Copiala manualmente.","optional_site":"La connessione del bridge non equivale a un permesso del browser per il sito. Su un sito già autorizzato da OCU, apri il popup dell’estensione installata e scegli esplicitamente Consenti questo sito."},"ja-JP":{"guide":"インストールガイドを開く","guide_paste_address":"下のアドレスをコピーし、選択したブラウザーのアドレスバーに貼り付けて Enter を押してください。","guide_developer":"1. デベロッパーモードを有効にする。2. パッケージ化されていない拡張機能を読み込み、下のフォルダーを選択する。3. 戻って更新する。","copyaddress":"アドレスをコピー","copypath":"フォルダーをコピー","copy_failed":"フォルダーをコピーできません。手動でコピーしてください。","optional_site":"ブリッジ接続はブラウザのサイト許可を意味しません。OCU で許可済みのサイトでインストール済み拡張機能のポップアップを開き、「このサイトを許可」を明示的に選択してください。"},"ko-KR":{"guide":"설치 안내 열기","guide_paste_address":"아래 주소를 복사하여 선택한 브라우저 주소창에 붙여넣고 Enter를 누르세요.","guide_developer":"1. 개발자 모드를 켭니다. 2. 압축해제된 확장 프로그램 로드에서 아래 폴더를 선택합니다. 3. 돌아와 새로고침합니다.","copyaddress":"주소 복사","copypath":"폴더 복사","copy_failed":"폴더를 복사하지 못했습니다. 직접 복사하세요.","optional_site":"브리지 연결은 브라우저 사이트 권한을 의미하지 않습니다. OCU의 허용된 사이트에서 설치된 확장 팝업을 열고 '이 사이트 허용'을 명시적으로 선택하세요."},"ru-RU":{"guide":"Открыть инструкцию установки","guide_paste_address":"Скопируйте адрес ниже, вставьте его в адресную строку выбранного браузера и нажмите Enter.","guide_developer":"1. Включите режим разработчика. 2. Загрузите распакованное расширение из папки ниже. 3. Вернитесь и обновите.","copyaddress":"Копировать адрес","copypath":"Копировать папку","copy_failed":"Не удалось скопировать папку. Скопируйте вручную.","optional_site":"Подключение моста не означает разрешение сайта браузером. На сайте, уже разрешённом OCU, откройте окно установленного расширения и явно выберите Разрешить этот сайт."}};
+const [browser,preferred]=location.hash.slice(1).split(":");
+const language=document.getElementById("language");
+const chosen=translations[preferred]?preferred:translations[navigator.language]?navigator.language:Object.keys(translations).find(l=>l.split("-")[0]===navigator.language.split("-")[0])||"en-US";
+language.value=chosen;
+const address=document.getElementById("address"), folder=document.getElementById("folder");
+address.value=browser==="edge"?"edge://extensions/":"chrome://extensions/";
+try {folder.value=decodeURIComponent(location.pathname).replace(/\/install-guide\.html$/i,"").replace(/^\/([A-Za-z]:)/,"$1").replace(/\//g,"\\");} catch {folder.value="";}
+function render(){
+ const t=translations[language.value]||translations["en-US"];
+ document.documentElement.lang=language.value;
+ document.getElementById("title").textContent="Open Computer Use · "+t.guide;
+ document.getElementById("paste").textContent=t.guide_paste_address;
+ document.getElementById("steps").textContent=t.guide_developer;
+ document.getElementById("copyAddress").textContent=t.copyaddress;
+ document.getElementById("copyFolder").textContent=t.copypath;
+ document.getElementById("permission").textContent=t.optional_site;
+}
+function copy(input){
+ input.focus();input.select();
+ // Retain selected text for Ctrl+C if browser disallows clipboard on file URLs.
+ if (navigator.clipboard) navigator.clipboard.writeText(input.value).catch(()=>{document.getElementById("status").textContent=translations[language.value].copy_failed;});
+ else document.getElementById("status").textContent=translations[language.value].copy_failed;
+}
+language.addEventListener("change",render);
+document.getElementById("copyAddress").addEventListener("click",()=>copy(address));
+document.getElementById("copyFolder").addEventListener("click",()=>copy(folder));
+render();
+</script></html>

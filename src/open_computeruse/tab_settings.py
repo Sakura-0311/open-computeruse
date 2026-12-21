@@ -117,17 +117,27 @@ def extension_installation(browser, directory):
         return "unverified", developer
 
 
-def open_extension_manager(browser):
+def extension_manager_url(browser):
+    return {"chrome": "chrome://extensions/", "edge": "edge://extensions/"}[browser]
+
+
+def open_install_guide(browser, directory, locale=""):
+    # Stable Chromium Windows startup ignores arbitrary chrome:// / edge://
+    # command-line pages. Launch bundled local help instead, with no policy,
+    # debug flags, keyboard injection or profile modification.
     exe = browser_executable(browser)
-    if exe is None:
-        return False
-    url = {"chrome": "chrome://extensions/", "edge": "edge://extensions/"}[browser]
+    guide = (directory / "install-guide.html").absolute()
     try:
+        if exe is None or not guide.is_file() or guide.resolve() != guide:
+            return False
+        allowed = {"de-DE","en-US","fr-FR","it-IT","ja-JP","ko-KR","ru-RU","zh-CN","zh-TW"}
+        language = locale if isinstance(locale, str) and locale in allowed else ""
+        url = guide.as_uri() + "#" + browser + (":" + language if language else "")
         subprocess.Popen([str(exe), url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, creationflags=subprocess.DETACHED_PROCESS |
                          subprocess.CREATE_NEW_PROCESS_GROUP)
-        return True
-    except OSError:
+        return True   # Launch request accepted, not evidence browser loaded it.
+    except (OSError, RuntimeError):
         return False
 
 
@@ -231,11 +241,13 @@ def configure(project, request, remove_keys, replace):
     extension_directory = (project / "extension").absolute()
     extension_present = (extension_directory / "manifest.json").is_file()
     installation, developer = extension_installation(browser, extension_directory) if installed and extension_present else ("unverified", None)
-    guide_opened = action == "guide" and installed and extension_present and open_extension_manager(browser)
+    guide_present = (extension_directory / "install-guide.html").is_file()
+    guide_launch_requested = action == "guide" and installed and extension_present and guide_present and open_install_guide(browser, extension_directory, request.get("locale", ""))
     state.update(browser=browser, directory=str(directory), sites=" ".join(sites),
                  enabled=policy.enabled, full_access_enabled=policy.full_access_enabled,
                  confirmation_method=policy.confirmation_method, browser_installed=installed,
                  extension_supported_install=False, extension_status="connected" if connected else "manual_required",
                  extension_directory=str(extension_directory), extension_present=extension_present, auto_error=auto_error,
-                 config_error=config_error, extension_installation=installation, developer_mode=developer, guide_opened=guide_opened)
+                 config_error=config_error, extension_installation=installation, developer_mode=developer, guide_present=guide_present, extension_manager_url=extension_manager_url(browser),
+                 guide_launch_requested=guide_launch_requested)
     return state

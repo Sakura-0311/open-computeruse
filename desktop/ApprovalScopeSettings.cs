@@ -59,7 +59,7 @@ namespace OpenComputerUseDesktop
 
         internal Dictionary<string, object> Tabs(bool full, string action, string sites, string browser, bool enabled = false, bool fullEnabled = false, bool confirmed = false, string method = "local")
         {
-            return Run(new { full, action, sites, browser, enabled = enabled, full_access_enabled = fullEnabled, confirm_full = confirmed, confirmation_method = method }, false, true);
+            return Run(new { full, action, sites, browser, locale = I18n.CurrentLocale, enabled = enabled, full_access_enabled = fullEnabled, confirm_full = confirmed, confirmation_method = method }, false, true);
         }
 
         private Dictionary<string, object> Run(object selection, bool grants = false, bool tabs = false)
