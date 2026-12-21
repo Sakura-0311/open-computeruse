@@ -175,6 +175,11 @@ namespace OpenComputerUseDesktop
             var view = Find<TextBlock>("TabStatus");
             var state = tabChecks;
             Find<TextBlock>("TabHostStatus").Text = "";
+            var configStatus = Find<TextBlock>("TabConfigStatus");
+            object configError;
+            var configInvalid = state != null && state.TryGetValue("config_error", out configError) &&
+                !String.IsNullOrEmpty(configError as string);
+            configStatus.Text = configInvalid ? I18n.T("tabs.mode_config_invalid") : "";
             updatingTabControls = true;
             try
             {
@@ -182,9 +187,9 @@ namespace OpenComputerUseDesktop
                 var fullSwitch = Find<CheckBox>("TabFullEnabled");
                 var confirmation = Find<ComboBox>("TabConfirmation");
                 master.IsChecked = TabFlag(state, "enabled");
-                master.IsEnabled = state != null && state.ContainsKey("enabled");
+                master.IsEnabled = state != null && state.ContainsKey("enabled") && (!configInvalid || master.IsChecked == true);
                 fullSwitch.IsChecked = TabFlag(state, "full_access_enabled");
-                fullSwitch.IsEnabled = FullAccess && master.IsEnabled && master.IsChecked == true;
+                fullSwitch.IsEnabled = FullAccess && master.IsEnabled && master.IsChecked == true && (!configInvalid || fullSwitch.IsChecked == true);
                 object option;
                 confirmation.SelectedIndex = state != null && state.TryGetValue("confirmation_method", out option) &&
                     String.Equals(option as string, "deny", StringComparison.Ordinal) ? 1 : 0;
@@ -231,8 +236,8 @@ namespace OpenComputerUseDesktop
             view.Text = !TabFlag(state, "enabled") ? I18n.T("tabs.master_off") + missingSuffix : FullAccess && !TabFlag(state, "full_access_enabled") ? I18n.T("tabs.full_off") + missingSuffix : connected && missing.Count == 0 ? I18n.T("tabs.connected")
                 : I18n.T("tabs.offline") + " · " + reason;
             Find<Button>("TabRegister").IsEnabled = !(bool)state["host"] || !live || !TabFlag(state, "extension_present");
-            Find<Button>("TabDisable").IsEnabled = (bool)state["profile"] || (bool)state["origins"];
-            Find<Button>("TabSave").IsEnabled = !(bool)state["override"];
+            Find<Button>("TabDisable").IsEnabled = !configInvalid && ((bool)state["profile"] || (bool)state["origins"]);
+            Find<Button>("TabSave").IsEnabled = !configInvalid && !(bool)state["override"];
         }
     }
 }

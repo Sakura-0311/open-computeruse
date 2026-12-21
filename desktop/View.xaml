@@ -1053,6 +1053,7 @@
                                 <TextBlock x:Name="TabStatus" Margin="0,6" TextWrapping="Wrap" FontSize="13"
                                            AutomationProperties.LiveSetting="Polite"/>
                                 <TextBlock x:Name="TabHostStatus" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,5"/>
+                                <TextBlock x:Name="TabConfigStatus" TextWrapping="Wrap" FontSize="12" Foreground="#B33232" Margin="0,0,0,5"/>
                                 <TextBlock x:Name="TabHelp" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12"/>
                                 <StackPanel Margin="0,6,0,0">
                                     <CheckBox x:Name="TabEnabled" Margin="0,2" IsEnabled="False"/>

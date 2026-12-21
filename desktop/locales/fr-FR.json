@@ -800,5 +800,6 @@
   "ego.mode_scope": "Ce réglage s’applique au mode de console actuel ; sa désactivation ne modifie pas l’autre mode. Seul le runtime 0.6.5.39 est pris en charge ; la signature est vérifiée avant utilisation.",
   "tabs.profile_restored": "Profil du mode actuel restauré ; redémarrage uniquement pour actualiser le catalogue. Utilisez l’interrupteur principal pour révoquer immédiatement tout accès à l’extension.",
   "tabs.optional_site": "La connexion du pont ne signifie pas que le navigateur autorise le site. Sur un site déjà autorisé par OCU, ouvrez le popup de l’extension installée et sélectionnez explicitement Autoriser ce site.",
-  "tabs.os_boundary": "OCU ne contrôle que son propre chemin d’autorisation. Un accès local non restreint au shell ou au système peut contourner ces contrôles."
+  "tabs.os_boundary": "OCU ne contrôle que son propre chemin d’autorisation. Un accès local non restreint au shell ou au système peut contourner ces contrôles.",
+  "tabs.mode_config_invalid": "Configuration du mode actuel invalide. Les modifications de sites/profil sont bloquées ; désactiver l’interrupteur principal révoque toujours immédiatement l’accès à l’extension."
 }

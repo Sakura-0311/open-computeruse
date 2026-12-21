@@ -800,5 +800,6 @@
   "ego.mode_scope": "L’impostazione si applica alla modalità di console corrente. Disattivarla non modifica l’altra modalità. È supportato solo il runtime 0.6.5.39; la firma viene verificata prima dell’uso.",
   "tabs.profile_restored": "Profilo della modalità corrente ripristinato; riavvia solo per aggiornare il catalogo. Usa l’interruttore principale per revocare immediatamente ogni accesso all’estensione.",
   "tabs.optional_site": "La connessione del bridge non equivale a un permesso del browser per il sito. Su un sito già autorizzato da OCU, apri il popup dell’estensione installata e scegli esplicitamente Consenti questo sito.",
-  "tabs.os_boundary": "OCU controlla solo il proprio percorso di autorizzazione. L’accesso locale illimitato alla shell o al sistema operativo può aggirare questi controlli."
+  "tabs.os_boundary": "OCU controlla solo il proprio percorso di autorizzazione. L’accesso locale illimitato alla shell o al sistema operativo può aggirare questi controlli.",
+  "tabs.mode_config_invalid": "Configurazione della modalità corrente non valida. Le modifiche a siti/profilo sono bloccate; spegnere l’interruttore principale revoca comunque immediatamente l’accesso all’estensione."
 }

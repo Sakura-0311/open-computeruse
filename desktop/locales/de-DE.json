@@ -800,5 +800,6 @@
   "ego.mode_scope": "Diese Einstellung gilt für den aktuellen Konsolenmodus. Deaktivieren ändert den anderen Modus nicht. Nur Laufzeit 0.6.5.39 unterstützt; Signaturprüfung vor Nutzung.",
   "tabs.profile_restored": "Profil des aktuellen Modus wiederhergestellt; Neustart nur zum Aktualisieren des Katalogs. Hauptschalter widerruft sofort sämtlichen Erweiterungszugriff.",
   "tabs.optional_site": "Eine Bridge-Verbindung bedeutet keine Browser-Webseitenberechtigung. Öffnen Sie auf einer bereits in OCU freigegebenen Seite das Popup der installierten Erweiterung und wählen Sie ausdrücklich Diese Seite erlauben.",
-  "tabs.os_boundary": "OCU kontrolliert nur den eigenen Autorisierungspfad. Uneingeschränkter lokaler Shell-/OS-Zugriff kann diese Kontrollen umgehen."
+  "tabs.os_boundary": "OCU kontrolliert nur den eigenen Autorisierungspfad. Uneingeschränkter lokaler Shell-/OS-Zugriff kann diese Kontrollen umgehen.",
+  "tabs.mode_config_invalid": "Konfiguration des aktuellen Modus ungültig. Website-/Profiländerungen gesperrt; Ausschalten des Hauptschalters widerruft dennoch sofort den Erweiterungszugriff."
 }
