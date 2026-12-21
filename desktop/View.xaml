@@ -1030,12 +1030,39 @@
                             </StackPanel>
                         </Border>
 
+                        <Border x:Name="EgoCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock x:Name="EgoTitle" FontSize="16" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="EgoStatus" TextWrapping="Wrap" Margin="0,6"/>
+                                <TextBlock x:Name="EgoHelp" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12"/>
+                                <WrapPanel Margin="0,6,0,0">
+                                    <ComboBox x:Name="EgoBackend" MinWidth="180" SelectedIndex="0" Margin="0,3,6,3">
+                                        <ComboBoxItem x:Name="EgoBuiltinOption"/>
+                                        <ComboBoxItem x:Name="EgoExternalOption" IsEnabled="False"/>
+                                    </ComboBox>
+                                    <Button x:Name="EgoInstall" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                    <Button x:Name="EgoRefresh" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="EgoFeedback" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+
                         <Border x:Name="TabCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
                             <StackPanel>
                                 <TextBlock x:Name="TabTitle" FontSize="16" FontWeight="SemiBold"/>
                                 <TextBlock x:Name="TabStatus" Margin="0,6" TextWrapping="Wrap" FontSize="13"
                                            AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock x:Name="TabHostStatus" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,5"/>
                                 <TextBlock x:Name="TabHelp" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12"/>
+                                <StackPanel Margin="0,6,0,0">
+                                    <CheckBox x:Name="TabEnabled" Margin="0,2" IsEnabled="False"/>
+                                    <CheckBox x:Name="TabFullEnabled" Margin="0,2" IsEnabled="False"/>
+                                    <TextBlock x:Name="TabConfirmationLabel" Margin="0,5,0,2" TextWrapping="Wrap"/>
+                                    <ComboBox x:Name="TabConfirmation" SelectedIndex="0" IsEnabled="False">
+                                        <ComboBoxItem x:Name="TabLocalConfirmation"/>
+                                        <ComboBoxItem x:Name="TabDenyConfirmation"/>
+                                    </ComboBox>
+                                </StackPanel>
                                 <TextBox x:Name="TabSites" Margin="0,6" Padding="6" TextWrapping="Wrap"
                                          MaxHeight="92" VerticalScrollBarVisibility="Auto" MaxLength="9000"
                                          AutomationProperties.Name="real_tab_allowed_origins"/>

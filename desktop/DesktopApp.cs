@@ -515,6 +515,7 @@ namespace OpenComputerUseDesktop
             {
                 RefreshCoordinationStatusAsync();
                 UpdateTabStatus();
+                RefreshEgoBackend(false);
                 if (FullAccess) RefreshFullAccessTokensUi(false);
             };
             oauthCountdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -527,6 +528,7 @@ namespace OpenComputerUseDesktop
             InitializeLanguageSelector();
             InitializeApprovalScopes();
             InitializeTabs();
+            InitializeEgoBackend();
             LoadMode();
             LoadPersistFullTokensSetting();
             ApplyMode(animate: false);
@@ -753,6 +755,8 @@ namespace OpenComputerUseDesktop
             {
                 SelectLanguageInDropdown(I18n.CurrentLocale);
                 ApplyLanguage();
+                TranslateTabs();
+                TranslateEgoBackend();
                 if (oauthPopup != null)
                     oauthPopup.Retranslate();
                 ApplyMode(animate: false);
@@ -1008,6 +1012,7 @@ namespace OpenComputerUseDesktop
         {
             var full = FullAccess;
             if (tabMode != full) LoadTabs("read");
+            RefreshEgoBackend(false);
             heroBorder.To(full ? "#8A5528" : "#25483A", animate);
             heroModeBackground.To(full ? "#4A250C" : "#1F4A3B", animate);
             heroModeBorder.To(full ? "#8A5528" : "#2F6350", animate);
