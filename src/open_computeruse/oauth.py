@@ -196,13 +196,19 @@ def resolve_public_mcp_url(
     candidates: list[str] = []
     if explicit_url:
         candidates.append(explicit_url.strip())
+    if explicit_url is None:
+        from .custom_domain import load_custom_domain_config
+        custom_cfg = load_custom_domain_config()
+        if custom_cfg.get("enabled") and custom_cfg.get("url"):
+            candidates.append(str(custom_cfg["url"]).strip())
     if state is not None:
         configured = state.config.get("public_url")
         if isinstance(configured, str) and configured.strip():
             candidates.append(configured.strip())
-    env_url = os.environ.get("GEMINI_MCP_PUBLIC_URL", "").strip()
-    if env_url:
-        candidates.append(env_url)
+    for env_key in ("OPEN_COMPUTERUSE_PUBLIC_URL", "GEMINI_MCP_PUBLIC_URL"):
+        env_url = os.environ.get(env_key, "").strip()
+        if env_url:
+            candidates.append(env_url)
 
     for candidate in candidates:
         parsed = urlsplit(candidate)

@@ -638,6 +638,69 @@
                                         </StackPanel>
                                     </Border>
                                 </Grid>
+                                <Grid x:Name="PublicEntryModeRow" Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="PublicEntryModeLabel" Text="公网入口模式" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button x:Name="EntryModeStandardButton" Style="{StaticResource SmallActionButton}"
+                                                MinHeight="30" Padding="11,3,11,3" Margin="0,0,6,0">
+                                            <TextBlock x:Name="EntryModeStandardLabel" Text="内置隧道" FontSize="12"/>
+                                        </Button>
+                                        <Button x:Name="EntryModeCustomDomainButton" Style="{StaticResource SmallActionButton}"
+                                                MinHeight="30" Padding="11,3,11,3" Margin="0,0,6,0">
+                                            <TextBlock x:Name="EntryModeCustomDomainLabel" Text="自有域名" FontSize="12"/>
+                                        </Button>
+                                        <Button x:Name="EntryModeTailscaleButton" Style="{StaticResource SmallActionButton}"
+                                                MinHeight="30" Padding="11,3,11,3">
+                                            <TextBlock x:Name="EntryModeTailscaleLabel" Text="Tailscale Funnel" FontSize="12"/>
+                                        </Button>
+                                    </WrapPanel>
+                                </Grid>
+                                <Border x:Name="CustomDomainPanel" Visibility="Collapsed" Margin="0,10,0,0"
+                                        CornerRadius="10" Background="{StaticResource Inset}"
+                                        BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="12,10,12,10">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="CustomDomainUrlBox" Grid.Column="0" MinHeight="34" Margin="0,0,8,0"
+                                                     Padding="8,5,8,5" VerticalContentAlignment="Center"
+                                                     FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12"
+                                                     Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                                     AutomationProperties.Name="自有域名 HTTPS 地址"/>
+                                            <Button x:Name="CustomDomainSaveButton" Grid.Column="1" Style="{StaticResource PrimaryButton}"
+                                                    MinHeight="34" Padding="12,4,12,4" Margin="0,0,6,0">
+                                                <TextBlock x:Name="CustomDomainSaveLabel" Text="保存" FontSize="12"/>
+                                            </Button>
+                                            <Button x:Name="CustomDomainTestButton" Grid.Column="2" Style="{StaticResource SecondaryButton}"
+                                                    MinHeight="34" Padding="12,4,12,4">
+                                                <TextBlock x:Name="CustomDomainTestLabel" Text="检测连通" FontSize="12"/>
+                                            </Button>
+                                        </Grid>
+                                        <TextBlock x:Name="CustomDomainStatusText" Margin="0,7,0,0" FontSize="12"
+                                                   Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                                                   AutomationProperties.LiveSetting="Polite"/>
+                                        <Grid Margin="0,5,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="CustomDomainHintText" Grid.Column="0" FontSize="11.5"
+                                                       Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                                            <Button x:Name="CustomDomainLogButton" Grid.Column="1" Style="{StaticResource SmallActionButton}"
+                                                    MinHeight="28" Padding="10,2,10,2" VerticalAlignment="Center">
+                                                <TextBlock x:Name="CustomDomainLogLabel" Text="查看日志" FontSize="11.5"/>
+                                            </Button>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
                                 <Grid x:Name="AddressRow" Margin="0,12,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>

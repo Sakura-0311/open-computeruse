@@ -169,7 +169,7 @@ namespace OpenComputerUseDesktop
         {
             get
             {
-                return HasLocalEnv && (HasSshConfig || IsExtensionModeEnabled());
+                return HasLocalEnv && (HasSshConfig || IsExtensionModeEnabled() || CustomDomainSettings.IsCustomDomainEnabled());
             }
         }
 
@@ -202,6 +202,8 @@ namespace OpenComputerUseDesktop
         {
             get
             {
+                if (CustomDomainSettings.IsCustomDomainEnabled())
+                    return true;
                 return Root != null && File.Exists(StatePath("gateway.json")) &&
                     File.Exists(StatePath("public-url.dpapi"));
             }
@@ -269,7 +271,7 @@ namespace OpenComputerUseDesktop
                     SetState(LauncherMode.Faulted, false, MissingReason());
                     return;
                 }
-                if (!HasSshConfig && IsExtensionModeEnabled())
+                if (CustomDomainSettings.IsCustomDomainEnabled() || (!HasSshConfig && IsExtensionModeEnabled()))
                     localOnly = true;
             }
             else if (!HasLocalEnv)
@@ -754,6 +756,8 @@ namespace OpenComputerUseDesktop
 
         public string ReadPublicUrl()
         {
+            if (CustomDomainSettings.IsCustomDomainEnabled())
+                return CustomDomainSettings.Read().url;
             if (Mode == LauncherMode.Online && !String.IsNullOrEmpty(FallbackUrl)) return FallbackUrl;
             if (!HasUrl)
                 throw new InvalidOperationException(I18n.T("address.url_unconfigured"));

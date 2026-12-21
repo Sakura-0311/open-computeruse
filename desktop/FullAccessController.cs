@@ -100,7 +100,12 @@ namespace OpenComputerUseDesktop
         }
         internal string TunnelDisplay
         {
-            get { return endpoint == null ? I18n.T("state.unconfigured") : I18n.F("tile.tunnel_ssh_fmt", TunnelPort.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+            get
+            {
+                if (CustomDomainSettings.IsCustomDomainEnabled())
+                    return I18n.T("cd.mode_short");
+                return endpoint == null ? I18n.T("state.unconfigured") : I18n.F("tile.tunnel_ssh_fmt", TunnelPort.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
         }
 
         private static string ShimPath
@@ -358,6 +363,8 @@ namespace OpenComputerUseDesktop
 
         private void StartTunnelSupervisor()
         {
+            if (CustomDomainSettings.IsCustomDomainEnabled())
+                return;
             if (endpoint == null || tunnelSupervisor != null || disposed || stopRequested)
                 return;
             tunnelSupervisorAttempted = true;

@@ -270,6 +270,21 @@ namespace OpenComputerUseDesktop
         private bool tailscaleExtensionActive;
         private bool tailscaleActionInProgress;
         private string tailscaleErrorOverride;
+        private readonly Button entryModeStandardButton;
+        private readonly Button entryModeCustomDomainButton;
+        private readonly Button entryModeTailscaleButton;
+        private readonly Border customDomainPanel;
+        private readonly TextBox customDomainUrlBox;
+        private readonly Button customDomainSaveButton;
+        private readonly Button customDomainTestButton;
+        private readonly Button customDomainLogButton;
+        private readonly TextBlock customDomainStatusText;
+        private readonly TextBlock customDomainHintText;
+        private readonly DispatcherTimer customDomainTimer;
+        private CustomDomainConfig customDomainConfig;
+        private CustomDomainProbeResult customDomainProbe;
+        private bool customDomainPanelRequested;
+        private int customDomainProbeInProgress;
         private WinForms.NotifyIcon trayIcon;
         private WinForms.ContextMenuStrip trayMenu;
         private WinForms.ToolStripMenuItem trayOpenItem;
@@ -418,6 +433,31 @@ namespace OpenComputerUseDesktop
             tailscaleUrlText = Find<TextBox>("TailscaleUrlText");
             tailscaleCopyButton = Find<Button>("TailscaleCopyButton");
             tailscaleCopyLabel = Find<TextBlock>("TailscaleCopyLabel");
+            entryModeStandardButton = Find<Button>("EntryModeStandardButton");
+            entryModeCustomDomainButton = Find<Button>("EntryModeCustomDomainButton");
+            entryModeTailscaleButton = Find<Button>("EntryModeTailscaleButton");
+            customDomainPanel = Find<Border>("CustomDomainPanel");
+            customDomainUrlBox = Find<TextBox>("CustomDomainUrlBox");
+            customDomainSaveButton = Find<Button>("CustomDomainSaveButton");
+            customDomainTestButton = Find<Button>("CustomDomainTestButton");
+            customDomainLogButton = Find<Button>("CustomDomainLogButton");
+            customDomainStatusText = Find<TextBlock>("CustomDomainStatusText");
+            customDomainHintText = Find<TextBlock>("CustomDomainHintText");
+            customDomainTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+            customDomainTimer.Tick += delegate { ProbeCustomDomainAsync(false); };
+            customDomainConfig = CustomDomainSettings.MigrateFromLegacyEnv(runtime.Root);
+            customDomainPanelRequested = customDomainConfig.enabled;
+            if (customDomainConfig.enabled)
+                runtime.Recheck();
+            customDomainUrlBox.Text = customDomainConfig.url ?? "";
+            entryModeStandardButton.Click += delegate { SelectPublicEntryMode("standard"); };
+            entryModeCustomDomainButton.Click += delegate { SelectPublicEntryMode("custom_domain"); };
+            entryModeTailscaleButton.Click += delegate { SelectPublicEntryMode("tailscale_funnel"); };
+            customDomainSaveButton.Click += delegate { SaveCustomDomain(); };
+            customDomainTestButton.Click += delegate { ProbeCustomDomainAsync(true); };
+            customDomainLogButton.Click += delegate {
+                if (!TunnelRecoverySettings.OpenLog(runtime.Root)) ShowAddressError(I18n.T("tunnel.log_missing"));
+            };
             var autoFallback = Find<CheckBox>("TunnelAutoFallbackToggle");
             autoFallback.IsChecked = TunnelRecoverySettings.AutoFallback;
             autoFallback.Click += delegate {
@@ -610,6 +650,7 @@ namespace OpenComputerUseDesktop
                 oauthCountdownTimer.Stop();
                 CloseOAuthConsentWindow();
                 fullAccessTunnelTimer.Stop();
+                customDomainTimer.Stop();
                 updateCheckTimer.Stop();
                 if (breathingActive)
                     breathing.Stop(statusDot);
@@ -739,6 +780,16 @@ namespace OpenComputerUseDesktop
             AutomationProperties.SetName(persistFullTokensToggle, I18n.T("full.persist_tokens"));
             Find<TextBlock>("AddressTitle").Text = I18n.T("address.title");
             AutomationProperties.SetName(address, I18n.T("address.box_name"));
+            Find<TextBlock>("PublicEntryModeLabel").Text = I18n.T("cd.mode_label");
+            Find<TextBlock>("EntryModeStandardLabel").Text = I18n.T("cd.mode_standard");
+            Find<TextBlock>("EntryModeCustomDomainLabel").Text = I18n.T("cd.mode_custom");
+            Find<TextBlock>("EntryModeTailscaleLabel").Text = I18n.T("cd.mode_tailscale");
+            Find<TextBlock>("CustomDomainSaveLabel").Text = I18n.T("cd.btn_save");
+            Find<TextBlock>("CustomDomainTestLabel").Text = I18n.T("cd.btn_test");
+            Find<TextBlock>("CustomDomainLogLabel").Text = I18n.T("tunnel.view_log");
+            customDomainHintText.Text = I18n.T("cd.hint");
+            AutomationProperties.SetName(customDomainUrlBox, I18n.T("cd.url_box_name"));
+            RefreshCustomDomainUi();
             Find<TextBlock>("ConnectorTitle").Text = I18n.T("connector.title");
             Find<TextBlock>("BarModeLabel").Text = I18n.T("bar.mode");
             Find<TextBlock>("BarLocalLabel").Text = I18n.T("tile.local_label");
@@ -1523,20 +1574,67 @@ namespace OpenComputerUseDesktop
             local.Text = runtime.LocalReady ? I18n.T("state.running") : state == LauncherMode.Starting ? I18n.T("state.starting_short") : I18n.T("state.not_running");
             local.Foreground = runtime.LocalReady ? OnlineInk : state == LauncherMode.Starting ? PendingInk : Muted;
             var tunnel = Find<TextBlock>("TunnelState");
-            tunnel.Text = tunnelText;
-            tunnel.Foreground = state == LauncherMode.Online ? OnlineInk :
-                state == LauncherMode.Connecting || state == LauncherMode.Reconnecting ? PendingInk : Muted;
-            UpdateTopStatusBar(
-                false,
-                local.Text,
-                runtime.LocalReady ? SemanticTone.Ok : (state == LauncherMode.Starting ? SemanticTone.Progress : SemanticTone.Neutral),
-                tunnelText,
-                state == LauncherMode.Online ? SemanticTone.Ok : (state == LauncherMode.Connecting || state == LauncherMode.Reconnecting ? SemanticTone.Progress : SemanticTone.Neutral),
-                state == LauncherMode.Online ? I18n.T("bar.entry_verified") : I18n.T("bar.entry_unverified"),
-                state == LauncherMode.Online ? SemanticTone.Ok : SemanticTone.Neutral);
-            UpdateEntryBadge(
-                state == LauncherMode.Online ? I18n.T("bar.entry_verified") : I18n.T("bar.entry_unverified"),
-                state == LauncherMode.Online ? SemanticTone.Ok : SemanticTone.Neutral);
+            if (CustomDomainActive)
+            {
+                if (runtime.LocalReady)
+                {
+                    if (!customDomainTimer.IsEnabled)
+                    {
+                        customDomainTimer.Start();
+                        ProbeCustomDomainAsync(false);
+                    }
+                }
+                else if (customDomainTimer.IsEnabled)
+                {
+                    customDomainTimer.Stop();
+                    customDomainProbe = null;
+                }
+                SemanticTone cdTunnelTone;
+                string cdEntryText;
+                SemanticTone cdEntryTone;
+                string cdHeroDetail;
+                EvaluateCustomDomainLights(runtime.LocalReady, out tunnelText, out cdTunnelTone, out cdEntryText, out cdEntryTone, out cdHeroDetail);
+                if (runtime.LocalReady && !String.IsNullOrEmpty(cdHeroDetail))
+                {
+                    description.Text = cdHeroDetail;
+                    heroState.Text = (customDomainProbe != null && customDomainProbe.Ok)
+                        ? I18n.T("state.connected")
+                        : (customDomainProbe != null ? I18n.T("state.failed") : I18n.T("state.checking"));
+                }
+                tunnel.Text = tunnelText;
+                tunnel.Foreground = cdTunnelTone == SemanticTone.Ok ? OnlineInk :
+                    cdTunnelTone == SemanticTone.Progress ? PendingInk :
+                    cdTunnelTone == SemanticTone.Error ? ErrorInk : Muted;
+                Find<TextBlock>("TunnelAddress").Text = customDomainConfig.url;
+                UpdateTopStatusBar(
+                    false,
+                    local.Text,
+                    runtime.LocalReady ? SemanticTone.Ok : (state == LauncherMode.Starting ? SemanticTone.Progress : SemanticTone.Neutral),
+                    tunnelText,
+                    cdTunnelTone,
+                    cdEntryText,
+                    cdEntryTone);
+                UpdateEntryBadge(cdEntryText, cdEntryTone);
+            }
+            else
+            {
+                if (customDomainTimer.IsEnabled)
+                    customDomainTimer.Stop();
+                tunnel.Text = tunnelText;
+                tunnel.Foreground = state == LauncherMode.Online ? OnlineInk :
+                    state == LauncherMode.Connecting || state == LauncherMode.Reconnecting ? PendingInk : Muted;
+                UpdateTopStatusBar(
+                    false,
+                    local.Text,
+                    runtime.LocalReady ? SemanticTone.Ok : (state == LauncherMode.Starting ? SemanticTone.Progress : SemanticTone.Neutral),
+                    tunnelText,
+                    state == LauncherMode.Online ? SemanticTone.Ok : (state == LauncherMode.Connecting || state == LauncherMode.Reconnecting ? SemanticTone.Progress : SemanticTone.Neutral),
+                    state == LauncherMode.Online ? I18n.T("bar.entry_verified") : I18n.T("bar.entry_unverified"),
+                    state == LauncherMode.Online ? SemanticTone.Ok : SemanticTone.Neutral);
+                UpdateEntryBadge(
+                    state == LauncherMode.Online ? I18n.T("bar.entry_verified") : I18n.T("bar.entry_unverified"),
+                    state == LauncherMode.Online ? SemanticTone.Ok : SemanticTone.Neutral);
+            }
 
             bool safeRunning = state == LauncherMode.Starting || state == LauncherMode.Connecting ||
                 state == LauncherMode.Online || state == LauncherMode.Reconnecting || state == LauncherMode.TunnelFailed;
@@ -1603,6 +1701,7 @@ namespace OpenComputerUseDesktop
             else if (fullAccessTunnelTimer.IsEnabled)
             {
                 fullAccessTunnelTimer.Stop();
+                customDomainTimer.Stop();
                 fullAccessTunnelStatus = runtime.HasUrl
                     ? FullAccessTunnelState.Disconnected : FullAccessTunnelState.Unconfigured;
                 fullAccessPublicAddress = null;
@@ -1680,23 +1779,66 @@ namespace OpenComputerUseDesktop
                 state == FullAccessMode.Launching ? PendingInk :
                 state == FullAccessMode.Faulted ? ErrorInk : Muted;
 
-            UpdateFullAccessTunnelView();
             var faLocalTone = (state == FullAccessMode.Running || externalListener) ? SemanticTone.Ok :
                 state == FullAccessMode.Launching ? SemanticTone.Progress :
                 state == FullAccessMode.Faulted ? SemanticTone.Error : SemanticTone.Neutral;
-            var faTunnelText = Find<TextBlock>("TunnelState").Text;
-            var faTunnelTone = effectiveTunnel == FullAccessTunnelState.Connected ? SemanticTone.Ok :
-                (effectiveTunnel == FullAccessTunnelState.Reconnecting || effectiveTunnel == FullAccessTunnelState.Checking) ? SemanticTone.Progress :
-                effectiveTunnel == FullAccessTunnelState.Unconfigured ? SemanticTone.Neutral : SemanticTone.Warn;
-            var faEntryText = effectiveTunnel == FullAccessTunnelState.Connected ? I18n.T("bar.entry_verified") :
-                effectiveTunnel == FullAccessTunnelState.Reconnecting ? I18n.T("bar.entry_reconnecting") :
-                effectiveTunnel == FullAccessTunnelState.Checking ? I18n.T("bar.entry_checking") :
-                I18n.T("bar.entry_unverified");
-            var faEntryTone = effectiveTunnel == FullAccessTunnelState.Connected ? SemanticTone.Ok :
-                (effectiveTunnel == FullAccessTunnelState.Reconnecting || effectiveTunnel == FullAccessTunnelState.Checking) ? SemanticTone.Progress :
-                SemanticTone.Neutral;
-            UpdateTopStatusBar(true, local.Text, faLocalTone, faTunnelText, faTunnelTone, faEntryText, faEntryTone);
-            UpdateEntryBadge(faEntryText, faEntryTone);
+            if (CustomDomainActive)
+            {
+                bool faReady = state == FullAccessMode.Running || externalListener;
+                if (faReady)
+                {
+                    if (!customDomainTimer.IsEnabled)
+                    {
+                        customDomainTimer.Start();
+                        ProbeCustomDomainAsync(false);
+                    }
+                }
+                else if (customDomainTimer.IsEnabled)
+                {
+                    customDomainTimer.Stop();
+                    customDomainProbe = null;
+                }
+                string cdTunnelText;
+                SemanticTone cdTunnelTone;
+                string cdEntryText;
+                SemanticTone cdEntryTone;
+                string cdHeroDetail;
+                EvaluateCustomDomainLights(faReady, out cdTunnelText, out cdTunnelTone, out cdEntryText, out cdEntryTone, out cdHeroDetail);
+                if (faReady && !String.IsNullOrEmpty(cdHeroDetail))
+                    description.Text = cdHeroDetail;
+                var tunnelBlk = Find<TextBlock>("TunnelState");
+                tunnelBlk.Text = cdTunnelText;
+                tunnelBlk.Foreground = cdTunnelTone == SemanticTone.Ok ? OnlineInk :
+                    cdTunnelTone == SemanticTone.Progress ? PendingInk :
+                    cdTunnelTone == SemanticTone.Error ? ErrorInk : Muted;
+                Find<TextBlock>("TunnelAddress").Text = customDomainConfig.url;
+                Find<TextBlock>("AddressMask").Text = (customDomainProbe != null && customDomainProbe.Ok)
+                    ? "https://••••••••••••/mcp"
+                    : I18n.T("cd.mask_checking");
+                fullAccessPublicAddress = (customDomainProbe != null && customDomainProbe.Ok) ? customDomainConfig.url : null;
+                fullAccessTunnelStatus = (customDomainProbe != null && customDomainProbe.Ok)
+                    ? FullAccessTunnelState.Connected
+                    : (faReady ? FullAccessTunnelState.Checking : FullAccessTunnelState.Disconnected);
+                UpdateTopStatusBar(true, local.Text, faLocalTone, cdTunnelText, cdTunnelTone, cdEntryText, cdEntryTone);
+                UpdateEntryBadge(cdEntryText, cdEntryTone);
+            }
+            else
+            {
+                UpdateFullAccessTunnelView();
+                var faTunnelText = Find<TextBlock>("TunnelState").Text;
+                var faTunnelTone = effectiveTunnel == FullAccessTunnelState.Connected ? SemanticTone.Ok :
+                    (effectiveTunnel == FullAccessTunnelState.Reconnecting || effectiveTunnel == FullAccessTunnelState.Checking) ? SemanticTone.Progress :
+                    effectiveTunnel == FullAccessTunnelState.Unconfigured ? SemanticTone.Neutral : SemanticTone.Warn;
+                var faEntryText = effectiveTunnel == FullAccessTunnelState.Connected ? I18n.T("bar.entry_verified") :
+                    effectiveTunnel == FullAccessTunnelState.Reconnecting ? I18n.T("bar.entry_reconnecting") :
+                    effectiveTunnel == FullAccessTunnelState.Checking ? I18n.T("bar.entry_checking") :
+                    I18n.T("bar.entry_unverified");
+                var faEntryTone = effectiveTunnel == FullAccessTunnelState.Connected ? SemanticTone.Ok :
+                    (effectiveTunnel == FullAccessTunnelState.Reconnecting || effectiveTunnel == FullAccessTunnelState.Checking) ? SemanticTone.Progress :
+                    SemanticTone.Neutral;
+                UpdateTopStatusBar(true, local.Text, faLocalTone, faTunnelText, faTunnelTone, faEntryText, faEntryTone);
+                UpdateEntryBadge(faEntryText, faEntryTone);
+            }
 
             bool fullRunning = state == FullAccessMode.Launching || state == FullAccessMode.Running;
             SyncHeroActionButton(true, fullRunning, state == FullAccessMode.Stopping, externalListener, false, fullAccess.CanStart);
@@ -1768,7 +1910,13 @@ namespace OpenComputerUseDesktop
                 HideAddress();
             if (!feedbackTimer.IsEnabled)
             {
-                if (FullAccess)
+                if (CustomDomainActive && customDomainProbe != null)
+                {
+                    addressFeedback.Text = customDomainProbe.Reason;
+                    addressFeedback.Foreground = customDomainProbe.Ok ? OnlineInk :
+                        (customDomainProbe.Category == "remote-disabled" ? AmberInk : ErrorInk);
+                }
+                else if (FullAccess)
                 {
                     var effectiveTunnel = EffectiveFullAccessTunnelState();
                     addressFeedback.Text = effectiveTunnel == FullAccessTunnelState.Connected
@@ -1780,12 +1928,13 @@ namespace OpenComputerUseDesktop
                             : effectiveTunnel == FullAccessTunnelState.Unconfigured
                                 ? I18n.T("address.full_feedback_unconfigured")
                                 : I18n.T("address.full_feedback_disconnected");
+                    addressFeedback.Foreground = Muted;
                 }
                 else
                 {
                     addressFeedback.Text = runtime.Reason == "fallback-online" ? I18n.T("tunnel.switched") : runtime.HasUrl ? AddressNotice : I18n.T("address.need_public_config");
+                    addressFeedback.Foreground = Muted;
                 }
-                addressFeedback.Foreground = Muted;
             }
         }
 
@@ -1816,6 +1965,7 @@ namespace OpenComputerUseDesktop
 
         private void ProbeFullAccessTunnel(object sender, EventArgs e)
         {
+            if (CustomDomainActive) { ProbeCustomDomainAsync(false); return; }
             if (FullAccess && SyncFullSupervisorAddress()) { UpdateAddressControls(); return; }
             if (!FullAccess || closing || Interlocked.CompareExchange(ref fullAccessProbeInProgress, 1, 0) != 0)
                 return;
@@ -3206,6 +3356,7 @@ namespace OpenComputerUseDesktop
                     tailscaleStatus.Foreground = Muted;
                 }
             }
+            RefreshCustomDomainUi();
         }
 
         private static bool TryCallTunnelExtensionEndpoint(
@@ -3666,6 +3817,277 @@ namespace OpenComputerUseDesktop
                 Find<TextBlock>("BarSidekickValue"),
                 I18n.T(on ? "sidekick.state_on" : "sidekick.state_off"),
                 on ? SemanticTone.Ok : SemanticTone.Neutral);
+        }
+
+        private bool CustomDomainActive
+        {
+            get { return customDomainConfig != null && customDomainConfig.enabled && !String.IsNullOrEmpty(customDomainConfig.url); }
+        }
+
+        private void EvaluateCustomDomainLights(
+            bool localRunning,
+            out string tunnelText,
+            out SemanticTone tunnelTone,
+            out string entryText,
+            out SemanticTone entryTone,
+            out string detailText)
+        {
+            if (!localRunning)
+            {
+                tunnelText = I18n.T("state.disconnected");
+                tunnelTone = SemanticTone.Neutral;
+                entryText = I18n.T("bar.entry_unverified");
+                entryTone = SemanticTone.Neutral;
+                detailText = "";
+                return;
+            }
+            if (customDomainProbe == null)
+            {
+                tunnelText = I18n.T("state.checking");
+                tunnelTone = SemanticTone.Progress;
+                entryText = I18n.T("bar.entry_checking");
+                entryTone = SemanticTone.Progress;
+                detailText = I18n.T("cd.status_checking");
+                return;
+            }
+            if (customDomainProbe.Ok && customDomainProbe.EntryVerified)
+            {
+                tunnelText = I18n.T("cd.mode_short");
+                tunnelTone = SemanticTone.Ok;
+                entryText = I18n.T("bar.entry_verified");
+                entryTone = SemanticTone.Ok;
+                detailText = customDomainProbe.Reason;
+                return;
+            }
+            if (customDomainProbe.Category == "remote-disabled")
+            {
+                tunnelText = I18n.T("cd.mode_short");
+                tunnelTone = SemanticTone.Ok;
+                entryText = I18n.T("cd.short_remote_disabled");
+                entryTone = SemanticTone.Warn;
+                detailText = customDomainProbe.Reason;
+                return;
+            }
+            tunnelText = CustomDomainSettings.ShortCategoryLabel(customDomainProbe.Category);
+            tunnelTone = SemanticTone.Error;
+            entryText = I18n.T("cd.entry_failed");
+            entryTone = SemanticTone.Error;
+            detailText = customDomainProbe.Reason;
+        }
+
+        private void RefreshCustomDomainUi()
+        {
+            bool showCustom = customDomainPanelRequested || CustomDomainActive;
+            customDomainPanel.Visibility = showCustom ? Visibility.Visible : Visibility.Collapsed;
+            var activeMode = showCustom ? "custom_domain" : (tailscaleExtensionActive ? "tailscale_funnel" : "standard");
+            ApplyEntryModeButtonStyle(entryModeStandardButton, activeMode == "standard");
+            ApplyEntryModeButtonStyle(entryModeCustomDomainButton, activeMode == "custom_domain");
+            ApplyEntryModeButtonStyle(entryModeTailscaleButton, activeMode == "tailscale_funnel");
+            if (customDomainProbe != null)
+            {
+                customDomainStatusText.Text = customDomainProbe.Reason;
+                customDomainStatusText.Foreground = customDomainProbe.Ok ? OnlineInk :
+                    (customDomainProbe.Category == "remote-disabled" ? AmberInk : ErrorInk);
+            }
+            else if (customDomainConfig != null && customDomainConfig.migrated_from_env && !String.IsNullOrEmpty(customDomainConfig.migrated_source))
+            {
+                customDomainStatusText.Text = I18n.F("cd.migrated_notice", customDomainConfig.migrated_source);
+                customDomainStatusText.Foreground = OnlineInk;
+            }
+            else if (CustomDomainActive)
+            {
+                customDomainStatusText.Text = I18n.F("cd.saved_ready", customDomainConfig.url);
+                customDomainStatusText.Foreground = Muted;
+            }
+            else
+            {
+                customDomainStatusText.Text = I18n.T("cd.empty_hint");
+                customDomainStatusText.Foreground = Muted;
+            }
+        }
+
+        private void ApplyEntryModeButtonStyle(Button button, bool active)
+        {
+            if (button == null) return;
+            button.Background = active ? Paint.Brush("#DFECDC") : Paint.Brush("#F3F6EE");
+            button.BorderBrush = active ? Paint.Brush("#4E7B64") : Paint.Brush("#D5DDD0");
+        }
+
+        private void SelectPublicEntryMode(string targetMode)
+        {
+            if (targetMode == "custom_domain")
+            {
+                customDomainPanelRequested = true;
+                if (!String.IsNullOrEmpty(customDomainConfig.url) && !customDomainConfig.enabled)
+                {
+                    try
+                    {
+                        customDomainConfig = CustomDomainSettings.Save(new CustomDomainConfig
+                        {
+                            enabled = true,
+                            url = customDomainConfig.url,
+                            migrated_from_env = customDomainConfig.migrated_from_env,
+                            migrated_source = customDomainConfig.migrated_source
+                        });
+                        runtime.Recheck();
+                        SyncCustomDomainWithHubAsync(true, customDomainConfig.url);
+                        ProbeCustomDomainAsync(true);
+                    }
+                    catch { }
+                }
+                RefreshCustomDomainUi();
+                UpdateSafeOrFullView();
+                FitLayout();
+                return;
+            }
+
+            customDomainPanelRequested = false;
+            customDomainProbe = null;
+            if (customDomainTimer.IsEnabled)
+                customDomainTimer.Stop();
+            if (customDomainConfig != null && customDomainConfig.enabled)
+            {
+                try
+                {
+                    customDomainConfig = CustomDomainSettings.Save(new CustomDomainConfig
+                    {
+                        enabled = false,
+                        url = customDomainConfig.url ?? "",
+                        migrated_from_env = false,
+                        migrated_source = ""
+                    });
+                    runtime.Recheck();
+                    SyncCustomDomainWithHubAsync(false, "");
+                }
+                catch { }
+            }
+            RefreshCustomDomainUi();
+            UpdateSafeOrFullView();
+            if (targetMode == "tailscale_funnel" && !tailscaleExtensionActive)
+                ToggleTailscaleExtension(this, new RoutedEventArgs());
+            FitLayout();
+        }
+
+        private void SaveCustomDomain()
+        {
+            string normalized;
+            string hostHeader;
+            string err;
+            if (!CustomDomainSettings.TryNormalizeUrl(customDomainUrlBox.Text, out normalized, out hostHeader, out err))
+            {
+                customDomainStatusText.Text = err;
+                customDomainStatusText.Foreground = ErrorInk;
+                return;
+            }
+            try
+            {
+                customDomainConfig = CustomDomainSettings.Save(new CustomDomainConfig
+                {
+                    enabled = true,
+                    url = normalized,
+                    migrated_from_env = false,
+                    migrated_source = ""
+                });
+                customDomainUrlBox.Text = normalized;
+                customDomainPanelRequested = true;
+                customDomainProbe = null;
+                CustomDomainSettings.AppendTunnelLog(runtime.Root, "已保存并启用自有域名入口：" + normalized);
+                runtime.Recheck();
+                SyncCustomDomainWithHubAsync(true, normalized);
+                RefreshCustomDomainUi();
+                UpdateSafeOrFullView();
+                UpdateAddressControls();
+                ProbeCustomDomainAsync(true);
+            }
+            catch (Exception ex)
+            {
+                customDomainStatusText.Text = ex.Message;
+                customDomainStatusText.Foreground = ErrorInk;
+            }
+        }
+
+        private void SyncCustomDomainWithHubAsync(bool enabled, string url)
+        {
+            Task.Run(delegate
+            {
+                try
+                {
+                    int port;
+                    string token;
+                    if (!TryReadHubEndpoint(out port, out token))
+                        return;
+                    var path = enabled ? "/_hub/admin/custom-domain/configure" : "/_hub/admin/custom-domain/disable";
+                    var req = (HttpWebRequest)WebRequest.Create(string.Format("http://127.0.0.1:{0}{1}", port, path));
+                    req.Method = "POST";
+                    req.Timeout = 4000;
+                    req.ReadWriteTimeout = 4000;
+                    req.Headers["Authorization"] = "Bearer " + token;
+                    req.ContentType = "application/json";
+                    var bodyBytes = enabled
+                        ? Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "url", url }, { "enabled", true } }))
+                        : Encoding.UTF8.GetBytes("{}");
+                    req.ContentLength = bodyBytes.Length;
+                    using (var s = req.GetRequestStream()) s.Write(bodyBytes, 0, bodyBytes.Length);
+                    using (var resp = (HttpWebResponse)req.GetResponse()) { }
+                }
+                catch { }
+            });
+        }
+
+        private void ProbeCustomDomainAsync(bool manual)
+        {
+            var targetUrl = manual ? (customDomainUrlBox.Text ?? "").Trim() : (customDomainConfig != null ? customDomainConfig.url : "");
+            if (String.IsNullOrEmpty(targetUrl))
+                return;
+            if (Interlocked.CompareExchange(ref customDomainProbeInProgress, 1, 0) != 0)
+                return;
+            if (manual)
+            {
+                customDomainStatusText.Text = I18n.T("cd.status_checking");
+                customDomainStatusText.Foreground = PendingInk;
+                customDomainTestButton.IsEnabled = false;
+            }
+            var rootSnapshot = runtime.Root;
+            Task.Run(() => CustomDomainSettings.Probe(targetUrl, rootSnapshot)).ContinueWith(task =>
+            {
+                var result = task.Status == TaskStatus.RanToCompletion
+                    ? task.Result
+                    : new CustomDomainProbeResult
+                    {
+                        Ok = false,
+                        TunnelConnected = false,
+                        EntryVerified = false,
+                        Category = "backend-unresponsive",
+                        Reason = CustomDomainSettings.Diagnostic("backend-unresponsive"),
+                        McpUrl = targetUrl
+                    };
+                if (window.Dispatcher.HasShutdownStarted || window.Dispatcher.HasShutdownFinished)
+                {
+                    Interlocked.Exchange(ref customDomainProbeInProgress, 0);
+                    return;
+                }
+                window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(delegate
+                {
+                    Interlocked.Exchange(ref customDomainProbeInProgress, 0);
+                    customDomainTestButton.IsEnabled = true;
+                    if (closing) return;
+                    ApplyCustomDomainProbeResult(result);
+                }));
+            });
+        }
+
+        internal void ApplyCustomDomainProbeResult(CustomDomainProbeResult result)
+        {
+            customDomainProbe = result;
+            RefreshCustomDomainUi();
+            UpdateSafeOrFullView();
+            UpdateAddressControls();
+        }
+
+        private void UpdateSafeOrFullView()
+        {
+            if (FullAccess) UpdateFullAccessView();
+            else UpdateSafeView();
         }
 
         private void UpdateTopStatusBar(

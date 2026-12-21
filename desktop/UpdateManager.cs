@@ -598,7 +598,7 @@ namespace OpenComputerUseDesktop
             sb.AppendLine("$LogPath = '" + logPath.Replace("'", "''") + "'");
             sb.AppendLine("$RestartExe = '" + restartExe.Replace("'", "''") + "'");
             sb.AppendLine("$PreservedDirs = @('.git', '.state', '.venv', '.venv-external-attempt', 'dist', 'work')");
-            sb.AppendLine("$PreservedFiles = @('policy.json', 'mcp-endpoint.json', 'oauth-clients.json', 'oauth-access-tokens.json', 'tunnel-extension.json', '.env')");
+            sb.AppendLine("$PreservedFiles = @('policy.json', 'mcp-endpoint.json', 'oauth-clients.json', 'oauth-access-tokens.json', 'tunnel-extension.json', 'custom-domain.json', '.env')");
             sb.AppendLine("$PreservedSuffixes = @('.dpapi', '.log', '.key', '.pem', '.sqlite', '.sqlite3', '.db')");
             sb.AppendLine("New-Item -ItemType Directory -Force -Path (Split-Path -Parent $LogPath) | Out-Null");
             sb.AppendLine("function Write-Log([string]$Msg) { Add-Content -LiteralPath $LogPath -Value \"[$((Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK'))] $Msg\" -Encoding UTF8 }");
