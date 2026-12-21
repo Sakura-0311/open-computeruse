@@ -19,6 +19,13 @@ namespace OpenComputerUseDesktop
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
         [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint vk);
+        [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+        private const int VoiceHotkeyId = 0x564F;
+        private const int WM_HOTKEY = 0x0312;
+        private const uint MOD_CONTROL = 0x0002;
+        private const uint MOD_SHIFT = 0x0004;
+        private const uint VK_SPACE = 0x20;
 
         private readonly TextBox instruction = new TextBox { MaxLength = 1200, MinWidth = 180 };
         private readonly TextBlock state = Label("");
@@ -31,6 +38,23 @@ namespace OpenComputerUseDesktop
         private readonly Button stop = Button("stop");
         private readonly Button settings = Button("settings");
         private readonly Button pinSubtitle = Button("subtitle_pin");
+        private readonly Button micBtn = Button("mic");
+        private readonly WaveformMeter waveform = new WaveformMeter();
+        private VoiceSettings voiceSettings;
+        private WaveRecorder recorder;
+        private bool voiceBusy;
+        private bool hotkeyRegistered;
+        private readonly ComboBox voiceRoute = new ComboBox();
+        private readonly ComboBox voiceLocalModel = new ComboBox();
+        private readonly TextBlock voiceModelStatus = Label("");
+        private readonly Button voiceDownloadBtn = Button("voice_download");
+        private readonly TextBox voiceCloudEndpoint = new TextBox { MaxLength = 400 };
+        private readonly TextBox voiceCloudModel = new TextBox { MaxLength = 120 };
+        private readonly PasswordBox voiceCloudKey = new PasswordBox { MaxLength = 1024 };
+        private readonly CheckBox voiceHotkeyCheck = new CheckBox { Margin = new Thickness(0, 4, 0, 4) };
+        private readonly TextBlock voiceDisclosure = Label("");
+        private readonly StackPanel voiceLocalPanel = new StackPanel();
+        private readonly StackPanel voiceCloudPanel = new StackPanel();
         private readonly StackPanel main = new StackPanel();
         private readonly WrapPanel clarifyPanel = new WrapPanel { Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
         private const int MaxSteps = 12;
@@ -144,7 +168,10 @@ namespace OpenComputerUseDesktop
             resumeBtn.Visibility = Visibility.Collapsed;
             resumeBtn.Background = ColorOf("#195A45");
             resumeBtn.Foreground = Brushes.White;
-            var buttons = Row(start, resumeBtn, pause, stop);
+            var buttons = Row(micBtn, waveform, start, resumeBtn, pause, stop);
+            micBtn.Background = ColorOf("#E4EDE8");
+            micBtn.Foreground = ColorOf("#1A4838");
+            micBtn.ToolTip = T("mic_hint");
             DockPanel.SetDock(buttons, Dock.Right);
             input.Children.Add(buttons);
             instruction.FontSize = 14;
@@ -186,6 +213,22 @@ namespace OpenComputerUseDesktop
                 subtitle.ApplySettings(subtitleSettings);
                 UpdatePinButton();
             };
+            voiceSettings = VoiceSettings.Read();
+            recorder = new WaveRecorder();
+            recorder.LevelChanged += delegate(double lvl) {
+                Dispatcher.BeginInvoke(new Action(delegate { waveform.Push(lvl); }));
+            };
+            micBtn.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs args) {
+                args.Handled = true;
+                StartVoiceCapture();
+            };
+            micBtn.PreviewMouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs args) {
+                args.Handled = true;
+                StopVoiceCaptureAndTranscribe();
+            };
+            micBtn.MouseLeave += delegate {
+                if (recorder != null && recorder.IsRecording) StopVoiceCaptureAndTranscribe();
+            };
             settings.Click += delegate { Configure(); };
             start.Click += delegate { Begin(false); };
             resumeBtn.Click += delegate { Begin(true); };
@@ -207,15 +250,20 @@ namespace OpenComputerUseDesktop
             inbox.Start();
             Closed += delegate {
                 inbox.Stop();
+                UnregisterVoiceHotkey();
+                if (recorder != null) { recorder.Dispose(); recorder = null; }
                 if (guideOverlay != null) { guideOverlay.ClearGuide(); guideOverlay.Close(); guideOverlay = null; }
                 if (subtitle != null) { subtitle.Close(); subtitle = null; }
             };
             SourceInitialized += delegate {
                 var handle = new WindowInteropHelper(this).Handle;
+                var src = HwndSource.FromHwnd(handle);
+                if (src != null) src.AddHook(WndProc);
                 if (!SetWindowDisplayAffinity(handle, 0x11) || !Excluded()) {
                     start.IsEnabled = false;
                     SetStatus("excluded");
                 }
+                RegisterVoiceHotkey();
                 Place(handle);
             };
             Closing += delegate(object sender, System.ComponentModel.CancelEventArgs args) {
@@ -363,6 +411,7 @@ namespace OpenComputerUseDesktop
             config.Children.Add(pixels);
             guideConfirmCheck.Content = T("guide_toggle");
             config.Children.Add(guideConfirmCheck);
+            BuildVoiceSettingsUI();
             BuildSubtitleSettingsUI();
             var grants = Button("remember");
             grants.HorizontalAlignment = HorizontalAlignment.Left;
@@ -393,6 +442,7 @@ namespace OpenComputerUseDesktop
                     subtitleSettings.Save();
                     if (subtitle != null) subtitle.ApplySettings(subtitleSettings);
                     UpdatePinButton();
+                    SaveVoiceSettingsFromUI();
                     ShowMain();
                 } catch { SetStatus("invalid"); }
             };
@@ -428,6 +478,7 @@ namespace OpenComputerUseDesktop
             subtitleOpacitySlider.Value = subtitleSettings.Opacity;
             subtitleFontValue.Text = ((int)Math.Round(subtitleSettings.FontSize)) + "px";
             subtitleOpacityValue.Text = ((int)Math.Round(subtitleSettings.Opacity * 100.0)) + "%";
+            LoadVoiceSettingsToUI();
             Disclosure();
             Place(new WindowInteropHelper(this).Handle);
         }
@@ -438,7 +489,8 @@ namespace OpenComputerUseDesktop
             if (phase == "waiting" || phase == "paused" || phase == "pick" || phase == "request"
                 || phase == "configure" || phase == "stale" || phase == "busy") {
                 background = "#FFF3D9"; stroke = "#C38D38"; foreground = "#694812";
-            } else if (phase == "observing" || phase == "planning" || phase == "executing" || phase == "feedback") {
+            } else if (phase == "observing" || phase == "planning" || phase == "executing" || phase == "feedback"
+                       || phase == "listening" || phase == "transcribing") {
                 background = "#E8F1F8"; stroke = "#5488B0"; foreground = "#244F71";
             } else if (phase == "unknown" || phase == "rejected" || phase == "failed" || phase == "offline"
                        || phase == "invalid" || phase == "excluded" || phase == "disconnected"
@@ -501,6 +553,253 @@ namespace OpenComputerUseDesktop
                         new Json { { "code", saved.Model } });
             } catch { SetStatus("offline"); }
             finally { incoming = null; }
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == WM_HOTKEY && wParam.ToInt32() == VoiceHotkeyId)
+            {
+                handled = true;
+                if (recorder != null && recorder.IsRecording) StopVoiceCaptureAndTranscribe();
+                else StartVoiceCapture();
+            }
+            return IntPtr.Zero;
+        }
+
+        private void RegisterVoiceHotkey()
+        {
+            UnregisterVoiceHotkey();
+            if (voiceSettings == null || !voiceSettings.HotkeyEnabled || !voiceSettings.Valid()) return;
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            hotkeyRegistered = RegisterHotKey(hwnd, VoiceHotkeyId, MOD_CONTROL | MOD_SHIFT, VK_SPACE);
+        }
+
+        private void UnregisterVoiceHotkey()
+        {
+            if (!hotkeyRegistered) return;
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero) UnregisterHotKey(hwnd, VoiceHotkeyId);
+            hotkeyRegistered = false;
+        }
+
+        private void BuildVoiceSettingsUI()
+        {
+            var header = Label(T("voice_title"));
+            header.FontWeight = FontWeights.SemiBold;
+            header.Margin = new Thickness(0, 10, 0, 2);
+            config.Children.Add(header);
+            voiceRoute.ItemsSource = new[] { T("voice_route_none"), T("voice_route_local"), T("voice_route_cloud") };
+            voiceRoute.Margin = new Thickness(0, 3, 0, 6);
+            voiceRoute.Padding = new Thickness(7, 5, 7, 5);
+            voiceRoute.SelectionChanged += delegate { UpdateVoiceRoutePanels(); };
+            config.Children.Add(voiceRoute);
+
+            voiceLocalModel.ItemsSource = new[] { "tiny", "base", "small" };
+            voiceLocalModel.Margin = new Thickness(0, 3, 0, 4);
+            voiceLocalModel.SelectionChanged += delegate { RefreshLocalVoiceStatus(); };
+            voiceLocalPanel.Children.Add(Label(T("voice_local_model")));
+            voiceLocalPanel.Children.Add(voiceLocalModel);
+            var statusRow = new DockPanel { Margin = new Thickness(0, 2, 0, 4) };
+            voiceDownloadBtn.Margin = new Thickness(6, 0, 0, 0);
+            voiceDownloadBtn.Click += async delegate {
+                int port;
+                string bearer;
+                if (!DesktopView.TryReadHubEndpoint(out port, out bearer)) { voiceModelStatus.Text = T("offline"); return; }
+                string m = Convert.ToString(voiceLocalModel.SelectedItem ?? "tiny");
+                voiceDownloadBtn.IsEnabled = false;
+                voiceModelStatus.Text = T("voice_downloading");
+                try {
+                    var res = await VoiceTranscriber.DownloadLocalModel(port, bearer, m, CancellationToken.None);
+                    bool ok = res != null && res.ContainsKey("ok") && (bool)res["ok"];
+                    voiceModelStatus.Text = ok ? T("voice_model_ready") : T("voice_download_failed");
+                } catch { voiceModelStatus.Text = T("voice_download_failed"); }
+                finally { voiceDownloadBtn.IsEnabled = true; }
+            };
+            DockPanel.SetDock(voiceDownloadBtn, Dock.Right);
+            statusRow.Children.Add(voiceDownloadBtn);
+            statusRow.Children.Add(voiceModelStatus);
+            voiceLocalPanel.Children.Add(statusRow);
+            config.Children.Add(voiceLocalPanel);
+
+            voiceCloudPanel.Children.Add(Label("STT URL · /audio/transcriptions"));
+            voiceCloudEndpoint.Margin = new Thickness(0, 2, 0, 6);
+            voiceCloudEndpoint.Padding = new Thickness(7, 4, 7, 4);
+            voiceCloudEndpoint.TextChanged += delegate { UpdateVoiceDisclosure(); };
+            voiceCloudPanel.Children.Add(voiceCloudEndpoint);
+            voiceCloudPanel.Children.Add(Label(T("model")));
+            voiceCloudModel.Margin = new Thickness(0, 2, 0, 6);
+            voiceCloudModel.Padding = new Thickness(7, 4, 7, 4);
+            voiceCloudPanel.Children.Add(voiceCloudModel);
+            voiceCloudPanel.Children.Add(Label("STT API key · DPAPI"));
+            voiceCloudKey.Margin = new Thickness(0, 2, 0, 6);
+            voiceCloudKey.Padding = new Thickness(7, 4, 7, 4);
+            voiceCloudPanel.Children.Add(voiceCloudKey);
+            config.Children.Add(voiceCloudPanel);
+
+            voiceHotkeyCheck.Content = T("voice_hotkey");
+            config.Children.Add(voiceHotkeyCheck);
+            voiceDisclosure.Margin = new Thickness(0, 2, 0, 6);
+            voiceDisclosure.FontSize = 12;
+            config.Children.Add(voiceDisclosure);
+        }
+
+        private void LoadVoiceSettingsToUI()
+        {
+            voiceRoute.SelectedIndex = voiceSettings.Configured ? voiceSettings.Route : 1;
+            voiceLocalModel.SelectedItem = string.IsNullOrEmpty(voiceSettings.LocalModel) ? "tiny" : voiceSettings.LocalModel;
+            voiceCloudEndpoint.Text = voiceSettings.CloudEndpoint ?? "https://api.openai.com/v1/audio/transcriptions";
+            voiceCloudModel.Text = voiceSettings.CloudModel ?? "whisper-1";
+            voiceCloudKey.Clear();
+            voiceHotkeyCheck.IsChecked = voiceSettings.HotkeyEnabled;
+            UpdateVoiceRoutePanels();
+        }
+
+        private void UpdateVoiceRoutePanels()
+        {
+            int idx = voiceRoute.SelectedIndex;
+            voiceLocalPanel.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
+            voiceCloudPanel.Visibility = idx == 2 ? Visibility.Visible : Visibility.Collapsed;
+            UpdateVoiceDisclosure();
+            if (idx == 1) RefreshLocalVoiceStatus();
+        }
+
+        private void UpdateVoiceDisclosure()
+        {
+            int idx = voiceRoute.SelectedIndex;
+            if (idx == 1) voiceDisclosure.Text = T("voice_privacy_local");
+            else if (idx == 2)
+            {
+                Uri uri;
+                string host = Uri.TryCreate(voiceCloudEndpoint.Text.Trim(), UriKind.Absolute, out uri) ? uri.Host : voiceCloudEndpoint.Text.Trim();
+                voiceDisclosure.Text = I18n.F("bar.voice_privacy_cloud", host);
+            }
+            else voiceDisclosure.Text = T("voice_unconfigured");
+        }
+
+        private async void RefreshLocalVoiceStatus()
+        {
+            int port;
+            string bearer;
+            if (!DesktopView.TryReadHubEndpoint(out port, out bearer)) { voiceModelStatus.Text = T("offline"); return; }
+            string m = Convert.ToString(voiceLocalModel.SelectedItem ?? "tiny");
+            try {
+                var st = await VoiceTranscriber.LocalStatus(port, bearer, m, CancellationToken.None);
+                bool ready = st != null && st.ContainsKey("model_ready") && (bool)st["model_ready"];
+                voiceModelStatus.Text = ready ? T("voice_model_ready") : T("voice_model_missing");
+            } catch { voiceModelStatus.Text = T("voice_model_missing"); }
+        }
+
+        private void SaveVoiceSettingsFromUI()
+        {
+            int idx = voiceRoute.SelectedIndex;
+            if (idx <= 0)
+            {
+                voiceSettings = new VoiceSettings();
+                try { VoiceSettings.Clear(); } catch { }
+                UnregisterVoiceHotkey();
+                return;
+            }
+            var next = new VoiceSettings
+            {
+                Configured = true,
+                Route = idx,
+                LocalModel = Convert.ToString(voiceLocalModel.SelectedItem ?? "tiny"),
+                CloudEndpoint = voiceCloudEndpoint.Text.Trim(),
+                CloudModel = voiceCloudModel.Text.Trim(),
+                CloudKey = voiceCloudKey.Password.Trim(),
+                HotkeyEnabled = voiceHotkeyCheck.IsChecked == true
+            };
+            if (next.Route == 2 && next.CloudEndpoint == voiceSettings.CloudEndpoint && next.CloudKey.Length == 0)
+                next.CloudKey = voiceSettings.CloudKey;
+            if (next.Valid())
+            {
+                try { next.Save(); voiceSettings = next; } catch { }
+            }
+            RegisterVoiceHotkey();
+        }
+
+        private void StartVoiceCapture()
+        {
+            if (voiceBusy || recorder == null || recorder.IsRecording) return;
+            if (voiceSettings == null || !voiceSettings.Valid())
+            {
+                SetStatus("configure", T("voice_unconfigured"));
+                if (subtitle != null) subtitle.ShowMessage(T("voice_unconfigured"), "", false);
+                return;
+            }
+            if (!recorder.Start())
+            {
+                SetStatus("failed", T("voice_mic_error"));
+                return;
+            }
+            waveform.Reset();
+            waveform.Visibility = Visibility.Visible;
+            micBtn.Background = ColorOf("#FBE7DD");
+            micBtn.Foreground = ColorOf("#902E19");
+            SetStatus("listening", StepPrefix() + T("listening"));
+            if (subtitle != null && cancel == null) subtitle.ShowMessage("正在聆听…", "", true);
+        }
+
+        private async void StopVoiceCaptureAndTranscribe()
+        {
+            if (recorder == null || !recorder.IsRecording) return;
+            byte[] wav = recorder.StopAndBuildWav();
+            waveform.Visibility = Visibility.Collapsed;
+            micBtn.Background = ColorOf("#E4EDE8");
+            micBtn.Foreground = ColorOf("#1A4838");
+            if (wav == null || wav.Length < 44) return;
+            voiceBusy = true;
+            SetStatus("transcribing", StepPrefix() + T("transcribing"));
+            try
+            {
+                var res = await VoiceTranscriber.Transcribe(voiceSettings, wav, CancellationToken.None);
+                bool ok = res != null && res.ContainsKey("ok") && (bool)res["ok"];
+                if (!ok)
+                {
+                    string err = (res != null && res.ContainsKey("error")) ? Convert.ToString(res["error"]) : "failed";
+                    string msg = err == "model_not_downloaded" ? T("voice_model_missing") : T("voice_stt_failed");
+                    SetStatus("failed", msg);
+                    if (subtitle != null && cancel == null) subtitle.ShowMessage(msg, "", false);
+                    return;
+                }
+                string text = (res.ContainsKey("text") ? Convert.ToString(res["text"]) : "").Trim();
+                if (text.Length == 0)
+                {
+                    SetStatus(cancel != null ? "executing" : "idle", T("voice_empty"));
+                    return;
+                }
+                // Highest priority: voice "停" stops immediately in any state.
+                if (SubtitleSanitizer.IsStopPhrase(text))
+                {
+                    instruction.Clear();
+                    if (cancel != null) Interrupt("stop");
+                    else if (taskPaused) ResetPausedTask();
+                    else if (subtitle != null) subtitle.ShowStopped();
+                    SetStatus("stopped", T("stopped"));
+                    return;
+                }
+                if (cancel != null)
+                {
+                    // Mid-task voice question: answer via subtitle without stopping the task.
+                    AnswerMidTaskQuestion(text);
+                    return;
+                }
+                // Echo recognized text first so the user can edit or cancel before executing.
+                instruction.Text = text;
+                instruction.Focus();
+                instruction.CaretIndex = text.Length;
+                SetStatus("idle", T("voice_echo"));
+                if (subtitle != null) subtitle.ShowMessage("我听到：「" + text + "」，可修改后执行", "", false);
+            }
+            catch
+            {
+                SetStatus("failed", T("voice_stt_failed"));
+            }
+            finally
+            {
+                voiceBusy = false;
+            }
         }
 
         private void ClearClarify()

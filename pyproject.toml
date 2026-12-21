@@ -49,6 +49,9 @@ capture = [
 vision = [
     "opencv-python-headless==5.1.0.95",
 ]
+voice = [
+    "faster-whisper==1.2.1",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/open_computeruse", "src/gemini_computer_use"]

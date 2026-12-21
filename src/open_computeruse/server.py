@@ -365,6 +365,7 @@ class BearerGate:
         self.admin_swarm_pause_handler = admin_swarm_pause_handler
         self.admin_tokens_handler = admin_tokens_handler
         self.text_steps = text_steps
+        self.voice_engine = None
         self.full_access_tokens = full_access_tokens
         self.transport_security = transport_security
         self.default_public_mcp_url = default_public_mcp_url or (oauth.endpoints.public_mcp_url if oauth is not None else None)
@@ -549,6 +550,46 @@ class BearerGate:
                     await Response(status_code=400)(scope, receive, send)
                     return
                 payload = await self.text_steps.handle(command)
+                await JSONResponse(payload, headers={"Cache-Control": "no-store"})(scope, receive, send)
+                return
+            if scope["path"] in {"/_hub/admin/voice-status", "/_hub/admin/voice-download", "/_hub/admin/voice-transcribe"}:
+                if self.text_steps is None or self.full_access is not None or self.client_credentials:
+                    await Response(status_code=403)(scope, receive, send)
+                    return
+                limit = 10 * 1024 * 1024 if scope["path"].endswith("/voice-transcribe") else 4096
+                raw = bytearray()
+                while True:
+                    event = await receive()
+                    if event["type"] != "http.request":
+                        return
+                    raw.extend(event.get("body", b""))
+                    if len(raw) > limit:
+                        await Response(status_code=413)(scope, receive, send)
+                        return
+                    if not event.get("more_body"):
+                        break
+                try:
+                    command = json.loads(raw) if raw else {}
+                    if not isinstance(command, dict):
+                        raise ValueError
+                except (ValueError, RecursionError):
+                    await Response(status_code=400)(scope, receive, send)
+                    return
+                from .voice_stt import LocalWhisperEngine, decode_audio_request
+                if self.voice_engine is None:
+                    self.voice_engine = LocalWhisperEngine()
+                model = command.get("model") if isinstance(command.get("model"), str) else "tiny"
+                if scope["path"].endswith("/voice-status"):
+                    payload = self.voice_engine.status(model)
+                elif scope["path"].endswith("/voice-download"):
+                    payload = await asyncio.to_thread(self.voice_engine.download_model, model)
+                else:
+                    try:
+                        audio_bytes, model_name, language = decode_audio_request(command)
+                    except (ValueError, TypeError):
+                        await JSONResponse({"ok": False, "error": "invalid_audio"}, status_code=400)(scope, receive, send)
+                        return
+                    payload = await asyncio.to_thread(self.voice_engine.transcribe, audio_bytes, model_name, language)
                 await JSONResponse(payload, headers={"Cache-Control": "no-store"})(scope, receive, send)
                 return
             if scope["path"] == "/_hub/admin/release-all-locks":
