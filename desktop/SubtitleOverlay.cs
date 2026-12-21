@@ -110,7 +110,8 @@ namespace OpenComputerUseDesktop
 
         private static readonly string[] StopPhrases = new string[]
         {
-            "停", "停下", "停止", "别动", "快停", "停下来", "暂停一下", "给我停", "马上停", "立刻停", "住手",
+            "停", "停下", "停止", "停止操作", "停止任务", "停止执行", "停下吧", "暂停任务",
+            "别动", "快停", "停下来", "暂停一下", "给我停", "马上停", "立刻停", "住手",
             "stop", "cancel", "abort", "halt", "stop now", "please stop"
         };
 

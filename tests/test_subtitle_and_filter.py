@@ -65,6 +65,8 @@ class Harness {
         Check(detail != null && detail.Contains("第三句"), "C# detail must preserve full text");
 
         Check(SubtitleSanitizer.IsStopPhrase("停！"), "C# stop phrase zh");
+        Check(SubtitleSanitizer.IsStopPhrase("停止操作"), "C# stop phrase zh variant");
+        Check(SubtitleSanitizer.IsStopPhrase("停止任务"), "C# stop phrase zh task");
         Check(SubtitleSanitizer.IsStopPhrase("STOP"), "C# stop phrase en");
         Check(!SubtitleSanitizer.IsStopPhrase("帮我停在首页看看"), "C# non-stop phrase");
 
@@ -121,7 +123,7 @@ class SubtitleFilterTests(unittest.TestCase):
             self.assertNotIn(bad, text)
 
     def test_stop_phrases(self):
-        for phrase in ("停", "停下！", "停止", "别动。", "stop", "Cancel!", "  ABORT "):
+        for phrase in ("停", "停下！", "停止", "停止操作", "停止任务", "停止执行", "别动。", "stop", "Cancel!", "  ABORT "):
             with self.subTest(phrase=phrase):
                 self.assertTrue(is_stop_phrase(phrase))
         for phrase in ("帮我点击保存", "不要停在登录页", "Stop recording and save file"):
