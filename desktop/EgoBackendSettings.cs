@@ -49,7 +49,18 @@ namespace OpenComputerUseDesktop
                 var programFiles = Environment.GetEnvironmentVariable("ProgramW6432");
                 if (String.IsNullOrWhiteSpace(programFiles))
                     programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-                return File.Exists(Path.Combine(programFiles, "Citro Labs", "ego lite", "Application", "0.6.5.39", "ego-browser.exe"));
+                var app = Path.Combine(programFiles, "Citro Labs", "ego lite", "Application");
+                if (!Directory.Exists(app)) return false;
+                Version highest = null;
+                foreach (var dir in Directory.GetDirectories(app))
+                {
+                    Version version;
+                    var name = Path.GetFileName(dir);
+                    if (name.Split('.').Length != 4 || !Version.TryParse(name, out version)) continue;
+                    if (!File.Exists(Path.Combine(dir, "ego-browser.exe"))) continue;
+                    if (highest == null || version.CompareTo(highest) > 0) highest = version;
+                }
+                return new Version(0, 6, 5, 39).Equals(highest);
             }
             catch (Exception ex) { if (!ApprovalScopeSettingsStore.IsSettingsError(ex)) throw; }
             return false;
