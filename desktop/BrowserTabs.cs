@@ -13,7 +13,9 @@ namespace OpenComputerUseDesktop
         private int tabRead;
         private Dictionary<string, object> tabChecks;
         private bool updatingTabControls;
-        private readonly HashSet<string> automaticHostChecks = new HashSet<string>(StringComparer.Ordinal);
+        private bool tabBusy;
+        private bool tabRefreshPending;
+        private string tabFeedbackKey;
 
         private void InitializeTabs()
         {
@@ -53,7 +55,7 @@ namespace OpenComputerUseDesktop
         private void TranslateTabs()
         {
             Find<TextBlock>("TabTitle").Text = I18n.T("tabs.title");
-            Find<TextBlock>("TabHelp").Text = I18n.T("tabs.help");
+            Find<TextBlock>("TabHelp").Text = I18n.T("tabs.help") + " " + I18n.T("tabs.optional_site") + " " + I18n.T("tabs.os_boundary");
             foreach (var key in new[] {"Save", "Register", "Refresh", "Disable"})
                 Find<Button>("Tab" + key).Content = I18n.T("tabs." + key.ToLowerInvariant());
             Find<CheckBox>("TabEnabled").Content = I18n.T("tabs.master");
@@ -61,11 +63,16 @@ namespace OpenComputerUseDesktop
             Find<TextBlock>("TabConfirmationLabel").Text = I18n.T("tabs.confirmation_label");
             Find<ComboBoxItem>("TabLocalConfirmation").Content = I18n.T("tabs.confirmation_local");
             Find<ComboBoxItem>("TabDenyConfirmation").Content = I18n.T("tabs.confirmation_deny");
+            if (!String.IsNullOrEmpty(tabFeedbackKey)) Find<TextBlock>("TabFeedback").Text = I18n.T(tabFeedbackKey);
             UpdateTabStatus();
         }
 
         private async void LoadTabs(string action, bool enabled = false, bool fullEnabled = false, bool confirmed = false, string method = "local")
         {
+            if (closing) return;
+            if (tabBusy) { if (action == "read") tabRefreshPending = true; return; }
+            tabBusy = true;
+            var reconcile = false;
             var full = FullAccess;
             if (tabMode != full) Find<TextBox>("TabSites").Clear();
             tabMode = full;
@@ -78,7 +85,8 @@ namespace OpenComputerUseDesktop
             var card = Find<Border>("TabCard");
             card.IsEnabled = false;
             feedback.Text = "";
-            if (action == "read") tabChecks = null;
+            if (action != "verify") tabFeedbackKey = null;
+            if (action == "read" || action == "verify") tabChecks = null;
             UpdateTabStatus();
             try
             {
@@ -88,43 +96,77 @@ namespace OpenComputerUseDesktop
                 if (!(System.Threading.SynchronizationContext.Current is System.Windows.Threading.DispatcherSynchronizationContext))
                     await System.Windows.Threading.Dispatcher.Yield();
                 if (serial != tabRead || closing) return;
-                var result = await Task.Run(() => new ApprovalScopeSettingsStore(root).Tabs(full, action, value, browser, enabled, fullEnabled, confirmed, method));
+                var result = await Task.Run(() => new ApprovalScopeSettingsStore(root).Tabs(full, action == "verify" ? "read" : action, value, browser, enabled, fullEnabled, confirmed, method));
                 if (serial != tabRead || closing) return;
-                if (result.ContainsKey("error"))
+                object errorCode;
+                if (result.TryGetValue("error", out errorCode))
                 {
+                    tabFeedbackKey = String.Equals(errorCode as string, "invalid", StringComparison.Ordinal) && action == "save" ?
+                        "tabs.invalid" : String.Equals(errorCode as string, "confirm_full", StringComparison.Ordinal) ?
+                        "tabs.confirm_required" : "tabs.failed";
                     tabChecks = null;
-                    feedback.Text = I18n.T("tabs.invalid");
+                    reconcile = action != "read" && action != "verify";
                     return;
                 }
-                // Auto-prepare the Native Host per selected mode/browser once; this
+                // Auto-prepare only on user/environment read if prerequisites are missing; this
                 // never enables the profile, grants origins or approves full access.
-                var autoKey = root + "|" + full + "|" + browser;
-                if (action == "read" && !TabFlag(result, "host") && automaticHostChecks.Add(autoKey))
+                if (action == "read" && (!TabFlag(result, "host") || !TabFlag(result, "extension_present")))
                 {
                     try
                     {
                         var prepared = await Task.Run(() => new ApprovalScopeSettingsStore(root).Tabs(full, "auto", value, browser));
                         if (serial != tabRead || closing) return;
                         if (!prepared.ContainsKey("error")) result = prepared;
+                        else tabFeedbackKey = "tabs.registration_failed";
                     }
                     catch (Exception exception)
                     {
                         if (!ApprovalScopeSettingsStore.IsSettingsError(exception)) throw;
+                        tabFeedbackKey = "tabs.registration_failed";
                     }
                 }
                 tabChecks = result;
                 if (action != "register") sites.Text = (string)result["sites"];
-                if (action == "save" || action == "disable" || action == "set_switches") feedback.Text = I18n.T("tabs.restart");
+                if (action == "save") tabFeedbackKey = "tabs.restart";
+                else if (action == "disable")
+                    tabFeedbackKey = "tabs.profile_restored";
+                else if (action == "set_switches")
+                {
+                    object actualMethod;
+                    var matched = result.TryGetValue("confirmation_method", out actualMethod) &&
+                        String.Equals(actualMethod as string, method, StringComparison.Ordinal) &&
+                        TabFlag(result, "enabled") == enabled && TabFlag(result, "full_access_enabled") == fullEnabled;
+                    tabFeedbackKey = !matched ? "tabs.failed" :
+                        !enabled ? "tabs.revoked_now" : (full && !fullEnabled) || method == "deny" ? "tabs.restriction_now" : "tabs.restart";
+                }
                 UpdateTabStatus();
             }
             catch (Exception error)
             {
                 if (!ApprovalScopeSettingsStore.IsSettingsError(error)) throw;
-                if (serial == tabRead) { tabChecks = null; feedback.Text = I18n.T("tabs.failed"); }
+                if (serial == tabRead)
+                {
+                    tabChecks = null; tabFeedbackKey = "tabs.failed";
+                    reconcile = action != "read" && action != "verify";
+                }
             }
             finally
             {
-                if (serial == tabRead) { card.IsEnabled = true; UpdateTabStatus(); }
+                tabBusy = false;
+                if (serial == tabRead)
+                {
+                    card.IsEnabled = true; UpdateTabStatus(); feedback.Text = String.IsNullOrEmpty(tabFeedbackKey) ? "" : I18n.T(tabFeedbackKey);
+                    if (reconcile && !closing)
+                    {
+                        // Verify what is persisted even if the write response was lost.
+                        LoadTabs("verify");
+                    }
+                    else if (tabRefreshPending && !closing)
+                    {
+                        tabRefreshPending = false;
+                        LoadTabs("read");
+                    }
+                }
             }
         }
 
@@ -151,7 +193,7 @@ namespace OpenComputerUseDesktop
             finally { updatingTabControls = false; }
             if (state == null)
             {
-                view.Text = "";
+                view.Text = I18n.T("tabs.status_unknown");
                 Find<Button>("TabSave").IsEnabled = false;
                 Find<Button>("TabRegister").IsEnabled = true;
                 Find<Button>("TabDisable").IsEnabled = false;
@@ -188,8 +230,8 @@ namespace OpenComputerUseDesktop
             var missingSuffix = missing.Count > 0 ? " · " + I18n.T("tabs.missing") + " " + String.Join(", ", missing) : "";
             view.Text = !TabFlag(state, "enabled") ? I18n.T("tabs.master_off") + missingSuffix : FullAccess && !TabFlag(state, "full_access_enabled") ? I18n.T("tabs.full_off") + missingSuffix : connected && missing.Count == 0 ? I18n.T("tabs.connected")
                 : I18n.T("tabs.offline") + " · " + reason;
-            Find<Button>("TabRegister").IsEnabled = !(bool)state["host"] || !live;
-            Find<Button>("TabDisable").IsEnabled = TabFlag(state, "enabled") || (bool)state["profile"];
+            Find<Button>("TabRegister").IsEnabled = !(bool)state["host"] || !live || !TabFlag(state, "extension_present");
+            Find<Button>("TabDisable").IsEnabled = (bool)state["profile"] || (bool)state["origins"];
             Find<Button>("TabSave").IsEnabled = !(bool)state["override"];
         }
     }

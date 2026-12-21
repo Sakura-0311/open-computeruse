@@ -757,7 +757,7 @@
   "tabs.save": "Salva elenco dei siti consentiti",
   "tabs.register": "Registra Native Host",
   "tabs.refresh": "Ricontrolla",
-  "tabs.disable": "Disattiva estensione",
+  "tabs.disable": "Ripristina il profilo della modalità corrente",
   "tabs.missing": "Mancante o non valido",
   "tabs.service": "Avvia o riavvia il servizio in questa modalità",
   "tabs.extension": "Carica extension nel browser scelto. In attesa di riconnessione",
@@ -791,5 +791,14 @@
   "ego.failed": "Impossibile salvare o verificare la configurazione; controlla runtime e impostazioni.",
   "tabs.browser_missing": "Browser selezionato non rilevato.",
   "tabs.registration_failed": "Preparazione automatica del Native Host non riuscita. Verifica la configurazione e registralo manualmente.",
-  "tabs.bundle_missing": "Manca l’estensione del browser inclusa. Ripara il pacchetto locale prima della configurazione manuale."
+  "tabs.bundle_missing": "Manca l’estensione del browser inclusa. Ripara il pacchetto locale prima della configurazione manuale.",
+  "tabs.confirm_required": "È necessaria una conferma locale esplicita per attivare l’accesso completo.",
+  "tabs.revoked_now": "Accesso all’estensione revocato immediatamente. Riavvio solo per aggiornare il catalogo di strumenti pubblicato.",
+  "tabs.restriction_now": "Restrizione salvata e immediatamente attiva. Riavvio solo per aggiornare il catalogo di strumenti.",
+  "tabs.status_unknown": "Stato dell’estensione sconosciuto; ricontrolla le impostazioni.",
+  "tabs.wait_settings": "Attendi la fine dell’aggiornamento delle impostazioni del browser prima di cambiare modalità.",
+  "ego.mode_scope": "L’impostazione si applica alla modalità di console corrente. Disattivarla non modifica l’altra modalità. È supportato solo il runtime 0.6.5.39; la firma viene verificata prima dell’uso.",
+  "tabs.profile_restored": "Profilo della modalità corrente ripristinato; riavvia solo per aggiornare il catalogo. Usa l’interruttore principale per revocare immediatamente ogni accesso all’estensione.",
+  "tabs.optional_site": "La connessione del bridge non equivale a un permesso del browser per il sito. Su un sito già autorizzato da OCU, apri il popup dell’estensione installata e scegli esplicitamente Consenti questo sito.",
+  "tabs.os_boundary": "OCU controlla solo il proprio percorso di autorizzazione. L’accesso locale illimitato alla shell o al sistema operativo può aggirare questi controlli."
 }

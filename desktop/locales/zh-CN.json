@@ -757,7 +757,7 @@
   "tabs.save": "保存站点白名单",
   "tabs.register": "注册 Native Host",
   "tabs.refresh": "重新检查",
-  "tabs.disable": "关闭插件",
+  "tabs.disable": "恢复当前模式配置",
   "tabs.missing": "缺少或无效",
   "tabs.service": "请启动或重启当前模式的服务",
   "tabs.extension": "请在所选浏览器加载 extension，正在等待重连",
@@ -791,5 +791,14 @@
   "ego.failed": "无法保存或核验配置，请检查运行环境和设置。",
   "tabs.browser_missing": "未检测到所选浏览器。",
   "tabs.registration_failed": "Native Host 自动准备失败，请检查配置并手动注册。",
-  "tabs.bundle_missing": "随附的浏览器扩展缺失，请先修复本地安装包，再手动设置浏览器。"
+  "tabs.bundle_missing": "随附的浏览器扩展缺失，请先修复本地安装包，再手动设置浏览器。",
+  "tabs.confirm_required": "开启完全访问需明确本地确认。",
+  "tabs.revoked_now": "插件访问已立即撤销。仅刷新已发布工具目录时才需重启。",
+  "tabs.restriction_now": "限制已保存并立即生效。只有需要刷新工具目录时才重启。",
+  "tabs.status_unknown": "插件状态未知，请重新检查设置。",
+  "tabs.wait_settings": "请等待浏览器设置更新完成后切换模式。",
+  "ego.mode_scope": "本设置仅作用于当前控制台模式；关闭当前模式不会修改另一模式。仅支持运行时 0.6.5.39；使用前校验数字签名。",
+  "tabs.profile_restored": "当前模式配置已恢复，重启仅用于刷新工具目录。使用总开关立即撤销全部插件访问。",
+  "tabs.optional_site": "桥接已连接不等于浏览器站点权限已授权。请在 OCU 已授权站点打开已安装的扩展弹窗，明确选择「允许此站点」。",
+  "tabs.os_boundary": "OCU 仅控制自身授权路径。本机不受限 Shell/操作系统访问可能绕过这些控制。"
 }

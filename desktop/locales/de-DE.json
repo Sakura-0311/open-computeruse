@@ -757,7 +757,7 @@
   "tabs.save": "Website-Freigabeliste speichern",
   "tabs.register": "Native Host registrieren",
   "tabs.refresh": "Erneut prüfen",
-  "tabs.disable": "Erweiterung deaktivieren",
+  "tabs.disable": "Profil des aktuellen Modus wiederherstellen",
   "tabs.missing": "Fehlt oder ungültig",
   "tabs.service": "Dienst in diesem Modus starten oder neu starten",
   "tabs.extension": "extension im gewählten Browser laden. Warte auf Verbindung",
@@ -791,5 +791,14 @@
   "ego.failed": "Konfiguration konnte nicht gespeichert oder überprüft werden; Laufzeit und Einstellungen prüfen.",
   "tabs.browser_missing": "Ausgewählter Browser nicht erkannt.",
   "tabs.registration_failed": "Automatische Vorbereitung des Native Hosts fehlgeschlagen. Konfiguration prüfen und manuell registrieren.",
-  "tabs.bundle_missing": "Die mitgelieferte Browser-Erweiterung fehlt. Lokales Paket vor manueller Browsereinrichtung reparieren."
+  "tabs.bundle_missing": "Die mitgelieferte Browser-Erweiterung fehlt. Lokales Paket vor manueller Browsereinrichtung reparieren.",
+  "tabs.confirm_required": "Vollzugriff erfordert eine ausdrückliche lokale Bestätigung.",
+  "tabs.revoked_now": "Erweiterungszugriff sofort widerrufen. Neustart nur zum Aktualisieren des veröffentlichten Werkzeugkatalogs.",
+  "tabs.restriction_now": "Einschränkung gespeichert und sofort wirksam. Neustart nur zur Aktualisierung des Werkzeugkatalogs.",
+  "tabs.status_unknown": "Erweiterungsstatus unbekannt; Einstellungen erneut prüfen.",
+  "tabs.wait_settings": "Warten Sie auf die Aktualisierung der Browsereinstellungen, bevor Sie den Modus wechseln.",
+  "ego.mode_scope": "Diese Einstellung gilt für den aktuellen Konsolenmodus. Deaktivieren ändert den anderen Modus nicht. Nur Laufzeit 0.6.5.39 unterstützt; Signaturprüfung vor Nutzung.",
+  "tabs.profile_restored": "Profil des aktuellen Modus wiederhergestellt; Neustart nur zum Aktualisieren des Katalogs. Hauptschalter widerruft sofort sämtlichen Erweiterungszugriff.",
+  "tabs.optional_site": "Eine Bridge-Verbindung bedeutet keine Browser-Webseitenberechtigung. Öffnen Sie auf einer bereits in OCU freigegebenen Seite das Popup der installierten Erweiterung und wählen Sie ausdrücklich Diese Seite erlauben.",
+  "tabs.os_boundary": "OCU kontrolliert nur den eigenen Autorisierungspfad. Uneingeschränkter lokaler Shell-/OS-Zugriff kann diese Kontrollen umgehen."
 }

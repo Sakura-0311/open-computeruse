@@ -46,15 +46,10 @@ namespace OpenComputerUseDesktop
         {
             try
             {
-                var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-                var app = Path.Combine(programFiles, "Citro Labs", "ego lite", "Application");
-                if (!Directory.Exists(app)) return false;
-                foreach (var dir in Directory.GetDirectories(app))
-                {
-                    Version version;
-                    if (Version.TryParse(Path.GetFileName(dir), out version) && File.Exists(Path.Combine(dir, "ego-browser.exe")))
-                        return true;
-                }
+                var programFiles = Environment.GetEnvironmentVariable("ProgramW6432");
+                if (String.IsNullOrWhiteSpace(programFiles))
+                    programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                return File.Exists(Path.Combine(programFiles, "Citro Labs", "ego lite", "Application", "0.6.5.39", "ego-browser.exe"));
             }
             catch (Exception ex) { if (!ApprovalScopeSettingsStore.IsSettingsError(ex)) throw; }
             return false;
@@ -83,6 +78,8 @@ namespace OpenComputerUseDesktop
         private bool egoControlsUpdating;
         private bool egoControlsReady;
         private string egoLastPath;
+        private DateTime egoLastRefresh;
+        private string egoFeedbackKey;
 
         private void InitializeEgoBackend()
         {
@@ -95,7 +92,8 @@ namespace OpenComputerUseDesktop
                 catch (Exception error)
                 {
                     if (!ApprovalScopeSettingsStore.IsSettingsError(error)) throw;
-                    Find<TextBlock>("EgoFeedback").Text = I18n.T("ego.failed");
+                    egoFeedbackKey = "ego.failed";
+                    Find<TextBlock>("EgoFeedback").Text = I18n.T(egoFeedbackKey);
                 }
             };
             egoControlsReady = true;
@@ -107,20 +105,25 @@ namespace OpenComputerUseDesktop
         {
             if (!egoControlsReady) return;
             Find<TextBlock>("EgoTitle").Text = I18n.T("ego.title");
-            Find<TextBlock>("EgoHelp").Text = I18n.T("ego.help");
+            Find<TextBlock>("EgoHelp").Text = I18n.T("ego.help") + " " + I18n.T("ego.mode_scope");
             Find<ComboBoxItem>("EgoBuiltinOption").Content = I18n.T("ego.builtin");
             Find<ComboBoxItem>("EgoExternalOption").Content = I18n.T("ego.external");
             Find<Button>("EgoInstall").Content = I18n.T("ego.install");
             Find<Button>("EgoRefresh").Content = I18n.T("ego.refresh");
             RefreshEgoBackend(true);
+            Find<TextBlock>("EgoFeedback").Text = String.IsNullOrEmpty(egoFeedbackKey) ? "" : I18n.T(egoFeedbackKey);
         }
 
         private void RefreshEgoBackend(bool force)
         {
             if (!egoControlsReady) return;
             var path = EgoBackendPreference.ResolvePath(runtime.Root, FullAccess);
-            if (!force && String.Equals(egoLastPath, path, StringComparison.Ordinal)) return;
+            var samePath = String.Equals(egoLastPath, path, StringComparison.Ordinal);
+            if (!force && samePath && DateTime.UtcNow < egoLastRefresh.AddSeconds(5)) return;
+            if (!samePath) egoFeedbackKey = null;
+            if (!samePath) Find<TextBlock>("EgoFeedback").Text = "";
             egoLastPath = path;
+            egoLastRefresh = DateTime.UtcNow;
             var installed = EgoBackendPreference.IsInstalled();
             var active = EgoBackendPreference.Enabled(path);
             egoControlsUpdating = true;
@@ -149,12 +152,14 @@ namespace OpenComputerUseDesktop
             try
             {
                 EgoBackendPreference.Save(path, enable, confirmed);
-                feedback.Text = I18n.T(enable ? "ego.enabled_feedback" : "ego.disabled_feedback");
+                egoFeedbackKey = EgoBackendPreference.Enabled(path) == enable ? (enable ? "ego.enabled_feedback" : "ego.disabled_feedback") : "ego.failed";
+                feedback.Text = I18n.T(egoFeedbackKey);
             }
             catch (Exception error)
             {
                 if (!ApprovalScopeSettingsStore.IsSettingsError(error)) throw;
-                feedback.Text = I18n.T("ego.failed");
+                egoFeedbackKey = "ego.failed";
+                feedback.Text = I18n.T(egoFeedbackKey);
             }
             finally { RefreshEgoBackend(true); }
         }

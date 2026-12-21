@@ -981,6 +981,12 @@ namespace OpenComputerUseDesktop
         {
             if (target == mode || closing)
                 return;
+            if (tabBusy)
+            {
+                Find<TextBlock>("ModeStatus").Text = I18n.T("tabs.wait_settings");
+                Find<TextBlock>("ModeStatus").Foreground = AmberInk;
+                return;
+            }
             if (AnythingRunning)
             {
                 Find<TextBlock>("ModeStatus").Text = I18n.T("mode.status_stop_first");
@@ -2225,6 +2231,7 @@ namespace OpenComputerUseDesktop
                     installInProgress = false;
                     runtime.Recheck();
                     UpdateView();
+                    if (exitCode == 0 && runtime.HasLocalEnv) LoadTabs("read");
                     if (exitCode != 0 || !runtime.HasLocalEnv)
                         description.Text = I18n.T("explain.safe_install_failed");
                 }));

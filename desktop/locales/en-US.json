@@ -757,7 +757,7 @@
   "tabs.save": "Save site allowlist",
   "tabs.register": "Register Native Host",
   "tabs.refresh": "Check again",
-  "tabs.disable": "Disable plugin",
+  "tabs.disable": "Restore current-mode profile",
   "tabs.missing": "Missing or invalid",
   "tabs.service": "Start or restart the service in this mode",
   "tabs.extension": "Load extension in the selected browser. Waiting for reconnection",
@@ -791,5 +791,14 @@
   "ego.failed": "Unable to save or verify configuration; check the runtime and settings.",
   "tabs.browser_missing": "Selected browser not detected.",
   "tabs.registration_failed": "Automatic Native Host preparation failed. Check the configuration and register manually.",
-  "tabs.bundle_missing": "The bundled browser extension is missing. Repair the local package before manual browser setup."
+  "tabs.bundle_missing": "The bundled browser extension is missing. Repair the local package before manual browser setup.",
+  "tabs.confirm_required": "Explicit local confirmation is required to enable Full Access.",
+  "tabs.revoked_now": "Plugin access revoked immediately. Restart only to refresh the published tool catalogue.",
+  "tabs.restriction_now": "Restriction saved and effective immediately. Restart only if you need to refresh the tool catalogue.",
+  "tabs.status_unknown": "Plugin status unknown; check the settings again.",
+  "tabs.wait_settings": "Wait for browser settings to finish updating, then switch modes.",
+  "ego.mode_scope": "This setting applies to the current console mode. Disabling this mode does not alter the other mode. Only runtime 0.6.5.39 is supported; the signature is verified before use.",
+  "tabs.profile_restored": "The current-mode profile was restored; restart to refresh the tool catalogue. Use the master switch to revoke all plugin access immediately.",
+  "tabs.optional_site": "Bridge connected does not mean a site is permitted by the browser. On a site already authorized in OCU, open the installed extension popup and explicitly choose Allow this site.",
+  "tabs.os_boundary": "OCU controls only its own authorization path. Local unrestricted shell/OS access can bypass those controls."
 }

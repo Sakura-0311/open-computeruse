@@ -757,7 +757,7 @@
   "tabs.save": "Enregistrer les sites autorisés",
   "tabs.register": "Enregistrer Native Host",
   "tabs.refresh": "Vérifier",
-  "tabs.disable": "Désactiver l’extension",
+  "tabs.disable": "Restaurer le profil du mode actuel",
   "tabs.missing": "Absent ou incorrect",
   "tabs.service": "Démarrez ou redémarrez le service dans ce mode",
   "tabs.extension": "Chargez extension dans le navigateur choisi. Reconnexion en attente",
@@ -791,5 +791,14 @@
   "ego.failed": "Impossible d’enregistrer ou de vérifier la configuration ; vérifiez le runtime et les paramètres.",
   "tabs.browser_missing": "Navigateur sélectionné non détecté.",
   "tabs.registration_failed": "La préparation automatique du Native Host a échoué. Vérifiez la configuration et enregistrez-le manuellement.",
-  "tabs.bundle_missing": "L’extension de navigateur fournie est manquante. Réparez le paquet local avant la configuration manuelle."
+  "tabs.bundle_missing": "L’extension de navigateur fournie est manquante. Réparez le paquet local avant la configuration manuelle.",
+  "tabs.confirm_required": "Une confirmation locale explicite est requise pour activer l’accès complet.",
+  "tabs.revoked_now": "Accès à l’extension révoqué immédiatement. Redémarrage uniquement pour actualiser le catalogue d’outils publié.",
+  "tabs.restriction_now": "Restriction enregistrée et immédiatement effective. Redémarrage uniquement pour actualiser le catalogue d’outils.",
+  "tabs.status_unknown": "État de l’extension inconnu ; vérifiez à nouveau les paramètres.",
+  "tabs.wait_settings": "Attendez la fin de la mise à jour des paramètres du navigateur avant de changer de mode.",
+  "ego.mode_scope": "Ce réglage s’applique au mode de console actuel ; sa désactivation ne modifie pas l’autre mode. Seul le runtime 0.6.5.39 est pris en charge ; la signature est vérifiée avant utilisation.",
+  "tabs.profile_restored": "Profil du mode actuel restauré ; redémarrage uniquement pour actualiser le catalogue. Utilisez l’interrupteur principal pour révoquer immédiatement tout accès à l’extension.",
+  "tabs.optional_site": "La connexion du pont ne signifie pas que le navigateur autorise le site. Sur un site déjà autorisé par OCU, ouvrez le popup de l’extension installée et sélectionnez explicitement Autoriser ce site.",
+  "tabs.os_boundary": "OCU ne contrôle que son propre chemin d’autorisation. Un accès local non restreint au shell ou au système peut contourner ces contrôles."
 }

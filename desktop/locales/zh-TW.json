@@ -757,7 +757,7 @@
   "tabs.save": "儲存網站白名單",
   "tabs.register": "註冊 Native Host",
   "tabs.refresh": "重新檢查",
-  "tabs.disable": "關閉外掛",
+  "tabs.disable": "恢復目前模式設定",
   "tabs.missing": "缺少或無效",
   "tabs.service": "請啟動或重新啟動目前模式的服務",
   "tabs.extension": "請在所選瀏覽器載入 extension，等待重新連線",
@@ -791,5 +791,14 @@
   "ego.failed": "無法儲存或驗證設定，請檢查執行環境及設定。",
   "tabs.browser_missing": "未偵測到所選瀏覽器。",
   "tabs.registration_failed": "Native Host 自動準備失敗，請檢查設定並手動註冊。",
-  "tabs.bundle_missing": "隨附的瀏覽器擴充功能缺失，請先修復本機安裝套件，再手動設定瀏覽器。"
+  "tabs.bundle_missing": "隨附的瀏覽器擴充功能缺失，請先修復本機安裝套件，再手動設定瀏覽器。",
+  "tabs.confirm_required": "啟用完全存取需明確本機確認。",
+  "tabs.revoked_now": "外掛存取已立即撤銷。僅更新已發佈工具目錄時才需重新啟動。",
+  "tabs.restriction_now": "限制已儲存並立即生效。只有需要更新工具目錄時才重新啟動。",
+  "tabs.status_unknown": "外掛狀態未知，請重新檢查設定。",
+  "tabs.wait_settings": "請等待瀏覽器設定更新完成後切換模式。",
+  "ego.mode_scope": "本設定僅適用於目前控制台模式；關閉目前模式不修改另一模式。僅支援執行環境 0.6.5.39；使用前驗證數位簽章。",
+  "tabs.profile_restored": "目前模式設定已恢復，重新啟動僅用於更新工具目錄。使用總開關立即撤銷所有外掛存取。",
+  "tabs.optional_site": "橋接已連接不等於瀏覽器網站權限已授權。請在 OCU 已授權網站開啟已安裝的擴充功能彈窗，明確選擇「允許此網站」。",
+  "tabs.os_boundary": "OCU 僅控制自身授權路徑。本機不受限制 Shell/作業系統存取可能繞過這些控制。"
 }
