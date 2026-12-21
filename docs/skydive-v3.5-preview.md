@@ -39,3 +39,5 @@ To pair a local agent, use python -m open_computeruse.text_agent as a stdio MCP 
 Optional saved grants are **off by default**. A grant is bound to the application path and SHA-256, action category, risk, source and relevant boundary. First-use approval offers once, session, 7 days, 30 days (default), or forever; high-risk operations are per-action only. When MCP returns pending, poll get_status with the approval_id; do not submit the original operation again. The grant manager supports review and revocation. The current candidate is not a public release; real mixed-DPI dual-monitor testing remains outstanding.
 
 完整验收与待验证边界：[skydive-v3.5-validation.md](skydive-v3.5-validation.md)。
+
+界面收口：授权框顶部区分风险、计时及请求详情，管理页以风险、期限/过期状态和可撤销项目展示范围，并可以展开校验详情。悬浮栏状态区用文字和颜色共同表示阶段。视觉变化不改变批准/拒绝判定、默认期限或执行域。

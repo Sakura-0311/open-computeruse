@@ -22,6 +22,9 @@ namespace OpenComputerUseDesktop
 
         private readonly TextBox instruction = new TextBox { MaxLength = 1200, MinWidth = 180 };
         private readonly TextBlock state = Label("");
+        private readonly Border statusPanel = new Border { CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(3, 0, 0, 0), Padding = new Thickness(9, 7, 9, 7),
+            Margin = new Thickness(0, 9, 0, 0) };
         private readonly Button start = Button("run");
         private readonly Button pause = Button("pause");
         private readonly Button stop = Button("stop");
@@ -106,8 +109,9 @@ namespace OpenComputerUseDesktop
             instruction.ToolTip = T("title");
             input.Children.Add(instruction);
             main.Children.Add(input);
-            panel.Children.Add(state);
-            state.Margin = new Thickness(1, 9, 1, 0);
+            statusPanel.Child = state;
+            panel.Children.Add(statusPanel);
+            state.Margin = new Thickness(0);
             start.Background = ColorOf("#195A45");
             start.Foreground = Brushes.White;
             stop.Background = ColorOf("#FBE7DD");
@@ -134,7 +138,7 @@ namespace OpenComputerUseDesktop
                 var handle = new WindowInteropHelper(this).Handle;
                 if (!SetWindowDisplayAffinity(handle, 0x11) || !Excluded()) {
                     start.IsEnabled = false;
-                    state.Text = T("excluded");
+                    SetStatus("excluded");
                 }
                 Place(handle);
             };
@@ -219,15 +223,15 @@ namespace OpenComputerUseDesktop
                     bool same = next.Provider == saved.Provider && next.Endpoint == saved.Endpoint
                         && next.Model == saved.Model && next.Pixels == saved.Pixels && next.Key == saved.Key;
                     if (same) next.PlannerId = saved.PlannerId;
-                    if (!next.Valid()) { state.Text = T("invalid"); return; }
+                    if (!next.Valid()) { SetStatus("invalid"); return; }
                     next.Save();
                     saved = next;
                     ShowMain();
-                } catch { state.Text = T("invalid"); }
+                } catch { SetStatus("invalid"); }
             };
             remove.Click += delegate {
                 try { PlannerSettings.Clear(); saved = new PlannerSettings(); ShowMain(); }
-                catch { state.Text = T("invalid"); }
+                catch { SetStatus("invalid"); }
             };
             back.Click += delegate { ShowMain(); };
             config.Children.Add(Row(save, back, remove));
@@ -238,7 +242,7 @@ namespace OpenComputerUseDesktop
             string target = provider.SelectedIndex == 5 ? T("agent") + " " + model.Text : endpoint.Text.Trim();
             destination.Text = I18n.F(pixels.IsChecked == true ? "bar.shareImage" : "bar.shareText", target);
             if (provider.SelectedIndex == 5) destination.Text += " " + T("agentNotice");
-            state.Text = T(provider.SelectedIndex == 5 ? "agentHint" : "keyHint");
+            SetStatus("configure", T(provider.SelectedIndex == 5 ? "agentHint" : "keyHint"));
         }
 
         private void Configure()
@@ -255,6 +259,25 @@ namespace OpenComputerUseDesktop
             Place(new WindowInteropHelper(this).Handle);
         }
 
+        private void SetStatus(string phase, string text = null)
+        {
+            string background = "#EDF4EF", stroke = "#56866D", foreground = "#244C3A";
+            if (phase == "waiting" || phase == "paused" || phase == "pick" || phase == "request"
+                || phase == "configure" || phase == "stale" || phase == "busy") {
+                background = "#FFF3D9"; stroke = "#C38D38"; foreground = "#694812";
+            } else if (phase == "observing" || phase == "planning" || phase == "executing" || phase == "feedback") {
+                background = "#E8F1F8"; stroke = "#5488B0"; foreground = "#244F71";
+            } else if (phase == "unknown" || phase == "rejected" || phase == "failed" || phase == "offline"
+                       || phase == "invalid" || phase == "excluded" || phase == "disconnected"
+                       || phase == "unpaired" || phase == "stopped") {
+                background = "#FCEDE7"; stroke = "#C36B54"; foreground = "#782F24";
+            }
+            statusPanel.Background = SystemParameters.HighContrast ? SystemColors.WindowBrush : ColorOf(background);
+            statusPanel.BorderBrush = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ColorOf(stroke);
+            state.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ColorOf(foreground);
+            state.Text = text ?? T(phase);
+        }
+
         private void ShowMain()
         {
             password.Clear();
@@ -264,8 +287,8 @@ namespace OpenComputerUseDesktop
             pause.IsEnabled = stop.IsEnabled = false;
             if (incoming != null) instruction.Clear();
             incoming = null;
-            state.Text = saved.Valid() ? T("idle") + " · " +
-                (saved.IsAgent ? T("agent") + " " + saved.Model : new Uri(saved.Endpoint).Host) : T("configure");
+            SetStatus(saved.Valid() ? "idle" : "configure", saved.Valid() ? T("idle") + " · " +
+                (saved.IsAgent ? T("agent") + " " + saved.Model : new Uri(saved.Endpoint).Host) : T("configure"));
         }
 
         private async void CheckInbox()
@@ -281,13 +304,13 @@ namespace OpenComputerUseDesktop
                 var client = new TextPlanner(port, bearer);
                 var reply = await client.Call("inbox", CancellationToken.None, new Json { { "code", profile.Model } });
                 if (profile != saved || cancel != null || config.IsVisible || instruction.Text.Length != 0) return;
-                if ((string)reply["state"] == "unpaired") { state.Text = T("unpaired"); return; }
+                if ((string)reply["state"] == "unpaired") { SetStatus("unpaired"); return; }
                 if ((string)reply["state"] != "request") return;
                 incoming = (string)reply["instruction"];
                 instruction.Text = incoming;
-                state.Text = T("request") + " " + incoming;
+                SetStatus("request", T("request") + " " + incoming);
                 stop.IsEnabled = true;
-            } catch { state.Text = T("offline"); }
+            } catch { SetStatus("offline"); }
             finally { checking = false; }
         }
 
@@ -295,7 +318,7 @@ namespace OpenComputerUseDesktop
         {
             instruction.Clear();
             stop.IsEnabled = false;
-            state.Text = T("stopped");
+            SetStatus("stopped");
             if (incoming == null) return;
             try {
                 int port;
@@ -303,7 +326,7 @@ namespace OpenComputerUseDesktop
                 if (DesktopView.TryReadHubEndpoint(out port, out bearer))
                     await new TextPlanner(port, bearer).Call("decline", CancellationToken.None,
                         new Json { { "code", saved.Model } });
-            } catch { state.Text = T("offline"); }
+            } catch { SetStatus("offline"); }
             finally { incoming = null; }
         }
 
@@ -318,7 +341,7 @@ namespace OpenComputerUseDesktop
 
         private async Task<long> PickTarget(CancellationToken token)
         {
-            state.Text = T("pick");
+            SetStatus("pick");
             var self = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
             for (int i = 0; i < 150; i++) {
                 await Task.Delay(100, token);
@@ -347,7 +370,7 @@ namespace OpenComputerUseDesktop
                         lastState = code;
                         return;
                     }
-                    state.Text = T(code);
+                    SetStatus(code);
                 }
             } catch {
                 if (!token.IsCancellationRequested) { Interrupt("pause"); lastState = "unknown"; }
@@ -357,8 +380,8 @@ namespace OpenComputerUseDesktop
         private async void Begin()
         {
             if (cancel != null || String.IsNullOrWhiteSpace(instruction.Text)) return;
-            if (!saved.Valid()) { state.Text = T("configure"); return; }
-            if (!Excluded()) { state.Text = T("excluded"); return; }
+            if (!saved.Valid()) { SetStatus("configure"); return; }
+            if (!Excluded()) { SetStatus("excluded"); return; }
             start.IsEnabled = settings.IsEnabled = instruction.IsEnabled = false;
             pause.IsEnabled = stop.IsEnabled = true;
             polling = null;
@@ -384,7 +407,7 @@ namespace OpenComputerUseDesktop
                 token.ThrowIfCancellationRequested();
                 session = new TextPlanner(port, bearer);
                 polling = Poll(session, token);
-                state.Text = T("observing");
+                SetStatus("observing");
                 var fields = new Json { { "hwnd", handle }, { "pixels", saved.Pixels }, { "planner_id", saved.PlannerId } };
                 if (saved.IsAgent) {
                     fields["code"] = saved.Model;
@@ -394,7 +417,7 @@ namespace OpenComputerUseDesktop
                 token.ThrowIfCancellationRequested();
                 if ((string)snapshot["state"] != "planning") { lastState = (string)snapshot["state"]; return; }
                 if (!Excluded() || GetForegroundWindow().ToInt64() != handle) { lastState = "stale"; return; }
-                state.Text = T("planning");
+                SetStatus("planning");
                 string action;
                 if (saved.IsAgent) {
                     while (proposal == null) await Task.Delay(50, token);
@@ -403,7 +426,7 @@ namespace OpenComputerUseDesktop
                 else action = await TextPlanner.Plan(saved, instruction.Text.Trim(), (Json)snapshot["view"], token);
                 token.ThrowIfCancellationRequested();
                 lastState = "unknown";
-                state.Text = T("executing");
+                SetStatus("executing");
                 var result = await session.Call("execute", token, new Json {
                     { "snapshot", snapshot["snapshot"] }, { "candidate", action }
                 });
@@ -438,7 +461,7 @@ namespace OpenComputerUseDesktop
             pause.IsEnabled = false;
             stop.IsEnabled = lastState == "paused";
             if (saved.IsAgent && (lastState == "changed" || lastState == "unchanged")) instruction.Clear();
-            state.Text = T(lastState) + detail;
+            SetStatus(lastState, T(lastState) + detail);
             if (closing) Close();
         }
     }
