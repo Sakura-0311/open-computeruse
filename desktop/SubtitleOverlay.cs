@@ -21,14 +21,18 @@ namespace OpenComputerUseDesktop
         public double Opacity { get; set; }
         public bool Pinned { get; set; }
         public double AutoFadeSeconds { get; set; }
+        public string Position { get; set; }
+        public bool StreamingEnabled { get; set; }
 
-        internal SubtitleSettings()
+        public SubtitleSettings()
         {
             Enabled = true;
             FontSize = 26.0;
             Opacity = 0.86;
             Pinned = false;
             AutoFadeSeconds = 4.5;
+            Position = "top";
+            StreamingEnabled = true;
         }
 
         private static string FileName
@@ -49,6 +53,11 @@ namespace OpenComputerUseDesktop
             if (double.IsNaN(AutoFadeSeconds) || double.IsInfinity(AutoFadeSeconds)) AutoFadeSeconds = 4.5;
             if (AutoFadeSeconds < 1.5) AutoFadeSeconds = 1.5;
             if (AutoFadeSeconds > 30.0) AutoFadeSeconds = 30.0;
+
+            if (!string.Equals(Position, "bottom", StringComparison.OrdinalIgnoreCase))
+                Position = "top";
+            else
+                Position = "bottom";
         }
 
         internal static SubtitleSettings Read()
@@ -421,15 +430,24 @@ namespace OpenComputerUseDesktop
             int workLeft, int workTop, int workRight, int workBottom,
             uint dpi, double logicalWidth, double logicalHeight)
         {
+            return ComputeSubtitleRect(workLeft, workTop, workRight, workBottom, dpi, logicalWidth, logicalHeight, false);
+        }
+
+        internal static PhysicalRect ComputeSubtitleRect(
+            int workLeft, int workTop, int workRight, int workBottom,
+            uint dpi, double logicalWidth, double logicalHeight, bool bottom)
+        {
             if (dpi < 72) dpi = 96;
             double scale = dpi / 96.0;
             int areaW = Math.Max(1, workRight - workLeft);
             int areaH = Math.Max(1, workBottom - workTop);
             int w = Math.Max(1, Math.Min(areaW, (int)Math.Ceiling(Math.Max(1.0, logicalWidth) * scale)));
             int h = Math.Max(1, Math.Min(areaH, (int)Math.Ceiling(Math.Max(1.0, logicalHeight) * scale)));
-            int marginTop = (int)Math.Round(18.0 * scale);
+            int margin = (int)Math.Round(18.0 * scale);
             int x = workLeft + Math.Max(0, (areaW - w) / 2);
-            int y = workTop + Math.Min(marginTop, Math.Max(0, areaH - h));
+            int y = bottom
+                ? workBottom - h - Math.Min(margin, Math.Max(0, areaH - h))
+                : workTop + Math.Min(margin, Math.Max(0, areaH - h));
             return new PhysicalRect { X = x, Y = y, Width = w, Height = h };
         }
     }
@@ -625,7 +643,8 @@ namespace OpenComputerUseDesktop
             }
             double w = ActualWidth > 1 ? ActualWidth : (pill.DesiredSize.Width > 1 ? pill.DesiredSize.Width : 360);
             double h = ActualHeight > 1 ? ActualHeight : (pill.DesiredSize.Height > 1 ? pill.DesiredSize.Height : 64);
-            var rect = MonitorPlacement.ComputeSubtitleRect(work[0], work[1], work[2], work[3], dpi, w, h);
+            bool atBottom = string.Equals(settings.Position, "bottom", StringComparison.OrdinalIgnoreCase);
+            var rect = MonitorPlacement.ComputeSubtitleRect(work[0], work[1], work[2], work[3], dpi, w, h, atBottom);
             MonitorPlacement.SetWindowPos(handle, IntPtr.Zero, rect.X, rect.Y, 0, 0,
                 MonitorPlacement.SWP_NOSIZE | MonitorPlacement.SWP_NOZORDER | MonitorPlacement.SWP_NOACTIVATE);
         }
@@ -727,6 +746,22 @@ namespace OpenComputerUseDesktop
             RestartFadeTimer();
         }
 
+        internal void ShowPreview(string text)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(new Action(delegate { ShowPreview(text); }));
+                return;
+            }
+            if (!settings.Enabled)
+            {
+                Opacity = 0.0;
+                if (IsVisible) Hide();
+                return;
+            }
+            ShowMessage(string.IsNullOrWhiteSpace(text) ? "伴行模式字幕预览" : text, "", false);
+        }
+
         internal void BeginStream(string stepBadge = null)
         {
             if (!Dispatcher.CheckAccess())
@@ -741,6 +776,7 @@ namespace OpenComputerUseDesktop
             fadeTimer.Stop();
             if (stepBadge != null) SetBadge(stepBadge);
             if (!settings.Enabled) return;
+            if (!settings.StreamingEnabled) return;
             EnsureShown();
             messageText.Opacity = 1.0;
             FadeTo(1.0, 120);
@@ -755,6 +791,7 @@ namespace OpenComputerUseDesktop
                 return;
             }
             pendingStreamText = accumulatedText ?? "";
+            if (!settings.StreamingEnabled) return;
             streamDirty = true;
         }
 

@@ -101,6 +101,15 @@ def _request_approval(
         deadline = time.monotonic() + timeout_seconds
         prompt_info = {"action": _display_value(action, 120), "target": _display_value(target, 512),
                        "risk": _display_value(risk, 24)}
+        step = current_step.get()
+        if step is not None and getattr(step, "confirm_mode", "dialog") == "subtitle_bar":
+            decision = step.request_inline_approval(prompt_info, deadline, cancelled, durations)
+            if time.monotonic() < deadline and (cancelled is None or not cancelled()):
+                if decision == "once":
+                    return _FIRST_DURATION if durations else _APPROVE
+                if durations and decision in _DURATIONS:
+                    return _FIRST_DURATION + _DURATIONS.index(decision)
+            return _CANCEL
         result = _show_confirmation(summary, deadline, cancelled, application=application,
                                     allow_remember=allow_remember, prompt_info=prompt_info,
                                     **({"durations": True} if durations else {}))

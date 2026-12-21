@@ -218,6 +218,10 @@ namespace OpenComputerUseDesktop
         private readonly TextBlock localAgentFeedback;
         private readonly Button localAgentRefreshButton;
         private TextBar textBar;
+        private SidekickSettings sidekickSettings;
+        private SidekickPage sidekickPage;
+        private SubtitleOverlay previewSubtitle;
+        private bool showingSidekickPage;
         private readonly Button agentTransportStdioButton;
         private readonly Button agentTransportHttpButton;
         private LocalAgentTransport selectedAgentTransport = LocalAgentTransport.Stdio;
@@ -487,14 +491,46 @@ namespace OpenComputerUseDesktop
             RefreshLocalAgents(true);
 
             Find<Button>("DoubaoCopyButton").Click += delegate { CopyDoubaoConnection(); };
-            Find<Button>("TextBarButton").Click += delegate {
-                if (textBar == null) {
-                    textBar = new TextBar { RuntimeRoot = runtime.Root };
-                    textBar.Closed += delegate { textBar = null; };
-                    textBar.Show();
+            sidekickSettings = SidekickSettings.Read();
+            sidekickPage = new SidekickPage(sidekickSettings);
+            sidekickPage.IsBarOpenQuery += delegate { return textBar != null; };
+            sidekickPage.OpenBarRequested += delegate { OpenSidekickBar(); };
+            sidekickPage.SubtitlePreviewRequested += delegate(string sample) { ShowSubtitlePreview(sample); };
+            sidekickPage.SettingsChanged += delegate(SidekickSettings sk, PlannerSettings pl, VoiceSettings vo, SubtitleSettings sub)
+            {
+                bool wasEnabled = sidekickSettings.Enabled;
+                sidekickSettings = sk.Clone();
+                UpdateSidekickStatusPill();
+                if (!sidekickSettings.Enabled)
+                {
+                    StopAllSidekickComponents();
                 }
-                else textBar.Activate();
+                else
+                {
+                    if (!wasEnabled && textBar == null) OpenSidekickBar();
+                    if (textBar != null) textBar.ApplySidekickSettings(sidekickSettings, pl, vo, sub);
+                    if (previewSubtitle != null) previewSubtitle.ApplySettings(sub);
+                }
+                sidekickPage.UpdateSuiteSummary();
             };
+            Find<ContentControl>("SidekickPageHost").Content = sidekickPage;
+            Find<Button>("NavConsoleTab").Click += delegate { SwitchPage(false); };
+            Find<Button>("NavSidekickTab").Click += delegate { SwitchPage(true); };
+            Find<Border>("BarSidekickPill").MouseLeftButtonUp += delegate { SwitchPage(true); };
+            Find<Button>("TextBarButton").Click += delegate {
+                SwitchPage(true);
+                if (!sidekickSettings.Enabled)
+                {
+                    sidekickSettings.Enabled = true;
+                    try { sidekickSettings.Save(); } catch { }
+                    sidekickPage.SyncExternalSettings(sidekickSettings, null, null, null);
+                }
+                OpenSidekickBar();
+                UpdateSidekickStatusPill();
+            };
+            UpdateSidekickStatusPill();
+            if (sidekickSettings.Enabled)
+                window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(OpenSidekickBar));
             localAgentRefreshButton.Click += delegate { RefreshLocalAgents(true); };
             agentTransportStdioButton.Click += delegate { SetAgentTransport(LocalAgentTransport.Stdio); };
             agentTransportHttpButton.Click += delegate { SetAgentTransport(LocalAgentTransport.LocalHttp); };
@@ -546,6 +582,7 @@ namespace OpenComputerUseDesktop
             window.Closing += OnClosing;
             window.Closed += delegate
             {
+                StopAllSidekickComponents();
                 wakeupListenerStopping = true;
                 if (this.showWindowEvent != null)
                 {
@@ -693,7 +730,12 @@ namespace OpenComputerUseDesktop
             Find<TextBlock>("BarLocalLabel").Text = I18n.T("tile.local_label");
             Find<TextBlock>("BarTunnelLabel").Text = I18n.T("tile.tunnel_label");
             Find<TextBlock>("BarEntryLabel").Text = I18n.T("bar.entry");
-            Find<TextBlock>("TextBarLabel").Text = I18n.T("bar.title");
+            Find<TextBlock>("BarSidekickLabel").Text = I18n.T("sidekick.nav_tab");
+            Find<TextBlock>("NavConsoleTabLabel").Text = I18n.T("sidekick.console_tab");
+            Find<TextBlock>("NavSidekickTabLabel").Text = I18n.T("sidekick.nav_tab");
+            Find<TextBlock>("TextBarLabel").Text = I18n.T("sidekick.open_bar");
+            UpdateSidekickStatusPill();
+            if (sidekickPage != null) sidekickPage.ApplyLanguage();
             Find<TextBlock>("LocalAgentTitle").Text = I18n.T("agent.title");
             Find<TextBlock>("LocalAgentHint").Text = I18n.T("agent.hint");
             Find<TextBlock>("LocalAgentRefreshLabel").Text = I18n.T("agent.refresh");
@@ -3527,6 +3569,88 @@ namespace OpenComputerUseDesktop
                 textBlock.Text = text ?? "";
                 textBlock.Foreground = SemanticFg(tone);
             }
+        }
+
+        private void SwitchPage(bool sidekick)
+        {
+            showingSidekickPage = sidekick;
+            Find<Grid>("ConsolePage").Visibility = sidekick ? Visibility.Collapsed : Visibility.Visible;
+            Find<ContentControl>("SidekickPageHost").Visibility = sidekick ? Visibility.Visible : Visibility.Collapsed;
+            var consoleTab = Find<Button>("NavConsoleTab");
+            var sidekickTab = Find<Button>("NavSidekickTab");
+            consoleTab.Background = sidekick ? Brushes.Transparent : Paint.Brush("#FCFCF7");
+            consoleTab.BorderBrush = sidekick ? Brushes.Transparent : Paint.Brush("#C3CBB9");
+            sidekickTab.Background = sidekick ? Paint.Brush("#FCFCF7") : Brushes.Transparent;
+            sidekickTab.BorderBrush = sidekick ? Paint.Brush("#C3CBB9") : Brushes.Transparent;
+            if (sidekick && sidekickPage != null) sidekickPage.UpdateSuiteSummary();
+        }
+
+        private void OpenSidekickBar()
+        {
+            if (textBar == null)
+            {
+                textBar = new TextBar { RuntimeRoot = runtime.Root };
+                textBar.OpenSidekickSettingsRequested += delegate {
+                    window.Show();
+                    if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+                    window.Activate();
+                    SwitchPage(true);
+                };
+                textBar.Closed += delegate {
+                    textBar = null;
+                    UpdateSidekickStatusPill();
+                    if (sidekickPage != null) sidekickPage.UpdateSuiteSummary();
+                };
+                textBar.Show();
+            }
+            else
+            {
+                textBar.Activate();
+            }
+            UpdateSidekickStatusPill();
+            if (sidekickPage != null) sidekickPage.UpdateSuiteSummary();
+        }
+
+        private void StopAllSidekickComponents()
+        {
+            if (textBar != null)
+            {
+                try { textBar.ForceStopAllAndClose(); } catch { }
+                textBar = null;
+            }
+            if (previewSubtitle != null)
+            {
+                try { previewSubtitle.Close(); } catch { }
+                previewSubtitle = null;
+            }
+            UpdateSidekickStatusPill();
+        }
+
+        private void ShowSubtitlePreview(string sample)
+        {
+            var sub = SubtitleSettings.Read();
+            if (textBar != null)
+            {
+                textBar.ApplySidekickSettings(null, null, null, sub);
+                textBar.PreviewSubtitle(sample);
+                return;
+            }
+            if (previewSubtitle == null)
+                previewSubtitle = new SubtitleOverlay(sub);
+            else
+                previewSubtitle.ApplySettings(sub);
+            previewSubtitle.ShowPreview(sample);
+        }
+
+        private void UpdateSidekickStatusPill()
+        {
+            bool on = sidekickSettings != null && sidekickSettings.Enabled;
+            ApplySemanticPill(
+                Find<Border>("BarSidekickPill"),
+                Find<Ellipse>("BarSidekickDot"),
+                Find<TextBlock>("BarSidekickValue"),
+                I18n.T(on ? "sidekick.state_on" : "sidekick.state_off"),
+                on ? SemanticTone.Ok : SemanticTone.Neutral);
         }
 
         private void UpdateTopStatusBar(

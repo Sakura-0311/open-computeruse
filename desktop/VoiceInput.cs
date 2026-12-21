@@ -25,8 +25,13 @@ namespace OpenComputerUseDesktop
         public string CloudModel { get; set; }
         public string CloudKey { get; set; }
         public bool HotkeyEnabled { get; set; }
+        public uint HotkeyModifiers { get; set; }
+        public uint HotkeyVk { get; set; }
+        public string HotkeyLabel { get; set; }
+        public bool VoiceStopEnabled { get; set; }
+        public string LanguageMode { get; set; }
 
-        internal VoiceSettings()
+        public VoiceSettings()
         {
             Configured = false;
             Route = 0;
@@ -35,6 +40,11 @@ namespace OpenComputerUseDesktop
             CloudModel = "whisper-1";
             CloudKey = "";
             HotkeyEnabled = true;
+            HotkeyModifiers = VoiceHotkeyHelper.MOD_CONTROL | VoiceHotkeyHelper.MOD_SHIFT;
+            HotkeyVk = 0x20;
+            HotkeyLabel = "Ctrl+Shift+Space";
+            VoiceStopEnabled = true;
+            LanguageMode = "follow_ui";
         }
 
         private static string FileName
@@ -73,7 +83,20 @@ namespace OpenComputerUseDesktop
                 try
                 {
                     var parsed = new JavaScriptSerializer().Deserialize<VoiceSettings>(Encoding.UTF8.GetString(plain));
-                    return parsed ?? new VoiceSettings();
+                    if (parsed == null) return new VoiceSettings();
+                    if (parsed.HotkeyVk == 0)
+                    {
+                        parsed.HotkeyModifiers = VoiceHotkeyHelper.MOD_CONTROL | VoiceHotkeyHelper.MOD_SHIFT;
+                        parsed.HotkeyVk = 0x20;
+                        parsed.HotkeyLabel = "Ctrl+Shift+Space";
+                    }
+                    if (string.IsNullOrWhiteSpace(parsed.HotkeyLabel))
+                        parsed.HotkeyLabel = VoiceHotkeyHelper.Format(parsed.HotkeyModifiers, parsed.HotkeyVk);
+                    if (string.IsNullOrWhiteSpace(parsed.LanguageMode))
+                        parsed.LanguageMode = "follow_ui";
+                    if (string.IsNullOrWhiteSpace(parsed.LocalModel))
+                        parsed.LocalModel = "tiny";
+                    return parsed;
                 }
                 finally { Array.Clear(plain, 0, plain.Length); }
             }
@@ -103,6 +126,95 @@ namespace OpenComputerUseDesktop
         internal static void Clear()
         {
             if (File.Exists(FileName)) File.Delete(FileName);
+        }
+    }
+
+    internal static class VoiceHotkeyHelper
+    {
+        internal const uint MOD_ALT = 0x0001;
+        internal const uint MOD_CONTROL = 0x0002;
+        internal const uint MOD_SHIFT = 0x0004;
+        internal const uint MOD_WIN = 0x0008;
+
+        internal static readonly string[] Presets = new string[]
+        {
+            "Ctrl+Shift+Space",
+            "Alt+Space",
+            "Ctrl+Alt+V",
+            "Ctrl+Shift+V",
+            "F8",
+            "F9",
+            "F10"
+        };
+
+        internal static bool IsFunctionKey(uint vk)
+        {
+            return vk >= 0x70 && vk <= 0x87;
+        }
+
+        internal static bool TryParse(string text, out uint modifiers, out uint vk, out string normalizedLabel)
+        {
+            modifiers = 0;
+            vk = 0;
+            normalizedLabel = "";
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            string[] parts = text.Trim().Split('+');
+            string keyPart = "";
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string p = parts[i].Trim();
+                if (p.Length == 0) continue;
+                string low = p.ToLowerInvariant();
+                if (low == "ctrl" || low == "control") modifiers |= MOD_CONTROL;
+                else if (low == "shift") modifiers |= MOD_SHIFT;
+                else if (low == "alt") modifiers |= MOD_ALT;
+                else if (low == "win" || low == "windows") modifiers |= MOD_WIN;
+                else
+                {
+                    if (keyPart.Length > 0) return false;
+                    keyPart = p;
+                }
+            }
+            if (keyPart.Length == 0) return false;
+            string kLow = keyPart.ToLowerInvariant();
+            if (kLow == "space") vk = 0x20;
+            else if (kLow == "enter") vk = 0x0D;
+            else if (kLow == "tab") vk = 0x09;
+            else if (kLow.StartsWith("f") && kLow.Length <= 3)
+            {
+                int fn;
+                if (int.TryParse(kLow.Substring(1), out fn) && fn >= 1 && fn <= 24)
+                    vk = (uint)(0x70 + fn - 1);
+            }
+            else if (keyPart.Length == 1)
+            {
+                char ch = char.ToUpperInvariant(keyPart[0]);
+                if ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9'))
+                    vk = (uint)ch;
+            }
+            if (vk == 0) return false;
+            // Reject bare non-function keys so global hotkeys never swallow normal typing.
+            if (modifiers == 0 && !IsFunctionKey(vk)) return false;
+            normalizedLabel = Format(modifiers, vk);
+            return true;
+        }
+
+        internal static string Format(uint modifiers, uint vk)
+        {
+            var parts = new List<string>();
+            if ((modifiers & MOD_CONTROL) != 0) parts.Add("Ctrl");
+            if ((modifiers & MOD_ALT) != 0) parts.Add("Alt");
+            if ((modifiers & MOD_SHIFT) != 0) parts.Add("Shift");
+            if ((modifiers & MOD_WIN) != 0) parts.Add("Win");
+            string keyName;
+            if (vk == 0x20) keyName = "Space";
+            else if (vk == 0x0D) keyName = "Enter";
+            else if (vk == 0x09) keyName = "Tab";
+            else if (IsFunctionKey(vk)) keyName = "F" + (vk - 0x70 + 1);
+            else if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) keyName = ((char)vk).ToString();
+            else keyName = "0x" + vk.ToString("X");
+            parts.Add(keyName);
+            return string.Join("+", parts.ToArray());
         }
     }
 
@@ -380,6 +492,18 @@ namespace OpenComputerUseDesktop
                 default:
                     return null;
             }
+        }
+
+        internal static string ResolveLanguage(VoiceSettings settings, string uiLocale)
+        {
+            string mode = (settings != null && !string.IsNullOrWhiteSpace(settings.LanguageMode))
+                ? settings.LanguageMode.Trim()
+                : "follow_ui";
+            if (string.Equals(mode, "auto", StringComparison.OrdinalIgnoreCase))
+                return null;
+            if (string.Equals(mode, "follow_ui", StringComparison.OrdinalIgnoreCase))
+                return WhisperLanguageFromLocale(uiLocale);
+            return WhisperLanguageFromLocale(mode);
         }
 
         internal static async Task<Json> Transcribe(VoiceSettings settings, byte[] wavBytes, CancellationToken cancel, string language = null)

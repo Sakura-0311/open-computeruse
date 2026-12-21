@@ -21,11 +21,18 @@ namespace OpenComputerUseDesktop
         private GuideGeometry geometry;
         private string labelText = "";
         private bool highRisk;
+        private Color customAccent = Color.FromRgb(0, 212, 170);
 
         internal GuideCanvas()
         {
             IsHitTestVisible = false;
             Focusable = false;
+        }
+
+        internal void SetAccentColor(Color color)
+        {
+            customAccent = color;
+            InvalidateVisual();
         }
 
         internal void Update(GuideGeometry geom, string label, bool isHighRisk)
@@ -40,8 +47,10 @@ namespace OpenComputerUseDesktop
         {
             if (geometry == null || !geometry.HasTarget) return;
 
-            Color accent = highRisk ? Color.FromRgb(255, 140, 36) : Color.FromRgb(0, 212, 170);
-            Color fill = highRisk ? Color.FromArgb(42, 255, 140, 36) : Color.FromArgb(34, 0, 212, 170);
+            Color accent = highRisk ? Color.FromRgb(255, 140, 36) : customAccent;
+            Color fill = highRisk
+                ? Color.FromArgb(42, 255, 140, 36)
+                : Color.FromArgb(34, customAccent.R, customAccent.G, customAccent.B);
             var pen = new Pen(new SolidColorBrush(accent), 3.0)
             {
                 StartLineCap = PenLineCap.Round,
@@ -138,6 +147,28 @@ namespace OpenComputerUseDesktop
                 MonitorPlacement.ApplyClickThroughNoActivate(hwnd);
                 MonitorPlacement.SetWindowDisplayAffinity(hwnd, MonitorPlacement.WDA_EXCLUDEFROMCAPTURE);
             };
+        }
+
+        internal void SetAccentColor(string hex)
+        {
+            string s = (hex ?? "").Trim().ToUpperInvariant();
+            if (!s.StartsWith("#", StringComparison.Ordinal)) s = "#" + s;
+            bool ok = s.Length == 7;
+            for (int i = 1; ok && i < 7; i++)
+            {
+                char c = s[i];
+                ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F');
+            }
+            if (!ok) s = "#00D4AA";
+            try
+            {
+                var parsed = (Color)ColorConverter.ConvertFromString(s);
+                canvas.SetAccentColor(parsed);
+            }
+            catch
+            {
+                canvas.SetAccentColor(Color.FromRgb(0, 212, 170));
+            }
         }
 
         internal bool IsCaptureExcluded()

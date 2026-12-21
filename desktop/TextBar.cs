@@ -23,9 +23,32 @@ namespace OpenComputerUseDesktop
         [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
         private const int VoiceHotkeyId = 0x564F;
         private const int WM_HOTKEY = 0x0312;
-        private const uint MOD_CONTROL = 0x0002;
-        private const uint MOD_SHIFT = 0x0004;
-        private const uint VK_SPACE = 0x20;
+
+        internal event Action OpenSidekickSettingsRequested;
+        private SidekickSettings sidekickSettings;
+        private readonly Border inlineApprovalPanel = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1.5),
+            BorderBrush = ColorOf("#D9822B"),
+            Background = ColorOf("#FFF6EB"),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(0, 8, 0, 0),
+            Visibility = Visibility.Collapsed
+        };
+        private readonly TextBlock inlineApprovalText = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ColorOf("#7A400D"),
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+        private readonly Button inlineApproveBtn = Button("inline_approve");
+        private readonly Button inlineDenyBtn = Button("inline_deny");
+        private string activeApprovalId = "";
+        private TextPlanner activeApprovalSession;
+        private bool forceClosing;
 
         private readonly TextBox instruction = new TextBox { MaxLength = 1200, MinWidth = 180 };
         private readonly TextBlock state = Label("");
@@ -57,7 +80,6 @@ namespace OpenComputerUseDesktop
         private readonly StackPanel voiceCloudPanel = new StackPanel();
         private readonly StackPanel main = new StackPanel();
         private readonly WrapPanel clarifyPanel = new WrapPanel { Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
-        private const int MaxSteps = 12;
         private readonly ConversationContext conversation = new ConversationContext();
         private readonly System.Collections.Generic.List<Json> stepHistory = new System.Collections.Generic.List<Json>();
         private string pendingGoal = "";
@@ -191,6 +213,18 @@ namespace OpenComputerUseDesktop
             guideConfirmPanel.Children.Add(confirmGuideBtn);
             guideConfirmPanel.Children.Add(cancelGuideBtn);
             main.Children.Add(guideConfirmPanel);
+            inlineApproveBtn.Background = ColorOf("#C06818");
+            inlineApproveBtn.Foreground = Brushes.White;
+            inlineApproveBtn.Margin = new Thickness(0, 0, 6, 0);
+            inlineApproveBtn.Click += delegate { SendInlineDecision("once"); };
+            inlineDenyBtn.Background = ColorOf("#FBE7DD");
+            inlineDenyBtn.Foreground = ColorOf("#902E19");
+            inlineDenyBtn.Click += delegate { SendInlineDecision("deny"); };
+            var inlineStack = new StackPanel();
+            inlineStack.Children.Add(inlineApprovalText);
+            inlineStack.Children.Add(Row(inlineApproveBtn, inlineDenyBtn));
+            inlineApprovalPanel.Child = inlineStack;
+            main.Children.Add(inlineApprovalPanel);
             statusPanel.Child = state;
             panel.Children.Add(statusPanel);
             BuildDetailSection();
@@ -200,9 +234,12 @@ namespace OpenComputerUseDesktop
             start.Foreground = Brushes.White;
             stop.Background = ColorOf("#FBE7DD");
             stop.Foreground = ColorOf("#902E19");
+            sidekickSettings = SidekickSettings.Read();
             subtitleSettings = SubtitleSettings.Read();
             subtitle = new SubtitleOverlay(subtitleSettings);
             guideOverlay = new GuideOverlay();
+            guideOverlay.SetAccentColor(sidekickSettings.GuideColor);
+            guideConfirmCheck.IsChecked = !sidekickSettings.GuideAutoExecuteLowRisk;
             subtitle.DetailAvailable += delegate(string fullText) {
                 Dispatcher.BeginInvoke(new Action(delegate { SetDetail(fullText, false); }));
             };
@@ -229,7 +266,11 @@ namespace OpenComputerUseDesktop
             micBtn.MouseLeave += delegate {
                 if (recorder != null && recorder.IsRecording) StopVoiceCaptureAndTranscribe();
             };
-            settings.Click += delegate { Configure(); };
+            settings.Click += delegate {
+                var handler = OpenSidekickSettingsRequested;
+                if (handler != null) handler();
+                else Configure();
+            };
             start.Click += delegate { Begin(false); };
             resumeBtn.Click += delegate { Begin(true); };
             instruction.KeyDown += delegate(object sender, KeyEventArgs args) {
@@ -267,7 +308,7 @@ namespace OpenComputerUseDesktop
                 Place(handle);
             };
             Closing += delegate(object sender, System.ComponentModel.CancelEventArgs args) {
-                if (cancel != null) {
+                if (cancel != null && !forceClosing) {
                     args.Cancel = true;
                     closing = true;
                     Interrupt("stop");
@@ -566,13 +607,92 @@ namespace OpenComputerUseDesktop
             return IntPtr.Zero;
         }
 
+        internal void ApplySidekickSettings(SidekickSettings nextSidekick, PlannerSettings nextPlanner, VoiceSettings nextVoice, SubtitleSettings nextSubtitle)
+        {
+            if (nextSidekick != null)
+            {
+                sidekickSettings = nextSidekick.Clone();
+                guideConfirmCheck.IsChecked = !sidekickSettings.GuideAutoExecuteLowRisk;
+                if (guideOverlay != null)
+                {
+                    guideOverlay.SetAccentColor(sidekickSettings.GuideColor);
+                    if (!sidekickSettings.GuideEnabled) guideOverlay.ClearGuide();
+                }
+            }
+            if (nextPlanner != null) saved = nextPlanner;
+            if (nextVoice != null)
+            {
+                voiceSettings = nextVoice;
+                RegisterVoiceHotkey();
+            }
+            if (nextSubtitle != null)
+            {
+                subtitleSettings = nextSubtitle;
+                if (subtitle != null) subtitle.ApplySettings(subtitleSettings);
+                UpdatePinButton();
+            }
+            if (config.Visibility != Visibility.Visible && cancel == null)
+                ShowMain();
+        }
+
+        internal void PreviewSubtitle(string text)
+        {
+            if (subtitle != null) subtitle.ShowPreview(text);
+        }
+
+        internal void ForceStopAllAndClose()
+        {
+            forceClosing = true;
+            try { UnregisterVoiceHotkey(); } catch { }
+            try { if (recorder != null && recorder.IsRecording) recorder.StopAndBuildWav(); } catch { }
+            try { if (cancel != null) Interrupt("stop"); } catch { }
+            try { HideInlineApproval(); } catch { }
+            try { if (guideOverlay != null) { guideOverlay.ClearGuide(); guideOverlay.Hide(); } } catch { }
+            try { if (subtitle != null) { subtitle.Close(); subtitle = null; } } catch { }
+            Close();
+        }
+
+        private void HideInlineApproval()
+        {
+            activeApprovalId = "";
+            activeApprovalSession = null;
+            inlineApprovalPanel.Visibility = Visibility.Collapsed;
+        }
+
+        private async void SendInlineDecision(string decision)
+        {
+            string aid = activeApprovalId;
+            TextPlanner sess = activeApprovalSession;
+            inlineApprovalPanel.Visibility = Visibility.Collapsed;
+            activeApprovalId = "";
+            if (string.IsNullOrEmpty(aid) || sess == null) return;
+            try
+            {
+                await sess.Call("confirm_decision", CancellationToken.None, new Json
+                {
+                    { "approval_id", aid },
+                    { "decision", decision }
+                });
+            }
+            catch { }
+        }
+
+        internal bool HotkeyRegistered { get { return hotkeyRegistered; } }
+
         private void RegisterVoiceHotkey()
         {
             UnregisterVoiceHotkey();
             if (voiceSettings == null || !voiceSettings.HotkeyEnabled || !voiceSettings.Valid()) return;
             var hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd == IntPtr.Zero) return;
-            hotkeyRegistered = RegisterHotKey(hwnd, VoiceHotkeyId, MOD_CONTROL | MOD_SHIFT, VK_SPACE);
+            uint mods = voiceSettings.HotkeyModifiers;
+            uint vk = voiceSettings.HotkeyVk;
+            if (vk == 0)
+            {
+                mods = VoiceHotkeyHelper.MOD_CONTROL | VoiceHotkeyHelper.MOD_SHIFT;
+                vk = 0x20;
+            }
+            hotkeyRegistered = RegisterHotKey(hwnd, VoiceHotkeyId, mods, vk);
         }
 
         private void UnregisterVoiceHotkey()
@@ -753,7 +873,7 @@ namespace OpenComputerUseDesktop
             SetStatus("transcribing", StepPrefix() + T("transcribing"));
             try
             {
-                string sttLang = VoiceTranscriber.WhisperLanguageFromLocale(I18n.CurrentLocale);
+                string sttLang = VoiceTranscriber.ResolveLanguage(voiceSettings, I18n.CurrentLocale);
                 var res = await VoiceTranscriber.Transcribe(voiceSettings, wav, CancellationToken.None, sttLang);
                 bool ok = res != null && res.ContainsKey("ok") && (bool)res["ok"];
                 if (!ok)
@@ -770,8 +890,8 @@ namespace OpenComputerUseDesktop
                     SetStatus(cancel != null ? "executing" : "idle", T("voice_empty"));
                     return;
                 }
-                // Highest priority: voice "停" stops immediately in any state.
-                if (SubtitleSanitizer.IsStopPhrase(text))
+                // Highest priority when enabled: voice "停" stops immediately in any state.
+                if ((voiceSettings == null || voiceSettings.VoiceStopEnabled) && SubtitleSanitizer.IsStopPhrase(text))
                 {
                     instruction.Clear();
                     if (cancel != null) Interrupt("stop");
@@ -962,6 +1082,7 @@ namespace OpenComputerUseDesktop
                 pendingGoal = "";
                 ClearClarify();
                 ResolveGuide(false);
+                HideInlineApproval();
                 if (guideOverlay != null) guideOverlay.ClearGuide();
                 instruction.Clear();
                 if (qaCancel != null) { try { qaCancel.Cancel(); } catch { } }
@@ -1015,18 +1136,30 @@ namespace OpenComputerUseDesktop
                         {
                             string act = prompt.ContainsKey("action") ? Convert.ToString(prompt["action"]) : "";
                             string tgt = prompt.ContainsKey("target") ? Convert.ToString(prompt["target"]) : "";
-                            string sig = act + "|" + tgt + "|" + currentStepIndex;
+                            string aid = prompt.ContainsKey("approval_id") ? Convert.ToString(prompt["approval_id"]) : "";
+                            string mode = prompt.ContainsKey("mode") ? Convert.ToString(prompt["mode"]) : "dialog";
+                            string sig = act + "|" + tgt + "|" + currentStepIndex + "|" + aid;
                             if (sig != lastApprovalSignature)
                             {
                                 lastApprovalSignature = sig;
+                                string caption = SubtitleSanitizer.FormatHighRisk(act, tgt, currentStepIndex, currentTotalSteps);
                                 if (subtitle != null)
-                                    subtitle.ShowMessage(SubtitleSanitizer.FormatHighRisk(act, tgt, currentStepIndex, currentTotalSteps), StepBadge(), true);
+                                    subtitle.ShowMessage(caption, StepBadge(), true);
+                                if (mode == "subtitle_bar" && aid.Length > 0)
+                                {
+                                    activeApprovalId = aid;
+                                    activeApprovalSession = client;
+                                    inlineApprovalText.Text = caption;
+                                    inlineApprovalPanel.Visibility = Visibility.Visible;
+                                }
                             }
                         }
                     }
                     else
                     {
                         lastApprovalSignature = "";
+                        if (inlineApprovalPanel.Visibility == Visibility.Visible)
+                            HideInlineApproval();
                     }
                     SetStatus(code, StepPrefix() + T(code));
                 }
@@ -1164,8 +1297,29 @@ namespace OpenComputerUseDesktop
 
         private bool ShouldConfirmWithGuide(Json view, PlanTurnResult turn)
         {
+            if (sidekickSettings != null && !sidekickSettings.GuideEnabled) return false;
+            if (sidekickSettings != null && sidekickSettings.GuideAutoExecuteLowRisk) return false;
             if (guideConfirmCheck.IsChecked != true) return false;
             return turn.GuideBox != null || FindControlPhysicalRect(view, turn.CandidateJson) != null;
+        }
+
+        private async Task MaybePreviewGuideBriefly(Json view, PlanTurnResult turn, string speak, CancellationToken token)
+        {
+            if (guideOverlay == null || sidekickSettings == null || !sidekickSettings.GuideEnabled) return;
+            if (!sidekickSettings.GuideAutoExecuteLowRisk) return;
+            int[] winRect = ExtractWindowRect(view);
+            int[] elemRect = FindControlPhysicalRect(view, turn.CandidateJson);
+            if (elemRect == null && turn.GuideBox == null) return;
+            string label = !string.IsNullOrWhiteSpace(turn.GuideLabel)
+                ? (StepBadge().Length > 0 ? StepBadge() + " · " + turn.GuideLabel : turn.GuideLabel)
+                : StepPrefix().TrimEnd(' ', '·');
+            guideOverlay.SetAccentColor(sidekickSettings.GuideColor);
+            if (guideOverlay.ShowGuide(new IntPtr(targetHwnd), winRect, elemRect, turn.GuideBox, turn.GuideArrowFrom, label, false))
+            {
+                if (subtitle != null) subtitle.ShowMessage(speak, StepBadge(), false);
+                try { await Task.Delay(260, token); }
+                finally { guideOverlay.ClearGuide(); }
+            }
         }
 
         private async Task RunMultiStep(string goal, bool resuming, CancellationToken token)
@@ -1187,13 +1341,21 @@ namespace OpenComputerUseDesktop
                     subtitle.ShowMessage(resuming ? "我重新看看这个窗口，继续刚才的任务" : "我先看看这个窗口里有什么", StepBadge(), false);
                 }
 
-                for (int iteration = 0; iteration < MaxSteps; iteration++)
+                int maxSteps = (sidekickSettings != null && sidekickSettings.MaxSteps >= 1) ? sidekickSettings.MaxSteps : 12;
+                for (int iteration = 0; iteration < maxSteps; iteration++)
                 {
                     token.ThrowIfCancellationRequested();
                     session = new TextPlanner(port, bearer);
                     polling = Poll(session, token);
                     SetStatus("observing", StepPrefix() + T("observing"));
-                    var fields = new Json { { "hwnd", targetHwnd }, { "pixels", saved.Pixels }, { "planner_id", saved.PlannerId } };
+                    var fields = new Json
+                    {
+                        { "hwnd", targetHwnd },
+                        { "pixels", saved.Pixels },
+                        { "planner_id", saved.PlannerId },
+                        { "takeover_pause", sidekickSettings == null || sidekickSettings.HumanTakeoverPause },
+                        { "confirm_mode", sidekickSettings != null ? sidekickSettings.HighRiskConfirmMode : "dialog" }
+                    };
                     if (saved.IsAgent)
                     {
                         fields["code"] = saved.Model;
@@ -1296,9 +1458,10 @@ namespace OpenComputerUseDesktop
                             return;
                         }
                     }
-                    else if (subtitle != null)
+                    else
                     {
-                        subtitle.ShowMessage(speak, StepBadge(), false);
+                        await MaybePreviewGuideBriefly(view, turn, speak, token);
+                        if (subtitle != null) subtitle.ShowMessage(speak, StepBadge(), false);
                     }
 
                     lastState = "unknown";

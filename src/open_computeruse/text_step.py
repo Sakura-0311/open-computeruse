@@ -132,11 +132,14 @@ def _elapsed(start):
 
 
 class Step:
-    def __init__(self, controls, pixels):
+    def __init__(self, controls, pixels, takeover_pause=True, confirm_mode="dialog"):
         self.controls = controls
         self.desktop = controls.desktop
         self.owner = "bar:" + secrets.token_hex(16)
         self.pixels = pixels
+        self.takeover_pause = bool(takeover_pause)
+        # Never allow turning confirmation off completely; unknown values fall back to native dialog.
+        self.confirm_mode = confirm_mode if confirm_mode in {"dialog", "subtitle_bar"} else "dialog"
         self.phase = "observing"
         self.reason = None
         self.monitor = None
@@ -155,6 +158,11 @@ class Step:
         self.observation_grant = None
         self.approval_info = None
         self.before_title = ""
+        self._inline_lock = threading.Lock()
+        self._inline_event = threading.Event()
+        self._inline_approval_id = None
+        self._inline_reusable = False
+        self._inline_decision = None
 
     def dialog(self, hwnd, info=None):
         if self.monitor:
@@ -162,10 +170,61 @@ class Step:
         self.approval_info = info if hwnd and isinstance(info, dict) else None
         self.phase = "waiting" if hwnd else ("executing" if self.locked else "observing")
 
+    def request_inline_approval(self, prompt_info, deadline, cancelled, reusable):
+        approval_id = secrets.token_hex(12)
+        with self._inline_lock:
+            self._inline_event.clear()
+            self._inline_approval_id = approval_id
+            self._inline_reusable = bool(reusable)
+            self._inline_decision = None
+            info = dict(prompt_info) if isinstance(prompt_info, dict) else {}
+            info.update({
+                "approval_id": approval_id,
+                "reusable": bool(reusable),
+                "mode": "subtitle_bar",
+                "deadline": round(deadline, 3),
+            })
+            self.approval_info = info
+            self.phase = "waiting"
+        try:
+            while time.monotonic() < deadline:
+                if cancelled is not None and cancelled():
+                    return "deny"
+                if self.interrupted():
+                    return "deny"
+                if self._inline_event.wait(0.1):
+                    with self._inline_lock:
+                        return self._inline_decision or "deny"
+            return "deny"
+        finally:
+            with self._inline_lock:
+                self._inline_approval_id = None
+                self._inline_reusable = False
+                self._inline_decision = None
+                self.approval_info = None
+                if not self.reason:
+                    self.phase = "executing" if self.locked else "observing"
+
+    def submit_inline_decision(self, approval_id, decision):
+        if not isinstance(approval_id, str) or not isinstance(decision, str):
+            return False
+        with self._inline_lock:
+            if not self._inline_approval_id or approval_id != self._inline_approval_id:
+                return False
+            if self._inline_decision is not None:
+                return False
+            allowed = {"once", "session", "7d", "30d", "forever", "deny"} if self._inline_reusable else {"once", "deny"}
+            if decision not in allowed:
+                return False
+            self._inline_decision = decision
+            self._inline_event.set()
+            return True
+
     def cancel(self, reason):
         with self.gate:
             if not self.reason or reason == "stopped":
                 self.reason = reason
+        self._inline_event.set()
 
     def interrupted(self):
         now = time.monotonic()
@@ -173,7 +232,7 @@ class Step:
             self.cancel("stopped")
         elif now - self.heartbeat > 4:
             self.cancel("disconnected")
-        elif self.monitor and self.monitor.interrupted.is_set():
+        elif self.takeover_pause and self.monitor and self.monitor.interrupted.is_set():
             self.cancel("paused")
         elif now >= self.deadline or (self.monitor and (not self.monitor.healthy or self.monitor.changed.is_set())):
             self.cancel("stale")
@@ -415,7 +474,13 @@ class TextSteps:
                 return {"state": "busy"}
             if type(body.get("hwnd")) is not int or type(body.get("pixels")) is not bool:
                 return {"state": "invalid"}
-            step = Step(self.controls, body["pixels"])
+            takeover_pause = body.get("takeover_pause", True)
+            if type(takeover_pause) is not bool:
+                takeover_pause = True
+            confirm_mode = body.get("confirm_mode", "dialog")
+            if confirm_mode not in {"dialog", "subtitle_bar"}:
+                confirm_mode = "dialog"
+            step = Step(self.controls, body["pixels"], takeover_pause=takeover_pause, confirm_mode=confirm_mode)
             generation = body.get("planner_id")
             if generation:
                 if not isinstance(generation, str) or not re.fullmatch("[a-f0-9]{32}", generation):
@@ -449,6 +514,9 @@ class TextSteps:
             if not step.reason and step.phase == "waiting" and step.approval_info:
                 response["approval_prompt"] = step.approval_info
             return response
+        elif op == "confirm_decision":
+            accepted = step.submit_inline_decision(body.get("approval_id"), body.get("decision"))
+            return {"state": "accepted" if accepted else "stale"}
         elif op == "execute" and not step.busy and step.phase == "planning":
             if (body.get("snapshot") != step.snapshot or
                     (step.planner and (step.candidate is None or step.candidate != body.get("candidate")))):

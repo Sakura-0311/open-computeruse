@@ -136,6 +136,14 @@ namespace OpenComputerUseDesktop
         }
     }
 
+    internal sealed class PlannerTestResult
+    {
+        public bool Ok { get; set; }
+        public int StatusCode { get; set; }
+        public long LatencyMs { get; set; }
+        public string Message { get; set; }
+    }
+
     internal sealed class TextPlanner
     {
         private static readonly HttpClient Client = new HttpClient(new HttpClientHandler {
@@ -176,6 +184,108 @@ namespace OpenComputerUseDesktop
             body["op"] = op;
             body["task"] = task;
             return Post(hubUrl, token, body, cancel);
+        }
+
+        internal static async Task<PlannerTestResult> TestConnection(PlannerSettings settings, CancellationToken cancel)
+        {
+            var result = new PlannerTestResult();
+            if (settings == null || !settings.Valid())
+            {
+                result.Message = "请先填写有效的服务地址、模型名称和 API Key（或配对码）。";
+                return result;
+            }
+            if (settings.IsAgent)
+            {
+                int port;
+                string bearer;
+                if (!DesktopView.TryReadHubEndpoint(out port, out bearer))
+                {
+                    result.Message = "本地服务未运行，请先启动安全日常模式。";
+                    return result;
+                }
+                var swAgent = System.Diagnostics.Stopwatch.StartNew();
+                try
+                {
+                    var reply = await new TextPlanner(port, bearer).Call("inbox", cancel, new Json { { "code", settings.Model } });
+                    swAgent.Stop();
+                    result.LatencyMs = swAgent.ElapsedMilliseconds;
+                    string st = (reply != null && reply.ContainsKey("state")) ? Convert.ToString(reply["state"]) : "";
+                    result.Ok = st != "unpaired" && st != "invalid" && st.Length > 0;
+                    result.StatusCode = result.Ok ? 200 : 400;
+                    result.Message = result.Ok
+                        ? ("本地 Agent 已配对（" + result.LatencyMs + " ms）")
+                        : "配对码未生效，请让本地 Agent 调用 connect_bar。";
+                    return result;
+                }
+                catch (Exception ex)
+                {
+                    swAgent.Stop();
+                    result.LatencyMs = swAgent.ElapsedMilliseconds;
+                    result.Message = "本地 Agent 检查失败：" + ex.GetType().Name;
+                    return result;
+                }
+            }
+            var serializer = new JavaScriptSerializer { MaxJsonLength = 1048576 };
+            var body = new
+            {
+                model = settings.Model,
+                n = 1,
+                stream = false,
+                max_tokens = 1,
+                messages = new object[]
+                {
+                    new { role = "user", content = "ping" }
+                }
+            };
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                using (var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancel))
+                {
+                    timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+                    using (var request = new HttpRequestMessage(HttpMethod.Post, settings.Endpoint))
+                    {
+                        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.Key);
+                        request.Content = new StringContent(serializer.Serialize(body), Encoding.UTF8, "application/json");
+                        using (var response = await Client.SendAsync(request, timeoutCts.Token).ConfigureAwait(false))
+                        {
+                            sw.Stop();
+                            result.LatencyMs = sw.ElapsedMilliseconds;
+                            result.StatusCode = (int)response.StatusCode;
+                            if (result.StatusCode >= 200 && result.StatusCode < 300)
+                            {
+                                string text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                                var parsed = serializer.Deserialize<Json>(text);
+                                bool hasChoices = parsed != null && parsed.ContainsKey("choices");
+                                result.Ok = hasChoices;
+                                result.Message = hasChoices
+                                    ? ("连接成功（HTTP " + result.StatusCode + "，" + result.LatencyMs + " ms）")
+                                    : ("响应格式异常（HTTP " + result.StatusCode + "）");
+                            }
+                            else
+                            {
+                                result.Ok = false;
+                                result.Message = "连接失败（HTTP " + result.StatusCode + "，" + result.LatencyMs + " ms）";
+                            }
+                            return result;
+                        }
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                sw.Stop();
+                result.LatencyMs = sw.ElapsedMilliseconds;
+                result.Message = "连接超时（15 秒）。";
+                return result;
+            }
+            catch (Exception ex)
+            {
+                sw.Stop();
+                result.LatencyMs = sw.ElapsedMilliseconds;
+                result.Message = "请求失败：" + ex.GetType().Name;
+                return result;
+            }
         }
 
         internal static async Task<string> Plan(PlannerSettings settings, string text, Json view, CancellationToken cancel)

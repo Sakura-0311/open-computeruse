@@ -17,6 +17,11 @@ import wave
 from .state_migration import get_cached_state_dir
 
 MODEL_CHOICES = ("tiny", "base", "small")
+MODEL_EXPECTED_BYTES = {
+    "tiny": 75 * 1024 * 1024,
+    "base": 145 * 1024 * 1024,
+    "small": 484 * 1024 * 1024,
+}
 MAX_WAV_BYTES = 15 * 1024 * 1024
 TARGET_SAMPLE_RATE = 16000
 
@@ -116,15 +121,46 @@ def wav_bytes_to_float32_16k(wav_bytes: bytes):
     return samples
 
 
+def _dir_bytes(path: Path) -> int:
+    if not path.is_dir():
+        return 0
+    total = 0
+    for item in path.rglob("*"):
+        try:
+            if item.is_file():
+                total += item.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
 class LocalWhisperEngine:
     """Thread-safe lazy local faster-whisper wrapper (strictly offline at transcribe time)."""
 
     def __init__(self, model_dir: Path | None = None) -> None:
         self._model_dir_override = Path(model_dir) if model_dir is not None else None
         self._lock = threading.Lock()
+        self._download_lock = threading.Lock()
+        self._download_state: dict = {
+            "downloading": False,
+            "model": "",
+            "downloaded_bytes": 0,
+            "total_bytes": 0,
+            "percent": 0,
+            "stage": "idle",
+            "error": "",
+        }
         self._loaded_model = None
         self._loaded_name: str | None = None
         self._loaded_dir: Path | None = None
+
+    def _set_download_state(self, **updates) -> None:
+        with self._download_lock:
+            self._download_state.update(updates)
+
+    def download_progress(self) -> dict:
+        with self._download_lock:
+            return dict(self._download_state)
 
     def model_dir(self) -> Path:
         return self._model_dir_override if self._model_dir_override is not None else default_model_dir()
@@ -150,6 +186,7 @@ class LocalWhisperEngine:
             "model_choices": list(MODEL_CHOICES),
             "model_ready": _model_snapshot_exists(directory, model_name),
             "model_dir": str(directory),
+            "download": self.download_progress(),
             "offline": True,
         }
 
@@ -163,6 +200,28 @@ class LocalWhisperEngine:
             return {"ok": False, "error": "backend_missing", "message": "faster-whisper is not installed"}
         directory = self.model_dir()
         directory.mkdir(parents=True, exist_ok=True)
+        expected = MODEL_EXPECTED_BYTES.get(model_name, 75 * 1024 * 1024)
+        hf_subdir = directory / f"models--Systran--faster-whisper-{model_name}"
+        baseline = _dir_bytes(hf_subdir) + _dir_bytes(directory / model_name)
+        self._set_download_state(
+            downloading=True,
+            model=model_name,
+            downloaded_bytes=baseline,
+            total_bytes=expected,
+            percent=min(99, int(baseline * 100 / max(1, expected))) if baseline > 0 else 0,
+            stage="downloading",
+            error="",
+        )
+        stop_poll = threading.Event()
+
+        def _poll_bytes() -> None:
+            while not stop_poll.wait(0.35):
+                current = _dir_bytes(hf_subdir) + _dir_bytes(directory / model_name)
+                pct = min(99, int(current * 100 / max(1, expected)))
+                self._set_download_state(downloaded_bytes=current, percent=pct)
+
+        poller = threading.Thread(target=_poll_bytes, name="whisper-dl-progress", daemon=True)
+        poller.start()
         try:
             from faster_whisper import WhisperModel
             start = time.monotonic()
@@ -177,15 +236,41 @@ class LocalWhisperEngine:
                 self._loaded_model = instance
                 self._loaded_name = model_name
                 self._loaded_dir = directory
+            final_bytes = _dir_bytes(hf_subdir) + _dir_bytes(directory / model_name)
+            self._set_download_state(
+                downloading=False,
+                model=model_name,
+                downloaded_bytes=max(final_bytes, expected if final_bytes == 0 else final_bytes),
+                total_bytes=max(expected, final_bytes),
+                percent=100,
+                stage="done",
+                error="",
+            )
             return {
                 "ok": True,
                 "model": model_name,
                 "model_ready": True,
                 "model_dir": str(directory),
+                "download": self.download_progress(),
                 "ms": round((time.monotonic() - start) * 1000),
             }
         except Exception as exc:
-            return {"ok": False, "error": "download_failed", "message": str(exc)[:240]}
+            err_msg = str(exc)[:240]
+            self._set_download_state(
+                downloading=False,
+                model=model_name,
+                stage="failed",
+                error=err_msg,
+            )
+            return {
+                "ok": False,
+                "error": "download_failed",
+                "message": err_msg,
+                "download": self.download_progress(),
+            }
+        finally:
+            stop_poll.set()
+            poller.join(0.5)
 
     def _get_offline_model(self, model_name: str, directory: Path):
         if self._loaded_model is not None and self._loaded_name == model_name and self._loaded_dir == directory:

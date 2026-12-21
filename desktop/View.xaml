@@ -453,6 +453,7 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <Border x:Name="BarModePill" Grid.Column="0" Style="{StaticResource StatusChipPill}" Margin="0,0,6,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -475,11 +476,18 @@
                         <TextBlock x:Name="BarTunnelValue" Text="未连接" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                 </Border>
-                <Border x:Name="BarEntryPill" Grid.Column="3" Style="{StaticResource StatusChipPill}" Margin="6,0,0,0">
+                <Border x:Name="BarEntryPill" Grid.Column="3" Style="{StaticResource StatusChipPill}" Margin="4,0,4,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Ellipse x:Name="BarEntryDot" Width="8" Height="8" Margin="0,0,8,0" Fill="#6B7D73"/>
                         <TextBlock x:Name="BarEntryLabel" Text="入口验证" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
                         <TextBlock x:Name="BarEntryValue" Text="未验证" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </Border>
+                <Border x:Name="BarSidekickPill" Grid.Column="4" Style="{StaticResource StatusChipPill}" Margin="6,0,0,0" Cursor="Hand">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="BarSidekickDot" Width="8" Height="8" Margin="0,0,8,0" Fill="#6B7D73"/>
+                        <TextBlock x:Name="BarSidekickLabel" Text="伴行模式" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="BarSidekickValue" Text="已关闭" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                 </Border>
             </Grid>
@@ -492,7 +500,28 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
+
+                <!-- Top page tabs: Console / Sidekick -->
+                <Border Grid.Row="0" HorizontalAlignment="Left" CornerRadius="10" Background="{StaticResource Inset}"
+                        BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="3" Margin="0,0,0,12">
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="NavConsoleTab" Style="{StaticResource SegmentButton}" Height="32" Padding="16,0,16,0" FontSize="12.5"
+                                Background="{StaticResource Paper}" BorderBrush="{StaticResource LineStrong}">
+                            <TextBlock x:Name="NavConsoleTabLabel" Text="控制台" VerticalAlignment="Center"/>
+                        </Button>
+                        <Button x:Name="NavSidekickTab" Style="{StaticResource SegmentButton}" Height="32" Padding="16,0,16,0" FontSize="12.5">
+                            <TextBlock x:Name="NavSidekickTabLabel" Text="伴行模式" VerticalAlignment="Center"/>
+                        </Button>
+                    </StackPanel>
+                </Border>
+
+                <Grid x:Name="ConsolePage" Grid.Row="1">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
 
                 <!-- Hero -->
                 <Border x:Name="Hero" MinHeight="168" CornerRadius="16" Background="#10382E"
@@ -1174,6 +1203,8 @@
                     <!-- Kept collapsed for compatibility with any legacy refs -->
                     <StackPanel x:Name="RightColumn" Visibility="Collapsed"/>
                 </Grid>
+                </Grid>
+                <ContentControl x:Name="SidekickPageHost" Grid.Row="2" Visibility="Collapsed"/>
             </Grid>
         </ScrollViewer>
     </Grid>
