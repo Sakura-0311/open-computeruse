@@ -2,7 +2,9 @@ from threading import Event
 from unittest import TestCase
 from unittest.mock import patch
 
-from open_computeruse.foreground_guard import InputTarget, Takeover, input_target
+from open_computeruse.foreground_guard import (
+    InputTarget, Takeover, input_target, physical_dpi_context, pointer_at,
+)
 from open_computeruse.input_devices import (
     ActionRejected, _guarded_batches, _releases_for, drag_events, send_input, text_events,
 )
@@ -81,3 +83,63 @@ class ForegroundGuardTests(TestCase):
         chunks = _guarded_batches(events, "text")
         self.assertEqual([len(chunk) for chunk in chunks], [18, 6])
         self.assertEqual([event for chunk in chunks for event in chunk], events)
+
+    def test_physical_dpi_context_enters_pmv2_and_restores_on_exit_and_error(self):
+        import ctypes.wintypes as wt
+
+        pmv2 = wt.HANDLE(-4).value
+        calls = []
+
+        def fake_dpi(ctx):
+            val = getattr(ctx, "value", ctx)
+            calls.append(val)
+            return "PREV_CTX" if val == pmv2 else None
+
+        with patch("open_computeruse.foreground_guard._dpi", side_effect=fake_dpi):
+            with physical_dpi_context():
+                self.assertEqual(calls, [pmv2])
+            self.assertEqual(calls, [pmv2, "PREV_CTX"])
+
+        calls.clear()
+        with patch("open_computeruse.foreground_guard._dpi", side_effect=fake_dpi):
+            with self.assertRaises(RuntimeError):
+                with physical_dpi_context():
+                    self.assertEqual(calls, [pmv2])
+                    raise RuntimeError("boom")
+            self.assertEqual(calls, [pmv2, "PREV_CTX"])
+
+    def test_physical_dpi_context_noop_when_dpi_api_unavailable(self):
+        with patch("open_computeruse.foreground_guard._dpi", None):
+            with physical_dpi_context():
+                pass
+
+    def test_pointer_at_reads_cursor_inside_physical_dpi_context(self):
+        import ctypes.wintypes as wt
+
+        pmv2 = wt.HANDLE(-4).value
+        events = []
+
+        def fake_dpi(ctx):
+            val = getattr(ctx, "value", ctx)
+            events.append(("dpi", val))
+            return "PREV_CTX" if val == pmv2 else None
+
+        def fake_cursor(point_ptr):
+            events.append(("cursor",))
+            point_ptr._obj.x = 529
+            point_ptr._obj.y = 262
+            return 1
+
+        with patch("open_computeruse.foreground_guard._dpi", side_effect=fake_dpi), \
+                patch("open_computeruse.foreground_guard._cursor", side_effect=fake_cursor):
+            self.assertTrue(pointer_at(529, 262))
+            self.assertFalse(pointer_at(661, 328))
+
+        self.assertEqual(
+            events[:3],
+            [("dpi", pmv2), ("cursor",), ("dpi", "PREV_CTX")],
+        )
+        self.assertEqual(
+            events[3:],
+            [("dpi", pmv2), ("cursor",), ("dpi", "PREV_CTX")],
+        )

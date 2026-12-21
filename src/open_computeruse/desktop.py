@@ -43,7 +43,7 @@ from .desktop_auth import (
     AUTHORIZATION_ACTIONS, MCP_ACTIONS, WINDOW_ACTIONS, AuthorizationPolicy, ClientScope, DesktopAuthorizationError,
     DesktopTransport, WindowGrant, WindowGrants, window_identity,
 )
-from .foreground_guard import InputTarget, current_step, input_target
+from .foreground_guard import InputTarget, current_step, input_target, physical_dpi_context
 from .input_devices import (
     ActionRejected, NUMPAD_KEYS, button_events, drag_events, key_sequence, parse_key, scroll_events, send_input,
     text_events, user32,
@@ -2761,10 +2761,11 @@ class Desktop(ScopedActions):
                 mac_action=mac_action, mac_point=(x, y),
             )
             return
-        if step := current_step.get():
-            moved = step.position(x, y, user32.SetPhysicalCursorPos)
-        else:
-            moved = user32.SetPhysicalCursorPos(x, y)
+        with physical_dpi_context():
+            if step := current_step.get():
+                moved = step.position(x, y, user32.SetPhysicalCursorPos)
+            else:
+                moved = user32.SetPhysicalCursorPos(x, y)
         if not moved:
             raise ActionRejected("Windows rejected the mouse position.", code="input_not_delivered")
         if confirm_point is not None and not confirm_point():

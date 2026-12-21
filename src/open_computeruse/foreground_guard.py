@@ -1,5 +1,6 @@
 """Observe local takeover during an authorized foreground input delivery."""
 
+from contextlib import contextmanager
 from contextvars import ContextVar
 import ctypes as ct
 from ctypes import wintypes as wt
@@ -100,9 +101,24 @@ else:
     _position = _destroy = _cursor = _dpi = _thread_id = _module = None
 
 
+@contextmanager
+def physical_dpi_context():
+    if _dpi is None:
+        yield
+        return
+    previous = _dpi(wt.HANDLE(-4))  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+    try:
+        yield
+    finally:
+        if previous:
+            _dpi(previous)
+
+
 def pointer_at(x: int, y: int) -> bool:
     point = wt.POINT()
-    return bool(_cursor(ct.byref(point))) and (point.x, point.y) == (x, y)
+    with physical_dpi_context():
+        ok = bool(_cursor(ct.byref(point)))
+    return ok and (point.x, point.y) == (x, y)
 
 
 def _border(rect: tuple[int, int, int, int]):
@@ -124,7 +140,9 @@ class ForegroundGuard:
         self.changed = Event()
         self.started_input = False
         point = wt.POINT()
-        if not _cursor(ct.byref(point)):
+        with physical_dpi_context():
+            ok = bool(_cursor(ct.byref(point)))
+        if not ok:
             raise OSError("Could not read the local pointer.")
         self.takeover = Takeover(point.x, point.y)
         self.interrupted = self.takeover.interrupted
