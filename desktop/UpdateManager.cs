@@ -13,7 +13,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     internal sealed class UpdateStatusSnapshot
     {
@@ -33,7 +33,7 @@ namespace GeminiMcpDesktop
     internal sealed class UpdateManager
     {
         private const string DefaultRepo = "Sakura-0311/open-computeruse";
-        private const string UserAgent = "Gemini-ComputerUse-MCP-Updater/1.0";
+        private const string UserAgent = "Open-Computer-Use-Updater/1.0";
         private const int CheckTimeoutMs = 4000;
         private const int DownloadTimeoutMs = 120000;
 
@@ -394,7 +394,7 @@ namespace GeminiMcpDesktop
         {
             if (!string.IsNullOrEmpty(rootDir))
             {
-                string initPath = Path.Combine(rootDir, "src", "gemini_computer_use", "__init__.py");
+                string initPath = Path.Combine(rootDir, "src", "open_computeruse", "__init__.py");
                 if (File.Exists(initPath))
                 {
                     try
@@ -635,7 +635,7 @@ namespace GeminiMcpDesktop
             sb.AppendLine("  $mainAlive = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue");
             sb.AppendLine("  $sameExeProcs = @(Get-InstallExeProcs)");
             sb.AppendLine("  if (-not $mainAlive -and $sameExeProcs.Count -eq 0) { break }");
-            sb.AppendLine("  if ((Get-Date) -gt $deadline) { Write-Log \"ERROR: Timeout waiting for PID $TargetPid or Gemini MCP.exe ($($sameExeProcs.Count) running)\"; exit 2 }");
+            sb.AppendLine("  if ((Get-Date) -gt $deadline) { Write-Log \"ERROR: Timeout waiting for PID $TargetPid or the console ($($sameExeProcs.Count) running)\"; exit 2 }");
             sb.AppendLine("  Start-Sleep -Milliseconds 250");
             sb.AppendLine("}");
             sb.AppendLine("Start-Sleep -Milliseconds 300");

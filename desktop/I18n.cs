@@ -6,7 +6,7 @@ using System.Reflection;
 using System.Text;
 using System.Web.Script.Serialization;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     internal sealed class LocaleOption
     {
@@ -28,7 +28,7 @@ namespace GeminiMcpDesktop
     /// <summary>
     /// Centralized runtime localization engine backed by embedded UTF-8 JSON dictionaries.
     /// Resolution priority:
-    /// 1) User preference in %LOCALAPPDATA%\GeminiComputerUseMCP\ui-preferences.json
+    /// 1) User preference in %LOCALAPPDATA%\OpenComputerUse\ui-preferences.json
     /// 2) Package marker package-locale.json in the installation directory
     /// 3) CultureInfo.CurrentUICulture (exact tag, Chinese script/region, or primary language subtag)
     /// 4) Fallback to en-US
@@ -310,7 +310,7 @@ namespace GeminiMcpDesktop
             try
             {
                 var assembly = Assembly.GetExecutingAssembly();
-                var resourceName = "GeminiMcpDesktop.locales." + locale + ".json";
+                var resourceName = "OpenComputerUseDesktop.locales." + locale + ".json";
                 using (var stream = assembly.GetManifestResourceStream(resourceName))
                 {
                     if (stream != null)

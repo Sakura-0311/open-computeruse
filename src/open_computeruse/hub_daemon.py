@@ -151,7 +151,7 @@ def _default_daemon_command(port: int | None = None) -> list[str]:
     if getattr(sys, "frozen", False):
         cmd = [sys.executable, "--hub-daemon"]
     else:
-        cmd = [sys.executable, "-m", "gemini_computer_use", "--hub-daemon"]
+        cmd = [sys.executable, "-m", "open_computeruse", "--hub-daemon"]
     if port is not None:
         cmd.extend(["--hub-port", str(int(port))])
     return cmd

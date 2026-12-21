@@ -18,13 +18,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from gemini_computer_use import visual_anchors  # noqa: E402
-from gemini_computer_use.desktop import Desktop  # noqa: E402
-from gemini_computer_use.desktop_auth import AuthorizationPolicy  # noqa: E402
-from gemini_computer_use.input_devices import ActionRejected  # noqa: E402
-from gemini_computer_use.playbooks import ActionTraceBuffer, PlaybookStore, promote_trace_icons  # noqa: E402
-from gemini_computer_use.tool_profiles import ToolProfile  # noqa: E402
-from gemini_computer_use.visual_anchors import (  # noqa: E402
+from open_computeruse import visual_anchors  # noqa: E402
+from open_computeruse.desktop import Desktop  # noqa: E402
+from open_computeruse.desktop_auth import AuthorizationPolicy  # noqa: E402
+from open_computeruse.input_devices import ActionRejected  # noqa: E402
+from open_computeruse.playbooks import ActionTraceBuffer, PlaybookStore, promote_trace_icons  # noqa: E402
+from open_computeruse.tool_profiles import ToolProfile  # noqa: E402
+from open_computeruse.visual_anchors import (  # noqa: E402
     VisualAnchorError,
     VisualAnchorStore,
     crop_icon_slice,
@@ -350,7 +350,7 @@ class Phase3BVisualAnchorTests(unittest.TestCase):
                 fixture_approvals(),
                 stage_hub(root, listener) as (state, controls, observer, port),
                 patch.object(observer, "focus_window", side_effect=AssertionError("focus_window should not be called in background default")) as _,
-                patch("gemini_computer_use.desktop.send_input", side_effect=AssertionError("mouse/keyboard send_input should not be called")) as _,
+                patch("open_computeruse.desktop.send_input", side_effect=AssertionError("mouse/keyboard send_input should not be called")) as _,
             ):
                 def fake_request_bg(operation, request, check=None):
                     bg_calls.append((operation, dict(request)))
@@ -365,7 +365,7 @@ class Phase3BVisualAnchorTests(unittest.TestCase):
                     raise AssertionError(f"Unexpected operation {operation}")
 
                 client = Client(port, state.token())
-                with patch("gemini_computer_use.desktop.request_background", side_effect=fake_request_bg):
+                with patch("open_computeruse.desktop.request_background", side_effect=fake_request_bg):
                     # Calling select_and_observe(target="match") WITHOUT passing background=True defaults to background=True!
                     raw = client.result("tools/call", {
                         "name": "select_and_observe",

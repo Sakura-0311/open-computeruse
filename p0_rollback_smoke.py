@@ -19,19 +19,21 @@ from time import monotonic, sleep
 import uvicorn
 
 from desktop_smoke import Client, fixture_approvals, use_fixture_observer
-from gemini_computer_use import VERSION
-from gemini_computer_use.server import Controls, create_app
-from gemini_computer_use.state import LocalState
+from open_computeruse import VERSION
+from open_computeruse.server import Controls, create_app
+from open_computeruse.state import LocalState
 
 
 def baseline_runtime(destination, revision="a739843"):
     here = Path(__file__).resolve().parent
+    # The pinned releases predate the package rename.
+    package_path = "src/gemini_computer_use"
     archive = subprocess.run(
-        ["git", "archive", revision, "src/gemini_computer_use"], cwd=here, capture_output=True, check=True, timeout=12,
+        ["git", "archive", revision, package_path], cwd=here, capture_output=True, check=True, timeout=12,
     )
     with tarfile.open(fileobj=BytesIO(archive.stdout)) as source:
         source.extractall(destination, filter="data")
-    package = destination / "src" / "gemini_computer_use"
+    package = destination / package_path
     spec = spec_from_file_location("p0_frozen_baseline", package / "__init__.py", submodule_search_locations=[str(package)])
     baseline = module_from_spec(spec)
     sys.modules[spec.name] = baseline

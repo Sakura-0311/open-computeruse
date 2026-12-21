@@ -2,8 +2,8 @@ from threading import Event
 from unittest import TestCase
 from unittest.mock import patch
 
-from gemini_computer_use.foreground_guard import InputTarget, Takeover, input_target
-from gemini_computer_use.input_devices import (
+from open_computeruse.foreground_guard import InputTarget, Takeover, input_target
+from open_computeruse.input_devices import (
     ActionRejected, _guarded_batches, _releases_for, drag_events, send_input, text_events,
 )
 
@@ -46,9 +46,9 @@ class ForegroundGuardTests(TestCase):
 
         token = input_target.set(InputTarget((0, 0, 200, 100), lambda: None, "drag"))
         try:
-            with patch("gemini_computer_use.input_devices.ForegroundGuard", return_value=guard), \
-                    patch("gemini_computer_use.input_devices.user32.GetAsyncKeyState", return_value=0), \
-                    patch("gemini_computer_use.input_devices._inject", side_effect=inject):
+            with patch("open_computeruse.input_devices.ForegroundGuard", return_value=guard), \
+                    patch("open_computeruse.input_devices.user32.GetAsyncKeyState", return_value=0), \
+                    patch("open_computeruse.input_devices._inject", side_effect=inject):
                 with self.assertRaises(ActionRejected) as stopped:
                     send_input(events)
             self.assertEqual(stopped.exception.code, "user_takeover")
@@ -66,9 +66,9 @@ class ForegroundGuardTests(TestCase):
 
         token = input_target.set(InputTarget((0, 0, 10, 10), lost_focus, "text"))
         try:
-            with patch("gemini_computer_use.input_devices.ForegroundGuard", return_value=TestGuard()), \
-                    patch("gemini_computer_use.input_devices.user32.GetAsyncKeyState", return_value=0), \
-                    patch("gemini_computer_use.input_devices._inject") as inject:
+            with patch("open_computeruse.input_devices.ForegroundGuard", return_value=TestGuard()), \
+                    patch("open_computeruse.input_devices.user32.GetAsyncKeyState", return_value=0), \
+                    patch("open_computeruse.input_devices._inject") as inject:
                 with self.assertRaises(ActionRejected) as stopped:
                     send_input(text_events("fixture"))
             self.assertEqual(stopped.exception.code, "foreground_changed")

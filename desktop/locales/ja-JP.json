@@ -143,7 +143,7 @@
   "explain.full_exited": "フルアクセスサービスが終了しました。コンソールの表示を確認してください。",
   "explain.full_default": "フルアクセスインスタンスを起動できませんでした。",
   "address.title": "MCP URL",
-  "address.hint_safe": "この URL を Gemini の MCP 設定に貼り付けてください。",
+  "address.hint_safe": "この URL をクライアントの MCP 設定に貼り付けてください。",
   "address.hint_full": "フルアクセス起動後に共有 HTTPS エンドポイントを確認します。",
   "address.hint_full_connected": "共有 HTTPS エンドポイントを確認済みです。表示・コピーできます。",
   "address.hint_full_checking": "共有 HTTPS エンドポイントを確認中です。",

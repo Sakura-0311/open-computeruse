@@ -385,7 +385,7 @@ def run_vision_ocr_self_test() -> dict[str, Any]:
         img = Image.new("RGB", (480, 120), color=(255, 255, 255))
         draw = ImageDraw.Draw(img)
         font = _find_macos_test_font(30)
-        draw.text((24, 34), "GEMINI MCP 2026", fill=(0, 0, 0), font=font)
+        draw.text((24, 34), "OPEN COMPUTER USE 2026", fill=(0, 0, 0), font=font)
         buf = BytesIO()
         img.save(buf, format="PNG")
         res = recognize_text_from_image_bytes(buf.getvalue())

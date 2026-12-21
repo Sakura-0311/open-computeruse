@@ -2,6 +2,8 @@
 
 # open-computeruse
 
+Python 包已改为 `open_computeruse`。旧名 `gemini_computer_use` 会转发到同一套模块并提示弃用，兼容期为一个版本。
+
 **Let Gemini operate your Windows desktop — file navigation, app control, UI interaction and QA testing, through one MCP endpoint.**
 **让 Gemini 通过一个 MCP 入口操控你的 Windows 桌面：文件、应用、界面交互与自动化测试。**
 
@@ -23,7 +25,7 @@ Windows v3.4.0 的[本地 Agent 连接](docs/local-agents-v3.4.0.md)新增 15 �
 
 ## 📦 下载 / Downloads
 
-每个 Release 提供 9 个独立的 Windows x64 语言包，包内含本地化 `README.md` / `QuickStart.txt` 与 `package-locale.json`。`Gemini MCP.exe` 运行时可在 9 种语言间随时切换（保存在 `%LOCALAPPDATA%\GeminiComputerUseMCP\ui-preferences.json`），热更新按当前语言自动匹配对应包（回退 `en-US`），并以 `SHA256SUMS.txt` 校验完整性。
+每个 Release 提供 9 个独立的 Windows x64 语言包，包内含本地化 `README.md` / `QuickStart.txt` 与 `package-locale.json`。`Open Computer Use.exe` 运行时可在 9 种语言间随时切换（保存在 `%LOCALAPPDATA%\OpenComputerUse\ui-preferences.json`），热更新按当前语言自动匹配对应包（回退 `en-US`），并以 `SHA256SUMS.txt` 校验完整性。
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
@@ -69,10 +71,10 @@ uvx --from open-computeruse open-computeruse --stdio
 
 ### 路线 B / C：发行包安装（严格按顺序）
 
-1. **解压到固定文件夹**。从本仓库 Releases 下载对应语言的 Windows ZIP，完整解压到一个长期保留的目录（例如 `D:\OpenComputerUse`）。禁止在压缩包里直接运行，禁止只把 `Gemini MCP.exe` 单独拷出来运行——控制台靠同目录的 `start-public.py` 和 `src\` 定位项目，单独拷走必然报「未找到本机 V2 环境」。
+1. **解压到固定文件夹**。从本仓库 Releases 下载对应语言的 Windows ZIP，完整解压到一个长期保留的目录（例如 `D:\OpenComputerUse`）。禁止在压缩包里直接运行，禁止只把 `Open Computer Use.exe` 单独拷出来运行——控制台靠同目录的 `start-public.py` 和 `src\` 定位项目，单独拷走必然报「未找到本机 V2 环境」。
 2. **先装 uv**（`install.ps1` 的硬前置，缺了它第一步就失败）：`winget install astral-sh.uv`，装完**重开一个终端**再继续。验证：`uv --version` 有输出。
 3. **运行安装脚本**：在解压目录执行 `powershell -ExecutionPolicy Bypass -File .\install.ps1`。它用 uv 建 `.venv`（Python 3.13）并下载隔离浏览器，耗时几分钟，网络差时更久，不要中途杀掉。验证：`.venv\Scripts\python.exe` 存在。
-4. **启动控制台**：双击同目录的 `Gemini MCP.exe`（不要改名，更新器靠这个文件名定位）。本地 HTTP 路线也可以直接跑 `start.cmd`。
+4. **启动控制台**：双击同目录的 `Open Computer Use.exe`（不要改名，更新器靠这个文件名定位）。本地 HTTP 路线也可以直接跑 `start.cmd`。
 5. **（仅路线 B）配公网入口**，二选一：
    - **无域名模式**：先装 Tailscale 并登录，然后在控制台设置里开启无域名（Funnel）模式，控制台会给出公网 URL。这是最适合普通用户的路线。
    - **自备 VPS 反代**：按本文「公网反向代理配置」一节部署，需要用户自己的域名和服务器。
@@ -95,7 +97,7 @@ uvx --from open-computeruse open-computeruse --stdio
 ### Agent 红线
 
 - 不要为了「装上」而修改 `src\` 源码、关闭 OAuth、或把服务绑到 `0.0.0.0` 裸奔公网；公网暴露必须走上面的两条路线之一。
-- 不要读取或回显 `.state\`、`%LOCALAPPDATA%\GeminiComputerUseMCP\` 里的令牌、密钥、公网随机路径；向用户汇报时只说状态，不贴凭据。
+- 不要读取或回显 `.state\`、`%LOCALAPPDATA%\OpenComputerUse\` 里的令牌、密钥、公网随机路径；向用户汇报时只说状态，不贴凭据。
 - 完全访问模式的本地确认和验证码输入必须由用户本人完成，Agent 只负责把步骤说清。
 - 装完把「用了哪条路线、公网 URL 的域名部分、验收结果」汇报给用户即可，不要把整份日志贴回去。
 
@@ -140,11 +142,11 @@ MCP 传输追踪默认关闭。需要排查会话 404 或瞬断时，在 `.state
 
 ## Windows 桌面应用
 
-双击 Windows 桌面的 `Gemini MCP.exe`，点击「启动 MCP」启动本机服务与独立公网隧道。公网 MCP 探测通过后显示「已连接」。「停止 MCP」或关闭窗口会关闭本应用启动的服务和隧道。
+双击 Windows 桌面的 `Open Computer Use.exe`，点击「启动 MCP」启动本机服务与独立公网隧道。公网 MCP 探测通过后显示「已连接」。「停止 MCP」或关闭窗口会关闭本应用启动的服务和隧道。
 
 「暂停控制」保持 MCP 连接，拒绝新的控制操作。已经派发给 Windows 或浏览器的操作可能完成，界面在当前调用退出后显示「已暂停」。只能在本机点击「继续控制」，恢复后需要重新观察窗口。`Ctrl+Alt+F11` 急停会终止控制子进程的 Windows Job Object，并阻止新的控制调用。状态查询仍可用，恢复控制需要本机重启 V2。
 
-在地址卡选择「复制地址」即可粘贴到 Gemini，连接名称填写 `Gemini-computeruse`。地址默认遮蔽，显示后按 `Esc` 或切换窗口会重新遮蔽。「复制地址」也可在服务停用时使用。地址受当前 Windows 用户的 DPAPI 保护。
+在地址卡选择「复制地址」即可粘贴到 Gemini，连接名称填写 `open-computeruse`。地址默认遮蔽，显示后按 `Esc` 或切换窗口会重新遮蔽。「复制地址」也可在服务停用时使用。地址受当前 Windows 用户的 DPAPI 保护。
 
 打开标题栏的「授权设置」，选择本次会话或 1–480 分钟，再选择「完全权限」或「按范围自定义」。完全权限在任务首次本地批准后放行本机支持范围内的所有桌面和 MCP 操作。识别到删除用户数据时逐次确认。切换模式会保留自定义勾选。更改权限范围或有效期会撤销已有窗口与 MCP 任务授权，也可以随时点击「撤销现有授权」。
 
@@ -154,14 +156,14 @@ MCP 传输追踪默认关闭。需要排查会话 404 或瞬断时，在 `.state
 
 1. 首次安装运行 `install.ps1`。依赖使用 uv 托管的 Python 3.13 和独立环境，版本由 `uv.lock` 固定。
 2. 双击 `start.cmd`。正常退出按 `Ctrl+C`。端口已被占用时，启动会失败。
-3. 要在客户端填写鉴权，在本机交互终端设置 `PYTHONPATH` 为项目的 `src` 后，运行 `.\.venv\Scripts\python.exe -m gemini_computer_use token`。令牌由当前 Windows 用户的 DPAPI 保护。通过客户端的凭据配置入口填写 `Authorization: Bearer <V2 值>`。
+3. 要在客户端填写鉴权，在本机交互终端设置 `PYTHONPATH` 为项目的 `src` 后，运行 `.\.venv\Scripts\python.exe -m open_computeruse token`。令牌由当前 Windows 用户的 DPAPI 保护。通过客户端的凭据配置入口填写 `Authorization: Bearer <V2 值>`。
 4. 先调用 `get_status`。使用 `list_windows` 获取候选，使用 `select_window`（或 `select_foreground`）绑定窗口并在需要时申请本机批准。后续操作使用该窗口的 `lease` 和任务的 `desktop_session`。完全权限模式首次批准后，可在同一任务中切换到其他受支持窗口。窗口标题变化后重新观察即可。按 `Ctrl+Alt+F11` 或调用 `emergency_stop` 停止控制，在本机重启 V2 恢复。
 
 ## 工具配置
 
 安全模式下，`gemini_v1_lean` 列出 9 项工具，通过 `call_extended_tool` 调用 `gemini_subagent`。`gemini_v1_compact` 默认列出 17 项工具，包含 `gemini_subagent`。在本机 `.state/config.toml` 设置 `tool_profile = "gemini_v1_full"` 并重启可在安全模式下使用 68 项工具。旧的 `desktop_minimal`、`background_automation` 和 `web_isolated` 配置仍可选择。`get_status` 返回当前工具配置、审批模式和急停键。精简客户端可用任务结束工具主动释放租约，本机可用 Ctrl+Alt+F11 急停。
 
-默认说明由 `src/gemini_computer_use/tool_descriptions.json` 提供。可在 `.state/tool-descriptions` 放置命名的 JSON 对象，按工具名为每项填写一条说明，再用 `tool_description_template` 指定文件名，不含扩展名。模板只更改工具说明。
+默认说明由 `src/open_computeruse/tool_descriptions.json` 提供。可在 `.state/tool-descriptions` 放置命名的 JSON 对象，按工具名为每项填写一条说明，再用 `tool_description_template` 指定文件名，不含扩展名。模板只更改工具说明。
 
 ## 桌面控制会话
 
@@ -189,7 +191,7 @@ UIA 观察默认省略 `IsOffscreen=true` 的控件，仍在遍历限额内寻�
 - `batch_actions` 在同一个前台窗口中串行执行 1–8 步。选择或调用原生控件可使用 `click_element` 和精确 `selector`，也可用当前租约的 `element_ref` 或 UIA `runtime_id`。如动作应改变同一窗口标题，下一步使用 `wait_for` 和 `title_contains`。批次可用 `read_window_ocr` 作为末步。失败、切窗或人工接管时停止，回执给出已完成步骤和从 0 开始的失败索引。需要 L3 的动作请单独执行。结果为 `unknown` 时请先核对当前界面。
 - `click` 继续使用一次性的截图令牌。`click_element` 的原生动作由独立 UIA 进程送达，超时或交付不确定时返回未知状态。可以用 `post_observation` 获取摘要、UIA 变化或指定区域 OCR；传 `{"mode":"none"}` 跳过回读。
 - `read_window_ocr` 在支持简体中文或英语语言包的 Windows 上优先使用 WinRT。局部选区按源截图 `capture_size` 裁剪，小于 1200×400 的选区采用 2× 放大。默认观测用 UIA 文本。启用 `enable_adapter_ocr` 后，精确匹配的本机画像可用 `ui_kind: "self_drawn_ocr"` 触发按需 OCR。显式传 `include_ocr: false` 跳过该规则。
-- 本机审批策略位于 `%LOCALAPPDATA%\GeminiComputerUse\policy.json`，也可用 `GEMINI_CU_HOME` 指定其目录。已有 `.state/policy.json` 可继续使用，优先于默认的本机数据目录。进程名白名单须同时命中曾在本机允许的精确程序身份。低风险记事本标签切换可跳过逐次确认；原高危、后台和整任务权限继续单独检查。
+- 本机审批策略位于 `%LOCALAPPDATA%\OpenComputerUse\policy.json`，也可用 `GEMINI_CU_HOME` 指定其目录。已有 `.state/policy.json` 可继续使用，优先于默认的本机数据目录。进程名白名单须同时命中曾在本机允许的精确程序身份。低风险记事本标签切换可跳过逐次确认；原高危、后台和整任务权限继续单独检查。
 - 临时剪贴板仍需本机启用 `enable_clipboard_tools`，精简配置通过批次的 `paste_text` 使用。在完整配置中另启用 `enable_private_paste_tool` 可直接调用。对于无法安全备份的剪贴板格式，粘贴会在写入前停止。
 - 配置命名工作区并启用 `enable_compact_workspace` 可加入 `workspace_read` 和 `workspace_write`。写入要求有效任务、冻结策略可写挂载以及本机 `allowed_write_dirs` 命中。支持目录根内的 UTF-8 `.txt`、`.md` 和 `.csv` 的新建、覆盖与追加。
 - 已配置浏览器域名时，可用 `enable_compact_browser` 加入 `browser_run`。它复用现有隔离浏览器的域名、导航和任务授权，在临时会话中打开一个网址并返回快照后关闭浏览器。紧凑配置最多 20 项工具。
@@ -278,7 +280,7 @@ UIA 观察默认省略 `IsOffscreen=true` 的控件，仍在遍历限额内寻�
 
 V2 SSH 隧道的主机、端口、账户和 HTTPS 域名从本机未入库的 `.state/ssh-v2/gateway.json` 读取；私钥和固定主机公钥也保存在该目录。服务器端应限制专用账户只允许回环反向转发。默认映射为 VPS `127.0.0.1:18001` 到本机 `127.0.0.1:8001`。示例域名使用 `example.com`；源码包不含本机连接状态或凭据。
 
-P0-b 的独立客户端凭据模式默认为关闭。可在本机交互终端用 `python -m gemini_computer_use client-token --client spark-web` 或 `--client gemini-windows` 创建或读取对应的 DPAPI 凭据。两端均能通过现有网关送达各自凭据后，再启用 `require_distinct_client_credentials`。启用后，服务只接收两端的独立凭据。撤销命令为 `python -m gemini_computer_use revoke-client --client <客户端>`，此后该客户端的旧凭据无法通过鉴权。重新发放会要求新建 HTTP 会话和重新授权桌面任务。另一端已有授权仍可使用。
+P0-b 的独立客户端凭据模式默认为关闭。可在本机交互终端用 `python -m open_computeruse client-token --client spark-web` 或 `--client gemini-windows` 创建或读取对应的 DPAPI 凭据。两端均能通过现有网关送达各自凭据后，再启用 `require_distinct_client_credentials`。启用后，服务只接收两端的独立凭据。撤销命令为 `python -m open_computeruse revoke-client --client <客户端>`，此后该客户端的旧凭据无法通过鉴权。重新发放会要求新建 HTTP 会话和重新授权桌面任务。另一端已有授权仍可使用。
 
 1. 双击 `start-public.cmd`，等待隧道确认回环落点。这个窗口管理本机 V2 服务及 SSH 重连，按 `Ctrl+C` 停止两者。
 2. 在本机交互终端从项目目录运行 `.\start-public.cmd --show-url`，读取 V2 的完整 HTTPS 地址。该地址含入口凭据，仅填写到所需的 Gemini MCP 配置，避免转发或记录。

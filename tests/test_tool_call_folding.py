@@ -13,13 +13,13 @@ from PIL import Image
 import pytest
 
 from desktop_smoke import Client, FixtureObserver, fixture_approvals
-from gemini_computer_use.batch_control import BatchControl
-from gemini_computer_use.macos_permissions import (
+from open_computeruse.batch_control import BatchControl
+from open_computeruse.macos_permissions import (
     MACOS_SCREEN_CAPTURE_SETTINGS_URL,
     MACOS_SCREEN_RECORDING_DENIED,
     MacOSPermissionError,
 )
-from gemini_computer_use.state import LocalState
+from open_computeruse.state import LocalState
 from test_multi_agent_coordination import admin_request, stage_hub
 
 
@@ -77,7 +77,7 @@ def test_select_and_observe_foreground_match_ambiguous_and_not_found() -> None:
             # 2) Match unique window by hint ("second")
             with (
                 patch.object(observer, "screenshot_background", observer.screenshot, create=True),
-                patch("gemini_computer_use.desktop.request_background", return_value={"elements": [observer.edit.copy()], "window": observer.other}),
+                patch("open_computeruse.desktop.request_background", return_value={"elements": [observer.edit.copy()], "window": observer.other}),
             ):
                 raw_match = client.result("tools/call", {
                     "name": "select_and_observe",
@@ -151,9 +151,9 @@ def test_batch_actions_flat_schema_combo_and_post_observation() -> None:
         listener.listen()
         with (
             patch.object(BatchControl, "start"),
-            patch("gemini_computer_use.desktop.send_input") as mock_send,
-            patch("gemini_computer_use.desktop.user32") as mock_user32,
-            patch("gemini_computer_use.foreground_guard.pointer_at", return_value=True),
+            patch("open_computeruse.desktop.send_input") as mock_send,
+            patch("open_computeruse.desktop.user32") as mock_user32,
+            patch("open_computeruse.foreground_guard.pointer_at", return_value=True),
             fixture_approvals(),
             stage_hub(root, listener) as (state, _controls, observer, port),
         ):
@@ -206,7 +206,7 @@ def test_batch_actions_validation_limits_and_fail_fast_guards() -> None:
         listener.listen()
         with (
             patch.object(BatchControl, "start"),
-            patch("gemini_computer_use.desktop.send_input") as mock_send,
+            patch("open_computeruse.desktop.send_input") as mock_send,
             fixture_approvals(),
             stage_hub(root, listener, hub_local_token="secret-hub-token") as (state, controls, observer, port),
         ):
@@ -260,7 +260,7 @@ def test_batch_actions_fail_fast_on_lock_release_focus_drift_and_password_field(
         listener.listen()
         with (
             patch.object(BatchControl, "start"),
-            patch("gemini_computer_use.desktop.send_input") as mock_send,
+            patch("open_computeruse.desktop.send_input") as mock_send,
             fixture_approvals(),
             stage_hub(root, listener, hub_local_token="secret-hub-token") as (state, controls, observer, port),
         ):
@@ -340,9 +340,9 @@ def test_default_compact_post_observation_skip_and_graceful_degradation() -> Non
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         with (
-            patch("gemini_computer_use.desktop.send_input") as mock_send,
-            patch("gemini_computer_use.desktop.user32") as mock_user32,
-            patch("gemini_computer_use.foreground_guard.pointer_at", return_value=True),
+            patch("open_computeruse.desktop.send_input") as mock_send,
+            patch("open_computeruse.desktop.user32") as mock_user32,
+            patch("open_computeruse.foreground_guard.pointer_at", return_value=True),
             fixture_approvals(),
             stage_hub(root, listener) as (state, controls, observer, port),
         ):

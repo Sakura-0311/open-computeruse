@@ -143,7 +143,7 @@
   "explain.full_exited": "Vollzugriff-Dienst beendet. Konsolenausgabe prüfen.",
   "explain.full_default": "Vollzugriff-Instanz konnte nicht gestartet werden.",
   "address.title": "MCP-Adresse",
-  "address.hint_safe": "Fügen Sie diese URL in Ihre Gemini-MCP-Konfiguration ein.",
+  "address.hint_safe": "Fügen Sie diese URL in die MCP-Einstellungen Ihres Clients ein.",
   "address.hint_full": "Gemeinsamer HTTPS-Endpunkt wird nach dem Start geprüft.",
   "address.hint_full_connected": "Gemeinsamer HTTPS-Endpunkt bestätigt; zum Anzeigen oder Kopieren bereit.",
   "address.hint_full_checking": "Prüfe gemeinsamen HTTPS-Endpunkt.",

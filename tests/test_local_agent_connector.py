@@ -14,7 +14,7 @@ import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
-from gemini_computer_use import __main__ as main_mod
+from open_computeruse import __main__ as main_mod
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CSC_PATH = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
@@ -25,9 +25,9 @@ using System.IO;
 using System.Collections.Generic;
 using System.Security.AccessControl;
 using System.Security.Principal;
-using GeminiMcpDesktop;
+using OpenComputerUseDesktop;
 
-namespace GeminiMcpDesktop {
+namespace OpenComputerUseDesktop {
     internal enum ControlActivity { Idle, Busy }
     internal static class I18n {
         public static string CurrentLocale = "zh-CN";

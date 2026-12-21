@@ -143,7 +143,7 @@
   "explain.full_exited": "完全存取服務已結束。請查看主控台視窗中的提示後重試。",
   "explain.full_default": "完全存取執行個體未能啟動。",
   "address.title": "MCP 位址",
-  "address.hint_safe": "將此位址貼上至 Gemini 的 MCP 設定。",
+  "address.hint_safe": "將此位址貼到用戶端的 MCP 設定中。",
   "address.hint_full": "共用 HTTPS 入口將在完全存取啟動後檢查。",
   "address.hint_full_connected": "將此位址貼上至遠端 MCP 用戶端設定，連線後可顯示或複製。",
   "address.hint_full_checking": "正在檢查共用 HTTPS 入口。",

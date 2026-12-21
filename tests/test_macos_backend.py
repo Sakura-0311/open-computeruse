@@ -12,9 +12,9 @@ from unittest.mock import MagicMock, patch
 from PIL import Image, ImageDraw, ImageFont
 import pytest
 
-from gemini_computer_use import __main__ as cli_main
-from gemini_computer_use.desktop_backend import TccPermissionStatus
-from gemini_computer_use.macos_backend import (
+from open_computeruse import __main__ as cli_main
+from open_computeruse.desktop_backend import TccPermissionStatus
+from open_computeruse.macos_backend import (
     MacOSBackend,
     build_mac_doctor_report,
     chunk_unicode_utf16,
@@ -29,7 +29,7 @@ from gemini_computer_use.macos_backend import (
     sanitize_ax_node,
     vision_bbox_to_pixel_rect,
 )
-from gemini_computer_use.macos_permissions import (
+from open_computeruse.macos_permissions import (
     MACOS_ACCESSIBILITY_DENIED,
     MACOS_ACCESSIBILITY_SETTINGS_URL,
     MACOS_SCREEN_CAPTURE_SETTINGS_URL,
@@ -38,7 +38,7 @@ from gemini_computer_use.macos_permissions import (
     check_macos_permissions,
     macos_permission_remediation,
 )
-from gemini_computer_use.recovery import recovery_text
+from open_computeruse.recovery import recovery_text
 
 
 _MACOS_CJK_FONTS = (
@@ -169,8 +169,8 @@ def test_screencapture_cleanup_and_macos15_fallback(tmp_path: Path) -> None:
 
     denied = TccPermissionStatus(screen_recording=False, accessibility=True, automation=True)
     with (
-        patch("gemini_computer_use.macos_backend.is_macos", return_value=True),
-        patch("gemini_computer_use.macos_backend.check_macos_permissions", return_value=denied),
+        patch("open_computeruse.macos_backend.is_macos", return_value=True),
+        patch("open_computeruse.macos_backend.check_macos_permissions", return_value=denied),
     ):
         with pytest.raises(MacOSPermissionError) as err:
             backend.screenshot(101)
@@ -179,12 +179,12 @@ def test_screencapture_cleanup_and_macos15_fallback(tmp_path: Path) -> None:
 
     granted = TccPermissionStatus(screen_recording=True, accessibility=True, automation=True)
     with (
-        patch("gemini_computer_use.macos_backend.is_macos", return_value=True),
-        patch("gemini_computer_use.macos_backend.check_macos_permissions", return_value=granted),
+        patch("open_computeruse.macos_backend.is_macos", return_value=True),
+        patch("open_computeruse.macos_backend.check_macos_permissions", return_value=granted),
         patch.object(backend, "window_info", return_value={"hwnd": 101, "rect": [0, 0, 200, 100], "scale_factor": 2.0}),
-        patch("gemini_computer_use.macos_backend.tempfile.mkdtemp", side_effect=real_mkdtemp),
+        patch("open_computeruse.macos_backend.tempfile.mkdtemp", side_effect=real_mkdtemp),
         patch(
-            "gemini_computer_use.macos_backend.subprocess.run",
+            "open_computeruse.macos_backend.subprocess.run",
             return_value=subprocess.CompletedProcess(args=["screencapture"], returncode=1, stdout=b"", stderr=b"fail"),
         ),
         patch.dict(sys.modules, {"Quartz": MagicMock(CGWindowListCreateImage=None)}),

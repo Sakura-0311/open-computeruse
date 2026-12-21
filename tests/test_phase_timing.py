@@ -4,8 +4,8 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from gemini_computer_use.phase_timing import PhaseTiming, current_timing, timed
-from gemini_computer_use.state import LocalState
+from open_computeruse.phase_timing import PhaseTiming, current_timing, timed
+from open_computeruse.state import LocalState
 
 
 class PhaseTimingTests(TestCase):
@@ -21,7 +21,7 @@ class PhaseTimingTests(TestCase):
         timing = PhaseTiming()
         token = current_timing.set(timing)
         try:
-            with patch("gemini_computer_use.phase_timing.perf_counter_ns", side_effect=[0, 2_000_000]):
+            with patch("open_computeruse.phase_timing.perf_counter_ns", side_effect=[0, 2_000_000]):
                 with self.assertRaises(RuntimeError):
                     inspect()
             self.assertEqual(timing.milliseconds(), {"uia_ms": 2.0})

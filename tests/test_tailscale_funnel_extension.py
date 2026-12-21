@@ -12,15 +12,15 @@ from unittest.mock import patch
 
 from starlette.testclient import TestClient
 
-from gemini_computer_use.core import Controls
-from gemini_computer_use.endpoint import (
+from open_computeruse.core import Controls
+from open_computeruse.endpoint import (
     load_tunnel_extension_config,
     save_tunnel_extension_config,
     validate_tailscale_public_base_url,
 )
-from gemini_computer_use.server import create_app
-from gemini_computer_use.state import LocalState
-from gemini_computer_use.tailscale_funnel import TailscaleFunnelManager, preflight_tailscale_funnel
+from open_computeruse.server import create_app
+from open_computeruse.state import LocalState
+from open_computeruse.tailscale_funnel import TailscaleFunnelManager, preflight_tailscale_funnel
 
 
 class _FakeJob:

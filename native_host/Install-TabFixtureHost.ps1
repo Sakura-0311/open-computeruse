@@ -34,7 +34,7 @@ $extensionId = -join ($bytes[0..15] | ForEach-Object {[char](97 + ($_ -shr 4)); 
 if ($extensionId -cne 'mlpbfolfbhdcgikodafakfpgbcghgmgf') { throw 'Unexpected companion extension ID.' }
 $json = @{
     name = $name
-    description = 'Gemini MCP Chromium companion'
+    description = 'Open Computer Use Chromium companion'
     path = $exe
     type = 'stdio'
     allowed_origins = @("chrome-extension://$extensionId/")

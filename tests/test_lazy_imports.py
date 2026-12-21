@@ -11,7 +11,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from gemini_computer_use import browser, image_encoding, roi_diff, screen_marks, visual_anchors
+from open_computeruse import browser, image_encoding, roi_diff, screen_marks, visual_anchors
 
 
 def _make_png(color=(120, 140, 160), size=(48, 48)) -> bytes:
@@ -32,7 +32,7 @@ class LazyImportTests(unittest.TestCase):
         src_dir = str(Path(__file__).resolve().parents[1] / "src")
         env["PYTHONPATH"] = src_dir + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         code = (
-            "import sys, gemini_computer_use.core;"
+            "import sys, open_computeruse.core;"
             "heavy = [m for m in ('cv2', 'numpy', 'PIL', 'PIL.Image', 'playwright') if m in sys.modules];"
             "assert not heavy, f'unexpectedly loaded: {heavy}';"
             "print('OK')"

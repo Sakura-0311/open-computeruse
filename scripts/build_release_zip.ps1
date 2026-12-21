@@ -68,8 +68,7 @@ $IncludeFiles = @(
     'glama.json',
     'smithery.yaml',
     'llms.txt',
-    'Open Computer Use.exe',
-    'Gemini MCP.exe'
+    'Open Computer Use.exe'
 )
 
 # Strict denylist for secrets, local state, caches, and build artifacts
@@ -129,7 +128,7 @@ function Convert-MarkdownToQuickStart([string]$MarkdownText) {
     return (($lines.ToArray()) -join "`r`n").Trim() + "`r`n"
 }
 
-$StagingRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("gcu-release-" + [System.Guid]::NewGuid().ToString('N'))
+$StagingRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("ocu-release-" + [System.Guid]::NewGuid().ToString('N'))
 $BaseDir = Join-Path $StagingRoot 'base'
 
 try {

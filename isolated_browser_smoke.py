@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 from time import monotonic, time
 
-from gemini_computer_use.browser import BrowserError, IsolatedBrowser, _download_suffix, _save_download
+from open_computeruse.browser import BrowserError, IsolatedBrowser, _download_suffix, _save_download
 
 
 def blocked(operation):

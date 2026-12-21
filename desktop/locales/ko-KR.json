@@ -143,7 +143,7 @@
   "explain.full_exited": "전체 액세스 서비스가 종료되었습니다. 콘솔 창의 안내를 확인하세요.",
   "explain.full_default": "전체 액세스 인스턴스를 시작하지 못했습니다.",
   "address.title": "MCP 주소",
-  "address.hint_safe": "이 주소를 Open Computer Use 구성에 붙여넣으세요.",
+  "address.hint_safe": "이 주소를 클라이언트의 MCP 설정에 붙여넣으세요.",
   "address.hint_full": "전체 액세스 시작 후 공유 HTTPS 엔드포인트를 확인합니다.",
   "address.hint_full_connected": "공유 HTTPS 엔드포인트가 확인되었습니다. 표시하거나 복사할 수 있습니다.",
   "address.hint_full_checking": "공유 HTTPS 엔드포인트를 확인 중입니다.",

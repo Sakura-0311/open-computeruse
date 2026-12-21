@@ -5,11 +5,11 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from desktop_smoke import use_fixture_observer
-from gemini_computer_use.browser import BrowserError, IsolatedBrowser
-from gemini_computer_use.core import Controls, ExecutionError, client_generation
-from gemini_computer_use.desktop_auth import ClientScope, DesktopAuthorizationError
-from gemini_computer_use.input_devices import ActionRejected
-from gemini_computer_use.state import LocalState
+from open_computeruse.browser import BrowserError, IsolatedBrowser
+from open_computeruse.core import Controls, ExecutionError, client_generation
+from open_computeruse.desktop_auth import ClientScope, DesktopAuthorizationError
+from open_computeruse.input_devices import ActionRejected
+from open_computeruse.state import LocalState
 from test_v15_phase24_policy import write_authorization, write_policy
 
 
@@ -184,7 +184,7 @@ class IsolatedBrowserFlowTests(TestCase):
     def test_cleanup_error_is_logged_without_replacing_navigation_error(self):
         self.browser.navigate.side_effect = BrowserError("navigation failed")
         self.browser.close.side_effect = OSError("close failed")
-        with self.assertLogs("gemini_computer_use.core", "WARNING"):
+        with self.assertLogs("open_computeruse.core", "WARNING"):
             with self.assertRaisesRegex(BrowserError, "navigation failed"):
                 self.controls.start_browser(url=URL)
         self.assertIsNone(self.controls.browser_grant)

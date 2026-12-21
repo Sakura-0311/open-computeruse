@@ -143,7 +143,7 @@
   "explain.full_exited": "完全访问服务已退出。请查看控制台窗口中的提示后重试。",
   "explain.full_default": "完全访问实例未能启动。",
   "address.title": "MCP 地址",
-  "address.hint_safe": "将此地址粘贴到 Gemini 的 MCP 配置。",
+  "address.hint_safe": "将此地址粘贴到客户端的 MCP 设置中。",
   "address.hint_full": "共用 HTTPS 入口将在完全访问启动后检查。",
   "address.hint_full_connected": "将此地址粘贴到远程 MCP 客户端配置，连接后可显示或复制。",
   "address.hint_full_checking": "正在检查共用 HTTPS 入口。",

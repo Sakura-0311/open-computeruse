@@ -7,7 +7,7 @@ using System.Security;
 using System.Text;
 using System.Web.Script.Serialization;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     internal sealed class ApprovalScopeSettingsStore
     {

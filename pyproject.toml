@@ -37,7 +37,7 @@ Repository = "https://github.com/Sakura-0311/open-computeruse"
 Issues = "https://github.com/Sakura-0311/open-computeruse/issues"
 
 [project.scripts]
-open-computeruse = "gemini_computer_use.__main__:main"
+open-computeruse = "open_computeruse.__main__:main"
 
 [project.optional-dependencies]
 browser = ["playwright==1.65.2"]
@@ -51,7 +51,7 @@ vision = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/gemini_computer_use"]
+packages = ["src/open_computeruse", "src/gemini_computer_use"]
 
 [tool.uv]
 package = true

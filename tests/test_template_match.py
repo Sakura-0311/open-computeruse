@@ -15,15 +15,15 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw
 
 from desktop_smoke import Client
-from gemini_computer_use.desktop import Desktop
-from gemini_computer_use.input_devices import ActionRejected
-from gemini_computer_use.template_match import (
+from open_computeruse.desktop import Desktop
+from open_computeruse.input_devices import ActionRejected
+from open_computeruse.template_match import (
     TemplateMatcherWorker,
     map_match_coordinates,
     validate_scales,
     validate_template_path,
 )
-from gemini_computer_use.windows import WindowsObserver
+from open_computeruse.windows import WindowsObserver
 from test_full_access_phase_one import instance
 
 

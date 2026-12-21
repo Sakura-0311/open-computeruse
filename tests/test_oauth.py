@@ -17,9 +17,9 @@ from urllib.parse import parse_qs, urlsplit
 
 from starlette.testclient import TestClient
 
-from gemini_computer_use.core import Controls
-from gemini_computer_use.full_access import FullAccess
-from gemini_computer_use.oauth import (
+from open_computeruse.core import Controls
+from open_computeruse.full_access import FullAccess
+from open_computeruse.oauth import (
     MCP_SCOPE,
     REFRESH_RETRY_GRACE_SECONDS,
     OAuthEndpoints,
@@ -29,8 +29,8 @@ from gemini_computer_use.oauth import (
     default_oauth_access_tokens_path,
     default_oauth_clients_path,
 )
-from gemini_computer_use.server import create_app
-from gemini_computer_use.state import LocalState
+from open_computeruse.server import create_app
+from open_computeruse.state import LocalState
 
 
 def _pkce_pair() -> tuple[str, str]:
@@ -581,8 +581,8 @@ class OAuthFlowTests(unittest.TestCase):
             self.assertNotEqual(ephemeral_resp.status_code, 401)
 
     def test_full_mode_refresh_persists_isolated_from_safe_and_revokes(self):
-        from gemini_computer_use.oauth import FULL_REFRESH_TOKEN_TTL_SECONDS, REFRESH_TOKEN_TTL_SECONDS
-        from gemini_computer_use.state import dpapi
+        from open_computeruse.oauth import FULL_REFRESH_TOKEN_TTL_SECONDS, REFRESH_TOKEN_TTL_SECONDS
+        from open_computeruse.state import dpapi
 
         endpoints = OAuthEndpoints.from_public_url(self.PUBLIC_URL)
 
@@ -686,7 +686,7 @@ class OAuthFlowTests(unittest.TestCase):
             self.assertEqual(ok_resp.status_code, 200)
 
             # Unknown client_id -> invalid_client log & page
-            with self.assertLogs("gemini_computer_use.oauth", level="WARNING") as cm_client:
+            with self.assertLogs("open_computeruse.oauth", level="WARNING") as cm_client:
                 missing_resp = restarted_client.get("/authorize", params={
                     "response_type": "code",
                     "client_id": "gcu-client-missing",
@@ -700,7 +700,7 @@ class OAuthFlowTests(unittest.TestCase):
             self.assertTrue(any("invalid_client" in line for line in cm_client.output))
 
             # Mismatched redirect_uri -> invalid_redirect_uri log with diff & page
-            with self.assertLogs("gemini_computer_use.oauth", level="WARNING") as cm_redir:
+            with self.assertLogs("open_computeruse.oauth", level="WARNING") as cm_redir:
                 bad_redir = restarted_client.get("/authorize", params={
                     "response_type": "code",
                     "client_id": client_id,

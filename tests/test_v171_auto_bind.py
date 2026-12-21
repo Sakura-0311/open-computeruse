@@ -9,11 +9,11 @@ import time
 import unittest
 from unittest.mock import Mock
 
-from gemini_computer_use.core import Controls
-from gemini_computer_use.input_devices import ActionRejected
-from gemini_computer_use.recovery import recovery_text
-from gemini_computer_use.tab_bridge import INSTANCE_FILE, PrivateTabBridge, RealTabBridge, decode, write_instance_file
-from gemini_computer_use.tab_leases import BrowserIdentity, TabError
+from open_computeruse.core import Controls
+from open_computeruse.input_devices import ActionRejected
+from open_computeruse.recovery import recovery_text
+from open_computeruse.tab_bridge import INSTANCE_FILE, PrivateTabBridge, RealTabBridge, decode, write_instance_file
+from open_computeruse.tab_leases import BrowserIdentity, TabError
 
 
 ORIGIN = "http://127.0.0.1:54321"

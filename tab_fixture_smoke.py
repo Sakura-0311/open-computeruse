@@ -16,12 +16,12 @@ import time
 import uvicorn
 
 from desktop_smoke import Client
-from gemini_computer_use.core import Controls
-from gemini_computer_use.server import create_app
-from gemini_computer_use.state import LocalState
-from gemini_computer_use.tab_bridge import PrivateTabBridge, write_instance_file
-from gemini_computer_use.tab_leases import BROWSER_IMAGES
-from gemini_computer_use.windows import enable_per_monitor_dpi
+from open_computeruse.core import Controls
+from open_computeruse.server import create_app
+from open_computeruse.state import LocalState
+from open_computeruse.tab_bridge import PrivateTabBridge, write_instance_file
+from open_computeruse.tab_leases import BROWSER_IMAGES
+from open_computeruse.windows import enable_per_monitor_dpi
 
 
 class Fixture(ThreadingHTTPServer):

@@ -3,7 +3,7 @@ using System.IO;
 using System.Text;
 using System.Web.Script.Serialization;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     /// <summary>
     /// Shared dual-name path resolution and one-shot idempotent state directory migration

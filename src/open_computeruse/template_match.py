@@ -56,11 +56,8 @@ def _default_protected_dirs() -> tuple[Path, ...]:
     local_app_data = os.environ.get("LOCALAPPDATA")
     if local_app_data:
         base = Path(local_app_data)
-        paths.extend((
-            base / "OpenComputerUse", base / "OpenComputerUse-FullAccess",
-            base / "GeminiComputerUseMCP", base / "GeminiComputerUse",
-            base / "GeminiComputerUse-FullAccess", base / "GeminiComputerUseV2",
-        ))
+        from .state_migration import PROTECTED_STATE_NAMES
+        paths.extend(base / name for name in PROTECTED_STATE_NAMES)
     policy_home = os.environ.get("GEMINI_CU_HOME")
     if policy_home and Path(policy_home).is_absolute():
         paths.append(Path(policy_home))

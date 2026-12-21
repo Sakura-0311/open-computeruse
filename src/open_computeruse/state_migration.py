@@ -18,6 +18,10 @@ NEW_APP_DIR_NAME = "OpenComputerUse"
 LEGACY_APP_DIR_NAME = "GeminiComputerUseMCP"
 NEW_FULL_ACCESS_DIR_NAME = "OpenComputerUse-FullAccess"
 LEGACY_FULL_ACCESS_DIR_NAME = "GeminiComputerUse-FullAccess"
+# Old profiles may still contain credentials after an upgrade. Protect both generations.
+LEGACY_POLICY_DIR_NAME = "GeminiComputerUse"
+PROTECTED_STATE_NAMES = (NEW_APP_DIR_NAME, NEW_FULL_ACCESS_DIR_NAME, LEGACY_APP_DIR_NAME,
+                         LEGACY_FULL_ACCESS_DIR_NAME, LEGACY_POLICY_DIR_NAME, "GeminiComputerUseV2")
 MIGRATION_MARKER = ".migrated-from-legacy.json"
 
 CANONICAL_EXE_NAME = "Open Computer Use.exe"

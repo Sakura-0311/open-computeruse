@@ -11,9 +11,9 @@ from unittest.mock import patch
 import uvicorn
 
 from desktop_smoke import Client, fixture_approvals, use_fixture_observer
-from gemini_computer_use.input_devices import send_input
-from gemini_computer_use.server import Controls, create_app
-from gemini_computer_use.state import LocalState
+from open_computeruse.input_devices import send_input
+from open_computeruse.server import Controls, create_app
+from open_computeruse.state import LocalState
 
 
 def recovery(client, tool, code, outcome, next_step, **arguments):
@@ -48,9 +48,9 @@ def verify_client(client, observer, controls, sent):
     observer.active = observer.editor
 
     with (
-        patch("gemini_computer_use.desktop.send_input", wraps=send_input),
-        patch("gemini_computer_use.input_devices.user32.GetAsyncKeyState", return_value=0),
-        patch("gemini_computer_use.input_devices._inject", side_effect=[1, 1]) as inject,
+        patch("open_computeruse.desktop.send_input", wraps=send_input),
+        patch("open_computeruse.input_devices.user32.GetAsyncKeyState", return_value=0),
+        patch("open_computeruse.input_devices._inject", side_effect=[1, 1]) as inject,
     ):
         recovery(client, "press_keys", "input_outcome_unknown", "unknown", "observe_window", lease=lease, key="left")
         assert [len(call.args[0]) for call in inject.call_args_list] == [2, 1]
@@ -94,7 +94,7 @@ def main():
                 time.sleep(0.02)
             with (
                 fixture_approvals(),
-                patch("gemini_computer_use.desktop.send_input") as sent,
+                patch("open_computeruse.desktop.send_input") as sent,
             ):
                 verify_client(Client(port, state.token()), observer, controls, sent)
                 verify_client(Client(port, state.token(), user_agent="Google"), observer, controls, sent)

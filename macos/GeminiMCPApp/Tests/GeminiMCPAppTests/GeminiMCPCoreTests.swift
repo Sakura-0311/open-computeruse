@@ -136,7 +136,7 @@ final class GeminiMCPCoreTests: XCTestCase {
             fileExists: { _ in false }
         )
         XCTAssertEqual(standalone?.executablePath, "/opt/homebrew/bin/uvx")
-        XCTAssertEqual(standalone?.arguments, ["gemini-computer-use-mcp"])
+        XCTAssertEqual(standalone?.arguments, ["open-computeruse"])
 
         let doctor = PathProber.buildDoctorLaunchPlan(
             uvPath: "/opt/homebrew/bin/uv",
@@ -144,6 +144,6 @@ final class GeminiMCPCoreTests: XCTestCase {
             uvxPath: "/opt/homebrew/bin/uvx",
             fileExists: { _ in false }
         )
-        XCTAssertEqual(doctor?.arguments, ["gemini-computer-use-mcp", "--mac-doctor"])
+        XCTAssertEqual(doctor?.arguments, ["open-computeruse", "--mac-doctor"])
     }
 }

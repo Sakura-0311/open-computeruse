@@ -16,8 +16,8 @@ import uvicorn
 from PIL import Image
 
 from desktop_smoke import Client, FixtureObserver, fixture_approvals, use_fixture_observer
-from gemini_computer_use.server import BearerGate, Controls, create_app
-from gemini_computer_use.state import LocalState
+from open_computeruse.server import BearerGate, Controls, create_app
+from open_computeruse.state import LocalState
 
 
 REQUEST_ID = "x-gemini-mcp-request-id"
@@ -331,9 +331,9 @@ def verify_clipboard_and_stop(state, port):
     owner = google.tool("select_foreground")
     ordinary.tool("run_powershell", denied=True, operation="version", desktop_session=owner["desktop_session"])
     assert google.tool("run_powershell", operation="version", desktop_session=owner["desktop_session"])["value"]
-    with patch("gemini_computer_use.clipboard._sequence", return_value=123), \
-            patch("gemini_computer_use.clipboard._read", return_value="synthetic note\npassword=fixture") as read, \
-            patch("gemini_computer_use.clipboard._write") as write:
+    with patch("open_computeruse.clipboard._sequence", return_value=123), \
+            patch("open_computeruse.clipboard._read", return_value="synthetic note\npassword=fixture") as read, \
+            patch("open_computeruse.clipboard._write") as write:
         ordinary.tool("read_clipboard", denied=True, lease=owner["lease"])
         read.assert_not_called()
         reply = google.tool("read_clipboard", lease=owner["lease"])
@@ -371,8 +371,8 @@ def main():
                 assert thread.is_alive() and time.monotonic() < deadline
                 time.sleep(0.02)
             with fixture_approvals(), \
-                    patch("gemini_computer_use.desktop.send_input") as sent, \
-                    patch("gemini_computer_use.desktop.user32.SetPhysicalCursorPos", return_value=True):
+                    patch("open_computeruse.desktop.send_input") as sent, \
+                    patch("open_computeruse.desktop.user32.SetPhysicalCursorPos", return_value=True):
                 verify(state, port, controls, observer, sent)
                 verify_status_without_trace(state, port, app)
                 verify_clipboard_and_stop(state, port)

@@ -4,13 +4,13 @@ import time
 from unittest import TestCase
 from unittest.mock import Mock, PropertyMock, patch
 
-from gemini_computer_use.browser import BrowserError, IsolatedBrowser
-from gemini_computer_use.browser_executor import BrowserExecutors, IsolatedLease
-from gemini_computer_use.browser_routing import BrowserRoutes
-from gemini_computer_use.core import Controls
-from gemini_computer_use.recovery import recovery_text
-from gemini_computer_use.tab_bridge import RealTabBridge
-from gemini_computer_use.tab_leases import TabError
+from open_computeruse.browser import BrowserError, IsolatedBrowser
+from open_computeruse.browser_executor import BrowserExecutors, IsolatedLease
+from open_computeruse.browser_routing import BrowserRoutes
+from open_computeruse.core import Controls
+from open_computeruse.recovery import recovery_text
+from open_computeruse.tab_bridge import RealTabBridge
+from open_computeruse.tab_leases import TabError
 
 
 ORIGIN = "https://example.com"

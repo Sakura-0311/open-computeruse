@@ -18,14 +18,14 @@ from unittest.mock import Mock, patch
 
 from desktop_smoke import Client, FixtureObserver
 from p0_rollback_smoke import baseline_runtime, stage
-from gemini_computer_use import VERSION
-from gemini_computer_use.application_policy import executable_identity, registered_image
-from gemini_computer_use.core import Controls, ExecutionError, ExecutionReceipt
-from gemini_computer_use.desktop import ActionRejected
-from gemini_computer_use.desktop_auth import AuthorizationPolicy, CapabilityScope
-from gemini_computer_use.server import MCPServer
-from gemini_computer_use.state import LocalState
-from gemini_computer_use.tool_profiles import PolicyError, ToolProfile
+from open_computeruse import VERSION
+from open_computeruse.application_policy import executable_identity, registered_image
+from open_computeruse.core import Controls, ExecutionError, ExecutionReceipt
+from open_computeruse.desktop import ActionRejected
+from open_computeruse.desktop_auth import AuthorizationPolicy, CapabilityScope
+from open_computeruse.server import MCPServer
+from open_computeruse.state import LocalState
+from open_computeruse.tool_profiles import PolicyError, ToolProfile
 
 
 class TransportIdleTests(unittest.TestCase):
@@ -44,7 +44,7 @@ class TransportIdleTests(unittest.TestCase):
 
     def test_full_ordinary_pool_recovers_after_idle_sessions_expire(self):
         with (TemporaryDirectory() as temporary, socket.socket() as listener,
-              patch("gemini_computer_use.server.MCP_TRANSPORT_IDLE_SECONDS", 2)):
+              patch("open_computeruse.server.MCP_TRANSPORT_IDLE_SECONDS", 2)):
             listener.bind(("127.0.0.1", 0))
             listener.listen()
             with stage(Path(temporary), listener) as (state, port):

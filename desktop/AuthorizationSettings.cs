@@ -14,7 +14,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Media;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     internal sealed class AuthorizationPreference
     {
@@ -220,7 +220,7 @@ namespace GeminiMcpDesktop
         {
             string lockName;
             using (var sha256 = SHA256.Create())
-                lockName = @"Local\GeminiMcpV2Authorization-" +
+                lockName = @"Local\OpenComputerUseAuthorization-" +
                     BitConverter.ToString(sha256.ComputeHash(Utf8.GetBytes(path.ToUpperInvariant())));
 
             using (var gate = new Mutex(false, lockName))

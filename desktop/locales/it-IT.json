@@ -143,7 +143,7 @@
   "explain.full_exited": "Servizio Accesso completo terminato. Controlla la console.",
   "explain.full_default": "Impossibile avviare l'istanza Accesso completo.",
   "address.title": "Indirizzo MCP",
-  "address.hint_safe": "Incolla questo URL nella configurazione MCP di Gemini.",
+  "address.hint_safe": "Incolla questo URL nelle impostazioni MCP del client.",
   "address.hint_full": "L'endpoint HTTPS condiviso viene verificato dopo l'avvio.",
   "address.hint_full_connected": "Endpoint HTTPS condiviso verificato; pronto da mostrare o copiare.",
   "address.hint_full_checking": "Verifica dell'endpoint HTTPS condiviso.",

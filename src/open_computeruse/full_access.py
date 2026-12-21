@@ -135,10 +135,8 @@ from .platform_compat import get_app_state_dir
 def protected_paths(activation: FullAccess, instance_folder: Path) -> tuple[Path, ...]:
     project = Path(__file__).absolute().parents[2]
     local_state = get_app_state_dir().parent
-    paths = [project, local_state / "OpenComputerUse", local_state / "OpenComputerUse-FullAccess",
-             local_state / "GeminiComputerUse-FullAccess", instance_folder,
-             local_state / "GeminiComputerUse", local_state / "GeminiComputerUseMCP",
-             local_state / "GeminiComputerUseV2"]
+    from .state_migration import PROTECTED_STATE_NAMES
+    paths = [project, instance_folder, *(local_state / name for name in PROTECTED_STATE_NAMES)]
     policy_home = os.environ.get("GEMINI_CU_HOME")
     if policy_home and Path(policy_home).is_absolute():
         paths.append(Path(policy_home))

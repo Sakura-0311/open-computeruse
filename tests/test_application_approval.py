@@ -4,7 +4,7 @@ import struct
 import unittest
 from unittest.mock import Mock, patch
 
-from gemini_computer_use import approval
+from open_computeruse import approval
 
 
 class ApplicationApprovalTests(unittest.TestCase):

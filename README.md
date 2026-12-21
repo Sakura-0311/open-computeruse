@@ -2,6 +2,8 @@
 
 # open-computeruse
 
+Python now uses `open_computeruse`. The old import `gemini_computer_use` forwards to it for one release and issues a deprecation warning.
+
 **Let Gemini operate your Windows desktop — file navigation, app control, UI interaction and QA testing, through one MCP endpoint.**
 
 **Also available for macOS (Beta) — see Downloads below.**
@@ -22,7 +24,7 @@
 
 Windows v3.4.0 adds [local agent connections](docs/local-agents-v3.4.0.md) for 15 more clients and editions. Qoder CN support is experimental.
 
-Each release ships 9 separate Windows x64 language packages, each containing a localized `README.md` / `QuickStart.txt` and `package-locale.json`. `Gemini MCP.exe` can switch between the 9 languages at runtime at any time (saved in `%LOCALAPPDATA%\GeminiComputerUseMCP\ui-preferences.json`); hot updates automatically match the package for the current language (falling back to `en-US`) and verify integrity against `SHA256SUMS.txt`.
+Each release ships 9 separate Windows x64 language packages, each containing a localized `README.md` / `QuickStart.txt` and `package-locale.json`. `Open Computer Use.exe` can switch between the 9 languages at runtime at any time (saved in `%LOCALAPPDATA%\OpenComputerUse\ui-preferences.json`); hot updates automatically match the package for the current language (falling back to `en-US`) and verify integrity against `SHA256SUMS.txt`.
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
@@ -68,10 +70,10 @@ Register the command above as a stdio server in the client's MCP configuration. 
 
 ### Routes B / C: release package install (follow the order strictly)
 
-1. **Extract to a fixed folder.** Download the Windows ZIP for the right language from this repo's Releases and extract it fully into a directory you will keep long-term (e.g. `D:\OpenComputerUse`). Never run it from inside the archive, and never copy `Gemini MCP.exe` out on its own — the console locates the project via `start-public.py` and `src\` in the same directory, so a lone copy will always report "local V2 environment not found".
+1. **Extract to a fixed folder.** Download the Windows ZIP for the right language from this repo's Releases and extract it fully into a directory you will keep long-term (e.g. `D:\OpenComputerUse`). Never run it from inside the archive, and never copy `Open Computer Use.exe` out on its own — the console locates the project via `start-public.py` and `src\` in the same directory, so a lone copy will always report "local V2 environment not found".
 2. **Install uv first** (a hard prerequisite of `install.ps1`; without it the first step fails): `winget install astral-sh.uv`, then **open a new terminal** before continuing. Verify: `uv --version` prints a version.
 3. **Run the install script**: in the extracted directory, run `powershell -ExecutionPolicy Bypass -File .\install.ps1`. It uses uv to create `.venv` (Python 3.13) and downloads the isolated browser; this takes a few minutes, longer on a poor network — do not kill it midway. Verify: `.venv\Scripts\python.exe` exists.
-4. **Start the console**: double-click `Gemini MCP.exe` in the same directory (do not rename it; the updater locates it by this filename). For the local HTTP route you can also run `start.cmd` directly.
+4. **Start the console**: double-click `Open Computer Use.exe` in the same directory (do not rename it; the updater locates it by this filename). For the local HTTP route you can also run `start.cmd` directly.
 5. **(Route B only) Set up the public entry point**, pick one:
    - **No-domain mode**: install Tailscale and sign in, then enable no-domain (Funnel) mode in the console settings; the console will show a public URL. This is the best route for most users.
    - **Your own VPS reverse proxy**: deploy per the "Public reverse proxy configuration" section below; requires the user's own domain and server.
@@ -94,7 +96,7 @@ Register the command above as a stdio server in the client's MCP configuration. 
 ### Agent red lines
 
 - Do not modify `src\` source, disable OAuth, or bind the service to `0.0.0.0` exposed raw to the public internet just to "get it installed"; public exposure must go through one of the two routes above.
-- Do not read or echo tokens, keys, or the random public path from `.state\` or `%LOCALAPPDATA%\GeminiComputerUseMCP\`; when reporting to the user, state status only, never paste credentials.
+- Do not read or echo tokens, keys, or the random public path from `.state\` or `%LOCALAPPDATA%\OpenComputerUse\`; when reporting to the user, state status only, never paste credentials.
 - The local confirmation for full-access mode and code entry must be done by the user personally; the Agent only explains the steps clearly.
 - When done, report "which route was used, the domain part of the public URL, and the verification result" to the user; do not paste the whole log back.
 
@@ -139,11 +141,11 @@ Regular MCP and the Gemini connector each use independent HTTP session pools. Bo
 
 ## Windows desktop app
 
-Double-click `Gemini MCP.exe` on the Windows desktop and click "Start MCP" to start the local service and the standalone public tunnel. Once the public MCP probe passes it shows "Connected". "Stop MCP" or closing the window shuts down the service and tunnel started by this app.
+Double-click `Open Computer Use.exe` on the Windows desktop and click "Start MCP" to start the local service and the standalone public tunnel. Once the public MCP probe passes it shows "Connected". "Stop MCP" or closing the window shuts down the service and tunnel started by this app.
 
 "Pause control" keeps the MCP connection but refuses new control operations. Operations already dispatched to Windows or the browser may complete; the UI shows "Paused" after the current call exits. Only a local click on "Resume control" resumes, and the window must be re-observed afterwards. The `Ctrl+Alt+F11` emergency stop terminates the control subprocess's Windows Job Object and blocks new control calls. Status queries remain available; resuming control requires restarting V2 locally.
 
-In the address card, choose "Copy address" to paste into Gemini, and set the connection name to `Gemini-computeruse`. The address is masked by default; after revealing it, pressing `Esc` or switching windows re-masks it. "Copy address" also works while the service is stopped. The address is protected by the current Windows user's DPAPI.
+In the address card, choose "Copy address" to paste into Gemini, and set the connection name to `open-computeruse`. The address is masked by default; after revealing it, pressing `Esc` or switching windows re-masks it. "Copy address" also works while the service is stopped. The address is protected by the current Windows user's DPAPI.
 
 Open "Authorization settings" in the title bar, choose this session or 1–480 minutes, then choose "Full permission" or "Custom by scope". Full permission, after the task's first local approval, allows all desktop and MCP operations within the locally supported scope. Detected deletions of user data are confirmed each time. Switching modes preserves the custom checkboxes. Changing the permission scope or validity revokes existing window and MCP task authorizations; you can also click "Revoke existing authorizations" at any time.
 
@@ -153,14 +155,14 @@ This EXE uses the V2 environment and credentials already deployed locally and ca
 
 1. On first install, run `install.ps1`. Dependencies use uv-managed Python 3.13 and an isolated environment, with versions pinned by `uv.lock`.
 2. Double-click `start.cmd`. Press `Ctrl+C` to exit normally. If the port is already in use, startup fails.
-3. To fill in authentication in the client, in a local interactive terminal set `PYTHONPATH` to the project's `src`, then run `.\.venv\Scripts\python.exe -m gemini_computer_use token`. The token is protected by the current Windows user's DPAPI. Enter `Authorization: Bearer <V2 value>` through the client's credential configuration entry.
+3. To fill in authentication in the client, in a local interactive terminal set `PYTHONPATH` to the project's `src`, then run `.\.venv\Scripts\python.exe -m open_computeruse token`. The token is protected by the current Windows user's DPAPI. Enter `Authorization: Bearer <V2 value>` through the client's credential configuration entry.
 4. Call `get_status` first. Use `list_windows` to get candidates, and `select_window` (or `select_foreground`) to bind a window and request local approval when needed. Subsequent operations use that window's `lease` and the task's `desktop_session`. In full-permission mode, after the first approval you can switch to other supported windows within the same task. After a window title changes, just re-observe. Press `Ctrl+Alt+F11` or call `emergency_stop` to stop control; restart V2 locally to recover.
 
 ## Tool profiles
 
 In safe mode, `gemini_v1_lean` lists 9 tools. It exposes `gemini_subagent` through `call_extended_tool`. The compact profile lists 17 tools including `gemini_subagent`. Set `tool_profile = "gemini_v1_full"` in local `.state/config.toml` and restart to list 68 tools in safe mode. The legacy `desktop_minimal`, `background_automation` and `web_isolated` profiles remain selectable. `get_status` returns the current tool profile, approval mode and emergency-stop key. Compact clients can proactively release leases with the task-end tool; locally, Ctrl+Alt+F11 is the emergency stop.
 
-Default descriptions come from `src/gemini_computer_use/tool_descriptions.json`. You can place named JSON objects in `.state/tool-descriptions`, one description per tool name, then point `tool_description_template` at the filename without extension. Templates only change tool descriptions.
+Default descriptions come from `src/open_computeruse/tool_descriptions.json`. You can place named JSON objects in `.state/tool-descriptions`, one description per tool name, then point `tool_description_template` at the filename without extension. Templates only change tool descriptions.
 
 ## Desktop control sessions
 
@@ -188,7 +190,7 @@ UIA observation omits `IsOffscreen=true` controls by default while still searchi
 - `batch_actions` executes 1–8 steps serially in the same foreground window. Selecting or invoking native controls can use `click_element` and an exact `selector`, or the current lease's `element_ref` or UIA `runtime_id`. If an action should change the same window's title, the next step can use `wait_for` with `title_contains`. A batch can end with `read_window_ocr`. It stops on failure, window switch or human takeover; the receipt gives completed steps and the 0-based failure index. Actions requiring L3 should be executed separately. If the result is `unknown`, verify the current UI first.
 - `click` continues to use a one-time screenshot token. `click_element`'s native action is delivered by a separate UIA process; timeouts or uncertain delivery return an unknown state. Use `post_observation` to get a summary, UIA changes or OCR of a specified region; pass `{"mode":"none"}` to skip readback.
 - `read_window_ocr` prefers WinRT on Windows with Simplified Chinese or English language packs. Local regions are cropped by the source screenshot's `capture_size`; regions smaller than 1200×400 are upscaled 2×. Default observation uses UIA text. With `enable_adapter_ocr` enabled, an exactly matching local profile can trigger on-demand OCR via `ui_kind: "self_drawn_ocr"`. Explicitly passing `include_ocr: false` skips that rule.
-- The local approval policy lives at `%LOCALAPPDATA%\GeminiComputerUse\policy.json`; `GEMINI_CU_HOME` can also specify its directory. An existing `.state/policy.json` keeps working and takes precedence over the default local data directory. The process-name allowlist must also match the exact program identity previously allowed locally. Low-risk Notepad tab switches can skip per-action confirmation; the original high-risk, background and whole-task permissions are still checked separately.
+- The local approval policy lives at `%LOCALAPPDATA%\OpenComputerUse\policy.json`; `GEMINI_CU_HOME` can also specify its directory. An existing `.state/policy.json` keeps working and takes precedence over the default local data directory. The process-name allowlist must also match the exact program identity previously allowed locally. Low-risk Notepad tab switches can skip per-action confirmation; the original high-risk, background and whole-task permissions are still checked separately.
 - The temporary clipboard still requires locally enabling `enable_clipboard_tools`; the compact profile uses it via the batch `paste_text`. In the full profile, additionally enabling `enable_private_paste_tool` allows calling it directly. For clipboard formats that cannot be safely backed up, pasting stops before writing.
 - Configuring named workspaces and enabling `enable_compact_workspace` adds `workspace_read` and `workspace_write`. Writes require a valid task, a frozen-policy writable mount, and a hit in the local `allowed_write_dirs`. Creating, overwriting and appending UTF-8 `.txt`, `.md` and `.csv` inside the directory root are supported.
 - With browser domains configured, `enable_compact_browser` adds `browser_run`. It reuses the existing isolated browser's domain, navigation and task authorization, opens one URL in a temporary session, returns a snapshot, then closes the browser. The compact profile has at most 20 tools.
@@ -277,7 +279,7 @@ With the service stopped, run the following in the project PowerShell. The test 
 
 The V2 SSH tunnel's host, port, account and HTTPS domain are read from the local, uncommitted `.state/ssh-v2/gateway.json`; the private key and pinned host public key are also stored in that directory. The server side should restrict the dedicated account to loopback reverse forwarding only. The default mapping is VPS `127.0.0.1:18001` to local `127.0.0.1:8001`. Example domains use `example.com`; the source package contains no local connection state or credentials.
 
-P0-b standalone client credential mode is off by default. In a local interactive terminal, use `python -m gemini_computer_use client-token --client spark-web` or `--client gemini-windows` to create or read the corresponding DPAPI credential. Once both ends can deliver their own credentials through the existing gateway, enable `require_distinct_client_credentials`. Once enabled, the service accepts only the two ends' standalone credentials. The revocation command is `python -m gemini_computer_use revoke-client --client <client>`; afterwards that client's old credentials fail authentication. Reissuing requires a new HTTP session and re-authorizing the desktop task. The other end's existing authorization remains usable.
+P0-b standalone client credential mode is off by default. In a local interactive terminal, use `python -m open_computeruse client-token --client spark-web` or `--client gemini-windows` to create or read the corresponding DPAPI credential. Once both ends can deliver their own credentials through the existing gateway, enable `require_distinct_client_credentials`. Once enabled, the service accepts only the two ends' standalone credentials. The revocation command is `python -m open_computeruse revoke-client --client <client>`; afterwards that client's old credentials fail authentication. Reissuing requires a new HTTP session and re-authorizing the desktop task. The other end's existing authorization remains usable.
 
 1. Double-click `start-public.cmd` and wait for the tunnel to confirm the loopback landing point. This window manages the local V2 service and SSH reconnection; press `Ctrl+C` to stop both.
 2. In a local interactive terminal, from the project directory run `.\start-public.cmd --show-url` to read V2's full HTTPS address. That address contains the entry credential; enter it only into the required Gemini MCP configuration, and avoid forwarding or recording it.

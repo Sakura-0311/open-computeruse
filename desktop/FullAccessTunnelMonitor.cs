@@ -1,7 +1,7 @@
 using System;
 using System.Net;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     internal enum FullAccessTunnelState
     {

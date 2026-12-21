@@ -18,10 +18,10 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 from desktop_smoke import FixtureObserver, fixture_approvals
-from gemini_computer_use.capture_worker import _capture, _client_crop, _wgc_frame, request_capture, wgc_available
-from gemini_computer_use.desktop import Desktop
-from gemini_computer_use.input_devices import ActionRejected
-from gemini_computer_use.windows import WindowsObservationError, WindowsObserver, _client_bounds, _eligible_window
+from open_computeruse.capture_worker import _capture, _client_crop, _wgc_frame, request_capture, wgc_available
+from open_computeruse.desktop import Desktop
+from open_computeruse.input_devices import ActionRejected
+from open_computeruse.windows import WindowsObservationError, WindowsObserver, _client_bounds, _eligible_window
 
 
 def fixture_observation() -> None:
@@ -86,11 +86,11 @@ def fixture_observed_click() -> None:
 
         with (
             patch.object(desktop, "approve") as approve,
-            patch("gemini_computer_use.desktop.request_background", side_effect=describe),
+            patch("open_computeruse.desktop.request_background", side_effect=describe),
             patch.object(observer, "inspect_state", return_value={"elements": [left, right]}),
             patch.object(observer, "elements_at_point", wraps=observer.elements_at_point) as hit,
-            patch("gemini_computer_use.desktop.user32.SetPhysicalCursorPos", return_value=True) as move,
-            patch("gemini_computer_use.desktop.send_input") as send,
+            patch("open_computeruse.desktop.user32.SetPhysicalCursorPos", return_value=True) as move,
+            patch("open_computeruse.desktop.send_input") as send,
         ):
             lease = desktop.select()["lease"]
             approve.reset_mock()
@@ -173,10 +173,10 @@ def fixture_foreground_crop() -> None:
     observer._target.return_value = window
     observer._screenshot_native.return_value = (b"foreground fallback", {"backend": "pillow"})
     with (
-        patch("gemini_computer_use.windows.WindowsObserver", return_value=observer),
-        patch("gemini_computer_use.windows._extended_frame_bounds", return_value=frame),
-        patch("gemini_computer_use.windows._client_bounds", return_value=client),
-        patch("gemini_computer_use.capture_worker._wgc_frame", side_effect=WindowsObservationError("capture_geometry", "fixture")) as wgc,
+        patch("open_computeruse.windows.WindowsObserver", return_value=observer),
+        patch("open_computeruse.windows._extended_frame_bounds", return_value=frame),
+        patch("open_computeruse.windows._client_bounds", return_value=client),
+        patch("open_computeruse.capture_worker._wgc_frame", side_effect=WindowsObservationError("capture_geometry", "fixture")) as wgc,
     ):
         _, metadata = _capture(request)
         assert metadata == {"backend": "pillow", "capture_fallback": "capture_geometry"}
@@ -213,9 +213,9 @@ def fixture_physical_geometry() -> None:
         return 0
 
     with (
-        patch("gemini_computer_use.windows._physical_coordinates", side_effect=nullcontext),
-        patch("gemini_computer_use.windows._client_rect", side_effect=read_client),
-        patch("gemini_computer_use.windows._map_window_points", side_effect=translate_client) as convert,
+        patch("open_computeruse.windows._physical_coordinates", side_effect=nullcontext),
+        patch("open_computeruse.windows._client_rect", side_effect=read_client),
+        patch("open_computeruse.windows._map_window_points", side_effect=translate_client) as convert,
     ):
         assert _client_bounds(101) == expected  # Physical fixture with a negative origin.
         convert.side_effect = None
@@ -245,9 +245,9 @@ def fixture_capture_binding() -> None:
               "class_name": "#32770", "title": "", "rect": frame}
     menu = {**dialog, "class_name": "#32768"}
     with (
-        patch("gemini_computer_use.windows._ancestor", return_value=hwnd),
-        patch("gemini_computer_use.windows._dwm_attribute", return_value=0),
-        patch("gemini_computer_use.windows._read_window", side_effect=[dialog, menu]),
+        patch("open_computeruse.windows._ancestor", return_value=hwnd),
+        patch("open_computeruse.windows._dwm_attribute", return_value=0),
+        patch("open_computeruse.windows._read_window", side_effect=[dialog, menu]),
     ):
         assert _eligible_window(hwnd) == dialog
         assert _eligible_window(hwnd) is None  # A native menu is not implicitly part of the owner's lease.
@@ -266,9 +266,9 @@ def fixture_capture_binding() -> None:
     with (
         patch.object(observer, "_capture_target", return_value=dialog) as target,
         patch.object(observer, "_verify_wgc_protection"),
-        patch("gemini_computer_use.windows.WindowsObserver", return_value=observer),
-        patch("gemini_computer_use.windows._extended_frame_bounds", return_value=frame) as bounds,
-        patch("gemini_computer_use.capture_worker._wgc_frame", return_value=(png, (90, 60), (180, 120))) as wgc,
+        patch("open_computeruse.windows.WindowsObserver", return_value=observer),
+        patch("open_computeruse.windows._extended_frame_bounds", return_value=frame) as bounds,
+        patch("open_computeruse.capture_worker._wgc_frame", return_value=(png, (90, 60), (180, 120))) as wgc,
     ):
         _, metadata = _capture(payload)
         wgc.assert_called_once_with(hwnd, None)
@@ -287,7 +287,7 @@ def fixture_capture_binding() -> None:
 
     stable = {"hwnd": hwnd, "dpi": 144, "backend": "windows_graphics_capture", "scope": "window_frame"}
     result = Mock(returncode=0)
-    with patch("gemini_computer_use.capture_worker.subprocess.run", return_value=result):
+    with patch("open_computeruse.capture_worker.subprocess.run", return_value=result):
         for metadata in ({**stable, "hwnd": editor["hwnd"]}, {**stable, "dpi": 96},
                          {**stable, "scope": "window_client"}, {**stable, "backend": "pillow"}):
             result.stdout = json.dumps({"metadata": metadata}).encode() + b"\n" + png

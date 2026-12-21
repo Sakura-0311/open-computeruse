@@ -6,7 +6,7 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     internal sealed class ConsoleModeStore
     {
@@ -70,7 +70,7 @@ namespace GeminiMcpDesktop
 
             string lockName;
             using (var sha256 = System.Security.Cryptography.SHA256.Create())
-                lockName = @"Local\GeminiMcpV2ConsoleMode-" +
+                lockName = @"Local\OpenComputerUseConsoleMode-" +
                     BitConverter.ToString(sha256.ComputeHash(Utf8.GetBytes(path.ToUpperInvariant())));
 
             using (var gate = new Mutex(false, lockName))

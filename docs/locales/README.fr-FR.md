@@ -1,12 +1,12 @@
 # Open Computer Use MCP (v3.4.0) — Guide de démarrage rapide
 
-> Langue par défaut de cette archive : **Français (`fr-FR`)** via `package-locale.json`. Vous pouvez changer de langue à tout moment depuis le menu déroulant en haut à droite de `Gemini MCP.exe` ; la préférence est conservée dans `%LOCALAPPDATA%\GeminiComputerUseMCP\`.
+> Langue par défaut de cette archive : **Français (`fr-FR`)** via `package-locale.json`. Vous pouvez changer de langue à tout moment depuis le menu déroulant en haut à droite de `Open Computer Use.exe` ; la préférence est conservée dans `%LOCALAPPDATA%\OpenComputerUse\`.
 
 ## 1. Démarrage rapide (Console Windows & HTTPS distant)
 
 1. Extrayez l'archive dans un dossier permanent.
 2. Exécutez `install.ps1` dans PowerShell pour initialiser `.venv` (ou lancez `uv sync`).
-3. Lancez **`Gemini MCP.exe`**, choisissez **Quotidien sûr** (défaut) ou **Accès complet**, puis cliquez sur **Démarrer MCP**.
+3. Lancez **`Open Computer Use.exe`**, choisissez **Quotidien sûr** (défaut) ou **Accès complet**, puis cliquez sur **Démarrer MCP**.
 4. Cliquez sur **Copier** pour récupérer l'URL HTTPS MCP et l'ajouter à votre connecteur Gemini.
 
 ### Mode local `--stdio` (Claude Desktop / Cursor / Codex)
@@ -14,7 +14,7 @@
 ```json
 {
   "mcpServers": {
-    "gemini-computer-use": {
+    "open-computeruse": {
       "command": "open-computeruse",
       "args": ["--stdio"]
     }
@@ -24,7 +24,7 @@
 
 ## 2. Tunnel public & OAuth 2.1
 
-- La configuration du tunnel reste dans `.state/`, tandis que **les clients OAuth 2.1 (`oauth-clients.json`), la langue d'interface et l'état de mise à jour sont persistés dans `%LOCALAPPDATA%\GeminiComputerUseMCP\`**.
+- La configuration du tunnel reste dans `.state/`, tandis que **les clients OAuth 2.1 (`oauth-clients.json`), la langue d'interface et l'état de mise à jour sont persistés dans `%LOCALAPPDATA%\OpenComputerUse\`**.
 - La mise à jour à chaud vérifie `SHA256SUMS.txt` et préserve intégralement vos paramètres et identifiants OAuth sans aucune reconfiguration.
 
 ## 3. Garde-fous de sécurité
@@ -34,8 +34,8 @@
 
 ## 4. Dépannage
 
-- **Port occupé** : Vérifiez qu'aucune autre instance de `Gemini MCP.exe` ne tourne déjà en arrière-plan.
-- **Journaux de mise à jour** : Consultez `%LOCALAPPDATA%\GeminiComputerUseMCP\update.log`.
+- **Port occupé** : Vérifiez qu'aucune autre instance de `Open Computer Use.exe` ne tourne déjà en arrière-plan.
+- **Journaux de mise à jour** : Consultez `%LOCALAPPDATA%\OpenComputerUse\update.log`.
 
 ## Mode extension sans domaine (Tailscale Funnel)
 
@@ -43,4 +43,4 @@ Sans domaine ni VPS, Tailscale Funnel fournit une URL HTTPS publique fixe (`http
 
 1. Installez et connectez Tailscale sur ce PC.
 2. Activez HTTPS et Funnel pour ce nœud dans la console Tailscale.
-3. Démarrez le service local dans `Gemini MCP.exe`, activez **Mode extension sans domaine (Tailscale Funnel)** puis copiez l’URL.
+3. Démarrez le service local dans `Open Computer Use.exe`, activez **Mode extension sans domaine (Tailscale Funnel)** puis copiez l’URL.

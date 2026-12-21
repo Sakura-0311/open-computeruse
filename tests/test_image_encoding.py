@@ -3,7 +3,7 @@ from unittest import TestCase
 
 from PIL import Image, ImageChops, ImageDraw, UnidentifiedImageError
 
-from gemini_computer_use.image_encoding import (
+from open_computeruse.image_encoding import (
     DEFAULT_IMAGE_MAX_EDGE, DEFAULT_IMAGE_QUALITY, encode_capture, encode_capture_auto,
 )
 from ocr_smoke import fixture_frame

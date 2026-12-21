@@ -136,7 +136,7 @@ public enum PathProber {
             if fileExists(pyproject), let uvPath {
                 return DaemonLaunchPlan(
                     executablePath: uvPath,
-                    arguments: ["--directory", projectDir.path, "run", "python", "-m", "gemini_computer_use"],
+                    arguments: ["--directory", projectDir.path, "run", "python", "-m", "open_computeruse"],
                     workingDirectory: projectDir.path
                 )
             }
@@ -144,14 +144,14 @@ public enum PathProber {
         if let uvxPath {
             return DaemonLaunchPlan(
                 executablePath: uvxPath,
-                arguments: ["gemini-computer-use-mcp"],
+                arguments: ["open-computeruse"],
                 workingDirectory: nil
             )
         }
         if let uvPath {
             return DaemonLaunchPlan(
                 executablePath: uvPath,
-                arguments: ["tool", "run", "--from", "gemini-computer-use-mcp", "gemini-computer-use-mcp"],
+                arguments: ["tool", "run", "--from", "open-computeruse", "open-computeruse"],
                 workingDirectory: nil
             )
         }

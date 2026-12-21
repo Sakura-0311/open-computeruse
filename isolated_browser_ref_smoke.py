@@ -3,7 +3,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from gemini_computer_use.browser import BrowserError, IsolatedBrowser
+from open_computeruse.browser import BrowserError, IsolatedBrowser
 
 
 _FIRST = "https://example.com/gemini-ref-fixture"

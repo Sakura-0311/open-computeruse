@@ -16,10 +16,10 @@ import numpy
 from PIL import Image, ImageDraw, ImageFont
 from rapidocr.ch_ppocr_det import TextDetOutput
 
-from gemini_computer_use.ocr_worker import OcrWorker, OcrWorkerError, _BoundedDetector
+from open_computeruse.ocr_worker import OcrWorker, OcrWorkerError, _BoundedDetector
 
 
-WORKER_PATH = Path(__file__).resolve().parent / "src" / "gemini_computer_use" / "ocr_worker.py"
+WORKER_PATH = Path(__file__).resolve().parent / "src" / "open_computeruse" / "ocr_worker.py"
 NATIVE_TEXT = (
     "设置  显示比例  系统状态",
     "Windows settings  Line 01 / lI1",
@@ -66,7 +66,7 @@ def fixture_frame(dense):
 
 def native_frames(text=NATIVE_TEXT, *, font_points=9, columns=False):
     from p1_performance_smoke import fixture_window
-    from gemini_computer_use.windows import WindowsObserver, _client_bounds
+    from open_computeruse.windows import WindowsObserver, _client_bounds
 
     observer = WindowsObserver()
     if not observer.is_interactive():
@@ -112,7 +112,7 @@ def hit_rate(outcome, expected):
 
 
 def compare_winrt_native(samples):
-    from gemini_computer_use.winrt_ocr import recognize
+    from open_computeruse.winrt_ocr import recognize
 
     expected = "".join(NATIVE_TEXT)
     for requested_dpi, monitor_dpi, _, crop in native_frames():
@@ -295,7 +295,7 @@ def verify_interrupts(sparse, expected):
         cancelled = None if cancel_after is None else lambda: time.monotonic() - started > cancel_after
         try:
             try:
-                with patch("gemini_computer_use.ocr_worker.subprocess.Popen", side_effect=track_process):
+                with patch("open_computeruse.ocr_worker.subprocess.Popen", side_effect=track_process):
                     worker.recognize(sparse, cancelled=cancelled)
             except OcrWorkerError as error:
                 assert error.code == expected_code

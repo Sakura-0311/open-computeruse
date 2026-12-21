@@ -14,15 +14,15 @@
 # 安全日常
 Remove-Item Env:GEMINI_MCP_ACCESS_MODE -ErrorAction SilentlyContinue
 $env:PYTHONPATH = Join-Path (Get-Location).Path 'src'
-& .\.venv\Scripts\python.exe -m gemini_computer_use serve
+& .\.venv\Scripts\python.exe -m open_computeruse serve
 
 # 完全访问
 $env:GEMINI_MCP_ACCESS_MODE = 'full'
 $env:PYTHONPATH = Join-Path (Get-Location).Path 'src'
-& .\.venv\Scripts\python.exe -m gemini_computer_use serve
+& .\.venv\Scripts\python.exe -m open_computeruse serve
 
 # 等价的显式参数
-& .\.venv\Scripts\python.exe -m gemini_computer_use serve --access-mode full
+& .\.venv\Scripts\python.exe -m open_computeruse serve --access-mode full
 ```
 
 完全访问必须以普通用户身份在可见 Windows Console Host 中启动。启动时仍要求本机确认；每次启动生成新的 Bearer 凭据，并只通过本机授权弹窗显示。完全访问保留全局 `Esc` 急停键。控制台中“结束完全访问”会优雅停止服务与本次隧道监管器；停止后才能切换模式。
@@ -71,15 +71,15 @@ For a direct launch from a visible Windows Console Host, choose a mode with the 
 # Safe Daily
 Remove-Item Env:GEMINI_MCP_ACCESS_MODE -ErrorAction SilentlyContinue
 $env:PYTHONPATH = Join-Path (Get-Location).Path 'src'
-& .\.venv\Scripts\python.exe -m gemini_computer_use serve
+& .\.venv\Scripts\python.exe -m open_computeruse serve
 
 # Full Access
 $env:GEMINI_MCP_ACCESS_MODE = 'full'
 $env:PYTHONPATH = Join-Path (Get-Location).Path 'src'
-& .\.venv\Scripts\python.exe -m gemini_computer_use serve
+& .\.venv\Scripts\python.exe -m open_computeruse serve
 
 # Equivalent explicit argument
-& .\.venv\Scripts\python.exe -m gemini_computer_use serve --access-mode full
+& .\.venv\Scripts\python.exe -m open_computeruse serve --access-mode full
 ```
 
 Full Access requires an unelevated user in a visible Windows Console Host. Local confirmation remains required. The single exception is a machine-level opt-in: with `GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS=1` set (then the desktop console fully restarted), an elevated console may start Full Access and the shell inherits the elevated token; see the README section on elevated sessions. Each start creates a fresh Bearer credential and shows it only in the local authorization dialog. The global `Esc` emergency-stop hotkey remains enabled. The desktop console's End Full Access action gracefully stops the service and its tunnel supervisor; stop the service before switching modes.

@@ -1,12 +1,12 @@
 # Open Computer Use MCP (v3.4.0) — 한국어 빠른 시작
 
-> 이 배포 패키지의 기본 UI 언어는 **한국어 (`ko-KR`)**입니다(`package-locale.json` 참조). `Gemini MCP.exe` 우측 상단 드롭다운에서 언제든 9개 언어로 전환할 수 있으며, 설정은 `%LOCALAPPDATA%\GeminiComputerUseMCP\`에 저장됩니다.
+> 이 배포 패키지의 기본 UI 언어는 **한국어 (`ko-KR`)**입니다(`package-locale.json` 참조). `Open Computer Use.exe` 우측 상단 드롭다운에서 언제든 9개 언어로 전환할 수 있으며, 설정은 `%LOCALAPPDATA%\OpenComputerUse\`에 저장됩니다.
 
 ## 1. 빠른 시작 (데스크톱 콘솔 & 원격 HTTPS)
 
 1. 압축 파일을 영구 폴더에 압축 해제합니다.
 2. PowerShell에서 `install.ps1`(또는 `uv sync`)을 실행하여 `.venv` 환경을 준비합니다.
-3. **`Gemini MCP.exe`**를 실행하고 **안전 일상**(기본값) 또는 **전체 액세스** 모드를 선택한 후 **MCP 시작**을 클릭합니다.
+3. **`Open Computer Use.exe`**를 실행하고 **안전 일상**(기본값) 또는 **전체 액세스** 모드를 선택한 후 **MCP 시작**을 클릭합니다.
 4. **주소 복사**를 눌러 HTTPS MCP URL을 Gemini MCP 커넥터에 붙여넣습니다.
 
 ### 로컬 `--stdio` 모드 (Claude Desktop / Cursor / Codex)
@@ -14,7 +14,7 @@
 ```json
 {
   "mcpServers": {
-    "gemini-computer-use": {
+    "open-computeruse": {
       "command": "open-computeruse",
       "args": ["--stdio"]
     }
@@ -24,7 +24,7 @@
 
 ## 2. 터널 및 OAuth 2.1 구성
 
-- 터널 구성은 `.state/`에 저장되며, **OAuth 2.1 동적 클라이언트 기록(`oauth-clients.json`), 언어 기본 설정 및 업데이트 상태는 `%LOCALAPPDATA%\GeminiComputerUseMCP\`에 영구 보존**됩니다.
+- 터널 구성은 `.state/`에 저장되며, **OAuth 2.1 동적 클라이언트 기록(`oauth-clients.json`), 언어 기본 설정 및 업데이트 상태는 `%LOCALAPPDATA%\OpenComputerUse\`에 영구 보존**됩니다.
 - 자동 업데이트 시 `SHA256SUMS.txt`를 검증하고 사용자 설정과 OAuth 자격 증명을 그대로 유지하므로 클라이언트를 다시 연결할 필요가 없습니다.
 
 ## 3. 보안 가드레일
@@ -33,8 +33,8 @@
 
 ## 4. 문제 해결
 
-- **포트 사용 중**: 이미 실행 중인 `Gemini MCP.exe` 또는 백엔드 프로세스를 종료한 후 다시 시도하세요.
-- **업데이트 로그**: `%LOCALAPPDATA%\GeminiComputerUseMCP\update.log`를 확인하세요.
+- **포트 사용 중**: 이미 실행 중인 `Open Computer Use.exe` 또는 백엔드 프로세스를 종료한 후 다시 시도하세요.
+- **업데이트 로그**: `%LOCALAPPDATA%\OpenComputerUse\update.log`를 확인하세요.
 
 ## 도메인 없는 확장 모드(Tailscale Funnel)
 
@@ -42,4 +42,4 @@
 
 1. 이 PC에 Tailscale을 설치하고 로그인합니다.
 2. Tailscale 관리 콘솔에서 이 노드의 HTTPS 및 Funnel을 활성화합니다.
-3. `Gemini MCP.exe`에서 로컬 서비스를 시작한 뒤 **도메인 없는 확장 모드(Tailscale Funnel)**를 켜고 주소를 복사합니다.
+3. `Open Computer Use.exe`에서 로컬 서비스를 시작한 뒤 **도메인 없는 확장 모드(Tailscale Funnel)**를 켜고 주소를 복사합니다.

@@ -3,7 +3,7 @@ import unittest
 
 from PIL import Image
 
-from gemini_computer_use.screen_marks import annotate_capture, ocr_marks, uia_marks
+from open_computeruse.screen_marks import annotate_capture, ocr_marks, uia_marks
 
 
 class ScreenMarksTests(unittest.TestCase):

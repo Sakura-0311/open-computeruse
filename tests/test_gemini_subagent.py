@@ -10,9 +10,9 @@ import time
 from types import SimpleNamespace
 import unittest
 
-from gemini_computer_use.coordination import CoordinationHub, parse_lock_resource
-from gemini_computer_use.full_access_files import FullAccessFiles
-from gemini_computer_use.gemini_subagent import (
+from open_computeruse.coordination import CoordinationHub, parse_lock_resource
+from open_computeruse.full_access_files import FullAccessFiles
+from open_computeruse.gemini_subagent import (
     GLOBAL_LOCK_RESOURCE,
     GeminiSubagentManager,
     MAX_CONCURRENCY_PER_ACCOUNT,

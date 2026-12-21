@@ -7,4 +7,4 @@ if not exist ".venv\Scripts\python.exe" (
     echo Run install.ps1 first.
     exit /b 1
 )
-".venv\Scripts\python.exe" -m gemini_computer_use serve
+".venv\Scripts\python.exe" -m open_computeruse serve

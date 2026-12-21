@@ -7,7 +7,7 @@ using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     /// <summary>
     /// Always-on-top, non-modal companion window that shows the 6-digit OAuth consent code.

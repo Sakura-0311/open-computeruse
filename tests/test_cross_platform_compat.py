@@ -14,23 +14,23 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from gemini_computer_use import (
+from open_computeruse import (
     coordination,
     desktop_backend,
     full_access_shell,
     platform_compat,
     tailscale_funnel,
 )
-from gemini_computer_use.core import ActionRejected, Controls
-from gemini_computer_use.desktop_backend import (
+from open_computeruse.core import ActionRejected, Controls
+from open_computeruse.desktop_backend import (
     DesktopBackend,
     MacOSBackend,
     TccPermissionStatus,
     WindowsBackend,
     create_desktop_backend,
 )
-from gemini_computer_use.macos_permissions import check_macos_permissions
-from gemini_computer_use.state import LocalState
+from open_computeruse.macos_permissions import check_macos_permissions
+from open_computeruse.state import LocalState
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -66,7 +66,7 @@ def test_pyproject_os_dependency_isolation() -> None:
 
 
 def test_core_modules_have_no_unguarded_windows_top_level_calls() -> None:
-    src_dir = REPO_ROOT / "src" / "gemini_computer_use"
+    src_dir = REPO_ROOT / "src" / "open_computeruse"
     forbidden = ("WinDLL", "windll", "WINFUNCTYPE", "msvcrt", "winreg", "comtypes", "winrt")
     offenders: list[tuple[str, str]] = []
     for path in sorted(src_dir.glob("*.py")):
@@ -96,7 +96,7 @@ def test_core_modules_have_no_unguarded_windows_top_level_calls() -> None:
 def test_get_app_state_dir_windows_and_macos(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("GEMINI_MCP_STATE_DIR", raising=False)
 
-    from gemini_computer_use.state_migration import reset_state_dir_cache
+    from open_computeruse.state_migration import reset_state_dir_cache
 
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
     reset_state_dir_cache()
@@ -242,7 +242,7 @@ def test_desktop_backend_selection_and_macos_tcc(tmp_path: Path) -> None:
     with (
         patch.object(desktop_backend, "is_macos", return_value=False),
         patch.object(desktop_backend, "is_windows", return_value=True),
-        patch("gemini_computer_use.windows.WindowsObserver", return_value=fake_observer),
+        patch("open_computeruse.windows.WindowsObserver", return_value=fake_observer),
     ):
         backend = create_desktop_backend()
         assert isinstance(backend, WindowsBackend)
@@ -306,17 +306,17 @@ def test_macos_zsh_runner_and_controls_dispatch(tmp_path: Path) -> None:
     state.initialize()
     controls = Controls(state)
     try:
-        with patch("gemini_computer_use.core.is_macos", return_value=False):
+        with patch("open_computeruse.core.is_macos", return_value=False):
             with pytest.raises(ActionRejected) as win_err:
                 controls.shell_run("task", "zsh", "echo hi", str(workspace), 5)
             assert win_err.value.code == "shell_input_invalid"
 
-        with patch("gemini_computer_use.core.is_macos", return_value=True):
+        with patch("open_computeruse.core.is_macos", return_value=True):
             with pytest.raises(ActionRejected) as mac_err:
                 controls.shell_run("task", "powershell", "echo hi", str(workspace), 5)
             assert mac_err.value.code == "shell_input_invalid"
 
-            with patch("gemini_computer_use.core.run_macos_zsh", return_value={"engine": "zsh", "exit_code": 0}) as m:
+            with patch("open_computeruse.core.run_macos_zsh", return_value={"engine": "zsh", "exit_code": 0}) as m:
                 out = controls.shell_run("task", "zsh", "pwd", str(workspace), 12)
                 assert out["engine"] == "zsh"
                 m.assert_called_once()
@@ -326,7 +326,7 @@ def test_macos_zsh_runner_and_controls_dispatch(tmp_path: Path) -> None:
 
 def test_winapi_binding_survives_a_missing_windows_dll() -> None:
     """Off Windows the DLL handles are None; binding must not raise at import time."""
-    from gemini_computer_use import windows
+    from open_computeruse import windows
 
     stub = windows._winapi(None, "GetClipboardSequenceNumber", windows.wintypes.DWORD)
     with pytest.raises(windows.WindowsObservationError) as caught:

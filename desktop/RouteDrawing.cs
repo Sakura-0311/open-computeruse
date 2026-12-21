@@ -4,7 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     /// <summary>
     /// The console's signature radar/link drawing. In the safe daily mode it shows this

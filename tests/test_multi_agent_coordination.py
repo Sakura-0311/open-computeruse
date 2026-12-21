@@ -19,10 +19,10 @@ from unittest.mock import patch
 import uvicorn
 
 from desktop_smoke import Client, FixtureObserver, fixture_approvals, use_fixture_observer
-from gemini_computer_use.coordination import CoordinationHub, normalize_windows_path, paths_conflict
-from gemini_computer_use.core import Controls
-from gemini_computer_use.server import create_app
-from gemini_computer_use.state import LocalState
+from open_computeruse.coordination import CoordinationHub, normalize_windows_path, paths_conflict
+from open_computeruse.core import Controls
+from open_computeruse.server import create_app
+from open_computeruse.state import LocalState
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -193,7 +193,7 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                         return orig_focus(hwnd, **kwargs)
 
                     with patch.object(observer, "focus_window", side_effect=tracked_focus), patch(
-                        "gemini_computer_use.desktop.send_input"
+                        "open_computeruse.desktop.send_input"
                     ) as mock_send:
                         err_focus = claude.tool("focus_window", lease=grant_b["lease"], denied=True)
                         self.assertIn("LOCK_HELD", json.dumps(err_focus))
@@ -253,7 +253,7 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                         to_agent="claude",
                         subject="ui-ready",
                         body="Patch applied cleanly",
-                        artifacts=[r"src\gemini_computer_use\coordination.py"],
+                        artifacts=[r"src\open_computeruse\coordination.py"],
                     )
                     thread.join(timeout=4.0)
                     elapsed = time.monotonic() - t0
@@ -265,7 +265,7 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                     msg = waited["messages"][0]
                     self.assertEqual(msg["id"], sent["message_id"])
                     self.assertEqual(msg["from_agent"], "codex")
-                    self.assertEqual(msg["artifacts"], [r"src\gemini_computer_use\coordination.py"])
+                    self.assertEqual(msg["artifacts"], [r"src\open_computeruse\coordination.py"])
 
                     ack = claude.tool("hub_mail", action="ack", message_ids=[msg["id"]])
                     self.assertEqual(ack["acked_count"], 1)
@@ -362,7 +362,7 @@ class MultiAgentCoordinationTests(unittest.TestCase):
 
             def launch_stdio():
                 return subprocess.Popen(
-                    [sys.executable, "-m", "gemini_computer_use", "--stdio"],
+                    [sys.executable, "-m", "open_computeruse", "--stdio"],
                     cwd=str(root),
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
@@ -462,10 +462,10 @@ class MultiAgentCoordinationTests(unittest.TestCase):
     def test_oauth_client_switch_connections_no_self_lock_and_cross_client_mutex(self):
         import ast
         from starlette.testclient import TestClient
-        from gemini_computer_use.core import Controls
-        from gemini_computer_use.oauth import MCP_SCOPE
-        from gemini_computer_use.server import MCP_TRANSPORT_IDLE_SECONDS, create_app
-        from gemini_computer_use.state import LocalState
+        from open_computeruse.core import Controls
+        from open_computeruse.oauth import MCP_SCOPE
+        from open_computeruse.server import MCP_TRANSPORT_IDLE_SECONDS, create_app
+        from open_computeruse.state import LocalState
 
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -556,11 +556,11 @@ class MultiAgentCoordinationTests(unittest.TestCase):
 
     def test_uvicorn_keepalive_and_caddy_transport_config(self):
         import ast
-        from gemini_computer_use.server import MCP_TRANSPORT_IDLE_SECONDS
+        from open_computeruse.server import MCP_TRANSPORT_IDLE_SECONDS
 
         self.assertGreaterEqual(MCP_TRANSPORT_IDLE_SECONDS, 900)
 
-        main_src = (REPO_ROOT / "src" / "gemini_computer_use" / "__main__.py").read_text(encoding="utf-8")
+        main_src = (REPO_ROOT / "src" / "open_computeruse" / "__main__.py").read_text(encoding="utf-8")
         tree = ast.parse(main_src)
         uvicorn_calls = [
             node for node in ast.walk(tree)
@@ -687,14 +687,14 @@ class MultiAgentCoordinationTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows-only path/COM/job-object semantics")
     def test_wgc_status_and_get_status_error_reporting(self):
-        from gemini_computer_use.capture_worker import wgc_status
+        from open_computeruse.capture_worker import wgc_status
 
         if sys.platform == "win32":
             ok_real, err_real = wgc_status()
             self.assertTrue(ok_real, f"Expected WGC available on Windows host, got error: {err_real}")
             self.assertIsNone(err_real)
 
-        with patch("gemini_computer_use.capture_worker.find_spec", return_value=None):
+        with patch("open_computeruse.capture_worker.find_spec", return_value=None):
             ok_missing, err_missing = wgc_status()
             self.assertFalse(ok_missing)
             self.assertIn("windows-capture", err_missing or "")
@@ -709,8 +709,8 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                     self.assertIn("windows-capture", status_out.get("background_capture_error", ""))
 
         with (
-            patch("gemini_computer_use.capture_worker.find_spec", return_value=object()),
-            patch("gemini_computer_use.capture_worker.importlib.import_module", side_effect=ImportError("mock winrt dll missing")),
+            patch("open_computeruse.capture_worker.find_spec", return_value=object()),
+            patch("open_computeruse.capture_worker.importlib.import_module", side_effect=ImportError("mock winrt dll missing")),
         ):
             ok_imp, err_imp = wgc_status()
             self.assertFalse(ok_imp)

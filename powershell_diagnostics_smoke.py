@@ -7,8 +7,8 @@ import re
 import subprocess
 from unittest.mock import Mock
 
-from gemini_computer_use.desktop import ActionRejected
-from gemini_computer_use.local_tools import PS_COMMANDS, powershell
+from open_computeruse.desktop import ActionRejected
+from open_computeruse.local_tools import PS_COMMANDS, powershell
 
 
 if __name__ == "__main__":
@@ -52,7 +52,7 @@ if __name__ == "__main__":
         raise AssertionError("An unapproved task reached the service diagnostic.")
 
     root = Path(__file__).resolve().parent
-    runner = root / "src" / "gemini_computer_use" / "powershell_diagnostics.ps1"
+    runner = root / "src" / "open_computeruse" / "powershell_diagnostics.ps1"
     executable = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     for statement in (
         "Write-Output 'fixture'",

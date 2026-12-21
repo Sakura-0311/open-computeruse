@@ -143,7 +143,7 @@
   "explain.full_exited": "Служба полного доступа завершилась. Проверьте вывод в консоли.",
   "explain.full_default": "Не удалось запустить экземпляр полного доступа.",
   "address.title": "Адрес MCP",
-  "address.hint_safe": "Вставьте этот адрес в настройки MCP в Gemini.",
+  "address.hint_safe": "Вставьте этот адрес в настройки MCP вашего клиента.",
   "address.hint_full": "Общий HTTPS-адрес проверяется после запуска полного доступа.",
   "address.hint_full_connected": "Общий HTTPS-адрес подтвержден; можно показать или скопировать.",
   "address.hint_full_checking": "Проверка общего HTTPS-адреса.",

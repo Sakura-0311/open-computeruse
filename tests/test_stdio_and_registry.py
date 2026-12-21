@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import tomllib
 import unittest
 
-from gemini_computer_use import VERSION
+from open_computeruse import VERSION
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +29,7 @@ class StdioAndRegistryTests(unittest.TestCase):
                 "PYTHONUTF8": "1",
             }
             proc = subprocess.Popen(
-                [sys.executable, "-m", "gemini_computer_use", "--stdio"],
+                [sys.executable, "-m", "open_computeruse", "--stdio"],
                 cwd=tmp,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
@@ -106,7 +106,7 @@ class StdioAndRegistryTests(unittest.TestCase):
         self.assertEqual(pyproject["project"]["name"], "open-computeruse")
         self.assertEqual(
             pyproject["project"]["scripts"]["open-computeruse"],
-            "gemini_computer_use.__main__:main",
+            "open_computeruse.__main__:main",
         )
 
         # server.json
@@ -135,7 +135,7 @@ class StdioAndRegistryTests(unittest.TestCase):
         # llms.txt
         llms = (REPO_ROOT / "llms.txt").read_text(encoding="utf-8")
         self.assertIn("uvx open-computeruse --stdio", llms)
-        self.assertIn("GeminiComputerUseMCP", llms)
+        self.assertIn("OpenComputerUse", llms)
 
         # smithery.yaml & .github/workflows/release.yml YAML validation
         import yaml

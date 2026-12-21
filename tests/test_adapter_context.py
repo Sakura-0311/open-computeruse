@@ -6,12 +6,12 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from gemini_computer_use.adapter_registry import load_adapter_selector
-from gemini_computer_use.desktop_auth import window_identity
-from gemini_computer_use.explorer_context import _read_shell_window
-from gemini_computer_use.input_devices import ActionRejected
-from gemini_computer_use.local_tools import WorkspaceFiles, WorkspaceScope, explorer_relative_path
-from gemini_computer_use.policy_loader import load_policy
+from open_computeruse.adapter_registry import load_adapter_selector
+from open_computeruse.desktop_auth import window_identity
+from open_computeruse.explorer_context import _read_shell_window
+from open_computeruse.input_devices import ActionRejected
+from open_computeruse.local_tools import WorkspaceFiles, WorkspaceScope, explorer_relative_path
+from open_computeruse.policy_loader import load_policy
 
 
 class AdapterContextTests(TestCase):
@@ -20,8 +20,8 @@ class AdapterContextTests(TestCase):
                   "class_name": "CabinetWClass", "process": "explorer.exe"}
         observer = Mock()
         observer.foreground_window.return_value = {**window, "hwnd": 102}
-        with patch("gemini_computer_use.explorer_context.WindowsObserver", return_value=observer), \
-                patch("gemini_computer_use.explorer_context._read_window", return_value=window), \
+        with patch("open_computeruse.explorer_context.WindowsObserver", return_value=observer), \
+                patch("open_computeruse.explorer_context._read_window", return_value=window), \
                 patch("comtypes.client.CreateObject") as create:
             self.assertEqual(_read_shell_window(window_identity(window)), {"status": "window_changed"})
             create.assert_not_called()
@@ -69,9 +69,9 @@ class AdapterContextTests(TestCase):
             files = WorkspaceFiles(state / "workspace", desktop, mounts={"ro": str(ro)})
             provider = {"status": "ok", "path": str(directory), "truncated": False,
                         "selected": [str(allowed), str(outside), str(denied), r"\\server\share\item.txt"]}
-            with patch("gemini_computer_use.local_tools.load_policy", return_value=policy), \
-                    patch("gemini_computer_use.policy_loader.load_policy", return_value=policy), \
-                    patch("gemini_computer_use.explorer_context.read_explorer", return_value=provider) as read:
+            with patch("open_computeruse.local_tools.load_policy", return_value=policy), \
+                    patch("open_computeruse.policy_loader.load_policy", return_value=policy), \
+                    patch("open_computeruse.explorer_context.read_explorer", return_value=provider) as read:
                 result = files.explorer_context("lease", "ro")
                 self.assertEqual(result, {"status": "ok", "mount": "ro", "relative_path": "display",
                                           "selected_names": ["report.txt"], "truncated": True})
@@ -85,9 +85,9 @@ class AdapterContextTests(TestCase):
 
     def test_explorer_rejects_reparse_ancestor_before_resolving(self):
         root = Path(r"C:\Fixture")
-        with patch("gemini_computer_use.local_tools._drive_type", return_value=3), \
+        with patch("open_computeruse.local_tools._drive_type", return_value=3), \
                 patch.object(Path, "lstat", return_value=SimpleNamespace(st_file_attributes=1024)), \
-                patch("gemini_computer_use.local_tools.validate_path") as validate:
+                patch("open_computeruse.local_tools.validate_path") as validate:
             with self.assertRaises(ValueError):
                 explorer_relative_path(str(root / "redirected" / "entry"), WorkspaceScope(root, ()))
             validate.assert_not_called()

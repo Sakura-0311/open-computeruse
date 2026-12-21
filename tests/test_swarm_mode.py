@@ -10,7 +10,7 @@ import time
 import unittest
 
 from test_multi_agent_coordination import admin_request, stage_hub
-from gemini_computer_use.coordination import CoordinationHub
+from open_computeruse.coordination import CoordinationHub
 
 
 class SwarmModeTests(unittest.TestCase):

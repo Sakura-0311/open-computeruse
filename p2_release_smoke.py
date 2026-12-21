@@ -28,10 +28,10 @@ from uuid import uuid4
 import uvicorn
 
 from desktop_smoke import Client, fixture_approvals
-from gemini_computer_use import VERSION
-from gemini_computer_use.core import Controls
-from gemini_computer_use.server import create_app
-from gemini_computer_use.state import LocalState
+from open_computeruse import VERSION
+from open_computeruse.core import Controls
+from open_computeruse.server import create_app
+from open_computeruse.state import LocalState
 
 
 FORM_URL = "https://example.com/gemini-p2-fixture"
@@ -97,7 +97,7 @@ def runtime(root):
 @contextmanager
 def office(controls, kind):
     from comtypes.client import CreateObject
-    from gemini_computer_use.windows import _ancestor
+    from open_computeruse.windows import _ancestor
 
     allowed = {"Word": {"winword.exe", "wps.exe"}, "Excel": {"excel.exe", "et.exe", "wps.exe"}}[kind]
     existing = {window["pid"] for window in controls.observer.list_windows() if window["process"] in allowed}

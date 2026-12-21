@@ -4,10 +4,10 @@ import time
 import unittest
 from unittest.mock import Mock
 
-from gemini_computer_use.core import Controls
-from gemini_computer_use.desktop import Desktop
-from gemini_computer_use.tab_bridge import MAX_FRAME, PrivateTabBridge, decode, encode
-from gemini_computer_use.tab_leases import TabError, TabLeases, physical_point
+from open_computeruse.core import Controls
+from open_computeruse.desktop import Desktop
+from open_computeruse.tab_bridge import MAX_FRAME, PrivateTabBridge, decode, encode
+from open_computeruse.tab_leases import TabError, TabLeases, physical_point
 
 
 ORIGIN = "http://127.0.0.1:54321"
@@ -148,7 +148,7 @@ class PipeSecurityTests(unittest.TestCase):
     def test_explicit_dacl_does_not_grant_generic_write_or_anonymous(self):
         try:
             import win32api
-            from gemini_computer_use.tab_pipe import identity, security_attributes
+            from open_computeruse.tab_pipe import identity, security_attributes
         except ImportError:
             self.skipTest("Optional private pipe requires pywin32")
         try:
@@ -162,7 +162,7 @@ class PipeSecurityTests(unittest.TestCase):
     def test_live_pipe_requires_instance_secret_and_suspends_on_eof(self):
         try:
             import win32file
-            from gemini_computer_use.tab_pipe import PipeServer
+            from open_computeruse.tab_pipe import PipeServer
         except ImportError:
             self.skipTest("Optional private pipe requires pywin32")
         bridge = PrivateTabBridge(ORIGIN, TITLE)

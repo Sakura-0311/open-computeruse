@@ -15,15 +15,15 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from desktop_smoke import Client
-from gemini_computer_use import full_access_shell as native
-from gemini_computer_use import full_access_files as files
-from gemini_computer_use import window_security
-from gemini_computer_use.full_access import load_settings
-from gemini_computer_use.full_access_files import FullAccessFiles, TEXT_BYTES
-from gemini_computer_use.input_devices import ActionRejected
-from gemini_computer_use.window_security import unelevated_operator
-from gemini_computer_use.windows import _open_process
-from gemini_computer_use.worker_job import JobLimits, WorkerJob
+from open_computeruse import full_access_shell as native
+from open_computeruse import full_access_files as files
+from open_computeruse import window_security
+from open_computeruse.full_access import load_settings
+from open_computeruse.full_access_files import FullAccessFiles, TEXT_BYTES
+from open_computeruse.input_devices import ActionRejected
+from open_computeruse.window_security import unelevated_operator
+from open_computeruse.windows import _open_process
+from open_computeruse.worker_job import JobLimits, WorkerJob
 from test_full_access_phase_one import instance
 
 

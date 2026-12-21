@@ -14,11 +14,11 @@ import unittest
 
 import uvicorn
 
-from gemini_computer_use.core import Controls
-from gemini_computer_use.full_access import FullAccess
-from gemini_computer_use.full_access_tokens import FullAccessTokenStore, META_FILENAME, SECRETS_FILENAME
-from gemini_computer_use.server import create_app
-from gemini_computer_use.state import LocalState
+from open_computeruse.core import Controls
+from open_computeruse.full_access import FullAccess
+from open_computeruse.full_access_tokens import FullAccessTokenStore, META_FILENAME, SECRETS_FILENAME
+from open_computeruse.server import create_app
+from open_computeruse.state import LocalState
 
 
 class FullAccessTokenStoreTests(unittest.IsolatedAsyncioTestCase):

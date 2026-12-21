@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from gemini_computer_use.state_migration import (
+from open_computeruse.state_migration import (
     CANONICAL_EXE_NAME,
     LEGACY_APP_DIR_NAME,
     LEGACY_EXE_NAME,
@@ -20,13 +20,27 @@ from gemini_computer_use.state_migration import (
     resolve_and_migrate_state_dir,
     resolve_desktop_exe,
 )
-from gemini_computer_use.updater import _build_worker_script
+from open_computeruse.updater import _build_worker_script
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CSC_PATH = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
 
 
 class StateMigrationPythonTests(unittest.TestCase):
+    def test_old_imports_share_the_same_authorization_and_locks(self):
+        probe = """
+import gemini_computer_use as old
+import open_computeruse as current
+from gemini_computer_use import coordination, desktop_auth
+assert old.VERSION == current.VERSION
+assert coordination is current.coordination
+assert desktop_auth is current.desktop_auth
+assert coordination.__spec__.name == 'open_computeruse.coordination'
+"""
+        run = subprocess.run([sys.executable, "-Wd", "-c", probe], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("DeprecationWarning: gemini_computer_use", run.stderr)
+
     def test_fresh_install_uses_new_dir(self):
         with TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -127,7 +141,7 @@ class StateMigrationCSharpTests(unittest.TestCase):
         harness = r"""
 using System;
 using System.IO;
-using GeminiMcpDesktop;
+using OpenComputerUseDesktop;
 
 class MigrationHarness {
     static void Assert(bool cond, string msg) { if (!cond) throw new Exception("ASSERT: " + msg); }

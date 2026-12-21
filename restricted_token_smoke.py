@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from gemini_computer_use.windows import _kernel, _winapi
+from open_computeruse.windows import _kernel, _winapi
 
 
 class SidAndAttributes(ct.Structure):

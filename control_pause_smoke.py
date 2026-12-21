@@ -10,9 +10,9 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
-from gemini_computer_use.__main__ import watch_launcher_input
-from gemini_computer_use.core import Controls, ExecutionError
-from gemini_computer_use.state import LocalState
+from open_computeruse.__main__ import watch_launcher_input
+from open_computeruse.core import Controls, ExecutionError
+from open_computeruse.state import LocalState
 
 
 async def rejected(operation, detail: str) -> None:

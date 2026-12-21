@@ -32,7 +32,7 @@ jobs:
             -v
 
       - name: Verify --mac-doctor CLI diagnostics
-        run: uv run python -m gemini_computer_use --mac-doctor
+        run: uv run python -m open_computeruse --mac-doctor
 
       - name: Run SwiftPM unit tests (GeminiMCPCore)
         run: swift test --package-path macos/GeminiMCPApp

@@ -5,11 +5,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from gemini_computer_use.browser import BrowserError, IsolatedBrowser
-from gemini_computer_use.core import Controls, client_generation
-from gemini_computer_use.desktop import ActionRejected
-from gemini_computer_use.desktop_auth import ClientScope
-from gemini_computer_use.state import LocalState
+from open_computeruse.browser import BrowserError, IsolatedBrowser
+from open_computeruse.core import Controls, client_generation
+from open_computeruse.desktop import ActionRejected
+from open_computeruse.desktop_auth import ClientScope
+from open_computeruse.state import LocalState
 
 
 class FakePage:

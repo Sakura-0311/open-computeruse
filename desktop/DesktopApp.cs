@@ -25,7 +25,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     internal static class DesktopApp
     {
@@ -45,8 +45,8 @@ namespace GeminiMcpDesktop
             EventWaitHandle showWindowEvent = null;
             try
             {
-                instanceMutex = new Mutex(true, @"Local\GeminiComputerUseMCP_Gui", out createdNew);
-                showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\GeminiComputerUseMCP_ShowWindow");
+                instanceMutex = new Mutex(true, @"Local\OpenComputerUse_Gui", out createdNew);
+                showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\OpenComputerUse_ShowWindow");
                 if (!createdNew)
                 {
                     try { showWindowEvent.Set(); }
@@ -54,6 +54,7 @@ namespace GeminiMcpDesktop
                     return 0;
                 }
 
+                LegacyShortcuts.Upgrade(AppDomain.CurrentDomain.BaseDirectory);
                 var application = new Application();
                 application.ShutdownMode = ShutdownMode.OnMainWindowClose;
                 var window = LoadWindow();
@@ -93,9 +94,9 @@ namespace GeminiMcpDesktop
         {
             var code = Assembly.GetExecutingAssembly();
             Window window;
-            using (var stream = code.GetManifestResourceStream("GeminiMcpDesktop.View.xaml"))
+            using (var stream = code.GetManifestResourceStream("OpenComputerUseDesktop.View.xaml"))
                 window = (Window)XamlReader.Load(stream);
-            using (var icon = code.GetManifestResourceStream("GeminiMcpDesktop.App.ico"))
+            using (var icon = code.GetManifestResourceStream("OpenComputerUseDesktop.App.ico"))
             {
                 if (icon != null)
                     window.Icon = BitmapFrame.Create(icon, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
@@ -2106,7 +2107,7 @@ namespace GeminiMcpDesktop
             {
                 try
                 {
-                    using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("GeminiMcpDesktop.App.ico"))
+                    using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("OpenComputerUseDesktop.App.ico"))
                     {
                         if (stream != null)
                             trayDrawingIcon = new Drawing.Icon(stream);

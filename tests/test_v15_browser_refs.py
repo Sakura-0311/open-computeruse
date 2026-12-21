@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 from unittest import TestCase
 
-from gemini_computer_use.browser import BrowserError, IsolatedBrowser
+from open_computeruse.browser import BrowserError, IsolatedBrowser
 
 
 def _ax(role, name, backend, *, frame=None, ignored=False, value=None):

@@ -9,10 +9,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from gemini_computer_use.browser import BrowserError, IsolatedBrowser
-from gemini_computer_use.browser_host import _decode, _encode, _StubBrowser, serve
-from gemini_computer_use import browser_host_client
-from gemini_computer_use.browser_host_client import HostedBrowser, _child_environment, select_browser
+from open_computeruse.browser import BrowserError, IsolatedBrowser
+from open_computeruse.browser_host import _decode, _encode, _StubBrowser, serve
+from open_computeruse import browser_host_client
+from open_computeruse.browser_host_client import HostedBrowser, _child_environment, select_browser
 
 
 def call(source, sink, *requests, browser=None):
@@ -87,7 +87,7 @@ class Protocol(unittest.TestCase):
         browser.bind_ref = lambda **_: target
         browser.click_ref = lambda binding: used.append(binding)
         browser.release_target = lambda binding: used.append(binding)
-        with patch("gemini_computer_use.browser_host.secrets.token_urlsafe", return_value="opaque"):
+        with patch("open_computeruse.browser_host.secrets.token_urlsafe", return_value="opaque"):
             replies = call(io.StringIO(), io.StringIO(),
                            {"id": 1, "method": "bind_ref"},
                            {"id": 2, "method": "click_ref", "args": {"binding": "opaque"}},

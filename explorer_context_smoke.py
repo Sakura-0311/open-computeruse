@@ -14,11 +14,11 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from gemini_computer_use.explorer_context import read_explorer
-from gemini_computer_use.desktop_auth import window_identity
-from gemini_computer_use.local_tools import WorkspaceFiles
-from gemini_computer_use.policy_loader import load_policy
-from gemini_computer_use.windows import WindowsObserver
+from open_computeruse.explorer_context import read_explorer
+from open_computeruse.desktop_auth import window_identity
+from open_computeruse.local_tools import WorkspaceFiles
+from open_computeruse.policy_loader import load_policy
+from open_computeruse.windows import WindowsObserver
 
 
 def wait_window(observer, before, folder):
@@ -69,8 +69,8 @@ def main():
             desktop._grant.return_value = SimpleNamespace(desktop_session="fixture")
             scoped = WorkspaceFiles(directory / "state" / "workspace", desktop, mounts={"fixture": str(folder)})
             times = []
-            with patch("gemini_computer_use.local_tools.load_policy", return_value=policy), \
-                    patch("gemini_computer_use.policy_loader.load_policy", return_value=policy):
+            with patch("open_computeruse.local_tools.load_policy", return_value=policy), \
+                    patch("open_computeruse.policy_loader.load_policy", return_value=policy):
                 for _ in range(5):
                     start = monotonic()
                     result = scoped.explorer_context("fixture-lease", "fixture")

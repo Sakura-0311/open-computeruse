@@ -6,10 +6,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from gemini_computer_use.core import Controls
-from gemini_computer_use.desktop import ActionRejected
-from gemini_computer_use.local_policy import load_local_policy
-from gemini_computer_use.state import LocalState
+from open_computeruse.core import Controls
+from open_computeruse.desktop import ActionRejected
+from open_computeruse.local_policy import load_local_policy
+from open_computeruse.state import LocalState
 
 
 def write_policy(folder, **extra):

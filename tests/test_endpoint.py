@@ -4,8 +4,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from gemini_computer_use import __main__ as launcher
-from gemini_computer_use.endpoint import ENDPOINT, load_endpoint
+from open_computeruse import __main__ as launcher
+from open_computeruse.endpoint import ENDPOINT, load_endpoint
 
 
 class EndpointTests(unittest.TestCase):
@@ -54,7 +54,7 @@ class EndpointTests(unittest.TestCase):
     def test_cli_mode_override_dispatches_full_access_without_a_port_argument(self):
         with (patch.object(launcher, "enable_per_monitor_dpi"),
               patch.object(launcher, "serve_full_access", return_value=0) as start_full,
-              patch.object(launcher.sys, "argv", ["gemini_computer_use", "serve", "--access-mode", "full"]),
+              patch.object(launcher.sys, "argv", ["open_computeruse", "serve", "--access-mode", "full"]),
               patch.object(launcher.os, "environ", {"GEMINI_MCP_ACCESS_MODE": "safe"})):
             self.assertEqual(launcher.main(), 0)
             start_full.assert_called_once_with(None)

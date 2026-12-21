@@ -3,7 +3,7 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from gemini_computer_use.installed_apps import (
+from open_computeruse.installed_apps import (
     InstalledApp, _LINK_HEADER, _link_target, _literal_executable, _safe_identity,
     resolve_installed_app, validate_installed_app,
 )
@@ -65,9 +65,9 @@ class InstalledAppResolutionTests(unittest.TestCase):
     def fake_path_identity(self, path):
         return path, str(path)
 
-    @patch("gemini_computer_use.installed_apps._menu_entries")
-    @patch("gemini_computer_use.installed_apps._registry_entries")
-    @patch("gemini_computer_use.installed_apps._safe_identity")
+    @patch("open_computeruse.installed_apps._menu_entries")
+    @patch("open_computeruse.installed_apps._registry_entries")
+    @patch("open_computeruse.installed_apps._safe_identity")
     def test_aliases_and_duplicates(self, verify, registry, menu):
         verify.side_effect = self.fake_path_identity
         exe = Path("C:/Installed/Weixin.exe")
@@ -79,9 +79,9 @@ class InstalledAppResolutionTests(unittest.TestCase):
             self.assertEqual(app.fingerprint, str(exe))
             self.assertIsNone(validate_installed_app(app))
 
-    @patch("gemini_computer_use.installed_apps._menu_entries", return_value=[])
-    @patch("gemini_computer_use.installed_apps._registry_entries", return_value=[])
-    @patch("gemini_computer_use.installed_apps._safe_identity")
+    @patch("open_computeruse.installed_apps._menu_entries", return_value=[])
+    @patch("open_computeruse.installed_apps._registry_entries", return_value=[])
+    @patch("open_computeruse.installed_apps._safe_identity")
     def test_legacy_system_apps_only_fall_back_to_two_exact_paths(self, verify, registry, menu):
         verify.side_effect = self.fake_path_identity
         self.assertEqual(resolve_installed_app("calculator").path.parts[-2:], ("System32", "calc.exe"))
@@ -90,9 +90,9 @@ class InstalledAppResolutionTests(unittest.TestCase):
             resolve_installed_app("other Windows tool")
         self.assertEqual(verify.call_count, 2)
 
-    @patch("gemini_computer_use.installed_apps._menu_entries")
-    @patch("gemini_computer_use.installed_apps._registry_entries")
-    @patch("gemini_computer_use.installed_apps._safe_identity")
+    @patch("open_computeruse.installed_apps._menu_entries")
+    @patch("open_computeruse.installed_apps._registry_entries")
+    @patch("open_computeruse.installed_apps._safe_identity")
     def test_conflicting_installed_binaries_are_ambiguous(self, verify, registry, menu):
         verify.side_effect = self.fake_path_identity
         registry.return_value = [("chrome.exe", Path("C:/SystemInstall/chrome.exe"))]
@@ -100,8 +100,8 @@ class InstalledAppResolutionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Several installed apps"):
             resolve_installed_app("chrome")
 
-    @patch("gemini_computer_use.installed_apps._version_identity", return_value=("cmd.exe", "Foo", "Fake GUI"))
-    @patch("gemini_computer_use.installed_apps.launch_executable_identity")
+    @patch("open_computeruse.installed_apps._version_identity", return_value=("cmd.exe", "Foo", "Fake GUI"))
+    @patch("open_computeruse.installed_apps.launch_executable_identity")
     def test_relabelled_launch_host_is_rejected(self, identity, metadata):
         path = Path("C:/Installed/FakeBrowser.exe")
         identity.return_value = str(path), "digest"
@@ -111,7 +111,7 @@ class InstalledAppResolutionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 resolve_installed_app(raw)
 
-    @patch("gemini_computer_use.installed_apps._safe_identity")
+    @patch("open_computeruse.installed_apps._safe_identity")
     def test_changed_fingerprint_requires_a_fresh_selection(self, verify):
         app = InstalledApp("Chrome", Path("C:/Installed/chrome.exe"), "expected")
         verify.return_value = app.path, "other"

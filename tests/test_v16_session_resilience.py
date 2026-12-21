@@ -17,12 +17,12 @@ import time
 import unittest
 from unittest.mock import Mock
 
-from gemini_computer_use.core import Controls
-from gemini_computer_use.desktop_auth import AuthorizationPolicy, TaskGrant, WindowGrant
-from gemini_computer_use.recovery import recovery_text
-from gemini_computer_use.state import LocalState
-from gemini_computer_use.server import create_app
-from gemini_computer_use.transport_trace import _IDLE_MESSAGE, IdleSessionWatcher
+from open_computeruse.core import Controls
+from open_computeruse.desktop_auth import AuthorizationPolicy, TaskGrant, WindowGrant
+from open_computeruse.recovery import recovery_text
+from open_computeruse.state import LocalState
+from open_computeruse.server import create_app
+from open_computeruse.transport_trace import _IDLE_MESSAGE, IdleSessionWatcher
 
 
 def _record(message: str) -> logging.LogRecord:

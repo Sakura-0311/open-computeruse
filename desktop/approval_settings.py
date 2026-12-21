@@ -9,7 +9,7 @@ import tomllib
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "src"))
-from gemini_computer_use.approval_settings import ApprovalSettings, SCOPES
+from open_computeruse.approval_settings import ApprovalSettings, SCOPES
 
 
 APPROVAL_KEYS = {"approval_mode", "approval_scopes"}

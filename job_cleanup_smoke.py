@@ -75,12 +75,12 @@ def verify():
 
 
 async def verify_worker_stop(*, send_f11: bool = False):
-    from gemini_computer_use.approval import StopHotkey, _HOTKEY_ID, _WM_HOTKEY
-    from gemini_computer_use.core import Controls, ExecutionError
-    from gemini_computer_use.input_devices import KEY_UP, key_event, send_input
-    from gemini_computer_use.state import LocalState
-    from gemini_computer_use.windows import _kernel, _user, _winapi
-    from gemini_computer_use.worker_job import guard_worker
+    from open_computeruse.approval import StopHotkey, _HOTKEY_ID, _WM_HOTKEY
+    from open_computeruse.core import Controls, ExecutionError
+    from open_computeruse.input_devices import KEY_UP, key_event, send_input
+    from open_computeruse.state import LocalState
+    from open_computeruse.windows import _kernel, _user, _winapi
+    from open_computeruse.worker_job import guard_worker
 
     create_desktop = _winapi(_user, "CreateDesktopW", wintypes.HANDLE, wintypes.LPCWSTR, wintypes.LPCWSTR,
                              ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p)

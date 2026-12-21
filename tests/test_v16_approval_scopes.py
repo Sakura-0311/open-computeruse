@@ -13,13 +13,13 @@ import uvicorn
 
 from desktop.approval_settings import save as save_console_approval_settings
 from desktop_smoke import Client, use_fixture_observer
-from gemini_computer_use import approval
-from gemini_computer_use.approval_settings import ApprovalSettings, SCOPES
-from gemini_computer_use.core import Controls
-from gemini_computer_use.desktop import Desktop
-from gemini_computer_use.full_access import load_settings
-from gemini_computer_use.server import create_app
-from gemini_computer_use.state import LocalState
+from open_computeruse import approval
+from open_computeruse.approval_settings import ApprovalSettings, SCOPES
+from open_computeruse.core import Controls
+from open_computeruse.desktop import Desktop
+from open_computeruse.full_access import load_settings
+from open_computeruse.server import create_app
+from open_computeruse.state import LocalState
 
 
 def recovery_error(result):
@@ -113,7 +113,7 @@ class ApprovalScopeMcpTests(unittest.TestCase):
     def test_scope_only_uses_startup_snapshot_and_never_calls_approval_dialog(self):
         with (scope_server(SCOPE_CONFIG) as (client, state, _, settings_file),
               patch.object(approval, "_show_confirmation") as dialog,
-              patch("gemini_computer_use.clipboard._read") as clipboard_read):
+              patch("open_computeruse.clipboard._read") as clipboard_read):
             self.assertEqual(client.tool("get_status")["approval_mode"], "scope_only")
             grant = client.tool("select_foreground")
             lease = grant["lease"]
@@ -141,7 +141,7 @@ class ApprovalScopeMcpTests(unittest.TestCase):
             return original_approval(desktop, action, target, details, risk, scope=scope)
         with (scope_server(SCOPE_CONFIG, desktop_authorization=desktop_authorization) as (client, _, observer, _),
               patch.object(Desktop, "_approve_application", new=record_risk),
-              patch("gemini_computer_use.desktop.confirm_application", wraps=approval.confirm_application) as application_prompt,
+              patch("open_computeruse.desktop.confirm_application", wraps=approval.confirm_application) as application_prompt,
               patch.object(approval, "_show_confirmation") as dialog):
             observer.editor.update(process="explorer.exe", class_name="CabinetWClass", title="File Explorer")
             windows = client.tool("list_windows")["windows"]
@@ -156,7 +156,7 @@ class ApprovalScopeMcpTests(unittest.TestCase):
     def test_scope_only_window_grant_does_not_authorize_destructive_click(self):
         with (scope_server(SCOPE_CONFIG) as (client, _, observer, _),
               patch.object(approval, "_show_confirmation") as dialog,
-              patch("gemini_computer_use.desktop.send_input") as send):
+              patch("open_computeruse.desktop.send_input") as send):
             lease = client.tool("select_foreground")["lease"]
             observer.point_path = [{"name": "Delete file", "control_type": "Button", "runtime_id": [101]}]
             image_result = client.tool("observe_screen", lease=lease)
@@ -169,7 +169,7 @@ class ApprovalScopeMcpTests(unittest.TestCase):
         config = SCOPE_CONFIG + "destructive_delete = true\n"
         with (scope_server(config) as (client, _, observer, _),
               patch.object(approval, "_show_confirmation") as dialog,
-              patch("gemini_computer_use.desktop.send_input") as send):
+              patch("open_computeruse.desktop.send_input") as send):
             lease = client.tool("select_foreground")["lease"]
             observer.point_path = [{"name": "Send message", "control_type": "Button", "runtime_id": [101]}]
             image_result = client.tool("observe_screen", lease=lease)

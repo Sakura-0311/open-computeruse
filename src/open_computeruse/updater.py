@@ -22,11 +22,12 @@ from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 import zipfile
 
+from .state_migration import LEGACY_POLICY_DIR_NAME
 from . import VERSION
 from .oauth import _atomic_write_bytes, default_oauth_clients_path, default_user_data_dir
 
 DEFAULT_GITHUB_REPO = "Sakura-0311/open-computeruse"
-_USER_AGENT = "Gemini-ComputerUse-MCP-Updater/1.0"
+_USER_AGENT = "Open-Computer-Use-Updater/1.0"
 _VERSION_RE = re.compile(r"^v?(\d+(?:\.\d+)*)(?:[-+].*)?$", re.IGNORECASE)
 UPDATE_CHECK_TIMEOUT_SECONDS = 4.0
 UPDATE_CHECK_INTERVAL_SECONDS = 24 * 3600
@@ -576,12 +577,12 @@ def verify_file_sha256(file_path: Path, expected_hex: str) -> bool:
 
 
 def migrate_legacy_oauth_clients(install_dir: Path) -> Path | None:
-    """Migrate oauth-clients.json from install_dir or legacy LocalAppData to GeminiComputerUseMCP."""
+    """Migrate oauth-clients.json from install_dir or legacy LocalAppData to OpenComputerUse."""
     target = default_oauth_clients_path()
     local_app_data = os.environ.get("LOCALAPPDATA")
     base = Path(local_app_data) if local_app_data else (Path.home() / "AppData" / "Local")
     candidates = [
-        (base / "GeminiComputerUse" / "oauth-clients.json").resolve(),
+        (base / LEGACY_POLICY_DIR_NAME / "oauth-clients.json").resolve(),
         install_dir / ".state" / "oauth-clients.json",
         install_dir / "oauth-clients.json",
     ]
@@ -741,14 +742,14 @@ function Copy-WithRetry([string]$Src, [string]$Dst, [int]$MaxAttempts = 5, [int]
     }}
 }}
 
-# 1. Wait for target process and same-path Gemini MCP.exe workers to exit cleanly
+# 1. Wait for target process and other console processes in this installation to exit cleanly
 $deadline = (Get-Date).AddSeconds($TimeoutSec)
 while ($true) {{
     $proc = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue
     $sameExeProcs = @(Get-InstallExeProcs)
     if (-not $proc -and $sameExeProcs.Count -eq 0) {{ break }}
     if ((Get-Date) -gt $deadline) {{
-        Write-Log "ERROR: Timed out waiting for PID $TargetPid or Gemini MCP.exe ($($sameExeProcs.Count) running); aborting update."
+        Write-Log "ERROR: Timed out waiting for PID $TargetPid or the console ($($sameExeProcs.Count) running); aborting update."
         exit 2
     }}
     Start-Sleep -Milliseconds 250

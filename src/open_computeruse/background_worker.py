@@ -68,7 +68,7 @@ def request_background(
     deadline = time.monotonic() + (4 if operation in _FOREGROUND_CONTROL else _TIMEOUT_SECONDS)
     try:
         job = WorkerJob()
-        process = start_python_worker("gemini_computer_use.background_worker")
+        process = start_python_worker("open_computeruse.background_worker")
         try:
             job.add_process(process.pid)
         except OSError:

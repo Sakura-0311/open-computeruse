@@ -75,7 +75,7 @@ def request_capture(window: dict, *, wgc: bool, client_only: bool = False) -> tu
 
     try:
         result = subprocess.run(
-            [sys.executable, "-m", "gemini_computer_use.capture_worker"],
+            [sys.executable, "-m", "open_computeruse.capture_worker"],
             input=json.dumps({"window": window, "wgc": wgc, "client_only": client_only}).encode("utf-8"),
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=6,
             creationflags=subprocess.CREATE_NO_WINDOW,
@@ -135,7 +135,7 @@ class CaptureWorker:
         if self._closed.is_set():
             raise OSError("Previous capture worker is still shutting down.")
         job = WorkerJob()
-        process = start_python_worker("gemini_computer_use.capture_worker", "--stream", str(os.getpid()))
+        process = start_python_worker("open_computeruse.capture_worker", "--stream", str(os.getpid()))
         try:
             job.add_process(process.pid)
         except OSError:

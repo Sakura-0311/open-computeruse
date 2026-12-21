@@ -28,12 +28,12 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 APP_DIRECTORY = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIRECTORY / "src"))
-from gemini_computer_use.endpoint import ENDPOINT
+from open_computeruse.endpoint import ENDPOINT
 
 
 FORWARD = ENDPOINT.forward
 LOOPBACK = ENDPOINT.loopback
-TUNNEL_MUTEX = r"Local\GeminiComputerUseV2Tunnel"
+TUNNEL_MUTEX = r"Local\OpenComputerUseTunnel"
 # A lock holder that answers the public entry is trusted; one that does not gets
 # this long to release before the launcher reports tunnel-blocked and exits.
 TUNNEL_RECLAIM_SECONDS = 90.0
@@ -340,7 +340,7 @@ def start_backend(gui: bool = False) -> subprocess.Popen:
     browser_path = APP_DIRECTORY / ".state" / "playwright"
     if browser_path.is_dir():
         env["PLAYWRIGHT_BROWSERS_PATH"] = str(browser_path)
-    command = [sys.executable, "-m", "gemini_computer_use", "serve", "--access-mode", "safe"]
+    command = [sys.executable, "-m", "open_computeruse", "serve", "--access-mode", "safe"]
     options = {}
     if gui:
         command.append("--stop-on-stdin")
@@ -700,7 +700,7 @@ def validate_public_url(value: str, origin: str) -> str:
 
 def read_public_url(state_dir: Path, origin: str) -> str:
     sys.path.insert(0, str(APP_DIRECTORY / "src"))
-    from gemini_computer_use.state import dpapi
+    from open_computeruse.state import dpapi
 
     try:
         encrypted = (state_dir / "public-url.dpapi").read_bytes()

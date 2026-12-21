@@ -53,7 +53,7 @@ class I18nAndPackagingTests(unittest.TestCase):
             text = doc_path.read_text(encoding="utf-8")
             self.assertIn(loc, text)
             self.assertIn("--stdio", text)
-            self.assertIn("GeminiComputerUseMCP", text)
+            self.assertIn("OpenComputerUse", text)
 
     def test_release_workflow_yaml_and_readme_registry_marker(self):
         workflow_path = REPO_ROOT / ".github" / "workflows" / "release.yml"
@@ -81,14 +81,14 @@ class I18nAndPackagingTests(unittest.TestCase):
             self.assertIn(f"docs/locales/README.{loc}.md", readme_text)
 
     def test_compiled_exe_embeds_all_locales_and_loads_xaml(self):
-        exe_path = REPO_ROOT / "Gemini MCP.exe"
-        self.assertTrue(exe_path.is_file(), "Gemini MCP.exe must be built before running smoke check.")
+        exe_path = REPO_ROOT / "Open Computer Use.exe"
+        self.assertTrue(exe_path.is_file(), "Open Computer Use.exe must be built before running smoke check.")
         ps_script = f"""
 $ErrorActionPreference = 'Stop'
 $asm = [Reflection.Assembly]::LoadFile('{str(exe_path).replace("'", "''")}')
 $resources = $asm.GetManifestResourceNames()
 foreach ($loc in @({", ".join("'" + l + "'" for l in LOCALES)})) {{
-    $expected = "GeminiMcpDesktop.locales.$loc.json"
+    $expected = "OpenComputerUseDesktop.locales.$loc.json"
     if ($resources -notcontains $expected) {{
         throw "Missing embedded resource: $expected"
     }}
@@ -96,7 +96,7 @@ foreach ($loc in @({", ".join("'" + l + "'" for l in LOCALES)})) {{
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName PresentationCore
 Add-Type -AssemblyName WindowsBase
-$stream = $asm.GetManifestResourceStream('GeminiMcpDesktop.View.xaml')
+$stream = $asm.GetManifestResourceStream('OpenComputerUseDesktop.View.xaml')
 $win = [System.Windows.Markup.XamlReader]::Load($stream)
 $stream.Dispose()
 if ($null -eq $win.FindName('LanguageSelector')) {{
@@ -104,7 +104,7 @@ if ($null -eq $win.FindName('LanguageSelector')) {{
 }}
 $win.Close()
 
-$i18n = $asm.GetType('GeminiMcpDesktop.I18n')
+$i18n = $asm.GetType('OpenComputerUseDesktop.I18n')
 $resolveCulture = $i18n.GetMethod('ResolveFromCulture', [Reflection.BindingFlags]'Static,NonPublic')
 if ($resolveCulture.Invoke($null, @([System.Globalization.CultureInfo]::GetCultureInfo('de-AT'))) -ne 'de-DE') {{
     throw 'de-AT should fall back to de-DE'
@@ -127,7 +127,7 @@ $payloadJson = @'
   ]
 }}
 '@
-$umType = $asm.GetType('GeminiMcpDesktop.UpdateManager')
+$umType = $asm.GetType('OpenComputerUseDesktop.UpdateManager')
 $umCtor = $umType.GetConstructor([Reflection.BindingFlags]'Instance,NonPublic', $null, @([string]), $null)
 $um = $umCtor.Invoke(@([string]'{str(REPO_ROOT).replace("'", "''")}'))
 $parseMethod = $umType.GetMethod('ParseReleaseResponse', [Reflection.BindingFlags]'Instance,NonPublic')
@@ -194,7 +194,9 @@ Write-Output 'OK'
                 prefix = f"Open-Computer-Use-v9.9.9-win64-{loc}/"
                 with zipfile.ZipFile(zip_path, "r") as zf:
                     names = set(zf.namelist())
-                    self.assertIn(f"{prefix}Gemini MCP.exe", names)
+                    self.assertIn(f"{prefix}Open Computer Use.exe", names)
+                    self.assertNotIn(f"{prefix}Gemini MCP.exe", names)
+                    self.assertFalse(any(n.lower().endswith(".lnk") for n in names))
                     self.assertIn(f"{prefix}package-locale.json", names)
                     self.assertIn(f"{prefix}README.md", names)
                     self.assertIn(f"{prefix}QuickStart.txt", names)

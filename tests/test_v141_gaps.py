@@ -14,13 +14,13 @@ from unittest.mock import Mock, patch
 from desktop_smoke import Client, FixtureObserver
 from p0_rollback_smoke import stage
 
-import gemini_computer_use.clipboard as clipboard
-from gemini_computer_use.application_policy import load_registered_apps, remember_application
-from gemini_computer_use.desktop import Desktop
-from gemini_computer_use.input_devices import ActionRejected
-from gemini_computer_use.local_policy import LocalPolicy
-from gemini_computer_use.local_tools import WorkspaceFiles
-from gemini_computer_use.window_security import uia_target_code
+import open_computeruse.clipboard as clipboard
+from open_computeruse.application_policy import load_registered_apps, remember_application
+from open_computeruse.desktop import Desktop
+from open_computeruse.input_devices import ActionRejected
+from open_computeruse.local_policy import LocalPolicy
+from open_computeruse.local_tools import WorkspaceFiles
+from open_computeruse.window_security import uia_target_code
 
 
 _REPARSE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
@@ -42,7 +42,7 @@ class WorkspaceBoundaryTests(TestCase):
             desktop = Mock()
             desktop.local_policy.return_value = LocalPolicy("policy_auto", allowed_write_dirs=frozenset({mount}))
             files = WorkspaceFiles(root / "state" / "workspace", desktop, mounts={"test": str(mount)})
-            with patch("gemini_computer_use.local_tools._resolved_roots", return_value=(root, [mount], [], [])), \
+            with patch("open_computeruse.local_tools._resolved_roots", return_value=(root, [mount], [], [])), \
                     patch.object(Path, "lstat", guarded_lstat):
                 with self.assertRaises(ActionRejected):
                     files.write("test", "link.txt", "escaped", "create", "task")
@@ -94,11 +94,11 @@ class PrivateClipboardTests(TestCase):
 
 class UiaTargetGateTests(TestCase):
     def test_self_and_uipi_targets_return_structured_codes(self):
-        with patch("gemini_computer_use.window_security.ordinary_user_process", return_value=True):
+        with patch("open_computeruse.window_security.ordinary_user_process", return_value=True):
             self.assertIsNone(uia_target_code(4242, 9999, worker_pid=9998))
             self.assertEqual(uia_target_code(9999, 9999, worker_pid=9998), "SELF_TARGET_BLOCKED")
             self.assertEqual(uia_target_code(9998, 9999, worker_pid=9998), "SELF_TARGET_BLOCKED")
-        with patch("gemini_computer_use.window_security.ordinary_user_process", return_value=False):
+        with patch("open_computeruse.window_security.ordinary_user_process", return_value=False):
             self.assertEqual(uia_target_code(4242, 9999), "UIPI_BLOCKED")
         self.assertEqual(uia_target_code(0, 9999), "UIPI_BLOCKED")
 
@@ -154,7 +154,7 @@ class OcrObservationTests(TestCase):
                 patch.dict(os.environ, {"GEMINI_MCP_TOOL_PROFILE": "full"}),
                 patch.object(FixtureObserver, "ocr_image", ocr_image, create=True),
                 patch("desktop_smoke.FixtureObserver", return_value=fixture),
-                patch("gemini_computer_use.desktop.confirm_application"),
+                patch("open_computeruse.desktop.confirm_application"),
                 stage(root, listener) as (state, port),
             ):
                 client = Client(port, state.token())

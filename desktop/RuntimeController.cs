@@ -14,7 +14,7 @@ using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Threading;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     public enum LauncherMode
     {
@@ -29,7 +29,7 @@ namespace GeminiMcpDesktop
     public sealed class RuntimeController : IDisposable
     {
         private const string StatusPrefix = "MCP_GUI\t";
-        private const string ProjectName = "Gemini-Computer-Use-MCP-V2";
+        private const string ProjectName = "open-computeruse";
         private const int StopTimeoutMilliseconds = 15000;
         private static readonly Regex ControlTargetFormat = new Regex(@"\A[a-z0-9][a-z0-9._ -]{0,59}\.exe\z");
         private static readonly HashSet<string> Reasons = new HashSet<string>(StringComparer.Ordinal)
@@ -125,7 +125,7 @@ namespace GeminiMcpDesktop
                 McpEndpointSettings endpoint;
                 return Root != null && McpEndpoint.TryLoad(Root, out endpoint) &&
                     File.Exists(Path.Combine(Root, ".venv", "Scripts", "python.exe")) &&
-                    File.Exists(Path.Combine(Root, "src", "gemini_computer_use", "__main__.py"));
+                    File.Exists(Path.Combine(Root, "src", "open_computeruse", "__main__.py"));
             }
         }
 
@@ -205,7 +205,7 @@ namespace GeminiMcpDesktop
         {
             return Directory.Exists(directory) &&
                 File.Exists(Path.Combine(directory, "start-public.py")) &&
-                File.Exists(Path.Combine(directory, "src", "gemini_computer_use", "__main__.py"));
+                File.Exists(Path.Combine(directory, "src", "open_computeruse", "__main__.py"));
         }
 
         private static string FindRoot()
@@ -273,7 +273,7 @@ namespace GeminiMcpDesktop
             }
 
             StartPythonProcess(
-                localOnly ? "-u -m gemini_computer_use serve --stop-on-stdin" : "-u \"start-public.py\" --gui",
+                localOnly ? "-u -m open_computeruse serve --stop-on-stdin" : "-u \"start-public.py\" --gui",
                 localOnly);
         }
 

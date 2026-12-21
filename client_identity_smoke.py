@@ -9,8 +9,8 @@ import time
 import uvicorn
 
 from desktop_smoke import Client, fixture_approvals, use_fixture_observer
-from gemini_computer_use.server import Controls, create_app
-from gemini_computer_use.state import LocalState
+from open_computeruse.server import Controls, create_app
+from open_computeruse.state import LocalState
 
 
 def google_client(port, key, *, modern=False):

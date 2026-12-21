@@ -20,12 +20,12 @@ import unittest
 import uvicorn
 
 from desktop_smoke import Client, use_fixture_observer
-from gemini_computer_use.cli_dispatcher import CliDispatcher
-from gemini_computer_use.core import Controls
-from gemini_computer_use.recovery import recovery_text
-from gemini_computer_use.server import create_app
-from gemini_computer_use.state import LocalState
-from gemini_computer_use.worktree_manager import validate_repo_path
+from open_computeruse.cli_dispatcher import CliDispatcher
+from open_computeruse.core import Controls
+from open_computeruse.recovery import recovery_text
+from open_computeruse.server import create_app
+from open_computeruse.state import LocalState
+from open_computeruse.worktree_manager import validate_repo_path
 
 
 def _init_git_repo(repo_dir: Path) -> None:

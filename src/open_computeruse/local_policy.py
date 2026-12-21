@@ -40,10 +40,8 @@ def service_policy_path(state: Path) -> Path:
     unified = get_app_state_dir() / "policy.json"
     if unified.is_file():
         return unified
-    legacy_mcp = get_app_state_dir("GeminiComputerUseMCP") / "policy.json"
-    if legacy_mcp.is_file():
-        return legacy_mcp
-    legacy = get_app_state_dir("GeminiComputerUse") / "policy.json"
+    from .state_migration import LEGACY_POLICY_DIR_NAME
+    legacy = get_app_state_dir(LEGACY_POLICY_DIR_NAME) / "policy.json"
     if legacy.is_file():
         return legacy
     return unified

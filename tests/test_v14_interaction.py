@@ -10,10 +10,10 @@ from unittest.mock import Mock, patch
 
 from desktop_smoke import Client, FixtureObserver
 from p0_rollback_smoke import stage
-from gemini_computer_use.application_policy import load_registered_apps, remember_application
-from gemini_computer_use.background_worker import BackgroundError
-from gemini_computer_use.batch_control import BatchControl
-from gemini_computer_use.local_tools import WorkspaceFiles
+from open_computeruse.application_policy import load_registered_apps, remember_application
+from open_computeruse.background_worker import BackgroundError
+from open_computeruse.batch_control import BatchControl
+from open_computeruse.local_tools import WorkspaceFiles
 
 
 class InteractionTests(unittest.TestCase):
@@ -50,9 +50,9 @@ class InteractionTests(unittest.TestCase):
                 patch.object(FixtureObserver, "ocr_window", ocr, create=True),
                 patch.object(BatchControl, "start"),
                 patch("desktop_smoke.FixtureObserver", return_value=fixture),
-                patch("gemini_computer_use.desktop.request_background", side_effect=provider) as worker,
-                patch("gemini_computer_use.desktop.send_input") as send_input,
-                patch("gemini_computer_use.desktop.confirm_application") as popup,
+                patch("open_computeruse.desktop.request_background", side_effect=provider) as worker,
+                patch("open_computeruse.desktop.send_input") as send_input,
+                patch("open_computeruse.desktop.confirm_application") as popup,
                 stage(root, listener) as (state, port),
             ):
                 client = Client(port, state.token())
@@ -93,8 +93,8 @@ class InteractionTests(unittest.TestCase):
                 self.assertNotIn(lease, expired["content"][0]["text"])
 
     def test_workspace_writes_only_to_the_explicit_mount(self):
-        from gemini_computer_use.desktop import ActionRejected
-        from gemini_computer_use.local_policy import LocalPolicy
+        from open_computeruse.desktop import ActionRejected
+        from open_computeruse.local_policy import LocalPolicy
 
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -103,7 +103,7 @@ class InteractionTests(unittest.TestCase):
             desktop = Mock()
             desktop.local_policy.return_value = LocalPolicy("policy_auto", allowed_write_dirs=frozenset({mount}))
             files = WorkspaceFiles(root / "state" / "workspace", desktop, mounts={"test": str(mount)})
-            with patch("gemini_computer_use.local_tools._resolved_roots", return_value=(root, [mount], [], [])):
+            with patch("open_computeruse.local_tools._resolved_roots", return_value=(root, [mount], [], [])):
                 files.write("test", "check.txt", "中文", "create", "task")
                 files.write("test", "check.txt", " + ASCII", "append", "task")
                 self.assertEqual((mount / "check.txt").read_text(encoding="utf-8"), "中文 + ASCII")

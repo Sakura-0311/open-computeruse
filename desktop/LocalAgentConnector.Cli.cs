@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using Map = System.Collections.Generic.Dictionary<string, object>;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     internal static partial class LocalAgentConnector
     {

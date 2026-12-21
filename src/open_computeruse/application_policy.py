@@ -30,7 +30,7 @@ _REVISION = re.compile(r"[0-9a-f]{32}")
 _PROTECTED_BASENAMES = {
     "1password", "applicationframehost", "authui", "bash", "bitwarden", "chatgpt",
     "cmd", "codex", "conhost", "consent", "control", "credentialuibroker", "dashlane",
-    "fish", "gemini", "geminimcp", "gitbash", "gpg", "keepass", "keepassxc", "lastpass",
+    "fish", "gemini", "opencomputeruse", "geminimcp", "gitbash", "gpg", "keepass", "keepassxc", "lastpass",
     "lockapp", "logonui", "mintty", "mmc", "msedgewebview2", "mshta", "nordpass",
     "nushell", "powershell", "powershellise", "pwsh", "putty", "regedit", "runas",
     "securityhealthsystray", "securecrt", "sh", "ssh", "systemsettings", "taskmgr",
@@ -39,7 +39,7 @@ _PROTECTED_BASENAMES = {
 }
 _PROTECTED_PRODUCTS = (
     "1password", "bitwarden", "chatgpt", "codex", "consolehost", "commandprompt",
-    "credential", "dashlane", "geminimcp", "keepass", "lastpass", "nordpass", "passwordmanager",
+    "credential", "dashlane", "opencomputeruse", "geminimcp", "keepass", "lastpass", "nordpass", "passwordmanager",
     "powershell", "securityhealth", "webview2", "windowsdefender", "windowssecurity", "windowsterminal",
 )
 
@@ -317,7 +317,7 @@ def eligible_full_access_window(window: dict) -> bool:
         return False
     if process in {
         "consent", "credentialuibroker", "lockapp", "logonui", "securityhealthsystray", "sechealthui",
-        "winlogon", "geminimcp", "1password", "bitwarden", "dashlane", "keepass", "keepassxc", "lastpass", "nordpass",
+        "winlogon", "opencomputeruse", "geminimcp", "1password", "bitwarden", "dashlane", "keepass", "keepassxc", "lastpass", "nordpass",
     }:
         return False
     title = _compact(window["title"])
@@ -338,7 +338,7 @@ def remember_application(path: Path, identity: tuple[str, str], *, previous_revi
     kernel.WaitForSingleObject.restype = wintypes.DWORD
     kernel.ReleaseMutex.argtypes = (wintypes.HANDLE,)
     kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    gate = kernel.CreateMutexW(None, False, r"Local\GeminiMcpApplicationPolicy")
+    gate = kernel.CreateMutexW(None, False, r"Local\OpenComputerUseApplicationPolicy")
     if not gate:
         raise OSError("The local application preference lock is unavailable.")
     held = False

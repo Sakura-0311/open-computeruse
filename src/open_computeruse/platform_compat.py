@@ -34,7 +34,7 @@ def get_app_state_dir(app_name: str | None = None) -> Path:
     """Return the fixed per-user state/configuration directory for the current OS.
 
     Defaults to ``OpenComputerUse`` and performs one-shot idempotent migration
-    from legacy ``GeminiComputerUseMCP`` when present.
+    from the previous state directory when present.
     """
     from .state_migration import LEGACY_APP_DIR_NAME, NEW_APP_DIR_NAME, get_cached_state_dir
 
@@ -56,7 +56,7 @@ def get_app_state_dir(app_name: str | None = None) -> Path:
 
 def _mutex_name_for_path(runtime_path: Path) -> str:
     digest = hashlib.sha256(str(runtime_path.resolve()).encode("utf-8", errors="replace")).hexdigest()[:16]
-    return f"Local\\GeminiComputerUseMCPHub_{digest}"
+    return f"Local\\OpenComputerUseHub_{digest}"
 
 
 class LocalHubMutex:
@@ -346,14 +346,7 @@ def protected_system_roots(worktrees_root: Path | None = None) -> tuple[Path, ..
     if worktrees_root is not None:
         roots.append(worktrees_root)
 
-    app_dir_names = (
-        "OpenComputerUse",
-        "OpenComputerUse-FullAccess",
-        "GeminiComputerUseMCP",
-        "GeminiComputerUse-FullAccess",
-        "GeminiComputerUse",
-        "GeminiComputerUseV2",
-    )
+    from .state_migration import PROTECTED_STATE_NAMES as app_dir_names
 
     if is_macos():
         app_support = Path.home() / "Library" / "Application Support"

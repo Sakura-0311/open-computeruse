@@ -9,14 +9,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from gemini_computer_use.browser import (
+from open_computeruse.browser import (
     BrowserError, IsolatedBrowser, _public_connection, validate_public_browser_host,
 )
-from gemini_computer_use.core import Controls
-from gemini_computer_use.desktop import ActionRejected, Desktop, chrome_destination
-from gemini_computer_use.state import LocalState
-from gemini_computer_use.windows import _editable
-from gemini_computer_use.worker_job import WorkerJob
+from open_computeruse.core import Controls
+from open_computeruse.desktop import ActionRejected, Desktop, chrome_destination
+from open_computeruse.state import LocalState
+from open_computeruse.windows import _editable
+from open_computeruse.worker_job import WorkerJob
 
 
 class FrontendUrlTests(unittest.TestCase):
@@ -70,8 +70,8 @@ class ForegroundNavigationTests(unittest.TestCase):
             patch.object(desktop, "_wait_for_address", side_effect=[
                 (self._address(), ""), (self._address(), "https://www.youtube.com/"),
             ]),
-            patch("gemini_computer_use.desktop.send_input") as send,
-            patch("gemini_computer_use.browser.socket.getaddrinfo",
+            patch("open_computeruse.desktop.send_input") as send,
+            patch("open_computeruse.browser.socket.getaddrinfo",
                   side_effect=AssertionError("Desktop navigation must not resolve DNS locally")),
         ):
             result = desktop.navigate_browser("lease", "https://www.youtube.com/")
@@ -86,7 +86,7 @@ class ForegroundNavigationTests(unittest.TestCase):
         with (
             patch.object(desktop, "current", return_value=self._chrome()),
             patch.object(desktop, "_approve_window_action") as approve,
-            patch("gemini_computer_use.browser.socket.getaddrinfo",
+            patch("open_computeruse.browser.socket.getaddrinfo",
                   side_effect=AssertionError("Desktop navigation must not resolve DNS locally")),
         ):
             for url in ("http://www.youtube.com", "https://localhost", "https://box.local",
@@ -104,7 +104,7 @@ class PublicDnsTests(unittest.TestCase):
             return family, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (value, 443)
 
         def lookup(*values):
-            return patch("gemini_computer_use.browser.socket.getaddrinfo", return_value=[address(value) for value in values])
+            return patch("open_computeruse.browser.socket.getaddrinfo", return_value=[address(value) for value in values])
 
         with lookup("1.1.1.1", "2606:4700:4700::1111"):
             validate_public_browser_host("www.example.com")
@@ -114,7 +114,7 @@ class PublicDnsTests(unittest.TestCase):
                 validate_public_browser_host("www.example.com")
 
     def test_local_hostname_ip_literal_and_lookup_failure_are_rejected(self):
-        with patch("gemini_computer_use.browser.socket.getaddrinfo", side_effect=OSError) as dns:
+        with patch("open_computeruse.browser.socket.getaddrinfo", side_effect=OSError) as dns:
             for host in ("localhost", "printer.lan", "host.local", "host.internal",
                          "host.home.arpa.", "127.0.0.1", "::1"):
                 with self.subTest(host=host), self.assertRaises(BrowserError):
@@ -130,7 +130,7 @@ class PublicDnsTests(unittest.TestCase):
             records = [(socket.AF_INET6 if ":" in ip else socket.AF_INET,
                         socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (ip, 443)) for ip in values]
             with (self.subTest(values=values),
-                  patch("gemini_computer_use.browser.socket.getaddrinfo", return_value=records),
+                  patch("open_computeruse.browser.socket.getaddrinfo", return_value=records),
                   self.assertRaises(BrowserError) as caught):
                 validate_public_browser_host("www.example.com")
             self.assertEqual(caught.exception.code, "browser_proxy_fake_ip")
@@ -139,16 +139,16 @@ class PublicDnsTests(unittest.TestCase):
     def test_fake_ip_does_not_mask_a_private_answer(self):
         records = [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (ip, 443))
                    for ip in ("198.18.0.146", "169.254.169.254")]
-        with (patch("gemini_computer_use.browser.socket.getaddrinfo", return_value=records),
+        with (patch("open_computeruse.browser.socket.getaddrinfo", return_value=records),
               self.assertRaises(BrowserError) as caught):
             validate_public_browser_host("www.example.com")
         self.assertIsNone(caught.exception.code)
 
     def test_broker_never_connects_to_fake_ip_or_falls_back_to_system_proxy(self):
         records = [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("198.18.0.146", 443))]
-        with (patch("gemini_computer_use.browser.socket.getaddrinfo", return_value=records),
-              patch("gemini_computer_use.browser.socket.socket") as connect_direct,
-              patch("gemini_computer_use.browser.socket.create_connection") as connect_proxy,
+        with (patch("open_computeruse.browser.socket.getaddrinfo", return_value=records),
+              patch("open_computeruse.browser.socket.socket") as connect_direct,
+              patch("open_computeruse.browser.socket.create_connection") as connect_proxy,
               self.assertRaisesRegex(OSError, "Fake-IP")):
             _public_connection("www.example.com")
         connect_direct.assert_not_called()
@@ -191,7 +191,7 @@ class BrowserVisibilityTests(unittest.TestCase):
         context.pages = [page]
         with (
             patch("playwright.sync_api.sync_playwright", return_value=driver),
-            patch("gemini_computer_use.browser._ConnectProxy") as proxy,
+            patch("open_computeruse.browser._ConnectProxy") as proxy,
         ):
             proxy.return_value.url = "http://127.0.0.1:38881"
             engine.start(headless=False)

@@ -16,11 +16,11 @@ from unittest.mock import patch
 import uvicorn
 
 from desktop_smoke import Client, FixtureObserver, fixture_approvals, use_fixture_observer
-from gemini_computer_use.core import Controls
-from gemini_computer_use.full_access import FullAccess
-from gemini_computer_use.playbooks import ActionTraceBuffer, compile_steps_with_param_map
-from gemini_computer_use.server import create_app
-from gemini_computer_use.state import LocalState
+from open_computeruse.core import Controls
+from open_computeruse.full_access import FullAccess
+from open_computeruse.playbooks import ActionTraceBuffer, compile_steps_with_param_map
+from open_computeruse.server import create_app
+from open_computeruse.state import LocalState
 from test_phase1_speed_token_opt import FakeIsolatedBrowser, RichUIAObserver
 
 
@@ -151,8 +151,8 @@ def test_playbook_replay_10_plus_steps_stats_readonly_and_guards() -> None:
 
             with (
                 fixture_approvals(),
-                patch("gemini_computer_use.desktop.send_input", return_value=1),
-                patch("gemini_computer_use.batch_control.ForegroundGuard", _FakeForegroundGuard),
+                patch("open_computeruse.desktop.send_input", return_value=1),
+                patch("open_computeruse.batch_control.ForegroundGuard", _FakeForegroundGuard),
             ):
                 res = client.tool("playbook", action="run", name="walk_12")
             assert res["ok"] is True
@@ -172,8 +172,8 @@ def test_playbook_replay_10_plus_steps_stats_readonly_and_guards() -> None:
             # Read-only stats fallback never breaks run
             with (
                 fixture_approvals(),
-                patch("gemini_computer_use.desktop.send_input", return_value=1),
-                patch("gemini_computer_use.batch_control.ForegroundGuard", _FakeForegroundGuard),
+                patch("open_computeruse.desktop.send_input", return_value=1),
+                patch("open_computeruse.batch_control.ForegroundGuard", _FakeForegroundGuard),
                 patch.object(controls.playbooks, "_atomic_write", side_effect=OSError("read-only fs")),
             ):
                 ro_res = client.tool("playbook", action="run", name="walk_12")
@@ -244,8 +244,8 @@ def test_adaptive_wait_faster_than_fixed_and_probe_intervals() -> None:
             client = Client(port, state.token())
             with (
                 fixture_approvals(),
-                patch("gemini_computer_use.desktop.send_input", return_value=1),
-                patch("gemini_computer_use.batch_control.ForegroundGuard", _FakeForegroundGuard),
+                patch("open_computeruse.desktop.send_input", return_value=1),
+                patch("open_computeruse.batch_control.ForegroundGuard", _FakeForegroundGuard),
             ):
                 raw_sel = client.result("tools/call", {"name": "select_and_observe", "arguments": {"target": "foreground"}})
                 lease = json.loads(raw_sel["content"][0]["text"])["lease"]
@@ -276,7 +276,7 @@ def test_adaptive_wait_faster_than_fixed_and_probe_intervals() -> None:
             # Verify UIA probe (25ms) vs OCR probe (80-120ms) intervals are properly differentiated
             with _stage_phase2(Path(tmp) / "sub") as (_s2, _c2, _o2, _p2):
                 pass
-            from gemini_computer_use.server import _build_mcp_server  # noqa: F401
+            from open_computeruse.server import _build_mcp_server  # noqa: F401
 
             # Inspect probe_interval_ms directly via batch_actions OCR vs UIA step construction
             obs.ocr_calls = 0
@@ -340,8 +340,8 @@ def test_lean_11_tool_schema_size_and_from_recent_compilation() -> None:
             client = Client(port, state.token())
             with (
                 fixture_approvals(),
-                patch("gemini_computer_use.desktop.send_input", return_value=1),
-                patch("gemini_computer_use.batch_control.ForegroundGuard", _FakeForegroundGuard),
+                patch("open_computeruse.desktop.send_input", return_value=1),
+                patch("open_computeruse.batch_control.ForegroundGuard", _FakeForegroundGuard),
             ):
                 raw_sel = client.result("tools/call", {"name": "select_and_observe", "arguments": {"target": "foreground"}})
                 meta = json.loads(raw_sel["content"][0]["text"])

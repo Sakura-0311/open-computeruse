@@ -17,9 +17,9 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from desktop_smoke import Client  # noqa: E402
-from gemini_computer_use.desktop_auth import AuthorizationPolicy  # noqa: E402
-from gemini_computer_use.screen_marks import count_effective_controls  # noqa: E402
-from gemini_computer_use.windows import WindowsObservationError  # noqa: E402
+from open_computeruse.desktop_auth import AuthorizationPolicy  # noqa: E402
+from open_computeruse.screen_marks import count_effective_controls  # noqa: E402
+from open_computeruse.windows import WindowsObservationError  # noqa: E402
 from test_phase2_playbooks_and_adaptive_wait import _FakeForegroundGuard  # noqa: E402
 from test_tool_call_folding import _decode_multimodal_json, fixture_approvals, stage_hub  # noqa: E402
 
@@ -288,8 +288,8 @@ class V300BugfixRegressionTests(unittest.TestCase):
                 )
                 with (
                     fixture_approvals(),
-                    patch("gemini_computer_use.desktop.send_input", return_value=1),
-                    patch("gemini_computer_use.batch_control.ForegroundGuard", _FakeForegroundGuard),
+                    patch("open_computeruse.desktop.send_input", return_value=1),
+                    patch("open_computeruse.batch_control.ForegroundGuard", _FakeForegroundGuard),
                 ):
                     ok_raw = client.result(
                         "tools/call", {"name": "playbook", "arguments": {"action": "run", "name": "safe_flow"}},
@@ -340,7 +340,7 @@ class V300BugfixRegressionTests(unittest.TestCase):
                 with (
                     patch.object(observer, "screenshot_background", observer.screenshot, create=True),
                     patch(
-                        "gemini_computer_use.desktop.request_background",
+                        "open_computeruse.desktop.request_background",
                         return_value={"elements": [observer.edit.copy()], "window": observer.other},
                     ),
                 ):
@@ -469,8 +469,8 @@ class V300BugfixRegressionTests(unittest.TestCase):
                     fixture_approvals(),
                     patch.object(observer, "ocr_window", lambda hwnd, language="eng", *, region=None, cancelled=None:
                                  _ocr_with(["Other"]), create=True),
-                    patch("gemini_computer_use.desktop.send_input", return_value=1),
-                    patch("gemini_computer_use.batch_control.ForegroundGuard", _FakeForegroundGuard),
+                    patch("open_computeruse.desktop.send_input", return_value=1),
+                    patch("open_computeruse.batch_control.ForegroundGuard", _FakeForegroundGuard),
                 ):
                     result = client.tool("playbook", action="run", name="wait_flow")
                 self.assertFalse(result["ok"])
@@ -525,8 +525,8 @@ class V300BugfixRegressionTests(unittest.TestCase):
                 )
                 with (
                     fixture_approvals(),
-                    patch("gemini_computer_use.desktop.send_input", return_value=1),
-                    patch("gemini_computer_use.batch_control.ForegroundGuard", _FakeForegroundGuard),
+                    patch("open_computeruse.desktop.send_input", return_value=1),
+                    patch("open_computeruse.batch_control.ForegroundGuard", _FakeForegroundGuard),
                 ):
                     run = client.tool("playbook", action="run", name="key_flow")
                 self.assertTrue(run["ok"])

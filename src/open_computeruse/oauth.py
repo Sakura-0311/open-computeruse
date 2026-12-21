@@ -23,6 +23,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from starlette.datastructures import Headers
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from .state_migration import LEGACY_POLICY_DIR_NAME
 from .endpoint import ENDPOINT
 from .platform_compat import get_app_state_dir
 from .state import LocalState, dpapi
@@ -268,7 +269,7 @@ def default_cimd_fetcher(url: str) -> dict:
     parsed = urlsplit(url)
     if parsed.scheme != "https":
         raise ValueError("CIMD client_id must use HTTPS.")
-    request = Request(url, headers={"Accept": "application/json", "User-Agent": "Gemini-ComputerUse-MCP-OAuth/1.0"})
+    request = Request(url, headers={"Accept": "application/json", "User-Agent": "Open-Computer-Use-OAuth/1.0"})
     opener = build_opener(ProxyHandler({}))
     try:
         with opener.open(request, timeout=5) as response:
@@ -1111,7 +1112,7 @@ class OAuthServer:
         if self._clients_path == default_oauth_clients_path():
             local_app_data = os.environ.get("LOCALAPPDATA")
             base = Path(local_app_data) if local_app_data else (Path.home() / "AppData" / "Local")
-            legacy_global = (base / "GeminiComputerUse" / "oauth-clients.json").resolve()
+            legacy_global = (base / LEGACY_POLICY_DIR_NAME / "oauth-clients.json").resolve()
             if legacy_global.is_file() and legacy_global != self._clients_path:
                 sources.append(legacy_global)
             if self.state is not None:

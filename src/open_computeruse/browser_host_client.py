@@ -1,6 +1,6 @@
 """Parent-side proxy that runs the isolated browser in a disposable child process.
 
-The proxy mirrors the public surface of :class:`~gemini_computer_use.browser.IsolatedBrowser`
+The proxy mirrors the public surface of :class:`~open_computeruse.browser.IsolatedBrowser`
 so callers do not change, but every call is executed by a freshly spawned child. The
 child is created when a session starts and destroyed when it closes, which is what
 removes the fragile "second driver attach in the same process" path entirely.
@@ -360,7 +360,7 @@ class HostedBrowser:
         try:
             import tempfile
 
-            folder = Path(tempfile.gettempdir()) / "gemini-computer-use"
+            folder = Path(tempfile.gettempdir()) / "open-computeruse"
             folder.mkdir(parents=True, exist_ok=True)
             with (folder / "browser-host-launch.log").open("a", encoding="utf-8") as handle:
                 handle.write(f"{time.strftime('%H:%M:%S')} parent={os.getpid()} {message}\n")
@@ -378,13 +378,13 @@ class HostedBrowser:
         """
         if self._python is not None:
             return subprocess.Popen(
-                [self._python, "-m", "gemini_computer_use.browser_host", *extra],
+                [self._python, "-m", "open_computeruse.browser_host", *extra],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True, encoding="utf-8", bufsize=1,
                 env=_child_environment(),
                 creationflags=_CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
-        return start_python_worker("gemini_computer_use.browser_host", *extra,
+        return start_python_worker("open_computeruse.browser_host", *extra,
                                    stderr=subprocess.PIPE, text=True)
 
     def _drain_stderr(self, process: subprocess.Popen) -> None:
@@ -454,7 +454,7 @@ class HostedBrowser:
         try:
             import tempfile
 
-            folder = Path(tempfile.gettempdir()) / "gemini-computer-use"
+            folder = Path(tempfile.gettempdir()) / "open-computeruse"
             folder.mkdir(parents=True, exist_ok=True)
             with (folder / "browser-host-launch.log").open("a", encoding="utf-8") as handle:
                 handle.write(

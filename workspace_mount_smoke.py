@@ -4,9 +4,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from gemini_computer_use.desktop import ActionRejected
-from gemini_computer_use.local_tools import WorkspaceFiles
-from gemini_computer_use.policy_loader import load_policy
+from open_computeruse.desktop import ActionRejected
+from open_computeruse.local_tools import WorkspaceFiles
+from open_computeruse.policy_loader import load_policy
 
 
 def denied(operation):
@@ -37,7 +37,7 @@ if __name__ == "__main__":
         work = WorkspaceFiles(state / "workspace", approved, mounts={"ro": str(read_only), "rw": str(writable),
                                                                       "denied": str(blocked), "outside": str(root),
                                                                       "state": str(state)})
-        with patch("gemini_computer_use.local_tools.load_policy", return_value=policy):
+        with patch("open_computeruse.local_tools.load_policy", return_value=policy):
             assert work.list()["names"] == []
             protected = state / "workspace" / "protected.txt"
             (state / "workspace" / "ordinary.txt").write_text("fixture", encoding="utf-8")

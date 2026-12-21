@@ -5,7 +5,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from gemini_computer_use.browser import (
+from open_computeruse.browser import (
     IsolatedBrowser,
     _ConnectProxy,
     _DownloadConnection,
@@ -118,14 +118,14 @@ class TunnelBehaviour(unittest.TestCase):
         self.assertEqual(self.upstream.seen, [])
 
     def test_the_local_resolver_is_not_used_in_upstream_mode(self):
-        with patch("gemini_computer_use.browser._public_connection",
+        with patch("open_computeruse.browser._public_connection",
                    side_effect=AssertionError("local resolution must not run")):
             status, client = connect(self.proxy)
             client.close()
         self.assertIn("200", status)
 
     def test_a_local_resolver_refusal_still_blocks_direct_mode(self):
-        with patch("gemini_computer_use.browser.socket.getaddrinfo",
+        with patch("open_computeruse.browser.socket.getaddrinfo",
                    return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("198.18.0.4", 443))]):
             with self.assertRaises(OSError) as caught:
                 _public_connection("example.com")
@@ -138,7 +138,7 @@ class TunnelBehaviour(unittest.TestCase):
             calls.append((upstream, host, port))
             raise OSError("the tunnel is enough for this test")
 
-        with patch("gemini_computer_use.browser._proxy_tunnel", side_effect=stop_at_the_tunnel):
+        with patch("open_computeruse.browser._proxy_tunnel", side_effect=stop_at_the_tunnel):
             connection = _DownloadConnection("example.com", 5.0, ("127.0.0.1", 59999))
             with self.assertRaises(OSError):
                 connection.connect()

@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
 
-from gemini_computer_use.powershell_sandbox import SandboxError, run_fixed_diagnostic
+from open_computeruse.powershell_sandbox import SandboxError, run_fixed_diagnostic
 
 
 def verify_access():

@@ -10,9 +10,9 @@ import time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from gemini_computer_use.background_uia import _arguments, _expansion_state, _perform
-from gemini_computer_use.background_worker import BackgroundError, request_background
-from gemini_computer_use.windows import WindowsObservationError, WindowsObserver
+from open_computeruse.background_uia import _arguments, _expansion_state, _perform
+from open_computeruse.background_worker import BackgroundError, request_background
+from open_computeruse.windows import WindowsObservationError, WindowsObserver
 
 
 def fixture() -> None:
@@ -47,9 +47,9 @@ def fixture() -> None:
     rejects("invalid_action", _arguments, "expand_collapse", {"state": "toggle"})
     pattern.CurrentExpandCollapseState = 0
     with (
-        patch("gemini_computer_use.background_uia._descriptor", return_value=details) as describe,
-        patch("gemini_computer_use.background_uia._window"),
-        patch("gemini_computer_use.background_uia._foreground", return_value=1) as foreground,
+        patch("open_computeruse.background_uia._descriptor", return_value=details) as describe,
+        patch("open_computeruse.background_uia._window"),
+        patch("open_computeruse.background_uia._foreground", return_value=1) as foreground,
     ):
         assert perform("collapsed", "expanded") == {"changed": True, "foreground_changed": False, "state": "expanded"}
         assert perform("expanded", "expanded") == {"changed": False, "foreground_changed": False, "state": "expanded"}
@@ -65,7 +65,7 @@ def fixture() -> None:
         describe.side_effect = None
         pattern.Expand.side_effect = None
         pattern.CurrentExpandCollapseState = 0
-        with patch("gemini_computer_use.background_uia._EXPANSION_WAIT_SECONDS", 0):
+        with patch("open_computeruse.background_uia._EXPANSION_WAIT_SECONDS", 0):
             rejects("background_action_unknown", perform, "collapsed", "expanded")
 
 

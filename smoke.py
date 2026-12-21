@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryFile
 import time
 
-from gemini_computer_use.state import LocalState
+from open_computeruse.state import LocalState
 
 
 def call(method, path="/mcp", headers=None, body=None):
@@ -64,13 +64,13 @@ def verify(state):
     _, discovery = rpc("server/discover", modern, envelope)
     assert "2026-07-28" in discovery["supportedVersions"]
     modern_info = discovery["_meta"]["io.modelcontextprotocol/serverInfo"]
-    assert modern_info["name"] == modern_info["title"] == "Gemini-computeruse"
+    assert modern_info["name"] == modern_info["title"] == "open-computeruse"
     modern_call = {**modern, "Mcp-Method": "tools/call", "Mcp-Name": "get_status"}
     _, current = rpc("tools/call", modern_call, {**envelope, "name": "get_status", "arguments": {}})
     assert current["structuredContent"]["mode"] == "local"
     response_headers, initialized = rpc("initialize", headers, params)
     legacy_info = initialized["serverInfo"]
-    assert legacy_info["name"] == legacy_info["title"] == "Gemini-computeruse"
+    assert legacy_info["name"] == legacy_info["title"] == "open-computeruse"
     headers["Mcp-Session-Id"] = response_headers["mcp-session-id"]
     headers["MCP-Protocol-Version"] = initialized["protocolVersion"]
     initialized_notice = message("notifications/initialized", request_id=None)
@@ -111,7 +111,7 @@ def main():
         sys.exit("Smoke test requires default PowerShell settings to avoid a local prompt.")
     with TemporaryFile() as service_log:
         process = subprocess.Popen(
-            [sys.executable, "-m", "gemini_computer_use", "serve"],
+            [sys.executable, "-m", "open_computeruse", "serve"],
             stdout=service_log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
         try:

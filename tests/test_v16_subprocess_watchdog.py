@@ -16,13 +16,13 @@ import time
 import unittest
 from unittest.mock import patch
 
-from gemini_computer_use.background_worker import request_background
-from gemini_computer_use.browser_host_client import HostedBrowser
-from gemini_computer_use.capture_worker import CaptureWorker
-from gemini_computer_use.core import Controls
-from gemini_computer_use.ocr_worker import OcrWorker
-from gemini_computer_use.state import LocalState
-from gemini_computer_use.worker_job import WorkerJob
+from open_computeruse.background_worker import request_background
+from open_computeruse.browser_host_client import HostedBrowser
+from open_computeruse.capture_worker import CaptureWorker
+from open_computeruse.core import Controls
+from open_computeruse.ocr_worker import OcrWorker
+from open_computeruse.state import LocalState
+from open_computeruse.worker_job import WorkerJob
 
 
 def _sleeper(seconds: float = 30.0) -> subprocess.Popen:
@@ -72,7 +72,7 @@ def _wait_until_dead(process: subprocess.Popen, seconds: float = 3.0) -> bool:
 
 
 class CaptureWorkerJobTests(unittest.TestCase):
-    @patch("gemini_computer_use.capture_worker.start_python_worker")
+    @patch("open_computeruse.capture_worker.start_python_worker")
     def test_start_creates_a_dedicated_job_and_adds_the_process(self, mock_start):
         process = _sleeper()
         mock_start.return_value = process
@@ -85,7 +85,7 @@ class CaptureWorkerJobTests(unittest.TestCase):
             worker._dispose()
             self.assertTrue(_wait_until_dead(process))
 
-    @patch("gemini_computer_use.capture_worker.start_python_worker")
+    @patch("open_computeruse.capture_worker.start_python_worker")
     def test_dispose_confirms_exit_through_the_real_job_and_clears_state(self, mock_start):
         process = _sleeper()
         mock_start.return_value = process
@@ -96,8 +96,8 @@ class CaptureWorkerJobTests(unittest.TestCase):
         self.assertIsNone(worker._job)
         self.assertTrue(_wait_until_dead(process))
 
-    @patch("gemini_computer_use.capture_worker.WorkerJob")
-    @patch("gemini_computer_use.capture_worker.start_python_worker")
+    @patch("open_computeruse.capture_worker.WorkerJob")
+    @patch("open_computeruse.capture_worker.start_python_worker")
     def test_dispose_falls_back_to_a_direct_kill_when_the_job_never_confirms(self, mock_start, mock_job_cls):
         fake_job = _FakeJob(confirmed=False)
         mock_job_cls.return_value = fake_job
@@ -113,8 +113,8 @@ class CaptureWorkerJobTests(unittest.TestCase):
         self.assertIsNone(worker._job)
         self.assertTrue(_wait_until_dead(process), "the real process must still die via the direct-kill fallback")
 
-    @patch("gemini_computer_use.capture_worker.WorkerJob")
-    @patch("gemini_computer_use.capture_worker.start_python_worker")
+    @patch("open_computeruse.capture_worker.WorkerJob")
+    @patch("open_computeruse.capture_worker.start_python_worker")
     def test_dispose_still_releases_the_job_handle_when_confirmed(self, mock_start, mock_job_cls):
         # Regression guard for the handle-leak bug: wait_for_exit()==True must not
         # skip stop() -- terminate()/wait_for_exit() never close the Job handle.
@@ -175,8 +175,8 @@ class BackgroundWorkerJobTests(unittest.TestCase):
         with self.assertRaises(Exception):
             request_background("not-a-real-operation", {})
 
-    @patch("gemini_computer_use.background_worker.WorkerJob")
-    @patch("gemini_computer_use.background_worker.start_python_worker")
+    @patch("open_computeruse.background_worker.WorkerJob")
+    @patch("open_computeruse.background_worker.start_python_worker")
     def test_finally_block_confirms_through_the_fake_job_before_falling_back(self, mock_start, mock_job_cls):
         fake_job = _FakeJob(confirmed=False)
         mock_job_cls.return_value = fake_job
@@ -193,14 +193,14 @@ class BackgroundWorkerJobTests(unittest.TestCase):
 
 class BrowserHostTerminateTests(unittest.TestCase):
     def test_terminate_returns_true_immediately_for_an_already_exited_process(self):
-        from gemini_computer_use.browser_host_client import _terminate
+        from open_computeruse.browser_host_client import _terminate
 
         process = _sleeper(0.01)
         process.wait(timeout=3)
         self.assertTrue(_terminate(process))
 
     def test_terminate_confirms_a_real_process_promptly(self):
-        from gemini_computer_use.browser_host_client import _terminate
+        from open_computeruse.browser_host_client import _terminate
 
         process = _sleeper()
         self.assertTrue(_terminate(process))

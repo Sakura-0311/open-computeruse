@@ -17,11 +17,11 @@ from statistics import median
 from PIL import Image
 import uvicorn
 
-from gemini_computer_use.server import Controls, create_app
-from gemini_computer_use.desktop_auth import AUTHORIZATION_ACTIONS
-from gemini_computer_use.risk import delete_key_targets_user_data, is_high_risk_delete_action, is_trash_target
-from gemini_computer_use.state import LocalState
-from gemini_computer_use.windows import WindowsObservationError
+from open_computeruse.server import Controls, create_app
+from open_computeruse.desktop_auth import AUTHORIZATION_ACTIONS
+from open_computeruse.risk import delete_key_targets_user_data, is_high_risk_delete_action, is_trash_target
+from open_computeruse.state import LocalState
+from open_computeruse.windows import WindowsObservationError
 
 
 class FixtureObserver:
@@ -110,11 +110,11 @@ def use_fixture_observer(controls, observer=None):
 @contextmanager
 def fixture_approvals(*, side_effect=None):
     """Route both popup types through the same deterministic private approval fixture."""
-    with patch("gemini_computer_use.desktop.confirm", return_value=True, side_effect=side_effect) as approve:
+    with patch("open_computeruse.desktop.confirm", return_value=True, side_effect=side_effect) as approve:
         def application(action, target, details, risk, timeout_seconds=25, cancelled=None, *, allow_remember=True):
             return "once" if approve(action, target, details, risk, timeout_seconds, cancelled) else "deny"
 
-        with patch("gemini_computer_use.desktop.confirm_application", side_effect=application):
+        with patch("open_computeruse.desktop.confirm_application", side_effect=application):
             yield approve
 
 
@@ -183,7 +183,7 @@ def verify_background(first, second, fixture, grant, initial, approved):
     lease = grant["lease"]
     first.tool("inspect_background_window", denied=True, lease=lease)
     ref = initial[1]["window"]
-    with patch("gemini_computer_use.desktop.request_background") as background:
+    with patch("open_computeruse.desktop.request_background") as background:
         def worker(operation, request, cancelled):
             cancelled()
             assert request["window"]["hwnd"] == fixture.other["hwnd"]
@@ -418,7 +418,7 @@ def verify_mcp_task_scope(client, state, controls, approved, sent):
         return {"delivered": True, "method": "Invoke"}
 
     with patch.dict(fixture.edit, name="", automation_id="routineControl", control_type="Button", enabled=True), \
-            patch("gemini_computer_use.desktop.request_background", side_effect=native_click):
+            patch("open_computeruse.desktop.request_background", side_effect=native_click):
         before = approved.call_count
         result = client.tool("click_element", lease=selected["lease"], automation_id="routineControl")
         assert result["delivered"] and result["method"] == "Invoke"
@@ -443,7 +443,7 @@ def verify_mcp_task_scope(client, state, controls, approved, sent):
         assert operation == "perform" and request["args"] == {"text": "edit"}
         return {"foreground_changed": False}
 
-    with patch("gemini_computer_use.desktop.request_background", side_effect=background_worker) as worker:
+    with patch("open_computeruse.desktop.request_background", side_effect=background_worker) as worker:
         approved.return_value = False
         try:
             client.tool("background_set_value", denied=True, lease=background["lease"], runtime_id=[42], text="")
@@ -463,7 +463,7 @@ def verify_mcp_task_scope(client, state, controls, approved, sent):
         assert request["runtime_id"] == [42] and request["args"] == {"state": "collapsed"}
         return {"foreground_changed": False, "changed": True, "state": "collapsed"}
 
-    with patch("gemini_computer_use.desktop.request_background", side_effect=expansion_worker) as worker:
+    with patch("open_computeruse.desktop.request_background", side_effect=expansion_worker) as worker:
         before = approved.call_count
         collapsed = client.tool("background_expand_collapse", lease=background["lease"], runtime_id=[42], state="collapsed")
         assert collapsed["state"] == "collapsed" and approved.call_count == before
@@ -913,8 +913,8 @@ def verify(state, controls, fixture, port, approved, sent):
 
 
 def verify_batch(client, controls, fixture, lease):
-    from gemini_computer_use.batch_control import BatchControl
-    from gemini_computer_use.input_devices import ActionRejected
+    from open_computeruse.batch_control import BatchControl
+    from open_computeruse.input_devices import ActionRejected
 
     key = {"action": "press_keys", "key": "ctrl+home"}
     verify_step = {"action": "verify_action", "selector": {"name": fixture.edit["name"]}}
@@ -1062,8 +1062,8 @@ def main():
                 assert thread.is_alive() and time.monotonic() < deadline
                 time.sleep(0.02)
             with fixture_approvals() as approved, \
-                    patch("gemini_computer_use.desktop.send_input") as sent, \
-                    patch("gemini_computer_use.desktop.user32.SetPhysicalCursorPos", return_value=True):
+                    patch("open_computeruse.desktop.send_input") as sent, \
+                    patch("open_computeruse.desktop.user32.SetPhysicalCursorPos", return_value=True):
                 if "--ocr-fast-path" in sys.argv[1:]:
                     benchmark_ocr_off(port, state.token(), observer)
                 elif "--uia-compare" in sys.argv[1:]:

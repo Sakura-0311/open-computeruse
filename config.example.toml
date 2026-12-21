@@ -48,7 +48,7 @@ approval_scopes.browser = false
 approval_scopes.shell = false
 approval_scopes.filesystem = false
 
-# download_directory = 'C:\path\to\Gemini-Computer-Use-MCP-V2\downloads'
+# download_directory = 'C:\path\to\open-computeruse\downloads'
 # tesseract_path = 'C:\Program Files\Tesseract-OCR\tesseract.exe'
 
 # Optional exact paths also listed in the frozen policy filesystem_scope.

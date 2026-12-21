@@ -7,8 +7,8 @@ from threading import Event
 from unittest.mock import patch
 
 from desktop_smoke import FixtureObserver
-from gemini_computer_use.desktop import Desktop
-from gemini_computer_use.desktop_auth import DesktopAuthorizationError
+from open_computeruse.desktop import Desktop
+from open_computeruse.desktop_auth import DesktopAuthorizationError
 
 
 if __name__ == "__main__":
@@ -17,7 +17,7 @@ if __name__ == "__main__":
         desk = Desktop(FixtureObserver(), Event(), Event(), path)
         desk.transport = "private-client-a"
         current = [100.0]
-        with patch("gemini_computer_use.desktop_auth.time.monotonic", side_effect=lambda: current[0]), patch.object(desk, "approve") as approve:
+        with patch("open_computeruse.desktop_auth.time.monotonic", side_effect=lambda: current[0]), patch.object(desk, "approve") as approve:
             def authorize(session, scope):
                 return desk.authorize_mcp_action(session, "workspace_create", "test", "isolated", "test", scoped_to=scope)
 

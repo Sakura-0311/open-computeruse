@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Build Gemini MCP.exe (.NET Framework x64)
+      - name: Build Open Computer Use.exe (.NET Framework x64)
         shell: pwsh
         run: |
           .\desktop\build.ps1
@@ -97,7 +97,7 @@ jobs:
           VER="${VER#V}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
-      - name: Build, Ad-hoc sign, and package Gemini-Computer-Use-macOS-Beta.zip
+      - name: Build, Ad-hoc sign, and package Open-Computer-Use-macOS-Beta.zip
         run: |
           bash macos/build_app.sh --version "${{ steps.meta.outputs.version }}" --output-dir dist
 
@@ -168,7 +168,7 @@ jobs:
 
             ### Multi-Language Windows Packages (9 Locales)
 
-            Pick the package matching your preferred default UI language (all packages include the full 9-language runtime switcher inside `Open Computer Use.exe` / `Gemini MCP.exe` and verify cleanly against `SHA256SUMS.txt`):
+            Pick the package matching your preferred default UI language (all packages include the full 9-language runtime switcher inside `Open Computer Use.exe` and verify cleanly against `SHA256SUMS.txt`):
 
             | Language | Locale | Windows Release ZIP |
             | --- | --- | --- |

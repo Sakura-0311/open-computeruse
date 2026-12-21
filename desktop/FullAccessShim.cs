@@ -2,7 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     /// <summary>
     /// Console-side launcher for the backend's own full-access entry point.

@@ -5,8 +5,8 @@ from ctypes import wintypes as wt
 import sys
 from unittest.mock import Mock, patch
 
-from gemini_computer_use import clipboard
-from gemini_computer_use.desktop import ActionRejected
+from open_computeruse import clipboard
+from open_computeruse.desktop import ActionRejected
 
 
 def rejected(operation):
@@ -18,7 +18,7 @@ def rejected(operation):
 
 
 def verify_private_win32(message="Synthetic 安全 fixture"):
-    from gemini_computer_use.windows import _kernel, _object_name, _user, _winapi
+    from open_computeruse.windows import _kernel, _object_name, _user, _winapi
 
     current_station = _winapi(_user, "GetProcessWindowStation", wt.HANDLE)
     set_station = _winapi(_user, "SetProcessWindowStation", wt.BOOL, wt.HANDLE)

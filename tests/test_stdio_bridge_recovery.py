@@ -7,7 +7,7 @@ import io
 import json
 from typing import Any
 
-from gemini_computer_use.stdio_bridge import StdioHttpBridge
+from open_computeruse.stdio_bridge import StdioHttpBridge
 
 
 def _runtime(token: str = "old-token", port: int = 8001) -> dict[str, Any]:

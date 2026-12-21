@@ -16,12 +16,12 @@ from unittest.mock import patch
 import uvicorn
 
 from desktop_smoke import Client, FixtureObserver, fixture_approvals, use_fixture_observer
-from gemini_computer_use.core import Controls
-from gemini_computer_use.full_access import FullAccess
-from gemini_computer_use.macos_permissions import MACOS_ACCESSIBILITY_DENIED, MACOS_ACCESSIBILITY_SETTINGS_URL, MacOSPermissionError
-from gemini_computer_use.server import create_app
-from gemini_computer_use.state import LocalState
-from gemini_computer_use.uia_dsl import UIADeltaCache
+from open_computeruse.core import Controls
+from open_computeruse.full_access import FullAccess
+from open_computeruse.macos_permissions import MACOS_ACCESSIBILITY_DENIED, MACOS_ACCESSIBILITY_SETTINGS_URL, MacOSPermissionError
+from open_computeruse.server import create_app
+from open_computeruse.state import LocalState
+from open_computeruse.uia_dsl import UIADeltaCache
 
 
 class RichUIAObserver(FixtureObserver):
@@ -100,7 +100,7 @@ class FakeIsolatedBrowser:
 
     def validate_navigation(self, url: str):
         if "blocked.invalid" in url:
-            from gemini_computer_use.browser import BrowserError
+            from open_computeruse.browser import BrowserError
             raise BrowserError("Host is blocked.", code="browser_host_blocked")
 
     def navigate(self, url: str):
@@ -403,7 +403,7 @@ def test_click_text_wait_text_coords_safety_and_batch_combo() -> None:
     with TemporaryDirectory() as tmp:
         with _stage_lean(Path(tmp)) as (state, controls, obs, port):
             client = Client(port, state.token())
-            with fixture_approvals(), patch("gemini_computer_use.desktop.send_input", return_value=1), patch("gemini_computer_use.desktop.user32.SetPhysicalCursorPos", return_value=1):
+            with fixture_approvals(), patch("open_computeruse.desktop.send_input", return_value=1), patch("open_computeruse.desktop.user32.SetPhysicalCursorPos", return_value=1):
                 raw_sel = client.result("tools/call", {"name": "select_and_observe", "arguments": {"target": "foreground"}})
                 lease = json.loads(raw_sel["content"][0]["text"])["lease"]
 
@@ -423,7 +423,7 @@ def test_click_text_wait_text_coords_safety_and_batch_combo() -> None:
                 assert "Submit" in miss["content"][0]["text"]
 
             # 4. High-risk delete keyword invokes confirmation gate (denied when the local prompt is rejected)
-            with patch("gemini_computer_use.desktop.confirm", return_value=False):
+            with patch("open_computeruse.desktop.confirm", return_value=False):
                 denied_del = client.tool("click_text", denied=True, lease=lease, text="Delete File")
             assert denied_del.get("isError") is True
             assert "approval_unavailable" in denied_del["content"][0]["text"]
@@ -456,9 +456,9 @@ def test_click_text_wait_text_coords_safety_and_batch_combo() -> None:
 
             with (
                 fixture_approvals(),
-                patch("gemini_computer_use.desktop.send_input", return_value=1),
-                patch("gemini_computer_use.desktop.user32.SetPhysicalCursorPos", return_value=1),
-                patch("gemini_computer_use.batch_control.ForegroundGuard", _FakeFG),
+                patch("open_computeruse.desktop.send_input", return_value=1),
+                patch("open_computeruse.desktop.user32.SetPhysicalCursorPos", return_value=1),
+                patch("open_computeruse.batch_control.ForegroundGuard", _FakeFG),
             ):
                 combo = client.tool(
                     "batch_actions",

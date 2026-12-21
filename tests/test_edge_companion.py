@@ -8,8 +8,8 @@ import unittest
 from unittest.mock import Mock, patch
 import winreg
 
-from gemini_computer_use.tab_leases import BrowserIdentity, TabError, TabLeases, physical_point
-from gemini_computer_use.windows import WindowsObservationError, WindowsObserver, companion_process_identity
+from open_computeruse.tab_leases import BrowserIdentity, TabError, TabLeases, physical_point
+from open_computeruse.windows import WindowsObservationError, WindowsObserver, companion_process_identity
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,14 +20,14 @@ ORIGIN = "https://example.com"
 
 class EdgeCompanionTests(unittest.TestCase):
     def test_edge_image_requires_absolute_path_and_unelevated_process(self):
-        with (patch("gemini_computer_use.windows._read_process", return_value=(EDGE_PATH, 123)),
-              patch("gemini_computer_use.windows.ordinary_user_process", return_value=True) as ordinary):
+        with (patch("open_computeruse.windows._read_process", return_value=(EDGE_PATH, 123)),
+              patch("open_computeruse.windows.ordinary_user_process", return_value=True) as ordinary):
             edge = companion_process_identity(44)
             self.assertEqual((edge.family, edge.pid, edge.started), ("edge", 44, 123))
             self.assertEqual(edge.image, EDGE_PATH.lower())
             ordinary.return_value = False
             self.assertIsNone(companion_process_identity(44))
-        with patch("gemini_computer_use.windows._read_process", return_value=("msedge.exe", 123)):
+        with patch("open_computeruse.windows._read_process", return_value=("msedge.exe", 123)):
             self.assertIsNone(companion_process_identity(44))
 
     def test_chrome_and_edge_cannot_claim_or_resume_each_others_lease(self):

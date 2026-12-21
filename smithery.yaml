@@ -14,7 +14,7 @@ startCommand:
   commandFunction: |-
     (config) => ({
       command: "uvx",
-      args: ["gemini-computer-use-mcp@1.7.5", "--stdio"],
+      args: ["open-computeruse", "--stdio"],
       env: {
         ...(config.disableUpdateCheck ? { GEMINI_MCP_DISABLE_UPDATE_CHECK: "1" } : {}),
         ...(config.geminiCuHome ? { GEMINI_CU_HOME: config.geminiCuHome } : {})

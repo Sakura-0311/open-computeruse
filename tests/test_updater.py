@@ -16,10 +16,10 @@ import unittest
 import zipfile
 
 from desktop_smoke import Client
-from gemini_computer_use import VERSION
-from gemini_computer_use.oauth import OAuthEndpoints, OAuthServer, default_oauth_clients_path, default_user_data_dir
-from gemini_computer_use.state import LocalState
-from gemini_computer_use.updater import (
+from open_computeruse import VERSION
+from open_computeruse.oauth import OAuthEndpoints, OAuthServer, default_oauth_clients_path, default_user_data_dir
+from open_computeruse.state import LocalState
+from open_computeruse.updater import (
     UpdateMonitor,
     _parse_release_payload,
     can_trigger_update,
@@ -56,7 +56,7 @@ class UpdaterTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             zip_path = root / "app-v1.7.6-win64.zip"
-            _make_release_zip(zip_path, {"src/gemini_computer_use/__init__.py": 'VERSION = "1.7.6"\n'})
+            _make_release_zip(zip_path, {"src/open_computeruse/__init__.py": 'VERSION = "1.7.6"\n'})
             sha_path = root / "app-v1.7.6-win64.zip.sha256"
             sha_path.write_text("0" * 64 + "  app-v1.7.6-win64.zip\n", encoding="utf-8")
 
@@ -82,8 +82,8 @@ class UpdaterTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             install_dir = root / "install"
-            (install_dir / "src" / "gemini_computer_use").mkdir(parents=True)
-            (install_dir / "src" / "gemini_computer_use" / "__init__.py").write_text('VERSION = "1.7.0"\n', encoding="utf-8")
+            (install_dir / "src" / "open_computeruse").mkdir(parents=True)
+            (install_dir / "src" / "open_computeruse" / "__init__.py").write_text('VERSION = "1.7.0"\n', encoding="utf-8")
 
             # Preserved user data & OAuth state
             (install_dir / ".state").mkdir()
@@ -109,7 +109,7 @@ class UpdaterTests(unittest.TestCase):
             # Build mock release zip with new version + attempted overwrite of .state/config.toml (must be skipped!)
             zip_path = root / "Gemini-Computer-Use-MCP-v1.7.6-win64.zip"
             digest = _make_release_zip(zip_path, {
-                "src/gemini_computer_use/__init__.py": 'VERSION = "1.7.6"\n',
+                "src/open_computeruse/__init__.py": 'VERSION = "1.7.6"\n',
                 "NEW_FILE.txt": "updated\n",
                 ".state/config.toml": "OVERWRITTEN\n",
                 "policy.json": "OVERWRITTEN\n",
@@ -145,7 +145,7 @@ class UpdaterTests(unittest.TestCase):
                 restart_exe=sys.executable,
                 restart_args=[
                     "-c",
-                    f"from pathlib import Path; Path({str(restart_marker)!r}).write_text((Path({str(install_dir)!r}) / 'src/gemini_computer_use/__init__.py').read_text(encoding='utf-8'), encoding='utf-8')",
+                    f"from pathlib import Path; Path({str(restart_marker)!r}).write_text((Path({str(install_dir)!r}) / 'src/open_computeruse/__init__.py').read_text(encoding='utf-8'), encoding='utf-8')",
                 ],
                 wait_timeout_seconds=15,
             )

@@ -1,6 +1,5 @@
 param(
-    [string]$OutputPath = (Join-Path $PSScriptRoot '../Open Computer Use.exe'),
-    [switch]$SkipLegacyAlias
+    [string]$OutputPath = (Join-Path $PSScriptRoot '../Open Computer Use.exe')
 )
 $ErrorActionPreference = 'Stop'
 $framework = Join-Path $env:SystemRoot 'Microsoft.NET/Framework64/v4.0.30319'
@@ -27,18 +26,14 @@ $localeResources = @()
 $localesDir = Join-Path $PSScriptRoot 'locales'
 if (Test-Path -LiteralPath $localesDir) {
     $localeResources = Get-ChildItem -LiteralPath $localesDir -Filter '*.json' -File | ForEach-Object {
-        "/resource:$($_.FullName),GeminiMcpDesktop.locales.$($_.Name)"
+        "/resource:$($_.FullName),OpenComputerUseDesktop.locales.$($_.Name)"
     }
 }
 $options = @(
     '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/langversion:5', '/codepage:65001', '/utf8output',
     "/out:$output", "/win32manifest:$manifest", "/win32icon:$icon",
-    "/resource:$view,GeminiMcpDesktop.View.xaml", "/resource:$icon,GeminiMcpDesktop.App.ico"
+    "/resource:$view,OpenComputerUseDesktop.View.xaml", "/resource:$icon,OpenComputerUseDesktop.App.ico"
 ) + $localeResources
 & $csc @options @references @sources
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$legacyAlias = Join-Path (Split-Path -Parent $output) 'Gemini MCP.exe'
-if (-not $SkipLegacyAlias -and ([IO.Path]::GetFileName($output) -eq 'Open Computer Use.exe')) {
-    Copy-Item -LiteralPath $output -Destination $legacyAlias -Force
-}
 Get-Item -LiteralPath $output

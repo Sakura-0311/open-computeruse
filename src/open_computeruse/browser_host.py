@@ -25,7 +25,7 @@ def _early_record(message: str) -> None:
         import tempfile as _tempfile
         import time as _time
 
-        folder = _os.path.join(_tempfile.gettempdir(), "gemini-computer-use")
+        folder = _os.path.join(_tempfile.gettempdir(), "open-computeruse")
         _os.makedirs(folder, exist_ok=True)
         with open(_os.path.join(folder, "browser-host-startup.log"), "a", encoding="utf-8") as handle:
             handle.write(f"{_time.strftime('%H:%M:%S')} pid={_os.getpid()} {message}\n")
@@ -67,7 +67,7 @@ def _record(message: str) -> None:
         import time
         from pathlib import Path
 
-        folder = Path(tempfile.gettempdir()) / "gemini-computer-use"
+        folder = Path(tempfile.gettempdir()) / "open-computeruse"
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / _STARTUP_LOG).open("a", encoding="utf-8") as handle:
             handle.write(f"{time.strftime('%H:%M:%S')} pid={os.getpid()} {message}\n")
@@ -297,7 +297,7 @@ def _build_browser(spec: dict[str, Any], *, stub: bool) -> Any:
 
 def main(argv: list[str] | None = None) -> int:
     _record("entered " + " ".join(sys.argv[1:]))
-    parser = argparse.ArgumentParser(prog="gemini-computer-use-browser-host")
+    parser = argparse.ArgumentParser(prog="open-computeruse-browser-host")
     parser.add_argument("--stub", action="store_true", help="serve a stub browser for plumbing tests")
     parser.add_argument("--stall", type=float, default=0.0,
                         help="delay the ready reply, used to test the parent handshake deadline")

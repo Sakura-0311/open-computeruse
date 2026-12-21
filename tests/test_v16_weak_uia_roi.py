@@ -10,10 +10,10 @@ from unittest.mock import Mock
 
 from PIL import Image
 
-from gemini_computer_use.desktop import Desktop, _ROI_REPAINT_WAIT_SECONDS
-from gemini_computer_use.roi_diff import expand_roi, no_visual_change, point_roi, roi_changed
-from gemini_computer_use.screen_marks import count_effective_controls
-from gemini_computer_use.windows import WindowsObservationError, WindowsObserver, weak_uia_window
+from open_computeruse.desktop import Desktop, _ROI_REPAINT_WAIT_SECONDS
+from open_computeruse.roi_diff import expand_roi, no_visual_change, point_roi, roi_changed
+from open_computeruse.screen_marks import count_effective_controls
+from open_computeruse.windows import WindowsObservationError, WindowsObserver, weak_uia_window
 
 
 def _png(size=(100, 100), fill=(10, 10, 10)) -> bytes:

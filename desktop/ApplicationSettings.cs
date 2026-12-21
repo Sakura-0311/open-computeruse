@@ -14,7 +14,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     internal sealed class ApplicationSettingsWindow : Window
     {
@@ -181,7 +181,7 @@ namespace GeminiMcpDesktop
 
         private KeyValuePair<string, string> Verify(string selectedPath)
         {
-            var script = Path.Combine(root, "src", "gemini_computer_use", "application_policy.py");
+            var script = Path.Combine(root, "src", "open_computeruse", "application_policy.py");
             var start = new ProcessStartInfo {
                 FileName = Path.Combine(root, ".venv", "Scripts", "python.exe"),
                 Arguments = "-I -B -X utf8 \"" + script + "\" --check-local",
@@ -261,7 +261,7 @@ namespace GeminiMcpDesktop
 
         private void Change(Action<Dictionary<string, string>> update)
         {
-            using (var gate = new Mutex(false, @"Local\GeminiMcpApplicationPolicy"))
+            using (var gate = new Mutex(false, @"Local\OpenComputerUseApplicationPolicy"))
             {
                 var held = false;
                 try

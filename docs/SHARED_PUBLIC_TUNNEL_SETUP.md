@@ -1,6 +1,6 @@
 # V2 共用公网入口配置指南
 
-本文说明如何为 Gemini-computeruse 配置**唯一的 HTTPS MCP 入口**。示例只使用 `example.com`、`<VPS_HOST>`、`<SSH_USER>` 等占位符；请在自己的机器上替换，切勿把真实域名、服务器地址、账号、密钥或 `.state` 内容提交到仓库。
+本文说明如何为 open-computeruse 配置**唯一的 HTTPS MCP 入口**。示例只使用 `example.com`、`<VPS_HOST>`、`<SSH_USER>` 等占位符；请在自己的机器上替换，切勿把真实域名、服务器地址、账号、密钥或 `.state` 内容提交到仓库。
 
 ## 入口结构
 
@@ -182,7 +182,7 @@ $env:PYTHONPATH = Join-Path (Get-Location).Path 'src'
 $url = Read-Host '完整 HTTPS MCP 地址，例如 https://example.com/mcp'
 $env:GEMINI_MCP_URL_ONCE = $url
 try {
-    & .\.venv\Scripts\python.exe -c "import os; from pathlib import Path; from gemini_computer_use.state import dpapi; p=Path('.state/ssh-v2/public-url.dpapi'); p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(dpapi(os.environ['GEMINI_MCP_URL_ONCE'].encode('ascii'), protect=True))"
+    & .\.venv\Scripts\python.exe -c "import os; from pathlib import Path; from open_computeruse.state import dpapi; p=Path('.state/ssh-v2/public-url.dpapi'); p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(dpapi(os.environ['GEMINI_MCP_URL_ONCE'].encode('ascii'), protect=True))"
     if ($LASTEXITCODE -ne 0) { throw '无法用当前 Windows 用户的 DPAPI 保护 URL。' }
 } finally {
     Remove-Item Env:GEMINI_MCP_URL_ONCE -ErrorAction SilentlyContinue

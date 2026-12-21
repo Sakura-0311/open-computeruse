@@ -161,7 +161,7 @@ class OcrWorker:
                 if self._process is None or self._process.poll() is not None:
                     self._dispose()
                     job = WorkerJob()
-                    process = start_python_worker("gemini_computer_use.ocr_worker", "--serve", str(os.getpid()))
+                    process = start_python_worker("open_computeruse.ocr_worker", "--serve", str(os.getpid()))
                     try:
                         job.add_process(process.pid)
                     except OSError:

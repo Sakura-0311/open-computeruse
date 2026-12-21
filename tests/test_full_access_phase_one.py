@@ -13,12 +13,12 @@ from unittest import TestCase
 from unittest.mock import MagicMock, Mock, patch
 
 from desktop_smoke import Client, FixtureObserver, use_fixture_observer
-from gemini_computer_use import __main__ as launcher, windows as win
-from gemini_computer_use import approval
-from gemini_computer_use.core import Controls
-from gemini_computer_use.full_access import FullAccess, load_settings
-from gemini_computer_use.server import create_app
-from gemini_computer_use.state import LocalState
+from open_computeruse import __main__ as launcher, windows as win
+from open_computeruse import approval
+from open_computeruse.core import Controls
+from open_computeruse.full_access import FullAccess, load_settings
+from open_computeruse.server import create_app
+from open_computeruse.state import LocalState
 from p0_rollback_smoke import stage
 
 

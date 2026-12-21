@@ -8,7 +8,7 @@ using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Shell;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     /// <summary>
     /// Secondary windows share the console's chrome and control language so the dialogs read as

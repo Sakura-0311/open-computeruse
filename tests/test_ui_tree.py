@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from gemini_computer_use.windows import WindowsObservationError, WindowsObserver, _in_window, _validate_ui_limits
+from open_computeruse.windows import WindowsObservationError, WindowsObserver, _in_window, _validate_ui_limits
 
 
 class Element:
@@ -61,7 +61,7 @@ class UiTreeTests(unittest.TestCase):
             RawViewWalker=SimpleNamespace(GetParentElement=lambda element: element.parent),
             CompareElements=lambda left, right: left is right,
         )
-        with patch("gemini_computer_use.windows._ancestor", side_effect=lambda hwnd, _: 100 if hwnd < 200 else hwnd):
+        with patch("open_computeruse.windows._ancestor", side_effect=lambda hwnd, _: 100 if hwnd < 200 else hwnd):
             self.assertTrue(_in_window(automation, root, child, 17, top_level_hwnd=100))
             for outside in (popup, virtual_child, foreign, protected):
                 with self.subTest(outside=outside):
@@ -99,10 +99,10 @@ class UiTreeTests(unittest.TestCase):
         root = Element("root", document)
         observer = WindowsObserver()
         with (
-            patch("gemini_computer_use.windows._scoped_focus", return_value=document),
-            patch("gemini_computer_use.windows._focus_metadata",
+            patch("open_computeruse.windows._scoped_focus", return_value=document),
+            patch("open_computeruse.windows._focus_metadata",
                   return_value={"password": False, "offscreen": False}),
-            patch("gemini_computer_use.windows._provider_text") as read,
+            patch("open_computeruse.windows._provider_text") as read,
         ):
             for depth, truncated in [(1, True), (3, False)]:
                 with self.subTest(depth=depth):

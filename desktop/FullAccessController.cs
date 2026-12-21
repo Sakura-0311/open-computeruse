@@ -9,7 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
 
-namespace GeminiMcpDesktop
+namespace OpenComputerUseDesktop
 {
     public enum FullAccessMode
     {
@@ -80,7 +80,7 @@ namespace GeminiMcpDesktop
                 McpEndpointSettings loadedEndpoint;
                 return endpoint != null && root != null && McpEndpoint.TryLoad(root, out loadedEndpoint) &&
                     File.Exists(Path.Combine(root, ".venv", "Scripts", "python.exe")) &&
-                    File.Exists(Path.Combine(root, "src", "gemini_computer_use", "__main__.py")) &&
+                    File.Exists(Path.Combine(root, "src", "open_computeruse", "__main__.py")) &&
                     File.Exists(ShimPath);
             }
         }
@@ -203,7 +203,7 @@ namespace GeminiMcpDesktop
             {
                 FileName = ShimPath,
                 Arguments = FullAccessShim.Argument + " \"" +
-                    Path.Combine(root, ".venv", "Scripts", "python.exe") + "\" -m gemini_computer_use serve --access-mode full",
+                    Path.Combine(root, ".venv", "Scripts", "python.exe") + "\" -m open_computeruse serve --access-mode full",
                 WorkingDirectory = root,
                 // The shim allocates the visible console the backend requires and re-enables
                 // CTRL+C inside it; a piped or hidden console would fail the backend's gates.

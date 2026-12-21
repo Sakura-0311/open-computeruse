@@ -143,7 +143,7 @@
   "explain.full_exited": "Service Accès complet arrêté. Consultez la fenêtre console.",
   "explain.full_default": "Impossible de démarrer l'instance Accès complet.",
   "address.title": "Adresse MCP",
-  "address.hint_safe": "Collez cette adresse dans la configuration MCP de Gemini.",
+  "address.hint_safe": "Collez cette URL dans les paramètres MCP de votre client.",
   "address.hint_full": "L'entrée HTTPS partagée est vérifiée après le lancement.",
   "address.hint_full_connected": "Entrée HTTPS partagée vérifiée ; prête à être affichée ou copiée.",
   "address.hint_full_checking": "Vérification de l'entrée HTTPS partagée.",

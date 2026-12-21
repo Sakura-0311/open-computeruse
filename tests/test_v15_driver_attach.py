@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from gemini_computer_use.browser import BrowserError, IsolatedBrowser, _driver_stderr_log
+from open_computeruse.browser import BrowserError, IsolatedBrowser, _driver_stderr_log
 
 
 class FakeDriver:
@@ -48,7 +48,7 @@ class DriverAttachRetry(unittest.TestCase):
 
     def test_a_single_early_exit_is_retried_and_succeeds(self):
         factory, drivers = make_factory(1)
-        with patch("gemini_computer_use.browser.time.sleep") as sleep:
+        with patch("open_computeruse.browser.time.sleep") as sleep:
             driver, started = self.browser._attach_driver(factory)
         self.assertEqual(started, "started-1")
         self.assertEqual(len(drivers), 2, "a fresh driver object is used for the retry")
@@ -56,7 +56,7 @@ class DriverAttachRetry(unittest.TestCase):
 
     def test_a_persistent_exit_becomes_one_actionable_error(self):
         factory, drivers = make_factory(5)
-        with patch("gemini_computer_use.browser.time.sleep"):
+        with patch("open_computeruse.browser.time.sleep"):
             with self.assertRaises(BrowserError) as caught:
                 self.browser._attach_driver(factory)
         self.assertEqual(caught.exception.code, "driver_unavailable")
@@ -65,7 +65,7 @@ class DriverAttachRetry(unittest.TestCase):
 
     def test_an_unrelated_failure_is_not_retried(self):
         factory, drivers = make_factory(5, message="Executable doesn't exist at chrome.exe")
-        with patch("gemini_computer_use.browser.time.sleep") as sleep:
+        with patch("open_computeruse.browser.time.sleep") as sleep:
             with self.assertRaises(Exception) as caught:
                 self.browser._attach_driver(factory)
         self.assertEqual(str(caught.exception), "Executable doesn't exist at chrome.exe")

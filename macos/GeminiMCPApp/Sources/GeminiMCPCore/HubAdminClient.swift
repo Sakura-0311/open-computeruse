@@ -231,6 +231,7 @@ public final class HubAdminClient: Sendable {
                 .appendingPathComponent("Library/Application Support", isDirectory: true)
         let fm = FileManager.default
         let canonical = appSupport.appendingPathComponent("OpenComputerUse", isDirectory: true)
+        // Read the previous profile until the daemon has migrated its state.
         let legacy = appSupport.appendingPathComponent("GeminiComputerUseMCP", isDirectory: true)
         if fm.fileExists(atPath: canonical.appendingPathComponent("hub-runtime.json").path) || fm.fileExists(atPath: canonical.path) {
             return canonical

@@ -18,11 +18,11 @@ from unittest.mock import MagicMock, patch
 import uvicorn
 
 from desktop_smoke import Client, fixture_approvals, use_fixture_observer
-from gemini_computer_use.browser import BrowserError, CdpAttachedBrowser, _ElementRef, _SnapshotState, validate_cdp_url
-from gemini_computer_use.core import Controls
-from gemini_computer_use.full_access import FullAccess
-from gemini_computer_use.server import create_app
-from gemini_computer_use.state import LocalState
+from open_computeruse.browser import BrowserError, CdpAttachedBrowser, _ElementRef, _SnapshotState, validate_cdp_url
+from open_computeruse.core import Controls
+from open_computeruse.full_access import FullAccess
+from open_computeruse.server import create_app
+from open_computeruse.state import LocalState
 from test_phase1_speed_token_opt import RichUIAObserver
 from test_phase2_playbooks_and_adaptive_wait import _FakeForegroundGuard
 
@@ -290,8 +290,8 @@ def test_playbook_hint_fires_once_at_5_steps_and_schema_stays_11_tools() -> None
             client = Client(port, state.token())
             with (
                 fixture_approvals(),
-                patch("gemini_computer_use.desktop.send_input", return_value=1),
-                patch("gemini_computer_use.batch_control.ForegroundGuard", _FakeForegroundGuard),
+                patch("open_computeruse.desktop.send_input", return_value=1),
+                patch("open_computeruse.batch_control.ForegroundGuard", _FakeForegroundGuard),
             ):
                 raw_sel = client.result("tools/call", {"name": "select_and_observe", "arguments": {"target": "foreground"}})
                 meta = json.loads(raw_sel["content"][0]["text"])

@@ -56,7 +56,7 @@ def fixture_window(*, virtual_tree=False, native_text=(), render_dpi=96, owned_p
             user.TranslateMessage(ct.byref(message))
             user.DispatchMessageW(ct.byref(message))
 
-    root = make("STATIC", "Gemini MCP synthetic performance fixture", 0x00CF0000, (100, 100, 640, 480))
+    root = make("STATIC", "Open Computer Use synthetic performance fixture", 0x00CF0000, (100, 100, 640, 480))
     font = None
     popup = None
     try:
@@ -86,7 +86,7 @@ def fixture_window(*, virtual_tree=False, native_text=(), render_dpi=96, owned_p
                      root, control_id=100 + row)
         user.ShowWindow(root, 4)  # SW_SHOWNOACTIVATE
         if owned_popup:
-            popup = make("STATIC", "Gemini MCP owned test popup", 0x00CF0000, (120, 120, 320, 160), root)
+            popup = make("STATIC", "Open Computer Use owned test popup", 0x00CF0000, (120, 120, 320, 160), root)
             make("STATIC", "Popup-only fixture", child, (12, 12, 240, 24), popup, control_id=200)
             user.ShowWindow(popup, 4)
         pump()
@@ -155,7 +155,7 @@ def make_virtual_tree(user, make, root):
 
 
 def verify_native_uia_scope():
-    from gemini_computer_use.windows import WindowsObserver, _automation
+    from open_computeruse.windows import WindowsObserver, _automation
 
     observer = WindowsObserver()
     with fixture_window(owned_popup=True) as (hwnd, call, _):
@@ -182,7 +182,7 @@ def verify_native_uia_scope():
 def benchmark_uia(samples):
     from inspect import signature
 
-    from gemini_computer_use.windows import WindowsObserver, _automation
+    from open_computeruse.windows import WindowsObserver, _automation
 
     walk = WindowsObserver._walk_ui
     supports_filter = "include_offscreen" in signature(walk).parameters
@@ -225,7 +225,7 @@ def milliseconds(operation, *args, **kwargs):
 
 
 def wire_image(frame, metadata, image_format):
-    from gemini_computer_use import server
+    from open_computeruse import server
 
     pack = getattr(server, "prepare_desktop_screenshot", None)
     if pack is None:
@@ -252,16 +252,16 @@ def summarize(samples, names):
 def benchmark(samples, *, capture_only=False):
     from importlib.util import find_spec
 
-    from gemini_computer_use.capture_worker import wgc_available
-    from gemini_computer_use.ocr_worker import OcrWorker
-    from gemini_computer_use.windows import WindowsObservationError, WindowsObserver
+    from open_computeruse.capture_worker import wgc_available
+    from open_computeruse.ocr_worker import OcrWorker
+    from open_computeruse.windows import WindowsObservationError, WindowsObserver
     from ocr_smoke import fixture_frame
 
     observer = WindowsObserver()
     if not observer.is_interactive() or not wgc_available():
         raise RuntimeError("An interactive desktop with Windows Graphics Capture is required.")
     supported = ["png"]
-    if find_spec("gemini_computer_use.image_encoding") is not None:
+    if find_spec("open_computeruse.image_encoding") is not None:
         supported.extend(("webp", "jpeg"))
     capture_worker = getattr(observer, "capture_worker", None)
     default_format = None if capture_worker is not None else ("webp" if "webp" in supported else "png")

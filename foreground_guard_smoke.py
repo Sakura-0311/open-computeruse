@@ -7,10 +7,10 @@ from threading import Event, Thread
 from time import perf_counter
 from unittest.mock import patch
 
-from gemini_computer_use import foreground_guard as native
-from gemini_computer_use.foreground_guard import ForegroundGuard, InputTarget, input_target
-from gemini_computer_use.input_devices import ActionRejected, drag_events, send_input
-from gemini_computer_use.windows import WindowsObserver, _client_bounds
+from open_computeruse import foreground_guard as native
+from open_computeruse.foreground_guard import ForegroundGuard, InputTarget, input_target
+from open_computeruse.input_devices import ActionRejected, drag_events, send_input
+from open_computeruse.windows import WindowsObserver, _client_bounds
 from p1_performance_smoke import fixture_window
 
 
@@ -70,9 +70,9 @@ def interruption_sample(rect, *, escape):
     worker = Thread(target=simulate, daemon=True)
     worker.start()
     try:
-        with patch("gemini_computer_use.input_devices.ForegroundGuard", return_value=guard), \
-                patch("gemini_computer_use.input_devices.user32.GetAsyncKeyState", return_value=0), \
-                patch("gemini_computer_use.input_devices._inject", side_effect=inject):
+        with patch("open_computeruse.input_devices.ForegroundGuard", return_value=guard), \
+                patch("open_computeruse.input_devices.user32.GetAsyncKeyState", return_value=0), \
+                patch("open_computeruse.input_devices._inject", side_effect=inject):
             try:
                 send_input(drag_events([(x, 40) for x in range(20, 140, 10)], [0, 0, 200, 100]))
             except ActionRejected as error:

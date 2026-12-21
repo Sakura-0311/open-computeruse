@@ -4,9 +4,9 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock
 
-from gemini_computer_use.browser import BrowserError
-from gemini_computer_use.core import Controls
-from gemini_computer_use.browser_host_client import HostedBrowser, select_browser
+from open_computeruse.browser import BrowserError
+from open_computeruse.core import Controls
+from open_computeruse.browser_host_client import HostedBrowser, select_browser
 
 
 def _controls(browser):

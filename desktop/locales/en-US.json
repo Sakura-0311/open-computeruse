@@ -143,7 +143,7 @@
   "explain.full_exited": "Full Access service exited. Check console window output and retry.",
   "explain.full_default": "Full Access instance failed to start.",
   "address.title": "MCP Endpoint URL",
-  "address.hint_safe": "Paste this URL into your Open Computer Use configuration.",
+  "address.hint_safe": "Paste this URL into your client’s MCP settings.",
   "address.hint_full": "The shared HTTPS endpoint is checked after Full Access starts.",
   "address.hint_full_connected": "Paste this URL into your remote MCP client. Reveal or copy below.",
   "address.hint_full_checking": "Checking shared HTTPS endpoint.",

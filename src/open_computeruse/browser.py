@@ -146,7 +146,7 @@ def _driver_ended_early(error: BaseException) -> bool:
 
 
 def _driver_log_path() -> Path:
-    return Path(tempfile.gettempdir()) / "gemini-computer-use" / "browser-driver.log"
+    return Path(tempfile.gettempdir()) / "open-computeruse" / "browser-driver.log"
 
 
 @contextmanager

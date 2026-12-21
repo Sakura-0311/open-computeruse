@@ -1,12 +1,12 @@
 # Open Computer Use MCP (v3.4.0) — Schnellstartanleitung
 
-> Standardsprache dieses Pakets: **Deutsch (`de-DE`)** über `package-locale.json`. Sie können die Sprache jederzeit oben rechts in `Gemini MCP.exe` wechseln; Ihre Auswahl wird unter `%LOCALAPPDATA%\GeminiComputerUseMCP\` gespeichert.
+> Standardsprache dieses Pakets: **Deutsch (`de-DE`)** über `package-locale.json`. Sie können die Sprache jederzeit oben rechts in `Open Computer Use.exe` wechseln; Ihre Auswahl wird unter `%LOCALAPPDATA%\OpenComputerUse\` gespeichert.
 
 ## 1. Schnellstart (Desktop-Konsole & Remote-HTTPS)
 
 1. Entpacken Sie das Archiv in ein dauerhaftes Verzeichnis.
 2. Führen Sie `install.ps1` in PowerShell aus (oder `uv sync`), um `.venv` einzurichten.
-3. Starten Sie **`Gemini MCP.exe`**, wählen Sie **Sicherer Alltag** (Standard) oder **Vollzugriff** und klicken Sie auf **MCP starten**.
+3. Starten Sie **`Open Computer Use.exe`**, wählen Sie **Sicherer Alltag** (Standard) oder **Vollzugriff** und klicken Sie auf **MCP starten**.
 4. Klicken Sie auf **URL kopieren** und fügen Sie den HTTPS-Endpunkt in Gemini ein.
 
 ### Lokaler `--stdio`-Modus (Claude Desktop / Cursor / Codex)
@@ -14,7 +14,7 @@
 ```json
 {
   "mcpServers": {
-    "gemini-computer-use": {
+    "open-computeruse": {
       "command": "open-computeruse",
       "args": ["--stdio"]
     }
@@ -24,7 +24,7 @@
 
 ## 2. Tunnel & OAuth 2.1
 
-- Tunnel-Daten liegen unter `.state/`, während **OAuth-2.1-Clients (`oauth-clients.json`), Sprachpräferenz und Update-Status dauerhaft in `%LOCALAPPDATA%\GeminiComputerUseMCP\` gesichert werden**.
+- Tunnel-Daten liegen unter `.state/`, während **OAuth-2.1-Clients (`oauth-clients.json`), Sprachpräferenz und Update-Status dauerhaft in `%LOCALAPPDATA%\OpenComputerUse\` gesichert werden**.
 - Sichere Updates prüfen `SHA256SUMS.txt` und überschreiben niemals Benutzerdaten oder OAuth-Zugänge.
 
 ## 3. Sicherheitsgrenzen
@@ -34,8 +34,8 @@
 
 ## 4. Fehlerbehebung
 
-- **Port belegt**: Beenden Sie vorab laufende `Gemini MCP.exe`- oder Python-Prozesse.
-- **Update-Protokoll**: Siehe `%LOCALAPPDATA%\GeminiComputerUseMCP\update.log`.
+- **Port belegt**: Beenden Sie vorab laufende `Open Computer Use.exe`- oder Python-Prozesse.
+- **Update-Protokoll**: Siehe `%LOCALAPPDATA%\OpenComputerUse\update.log`.
 
 ## Domainloser Erweiterungsmodus (Tailscale Funnel)
 
@@ -43,4 +43,4 @@ Ohne eigene Domain oder VPS erhalten Sie über Tailscale Funnel eine feste öffe
 
 1. Installieren und melden Sie Tailscale auf diesem PC an.
 2. Aktivieren Sie HTTPS und Funnel für diesen Knoten in der Tailscale-Adminkonsole.
-3. Starten Sie den lokalen Dienst in `Gemini MCP.exe`, aktivieren Sie **Domainloser Erweiterungsmodus (Tailscale Funnel)** und kopieren Sie die URL.
+3. Starten Sie den lokalen Dienst in `Open Computer Use.exe`, aktivieren Sie **Domainloser Erweiterungsmodus (Tailscale Funnel)** und kopieren Sie die URL.

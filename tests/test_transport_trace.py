@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock, patch
 from connector_smoke import REQUEST_ID, trace_rows
 from desktop_smoke import Client
 from p0_rollback_smoke import stage
-from gemini_computer_use.server import BearerGate, Controls
-from gemini_computer_use.state import LocalState, TRANSPORT_TRACE_LINE_BYTES
-from gemini_computer_use.transport_trace import TransportTrace
+from open_computeruse.server import BearerGate, Controls
+from open_computeruse.state import LocalState, TRANSPORT_TRACE_LINE_BYTES
+from open_computeruse.transport_trace import TransportTrace
 
 
 @contextmanager
@@ -38,7 +38,7 @@ def listener(trace: bool | None):
 
 class TraceListenerTests(TestCase):
     def test_disabled_is_silent_in_both_pools_and_preserves_google_status(self):
-        with (patch("gemini_computer_use.server.TransportTrace") as tracer, listener(None) as (state, port)):
+        with (patch("open_computeruse.server.TransportTrace") as tracer, listener(None) as (state, port)):
             for user_agent in (None, "Google"):
                 client = Client(port, state.token(), user_agent=user_agent)
                 status, headers, _ = client.request("POST", "tools/call", {"name": "get_status"})
@@ -92,7 +92,7 @@ class TraceListenerTests(TestCase):
                     self.assertIn(fresh.request("DELETE")[0], (200, 204))
 
     def test_idle_timeout_correlates_with_both_pools_and_not_with_delete(self):
-        with (patch("gemini_computer_use.server.MCP_TRANSPORT_IDLE_SECONDS", 0.5),
+        with (patch("open_computeruse.server.MCP_TRANSPORT_IDLE_SECONDS", 0.5),
               self.assertLogs("mcp.server.streamable_http_manager", level="INFO") as logs,
               listener(True) as (state, port)):
             ordinary = Client(port, state.token())

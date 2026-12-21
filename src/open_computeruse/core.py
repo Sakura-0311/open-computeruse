@@ -97,10 +97,12 @@ class Controls:
             if env_db:
                 coordination_db_path = Path(env_db).expanduser().resolve()
             else:
+                from .state_migration import LEGACY_FULL_ACCESS_DIR_NAME, NEW_FULL_ACCESS_DIR_NAME
                 resolved_state = state.folder.resolve()
                 prod_user = default_user_data_dir().resolve()
                 repo_state = (Path(__file__).resolve().parents[2] / ".state").resolve()
-                if resolved_state in {prod_user, repo_state} or resolved_state.parent.name == "GeminiComputerUse-FullAccess":
+                if (resolved_state in {prod_user, repo_state} or
+                        resolved_state.parent.name in {NEW_FULL_ACCESS_DIR_NAME, LEGACY_FULL_ACCESS_DIR_NAME}):
                     coordination_db_path = prod_user / "coordination.db"
                 else:
                     coordination_db_path = state.folder / "coordination.db"
