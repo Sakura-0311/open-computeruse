@@ -22,7 +22,14 @@ PLACEHOLDER_RE = re.compile(r"\{\d+\}")
 
 class I18nAndPackagingTests(unittest.TestCase):
     def test_release_version_consistency(self):
-        version = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+        pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        version = pyproject["project"]["version"]
+        self.assertEqual(pyproject["project"]["license"], "LicenseRef-MITNC-1.0")
+        self.assertEqual(pyproject["project"]["license-files"], ["LICENSE"])
+        license_text = (REPO_ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn("MIT + NO CLAUDE License (MITNC-1.0)", license_text)
+        self.assertIn("Copyright (c) 2026 Sakura-0311", license_text)
+        self.assertIn("Upstream & Third-Party Notices", license_text)
         self.assertRegex(version, r"^\d+\.\d+\.\d+$")
         registry = json.loads((REPO_ROOT / "server.json").read_text(encoding="utf-8"))
         self.assertEqual(registry["version"], version)

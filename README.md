@@ -8,7 +8,7 @@ Python now uses `open_computeruse`. The old import `gemini_computer_use` forward
 
 **Also available for macOS (Beta) — see Downloads below.**
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Sakura-0311/open-computeruse)](https://github.com/Sakura-0311/open-computeruse/releases/latest)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010--11-blue)
 [![macOS Beta](https://img.shields.io/badge/macOS-Beta-lightgrey)](https://github.com/Sakura-0311/open-computeruse/releases/latest)

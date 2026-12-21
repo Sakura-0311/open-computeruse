@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.25"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,7 +8,8 @@ version = "3.5.0"
 description = "Cross-platform Computer Use MCP (Windows & macOS) with a lean tool profile, local OCR, Playbook replay, CDP browser bridge & OAuth 2.1"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
-license = { text = "MIT" }
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
 authors = [{ name = "Sakura-0311" }]
 keywords = ["mcp", "windows", "macos", "computer-use", "automation", "oauth2"]
 dependencies = [
