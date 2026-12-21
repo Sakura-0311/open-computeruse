@@ -60,6 +60,7 @@ namespace OpenComputerUseDesktop
         private readonly Button pause = Button("pause");
         private readonly Button stop = Button("stop");
         private readonly Button settings = Button("settings");
+        private readonly Button templatesBtn = Button("templates");
         private readonly Button pinSubtitle = Button("subtitle_pin");
         private readonly Button micBtn = Button("mic");
         private readonly WaveformMeter waveform = new WaveformMeter();
@@ -175,7 +176,8 @@ namespace OpenComputerUseDesktop
             close.ToolTip = T("close");
             close.FontSize = 16;
             close.Click += delegate { Close(); };
-            var tools = Row(pinSubtitle, settings, close);
+            var tools = Row(templatesBtn, pinSubtitle, settings, close);
+            templatesBtn.Click += delegate { ShowTemplatesMenu(); };
             DockPanel.SetDock(tools, Dock.Right);
             header.Children.Add(tools);
             var grip = Label("⠿   " + Title);
@@ -633,6 +635,34 @@ namespace OpenComputerUseDesktop
             }
             if (config.Visibility != Visibility.Visible && cancel == null)
                 ShowMain();
+        }
+
+        internal void RunTemplate(TaskTemplate tpl)
+        {
+            string errKey;
+            if (!SidekickTemplateStore.ValidateTemplate(tpl, out errKey))
+            {
+                SetStatus("rejected", I18n.T("sidekick." + errKey));
+                return;
+            }
+            if (cancel != null) return;
+            instruction.Text = tpl.Prompt;
+            Begin(false);
+        }
+
+        private void ShowTemplatesMenu()
+        {
+            var menu = new ContextMenu();
+            var items = SidekickTemplateStore.LoadAll(I18n.CurrentLocale);
+            for (int i = 0; i < items.Count; i++)
+            {
+                TaskTemplate tpl = items[i];
+                var mi = new MenuItem { Header = tpl.Name };
+                mi.Click += delegate { RunTemplate(tpl); };
+                menu.Items.Add(mi);
+            }
+            menu.PlacementTarget = templatesBtn;
+            menu.IsOpen = true;
         }
 
         internal void PreviewSubtitle(string text)

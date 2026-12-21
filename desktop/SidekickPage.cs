@@ -136,7 +136,9 @@ namespace OpenComputerUseDesktop
         internal event Action<SidekickSettings, PlannerSettings, VoiceSettings, SubtitleSettings> SettingsChanged;
         internal event Action<string> SubtitlePreviewRequested;
         internal event Action OpenBarRequested;
+        internal event Action<TaskTemplate> RunTemplateRequested;
         internal event Func<bool> IsBarOpenQuery;
+        private TemplatesSectionView templatesView;
 
         private static string T(string key) { return I18n.T("sidekick." + key); }
         private static Brush BrushOf(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
@@ -755,6 +757,11 @@ namespace OpenComputerUseDesktop
             recBody.Children.Add(retRow);
             rootStack.Children.Add(MakeCard(recBody));
 
+            templatesView = new TemplatesSectionView();
+            templatesView.RunTemplateRequested += delegate(TaskTemplate tpl) {
+                if (RunTemplateRequested != null) RunTemplateRequested(tpl);
+            };
+            ExtraSectionsHost.Children.Add(templatesView);
             rootStack.Children.Add(ExtraSectionsHost);
         }
 
@@ -936,6 +943,7 @@ namespace OpenComputerUseDesktop
                 retentionCombo.ItemsSource = retItems;
                 retentionCombo.SelectedIndex = rIdx >= 0 ? rIdx : 3;
                 openLogsBtn.Content = T("open_logs");
+                if (templatesView != null) templatesView.ApplyLanguage();
             }
             finally
             {

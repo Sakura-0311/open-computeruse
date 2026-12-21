@@ -495,6 +495,17 @@ namespace OpenComputerUseDesktop
             sidekickPage = new SidekickPage(sidekickSettings);
             sidekickPage.IsBarOpenQuery += delegate { return textBar != null; };
             sidekickPage.OpenBarRequested += delegate { OpenSidekickBar(); };
+            sidekickPage.RunTemplateRequested += delegate(TaskTemplate tpl) {
+                if (!sidekickSettings.Enabled)
+                {
+                    sidekickSettings.Enabled = true;
+                    try { sidekickSettings.Save(); } catch { }
+                    sidekickPage.SyncExternalSettings(sidekickSettings, null, null, null);
+                }
+                OpenSidekickBar();
+                UpdateSidekickStatusPill();
+                if (textBar != null) textBar.RunTemplate(tpl);
+            };
             sidekickPage.SubtitlePreviewRequested += delegate(string sample) { ShowSubtitlePreview(sample); };
             sidekickPage.SettingsChanged += delegate(SidekickSettings sk, PlannerSettings pl, VoiceSettings vo, SubtitleSettings sub)
             {
