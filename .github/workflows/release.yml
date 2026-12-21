@@ -217,25 +217,29 @@ jobs:
           prerelease: false
           make_latest: true
           body: |
-            ## What's new in v3.5.0
+            ## What's new in v3.6.0
 
-            **Recommended update for Windows users of local agents and public tunnels.** The approval boundary stays local; macOS remains Beta.
+            **Skydive Phase 2 for Windows.** Adds voice input, multi-step tasks, the top-of-screen subtitle layer, Guide visual annotations, the installer crash fix, MITNC-1.0 licensing, and Qoder CN config verification. macOS remains Beta.
 
-            - **A — Rename:** the Python import is now open_computeruse (PyPI: open-computeruse). The legacy import is a one-release compatibility shim; the canonical executable is Open Computer Use.exe. The old executable is no longer packaged; existing local configuration is migrated/preserved.
-            - **B — Text bar POC (Windows):** choose a planning model/API key or local agent. One step observes, proposes, obtains local approval, executes at most once and checks the result; Pause/Stop invalidate stale candidates and human input can take over. API keys use DPAPI; screenshot forwarding is opt-in.
-            - **Optional saved grants:** disabled by default. Grants are scoped by exact app path/hash, operation, risk, source and boundary, with 30 days as the default duration when granted. They survive reboot, can be reviewed/revoked in the grant manager, and high-risk actions still require individual approval.
-            - **Public tunnel:** three consecutive misses (3 s timeout, 30/10 s polling), up to eight jittered exponential retries, verified automatic Tailscale Funnel fallback when available, system/environment proxy awareness, readable failure categories, timestamped local tunnel log and 20 s SSH keepalive with resume recovery. Funnel requires prior Tailscale sign-in and Funnel permission; a verified new address is shown for reconnecting clients.
-            - **Limitations:** real mixed-DPI dual-monitor testing was unavailable (single display); voice and Guide belong to the next text-bar phase. MIT remains the license; MITNC and a separately verified installer-window crash fix are **not included** in this release.
+            - **A — Voice input:** hold-to-talk and global hotkey (`Ctrl+Shift+Space`) in the floating bar with waveform feedback and states (listening / recognizing / planning / executing / awaiting confirmation / stopped). Users explicitly choose local offline Whisper (`--extra voice`, on-demand download, default) or their own cloud API key (DPAPI-protected, explicit audio destination notice). Echoes recognized text before execution; multilingual stop phrases (10 languages, normalized & case-insensitive) interrupt through the shared Stop barrier, and recognition language follows the UI locale.
+            - **B — Multi-step tasks:** step plan and `X/Y` progress in the floating bar; every step runs observe → candidate → approval gate → execute → post-observe evidence. Low/medium steps within saved grants continue automatically; high-risk (L3) actions stop for individual confirmation. Human takeover pauses and requires explicit resume; uncertain outcomes are marked for re-observation without blind retry.
+            - **C — Top-of-screen subtitle layer:** click-through, no-activate, excluded from capture (`WDA_EXCLUDEFROMCAPTURE`), top-center rounded pill with configurable font size, opacity and pin mode. Streams spoken step updates, pure Q&A (zero desktop actions), mid-task questions without interrupting tasks, and concise conclusions with full details in the bar expander. Redacts secrets, tokens and full paths; high-risk captions match the native confirmation dialog without inducing approval.
+            - **D — Guide overlay:** box/arrow preview linked with the subtitle, confirm-before-execute, excluded from capture, and auto-invalidated when the target moves.
+            - **DPI fix:** switches UIA point hit-testing and WGC checks to physical coordinates so 125% DPI clicks hit the observed target reliably.
+            - **Queued items:** `install.ps1` now pauses on failure, writes `.state/install.log`, and adds a view-log button in the console; license switches to official `MITNC-1.0` (`LicenseRef-MITNC-1.0`, upstream MIT notices preserved); Qoder CN config path confirmed as `~/.qoder-cn/settings.json` with the experimental label removed.
+            - **Limitations:** single physical display environment — mixed-DPI dual-monitor placement is covered by geometry unit tests rather than physical dual monitors; physical human-hand takeover testing was not performed automatically (hook health and injected/non-injected paths verified on the `default` desktop).
 
-            ## 本版更新（v3.5.0）
+            ## 本版更新（v3.6.0）
 
-            **建议使用 Windows 本地 Agent 或公网隧道的用户升级。** 授权边界仍在本机；macOS 保持 Beta。
+            **Windows Skydive 第二阶段正式版。** 新增语音输入、多步任务、屏幕顶部字幕层、Guide 视觉标注，并合入一键安装闪退修复、MITNC-1.0 协议切换与 Qoder 国内版去实验性。macOS 保持 Beta。
 
-            - **A 正式改名：** Python 包导入改为 open_computeruse（PyPI：open-computeruse），旧名 shim 保留一版。发行包仅含正式 Open Computer Use.exe，不再包含旧 EXE 别名；升级保留原本地配置。
-            - **B 文本悬浮栏 POC（Windows）：** 支持自选规划模型/API key 或本地 Agent，单步完成观察、提议、授权、执行一次与检查结果。暂停/停止使旧候选失效，真人操作可接管；API key 使用 DPAPI 保护，截图外发需主动开启。
-            - **长期授权：** 默认关闭，开启后按应用绝对路径及哈希、动作、风险、来源和边界批准，默认期限 30 天，重启保留，管理页可查看、撤销；高风险仍逐次确认。
-            - **公网隧道 7 项优化：** 探活三连失败才判断线（3 秒超时，正常/失败间隔 30/10 秒）、最多 8 次指数退避带抖动、可用时自动降级至已验证 Funnel、感知系统与环境代理、失败原因说人话、带时间戳的本地隧道日志、20 秒 SSH 保活和唤醒恢复。Funnel 需提前登录并授权 Tailscale，切换成功后显示新地址供客户端重连。
-            - **已知限制：** 单屏环境，未完成混合 DPI 双屏真机测试；悬浮栏语音、Guide 属于第二版。仍采用 MIT；MITNC 协议及独立验收的安装窗口闪退修复**未包含**。
+            - **A 语音输入：** 悬浮栏支持按住说话与全局热键（`Ctrl+Shift+Space`），带波形反馈和状态显示。识别路线由用户明选（默认本地离线 Whisper，按需下载；或自填云端 API key，DPAPI 保护并明示音频去向）。识别结果先回显再执行，支持 10 种语言停止口令归一化匹配（不区分大小写，含防误触发近似词），识别语言跟随界面语言设置。
+            - **B 多步任务：** 悬浮栏显示步骤计划与 `X/Y` 进度，每步走观察→候选→授权门→执行→后观察证据记录。长期授权内的低中风险步骤自动继续，高风险（L3）单独确认；人工接管暂停后需确认恢复；结果不明标待确认靠重新观察解决，不盲重试。
+            - **C 屏幕顶部字幕层：** 鼠标穿透、不抢焦点、不进观察截图（`WDA_EXCLUDEFROMCAPTURE`），支持开关、字号、透明度与常显。支持流式播报、纯问答零动作、中途插问不中断任务、长回答摘要配悬浮栏详情；过滤密码/令牌/完整路径，高风险提示与确认框一致且不诱导批准。
+            - **D Guide 视觉标注：** 框选/箭头预览并与字幕联动，用户确认后执行，不进截图，目标移动自动失效。
+            - **125% DPI 修复：** 为 UIA 点选命中和 WGC 检查补上物理坐标上下文，解决高分屏点击偏移导致的 `control_changed`。
+            - **排队项清理：** `install.ps1` 失败停住并写入 `.state/install.log`，控制台新增查看日志按钮；协议切换为官方 `MITNC-1.0`（`LicenseRef-MITNC-1.0`，保留上游 MIT 归属说明）；确认 Qoder 国内版加载 `~/.qoder-cn/settings.json` 并移除实验性标注。
+            - **已知限制：** 本机仅接单屏，混合 DPI 与负坐标副屏由几何单测覆盖，未做物理双屏实测；自动化验收未由真人手按物理键鼠（已在 `default` 桌面验证 `ForegroundGuard` 钩子健康及非注入事件触发路径）。
 
             ---
 

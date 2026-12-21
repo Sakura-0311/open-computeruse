@@ -1,11 +1,11 @@
 # 3.6 候选验收记录（Skydive 第二阶段，Windows，2026-12-21）
 
-此文记录 `feature/v3.6.0-skydive-phase2` 本地候选分支（基于 `v3.5.0` / `7e91e1b`），**未改版本号、未推送、未打标签、未发版**。待用户审阅确认后再做发版提交与发布。
+此文记录 `v3.6.0` 正式发版候选（基于 `v3.5.0` / `7e91e1b`）。**已完成 `default` 桌面全量回归门禁（`548 passed, 0 failed`）并按用户确认进入发版。**
 
 QA 产物保留在仓库同级 `ocu-qa/v360/`，不提交到仓库。
 
-- 候选桌面程序：`Open Computer Use.exe`（`1,063,424` 字节，SHA-256 `F111358AFD90416283F50B58C80337B8D9600F582D2767AFEC31ACB5081D7868`）
-- 全量回归报告（`exebox-*`，早于 `a531e47` / `efcfc14`）：`ocu-qa/v360/full-regression.xml`（`81,756` 字节，SHA-256 `17801B52B2775AEDF308FB541B6BBBAAE7CA7D9ED931C128624C214AD9943B01`）
+- 正式桌面程序：`Open Computer Use.exe`（`3.6.0.0`，`1,063,424` 字节，SHA-256 `924F0130084C4F81C521ACCCC64D4CF2FCA6AF603867AA32820D47BE54B9576A`）
+- **最终 `default` 桌面全量回归报告**：`ocu-qa/v360/v360-full-gate.xml`（SHA-256 `BDBF4A71F35B79B473733FDDC692B3759F14CA89D97F14E0C394CA472B259245`）
 - `default` 桌面验收数据：`ocu-qa/v360/v360-acceptance.json`（`3,569` 字节，SHA-256 `D19E1735E8E95BB2155140319B1C381648BCED962D71B438E2A6BE938495DE7B`）
 - `default` 桌面门禁日志：`ocu-qa/v360/default-desktop-gate.log`（`33,148` 字节，SHA-256 `38EDFD18B8AEA68E09B27970AAE1969EAE888D907DB9CBE91C8E828279FBCFBA`）
 
@@ -24,6 +24,8 @@ QA 产物保留在仓库同级 `ocu-qa/v360/`，不提交到仓库。
 | `c461be4` | 记录 3.6.0 初始真机验收结果与分段时延数据 |
 | `a531e47` | 补齐多语言停止口令归一化匹配，并让语音识别语言跟随界面语言（覆盖 10 种语言） |
 | `efcfc14` | 修复 125% DPI 下 UIA 点选命中未切换物理坐标上下文的问题（`default` 桌面验收发现的真问题） |
+| `27faaf8` | 更新 3.6.0 default 桌面实测验收记录与哈希 |
+| `80ba212` | 让语音单测在未安装 `voice` 依赖的 CI 环境也能稳定通过 |
 
 ## 逐项验收结论与边界
 
@@ -64,14 +66,13 @@ QA 产物保留在仓库同级 `ocu-qa/v360/`，不提交到仓库。
 
 ## 回归测试与门禁结果
 
-1. **`default` 桌面 `PromptFreeStartTests` 门禁（`tests/test_v15_phase24_policy.py`）**
-   - 命令：`uv run --frozen --extra ocr --extra browser --extra capture --extra voice --with pytest --with pyyaml python -m pytest tests/test_v15_phase24_policy.py -q --tb=short`
-   - 结果：**`6 passed in 0.92s`（`POLICY_EXIT=0`）**。此前在 `exebox-*` 下失败的 3 项已全部在真实 `default` 桌面通过。
-2. **`efcfc14`（`windows.py` 125% DPI 修复）后定向回归**
-   - 命令：`pytest tests/test_ui_tree.py tests/test_foreground_guard.py tests/test_text_step.py tests/test_subtitle_and_filter.py tests/test_multistep_and_qa.py tests/test_guide_overlay.py tests/test_voice_stt.py -q --tb=short`
-   - 结果：**`32 passed, 121 subtests passed in 3.12s`**（1 条既有 `PytestCollectionWarning: TestGuard`）。
-3. **此前全量回归（`exebox-*`，早于 `a531e47` / `efcfc14`）**
-   - 结果：`544 passed, 330 subtests passed, 1 skipped (macOS), 3 failed`（耗时 219.65s），唯一 3 项失败即上述 `PromptFreeStartTests` 的 `desktop_unavailable`。
+1. **最终发版门禁：`default` 桌面完整本地回归（`v3.6.0`）**
+   - 命令：`uv run --frozen --extra ocr --extra browser --extra capture --extra voice --with pytest --with pyyaml python -m pytest tests -q --tb=short`
+   - 结果：**`548 passed, 1 skipped (macOS), 1 warning (TestGuard), 405 subtests passed in 201.89s`（`FULL_EXIT=0`）**。
+   - 含普通用户原生 Shell、本地 P1 回滚基线（26 个历史源码仅本机保留）、`PromptFreeStartTests`、多语言停止口令、125% DPI 修复及 `v3.6.0` 版本一致性与打包校验。
+2. **此前 `default` 桌面专项验证**
+   - `PromptFreeStartTests`：`6 passed in 0.92s`（`POLICY_EXIT=0`）。
+   - `test_i18n_and_packaging.py`：`6 passed in 19.40s`；`uv build` 产出 wheel 与 sdist 均正常。
 
 > 备注：`default-desktop-gate.log` 中 `run_v360_acceptance.py` 尾部有 `TextSteps.watch()` 的 `LeaseExpired` 未捕获警告，原因是验收脚本的 `LocalControls.run` 桩未像真实 `ControlService.run` 那样将 `LeaseExpired` 转译为 `ExecutionError`，不影响生产路径与断言结果（`ACC_EXIT=0`）。
 
