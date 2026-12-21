@@ -148,12 +148,23 @@ class EgoReadOnlyBrowser:
 if (task.name !== {name} || task.ownership !== 'agent' || !Number.isSafeInteger(task.spaceId)) throw Error('space identity mismatch');
 const id = task.spaceId;
 try {{
- const page = task.page('p1');
- if (page.label !== 'p1' || page.spaceId !== id || page.openedBy !== 'agent') throw Error('page identity mismatch');
+ // task.page(label) is lazy; task.pages() reconciles and hydrates origin/target identity.
+ const pages = await task.pages();
+ if (pages.length !== 1) throw Error('page count mismatch');
+ const page = pages[0];
+ const targetId = page.targetId;
+ const verifyPage = () => {{
+  if (page.label !== 'p1' || page.spaceId !== id || page.openedBy !== 'agent' || typeof targetId !== 'string' || !targetId || page.targetId !== targetId || task.ownership !== 'agent') throw Error('page identity mismatch');
+ }};
+ verifyPage();
  await page.goto({url});
+ verifyPage();
  if ((await page.url()) !== {url}) throw Error('fixture origin mismatch');
+ verifyPage();
  const snapshot = await page.snapshot();
- if ((await page.url()) !== {url} || task.ownership !== 'agent' || !JSON.stringify(snapshot).includes({FIXTURE_TEXT!r})) throw Error('fixture mismatch');
+ verifyPage();
+ if ((await page.url()) !== {url} || !JSON.stringify(snapshot).includes({FIXTURE_TEXT!r})) throw Error('fixture mismatch');
+ verifyPage();
 }} finally {{
  if (task.spaceId !== id || task.name !== {name} || task.ownership !== 'agent') throw Error('space no longer agent-owned');
  await task.finish({{keep:[]}});
