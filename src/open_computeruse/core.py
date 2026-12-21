@@ -23,6 +23,7 @@ from .approval_settings import ApprovalSettings
 from .background_worker import BackgroundError
 from .browser import BrowserError, CdpAttachedBrowser, IsolatedBrowser, cdp_attach_allowed, validate_cdp_url
 from .browser_host_client import HostedBrowser, select_browser
+from .ego_backend import EgoReadOnlyBrowser, PROBE_URL, enabled_generation
 from .browser_executor import BrowserExecutors, IsolatedLease
 from .browser_routing import BrowserRoutes
 from .cli_dispatcher import CliDispatcher
@@ -178,6 +179,7 @@ class Controls:
             channel=None if browser_channel == "bundled" else browser_channel,
             upstream_proxy=state.config.get("browser_upstream_proxy"),
         ) if self.browser_hosts else None
+        self._builtin_browser = self.browser
         self.browser_grant: str | None = None
         self.browser_session: str | None = None
         self.browser_transport: DesktopTransport = None
@@ -717,6 +719,22 @@ class Controls:
         profile_name: str | None = None, url: str | None = None, include_snapshot: bool = False,
     ) -> dict[str, Any]:
         self.desktop.require_scope("browser")
+        ego_generation = enabled_generation(self.state.folder)
+        if isinstance(self.browser, EgoReadOnlyBrowser):
+            if self.browser.running:
+                raise ActionRejected("An EgoLite synthetic lease is already active.")
+            self._release_browser()
+            self.browser = self._builtin_browser
+        if ego_generation is not None or url == PROBE_URL:
+            if ego_generation is None:
+                raise BrowserError("Enable EgoLite locally and acknowledge its risk before the probe.", code="ego_disabled")
+            if url != PROBE_URL or profile != "ephemeral" or profile_name is not None or visible is False:
+                raise BrowserError("EgoLite supports only the explicit ocu://ego-probe synthetic QA read; web navigation is unavailable.", code="ego_unsupported")
+            if not self.browser_hosts or self.browser is None:
+                raise ActionRejected("Configure browser_allowed_hosts locally before using the browser probe.")
+            if self.browser.running:
+                raise ActionRejected("An isolated browser session is already active.")
+            return self._start_ego_probe(desktop_session, include_snapshot, ego_generation)
         if include_snapshot and not url:
             raise BrowserError("Supply url to include the initial snapshot.", code="browser_start_url_required")
         if not self.browser:
@@ -822,6 +840,53 @@ class Controls:
             if url is not None and not complete:
                 rollback()
 
+    def _start_ego_probe(self, desktop_session, include_snapshot, generation):
+        created_task = None
+        probe = EgoReadOnlyBrowser(self.state.folder, self.state.audit, generation)
+
+        def remember_task(session):
+            nonlocal created_task
+            created_task = session
+
+        def rollback():
+            probe.close()
+            if self.browser is probe:
+                self._release_browser()
+                self.browser = self._builtin_browser
+            if created_task is not None:
+                with suppress(Exception):
+                    self.desktop.end_session(created_task)
+
+        try:
+            created = self.desktop.authorize_mcp_action(
+                desktop_session, "browser_start", "EgoLite synthetic QA probe", "Browser", "Read fixed offline synthetic fixture; no website access",
+                on_task_created=remember_task,
+            )
+            self.desktop.require_running()
+            if enabled_generation(self.state.folder) != generation:
+                raise BrowserError("EgoLite consent changed during authorization.", code="ego_revoked")
+            response = probe.start()
+            self.desktop.require_running()
+            if enabled_generation(self.state.folder) != generation or not probe.running:
+                raise BrowserError("EgoLite consent changed during probe.", code="ego_revoked")
+            self.browser = probe
+            self.browser_grant = lease = secrets.token_urlsafe(24)
+            self.browser_session = created
+            self.browser_transport = self.desktop.transport
+            result = {"lease": lease, "desktop_session": created, "profile": "ephemeral", "profile_name": None,
+                      "visible": True, **response, "capabilities": ["snapshot", "close"], "synthetic_only": True}
+            if include_snapshot:
+                snap = self.browser_snapshot(lease, False, None)
+                result["snapshot"] = snap
+            self.desktop.require_running()
+            self.scoped_browser(lease)
+            if hasattr(self.cancelled.request, "event"):
+                self.cancelled.request.rollback_browser_start = rollback
+            return result
+        except BaseException:
+            rollback()
+            raise
+
     def _active_browser_session(self, lease: str) -> str | None:
         if self._cdp_grant and lease == self._cdp_grant:
             return self._cdp_session
@@ -866,6 +931,10 @@ class Controls:
         if not allow_expired_task:
             self.desktop.authorizations.valid_session(self.browser_session, self.desktop.transport)
             self._browser_observation(self.browser_session)
+        if isinstance(browser, EgoReadOnlyBrowser) and not browser.running:
+            self._release_browser()
+            self.browser = self._builtin_browser
+            raise BrowserError("EgoLite consent expired or was revoked.", code="ego_revoked")
         if not allow_closed and not browser.running:
             raise BrowserError.disconnected()
         return browser
@@ -1526,6 +1595,8 @@ class Controls:
                 self._cdp_tab_hint = tab_hint
             self.state.audit("browser_batch", "L2", "success", 0, detail=f"mode=cdp_attach:{safe_cdp_url}")
         else:
+            if enabled_generation(self.state.folder) is not None or isinstance(self.browser, EgoReadOnlyBrowser):
+                raise BrowserError("EgoLite synthetic QA probe does not support browser-session batch actions.", code="ego_unsupported")
             if not self.browser:
                 raise ActionRejected("Configure browser_allowed_hosts locally to enable the isolated browser.")
             running = self.browser.check_running() if isinstance(self.browser, HostedBrowser) else self.browser.running
