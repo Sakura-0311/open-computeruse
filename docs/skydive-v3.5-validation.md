@@ -63,3 +63,8 @@
 - 隐藏原生模拟窗口离屏渲染 L2 712×657、L3 712×602；实际控件在客户区之内，详情文字完整、30 天默认及无高风险期限选项均通过。WPF 780×700 双示例卡片 RenderTargetBitmap，未显示窗口、未读取真实授权库。预览是实际控件合成内容，不是实际用户审批。
 - 本地 WPF 新候选 929792 字节，SHA-256 0E5EE351179F978DB9086C8A0BFD8AD42F8B943A1468F1741C02BB385A857F9A。源码仓库内的候选 EXE 已同步，未启动或替换其他安装目录。
 - 仍需用户晚些实测新弹窗批准/拒绝、不同应用弹窗、100%/150% 混合双屏；无需为了这一轮盲目重跑已通过的整机重启。未推送、未发版。
+
+
+## Follow-up live identity acceptance (2026-12-21, 12:16 Beijing)
+
+The human explicitly approved the first isolated L1 observe request with 30-day duration in the updated native dialog. The independently compiled second StepFixture has the same executable name, different exact path and SHA-256; it triggered a new approval, was denied by the fixture, and did not inherit the first grant. The test confirmed one grant only before cleanup, no first/second event files, no click, and cleared/disabled isolated grant state in its finally block. Exit 0. QA log SHA256 1fd5956c2709d0607e76b7ac1bdd24b2042645e559ee1dca8b95a700f97212c5. No production credential or authorization changes. The actual physical display remains single-monitor; mixed-DPI dual-monitor acceptance is not claimed.
