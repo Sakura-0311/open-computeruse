@@ -59,9 +59,9 @@ def fixture(folder):
 
 
 @contextmanager
-def hub(folder, runtime=None):
+def hub(folder, runtime=None, interactive=False):
     # The fixture can approve its own test window only in this disposable profile.
-    state = LocalState(folder, startup_config={"tool_profile": "gemini_v1_full", "approval_mode": "scope_only", "approval_scopes": {"window_grants": True}})
+    state = LocalState(folder, startup_config={"tool_profile": "gemini_v1_full", "approval_mode": "interactive" if interactive else "scope_only", "approval_scopes": {"window_grants": True}})
     state.initialize()
     token = secrets.token_urlsafe(32)
     controls = Controls(state, coordination_db_path=folder / "coordination.db")
@@ -77,7 +77,7 @@ def hub(folder, runtime=None):
         until(lambda: server.started)
 
         def call(op, task, **fields):
-            with closing(HTTPConnection("127.0.0.1", port, timeout=15)) as conn:
+            with closing(HTTPConnection("127.0.0.1", port, timeout=38)) as conn:
                 conn.request("POST", "/_hub/admin/text-step", json.dumps(dict(op=op, task=task, **fields)),
                              {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
                 response = conn.getresponse()
@@ -112,10 +112,14 @@ def run(folder, hwnd, call, controls):
     assert result["state"] == "observed" and result["fresh"] and result["changed"]
     assert events.read_text().count("increment") == 1
     assert call("execute", task, **proposal)["state"] == "finished"
-    for change in ("focus", "resize"):
+    for change in ("focus", "resize", "away"):
         task, proposal = observe()
         (folder / "command").write_text(change)
-        time.sleep(.35)
+        if change == "away":
+            until(lambda: ctypes.windll.user32.GetForegroundWindow() != hwnd)
+            until(lambda: ctypes.windll.user32.GetForegroundWindow() == hwnd)
+        else:
+            time.sleep(.35)
         result = call("execute", task, **proposal)
         print(change, result, flush=True)
         assert result["state"] == "stale"

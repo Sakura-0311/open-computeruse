@@ -775,7 +775,18 @@ class Desktop:
         included = "、".join(label for action, label in AUTHORIZATION_ACTIONS.items()
                              if action in policy.bundled_actions)
         decision = "once"
-        if full_task is None and (not full_task_already_approved or not app_approved) and not (auto_select or same_task_window):
+        step = current_step.get()
+        approval = step.approval if step else None
+        if approval and (policy.permission_mode == "full" or background or self.approval_settings.scope_only):
+            step.approval = approval = None
+        if approval:
+            approval.bind(application, policy, revision)
+            if not approval.allows():
+                self.approve("长期授权文本悬浮栏", window["title"] or window["process"],
+                             f"{application[0]} · 允许今后观察此应用的前台窗口并点击普通控件。"
+                             "敏感操作仍需确认。可在悬浮栏设置中关闭长期授权。", "L2")
+                decision = "bar"
+        elif full_task is None and (not full_task_already_approved or not app_approved) and not (auto_select or same_task_window):
             if policy.permission_mode == "full":
                 included = "所有可配置操作，按应用授权。识别到删除用户数据时逐次确认"
             action = "授权桌面窗口" + ("并切换到前台" if focus else "")
@@ -792,6 +803,10 @@ class Desktop:
         self.require_running()
         if revision != self.application_revision or self._window_app(selected) != application:
             raise ActionRejected("The local application approval changed. Select the window again.")
+        if decision == "bar":
+            if self.authorizations.policy() != policy:
+                raise ActionRejected("The authorization policy changed.", code="approval_unavailable")
+            approval.remember()
         if decision == "remember":
             self._remember_app(application, revision)
         if topology is not None and topology != self._display_topology():
@@ -982,6 +997,9 @@ class Desktop:
             self.approve("确认敏感操作", window["title"] or window["process"], f"{action} · {details}", risk="L3",
                          scope=high_risk_scope)
         elif capability not in self._grant(lease).bundled_actions:
+            step = current_step.get()
+            if capability == "click" and step and step.by_ref and step.approval and step.approval.allows():
+                return
             self.approve(action, window["title"] or window["process"], details)
 
     def _background_window(self, lease: str, expected_title: str | None = None) -> dict:

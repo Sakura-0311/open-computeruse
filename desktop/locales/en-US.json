@@ -515,7 +515,7 @@
   "bar.shareImage": "The instruction, control labels and window screenshot go to {0}. They may contain private data.",
   "bar.invalid": "Check the URL, model, key and write access.",
   "bar.idle": "Ready",
-  "bar.configure": "Choose a provider and enter your model and API key in Settings.",
+  "bar.configure": "Configure a model and key or pair a local Agent in Settings.",
   "bar.excluded": "Capture exclusion failed. Actions are disabled.",
   "bar.pick": "Switch to the target window within 15 seconds, then release the mouse and keys.",
   "bar.observing": "Observing",
@@ -534,5 +534,13 @@
   "bar.stale": "The view or focus changed, or the observation expired. Select the window again.",
   "bar.offline": "Start local HTTP in OCU Safe Daily mode first.",
   "bar.busy": "Foreground busy. No action taken.",
-  "bar.disconnected": "Disconnected. Check the window first."
+  "bar.disconnected": "Disconnected. Check the window first.",
+  "bar.agent": "Local Agent",
+  "bar.code": "Pairing code",
+  "bar.agentHint": "Ask your local Agent to call connect_bar. Enter its code here. No cloud key needed.",
+  "bar.agentNotice": "The Agent may use a cloud model. Check its settings first.",
+  "bar.request": "Agent request. Review it, then run once or press Stop to decline.",
+  "bar.unpaired": "Pairing expired. Enter a new code in Settings.",
+  "bar.remember": "Remember this planner and approved apps for observation and ordinary control clicks",
+  "bar.expired": "The view or focus changed, or the observation expired. Select the window again."
 }

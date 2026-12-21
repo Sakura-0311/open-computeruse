@@ -534,5 +534,13 @@
   "bar.stale": "Ansicht oder Fokus geändert oder Zeit abgelaufen. Fenster neu wählen.",
   "bar.offline": "Lokales HTTP in OCU im sicheren Modus starten.",
   "bar.busy": "Vordergrund belegt.",
-  "bar.disconnected": "Verbindung getrennt. Fenster prüfen."
+  "bar.disconnected": "Verbindung getrennt. Fenster prüfen.",
+  "bar.agent": "Lokaler Agent",
+  "bar.code": "Kopplungscode",
+  "bar.agentHint": "Agent mit connect_bar verbinden und Code eingeben. Kein Cloud-Schlüssel nötig.",
+  "bar.agentNotice": "Der Agent kann Cloud-Modelle nutzen. Einstellungen prüfen.",
+  "bar.request": "Anfrage prüfen und einmal ausführen oder mit Stopp ablehnen.",
+  "bar.unpaired": "Kopplung abgelaufen. Neuen Code eingeben.",
+  "bar.remember": "Beobachtung und normale Klicks für diesen Planer und bestätigte Apps merken",
+  "bar.expired": "Ansicht oder Fokus geändert oder Zeit abgelaufen. Fenster neu wählen."
 }

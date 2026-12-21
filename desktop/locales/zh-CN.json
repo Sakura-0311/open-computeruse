@@ -515,7 +515,7 @@
   "bar.shareImage": "指令、控件摘要和目标窗口截图将发往 {0}，可能包含隐私信息。",
   "bar.invalid": "请检查服务地址、模型和密钥，确认可以保存。",
   "bar.idle": "待命",
-  "bar.configure": "请先在设置中选择服务并填写模型和 API 密钥。",
+  "bar.configure": "请在设置中填写模型和 API 密钥，或配对本地 Agent。",
   "bar.excluded": "无法排除悬浮栏截图，已禁用执行。",
   "bar.pick": "请在 15 秒内切到目标窗口，然后松开键鼠。",
   "bar.observing": "观察中",
@@ -534,5 +534,13 @@
   "bar.stale": "画面或焦点已变化，或观察已过期。请重新选择窗口。",
   "bar.offline": "请先启动 OCU 安全日常模式的本地 HTTP 服务。",
   "bar.busy": "前台被占用，未执行。",
-  "bar.disconnected": "连接已断开，请先检查窗口。"
+  "bar.disconnected": "连接已断开，请先检查窗口。",
+  "bar.agent": "本地 Agent",
+  "bar.code": "配对码",
+  "bar.agentHint": "先让本地 Agent 调用 connect_bar，再填入配对码。此模式无需云端密钥。",
+  "bar.agentNotice": "Agent 可能使用自己的云端模型，请先核对其设置。",
+  "bar.request": "Agent 申请操作。核对指令后点执行一步，或点停止拒绝。",
+  "bar.unpaired": "配对已失效，请在设置中更新配对码。",
+  "bar.remember": "长期授权此规划方和已确认的应用观察窗口、点击普通控件",
+  "bar.expired": "画面或焦点已变化，或观察已过期。请重新选择窗口。"
 }

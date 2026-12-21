@@ -8,6 +8,8 @@ import secrets
 import threading
 import time
 
+from .agent_planning import LocalPlanners
+from .bar_approval import BarApproval
 from .core import ExecutionError, prepare_desktop_screenshot
 from .desktop import ActionRejected, focus_identity, window_identity
 from .foreground_guard import ForegroundGuard, current_step
@@ -61,6 +63,10 @@ class Step:
         self.gate = threading.RLock()
         self.finished = asyncio.Event()
         self.receipt = {}
+        self.planner = self.candidate = self.view = self.response = None
+        self.collected = False
+        self.approval = None
+        self.by_ref = False
 
     def dialog(self, hwnd):
         if self.monitor:
@@ -103,6 +109,8 @@ class Step:
     def validate(self):
         self.check()
         self.desktop._same_target(self.lease, self.window)
+        if self.approval and not self.approval.allows():
+            raise ActionRejected("The saved approval was revoked.", code="approval_unavailable")
         if not self.dispatched and self.focus() != self.focused:
             self.cancel("stale")
         self.check()
@@ -162,6 +170,7 @@ class Step:
         self.ms["observe"] = _elapsed(start)
         self.phase = "planning"
         self.plan_start = time.monotonic()
+        self.view = view
         return {"state": self.phase, "snapshot": self.snapshot, "view": view}
 
     def act(self, candidate):
@@ -171,6 +180,7 @@ class Step:
         kind, target = parse_candidate(candidate, self.refs, self.pixels)
         self.validate()
         if kind == "element":
+            self.by_ref = True
             self.desktop.click_element(self.lease, None, None, observation=self.snapshot, element_ref=target)
         else:
             point = self.desktop._normalized_point(self.rect, *target[:2])
@@ -226,9 +236,12 @@ class TextSteps:
         self.controls = controls
         self.active = {}
         self.recent = {}
+        self.planners = LocalPlanners()
 
     def finish(self, task, step):
         if self.active.pop(task, None) is step:
+            if step.planner:
+                step.planner.complete(step)
             step.close()
             self.recent[task] = step.reason or "finished"
             if len(self.recent) > 128:
@@ -260,6 +273,10 @@ class TextSteps:
 
     async def handle(self, body):
         task, op = body.get("task"), body.get("op")
+        if not isinstance(op, str):
+            return {"state": "invalid"}
+        if op in {"connect", "inbox", "decline", "request", "collect", "propose", "receipt"}:
+            return self.planners.handle(op, body)
         if not isinstance(task, str) or not re.fullmatch("[a-f0-9]{32}", task):
             return {"state": "invalid"}
         step = self.active.get(task)
@@ -268,7 +285,17 @@ class TextSteps:
                 return {"state": "busy"}
             if type(body.get("hwnd")) is not int or type(body.get("pixels")) is not bool:
                 return {"state": "invalid"}
-            step = self.active[task] = Step(self.controls, body["pixels"])
+            step = Step(self.controls, body["pixels"])
+            generation = body.get("remember")
+            if generation and not self.controls.desktop.approval_settings.scope_only:
+                if not isinstance(generation, str) or not re.fullmatch("[a-f0-9]{32}", generation):
+                    return {"state": "invalid"}
+                step.approval = BarApproval(generation)
+            if "code" in body:
+                connection = self.planners.lookup(body["code"])
+                if not connection or not connection.bind(step, body.get("instruction")):
+                    return {"state": "unpaired"}
+            self.active[task] = step
             step.watcher = asyncio.create_task(self.watch(task, step))
             function, arg = step.observe, body["hwnd"]
         elif not step:
@@ -286,9 +313,13 @@ class TextSteps:
         elif op == "status":
             step.interrupted()
             step.heartbeat = time.monotonic()
-            return {"state": step.reason or step.phase}
+            response = {"state": step.reason or step.phase}
+            if not step.reason and step.planner and step.candidate is not None:
+                response["candidate"] = step.candidate
+            return response
         elif op == "execute" and not step.busy and step.phase == "planning":
-            if body.get("snapshot") != step.snapshot:
+            if (body.get("snapshot") != step.snapshot or
+                    (step.planner and (step.candidate is None or step.candidate != body.get("candidate")))):
                 step.cancel("stale")
                 self.finish(task, step)
                 return {"state": "stale"}
@@ -305,6 +336,8 @@ class TextSteps:
                                              transport=step.owner, session_key=step.owner, agent_id=step.owner)
             if not step.interrupted():
                 keep = op == "observe"
+                if not keep:
+                    step.response = result
                 return result
         except ExecutionError:
             step.interrupted()

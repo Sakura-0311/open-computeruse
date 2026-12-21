@@ -534,5 +534,13 @@
   "bar.stale": "Vista o focus cambiati o tempo scaduto. Riseleziona la finestra.",
   "bar.offline": "Avvia HTTP locale in modalità sicura OCU.",
   "bar.busy": "Primo piano occupato.",
-  "bar.disconnected": "Disconnesso. Controlla la finestra."
+  "bar.disconnected": "Disconnesso. Controlla la finestra.",
+  "bar.agent": "Agent locale",
+  "bar.code": "Codice di abbinamento",
+  "bar.agentHint": "Chiedi ad Agent di chiamare connect_bar e inserisci il codice. Non serve una chiave cloud.",
+  "bar.agentNotice": "Verifica se Agent usa un modello cloud.",
+  "bar.request": "Controlla la richiesta ed esegui un passo o premi Ferma per rifiutare.",
+  "bar.unpaired": "Abbinamento scaduto. Inserisci un nuovo codice.",
+  "bar.remember": "Ricorda il modello e le app autorizzate per osservazione e clic ordinari",
+  "bar.expired": "Vista o focus cambiati o tempo scaduto. Riseleziona la finestra."
 }

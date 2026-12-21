@@ -534,5 +534,13 @@
   "bar.stale": "畫面或焦點已變更，或觀察已過期。請重新選擇視窗。",
   "bar.offline": "請先啟動 OCU 安全日常模式的本機 HTTP 服務。",
   "bar.busy": "前景忙碌，未執行。",
-  "bar.disconnected": "連線已中斷，請檢查視窗。"
+  "bar.disconnected": "連線已中斷，請檢查視窗。",
+  "bar.agent": "本機 Agent",
+  "bar.code": "配對碼",
+  "bar.agentHint": "先讓本機 Agent 呼叫 connect_bar，再填入配對碼，無需雲端金鑰。",
+  "bar.agentNotice": "Agent 可能使用雲端模型，請檢查其設定。",
+  "bar.request": "Agent 提出申請。核對後執行一步，或按停止拒絕。",
+  "bar.unpaired": "配對已失效，請更新配對碼。",
+  "bar.remember": "長期授權此規劃方和已確認的應用程式觀察視窗、點擊一般控制項",
+  "bar.expired": "畫面或焦點已變更，或觀察已過期。請重新選擇視窗。"
 }

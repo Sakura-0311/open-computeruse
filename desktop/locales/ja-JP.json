@@ -534,5 +534,13 @@
   "bar.stale": "画面やフォーカスの変更または期限切れです。再選択してください。",
   "bar.offline": "OCU の安全モードでローカル HTTP を開始してください。",
   "bar.busy": "前面が使用中です。",
-  "bar.disconnected": "切断。ウィンドウを確認してください。"
+  "bar.disconnected": "切断。ウィンドウを確認してください。",
+  "bar.agent": "ローカル Agent",
+  "bar.code": "ペアリングコード",
+  "bar.agentHint": "Agent で connect_bar を呼び、コードを入力します。クラウドキーは不要です。",
+  "bar.agentNotice": "Agent がクラウドを使う場合があります。設定を確認してください。",
+  "bar.request": "Agent の依頼です。確認後に実行するか停止で拒否してください。",
+  "bar.unpaired": "ペアリング期限切れ。コードを更新してください。",
+  "bar.remember": "このプランナーと承認済みアプリの観察と通常のクリックを継続して許可",
+  "bar.expired": "画面やフォーカスの変更または期限切れです。再選択してください。"
 }

@@ -33,6 +33,12 @@ namespace OpenComputerUseDesktop
         private readonly TextBox model = new TextBox { MaxLength = 120 };
         private readonly PasswordBox password = new PasswordBox { MaxLength = 1024 };
         private readonly CheckBox pixels = new CheckBox { Content = T("pixels") };
+        private readonly CheckBox remember = new CheckBox { Content = T("remember"), Margin = new Thickness(0, 7, 0, 0) };
+        private readonly System.Windows.Threading.DispatcherTimer inbox = new System.Windows.Threading.DispatcherTimer();
+        private readonly TextBlock modelLabel = Label(T("model"));
+        private bool checking;
+        private string incoming;
+        private string proposal;
         private readonly TextBlock destination = Label("");
         private PlannerSettings saved;
         private TextPlanner session;
@@ -112,11 +118,18 @@ namespace OpenComputerUseDesktop
                 if (args.Key == Key.Enter) { args.Handled = true; Begin(); }
             };
             pause.Click += delegate { Interrupt("pause"); };
-            stop.Click += delegate { Interrupt("stop"); };
+            stop.Click += delegate {
+                if (cancel != null) Interrupt("stop");
+                else Dismiss();
+            };
             BuildSettings();
             try { saved = PlannerSettings.Read(); }
             catch { saved = new PlannerSettings(); }
             ShowMain();
+            inbox.Interval = TimeSpan.FromSeconds(1);
+            inbox.Tick += delegate { CheckInbox(); };
+            inbox.Start();
+            Closed += delegate { inbox.Stop(); };
             SourceInitialized += delegate {
                 var handle = new WindowInteropHelper(this).Handle;
                 if (!SetWindowDisplayAffinity(handle, 0x11) || !Excluded()) {
@@ -160,25 +173,35 @@ namespace OpenComputerUseDesktop
 
         private void BuildSettings()
         {
-            provider.ItemsSource = new[] { "—", "OpenAI", "DeepSeek", "Alibaba Cloud · 百炼", "OpenAI compatible" };
+            provider.ItemsSource = new[] { "—", "OpenAI", "DeepSeek", "Alibaba Cloud · 百炼", "OpenAI compatible", T("agent") };
             provider.SelectionChanged += delegate {
                 if (provider.SelectedIndex < 0) return;
                 password.Clear();
+                bool local = provider.SelectedIndex == 5;
+                endpoint.IsEnabled = password.IsEnabled = !local;
+                modelLabel.Text = T(local ? "code" : "model");
                 model.Clear();
+                remember.IsChecked = false;
                 pixels.IsChecked = false;
                 endpoint.Text = new[] { "", "https://api.openai.com/v1/chat/completions",
                     "https://api.deepseek.com/chat/completions",
                     "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
-                    "" }[provider.SelectedIndex];
+                    "", "" }[provider.SelectedIndex];
+                Disclosure();
             };
             endpoint.TextChanged += delegate { password.Clear(); Disclosure(); };
             pixels.Checked += delegate { Disclosure(); };
             pixels.Unchecked += delegate { Disclosure(); };
             Field(T("provider"), provider);
             Field("URL · /chat/completions", endpoint);
-            Field(T("model"), model);
+            config.Children.Add(modelLabel);
+            model.Margin = new Thickness(0, 3, 0, 9);
+            model.Padding = new Thickness(7, 5, 7, 5);
+            model.TextChanged += delegate { Disclosure(); };
+            config.Children.Add(model);
             Field("API key · DPAPI", password);
             config.Children.Add(pixels);
+            config.Children.Add(remember);
             destination.Margin = new Thickness(0, 10, 0, 12);
             config.Children.Add(destination);
             var save = Button("save");
@@ -190,6 +213,12 @@ namespace OpenComputerUseDesktop
                 if (next.Provider == saved.Provider && next.Endpoint == saved.Endpoint && next.Key.Length == 0)
                     next.Key = saved.Key;
                 try {
+                    bool same = next.Provider == saved.Provider && next.Endpoint == saved.Endpoint
+                        && next.Model == saved.Model && next.Pixels == saved.Pixels && next.Key == saved.Key;
+                    if (remember.IsChecked == true)
+                        next.Remember = same && saved.Remember != null ? saved.Remember : Guid.NewGuid().ToString("N");
+                    if (!next.Valid()) { state.Text = T("invalid"); return; }
+                    if (saved.Remember != next.Remember) PlannerSettings.Revoke();
                     next.Save();
                     saved = next;
                     ShowMain();
@@ -205,7 +234,10 @@ namespace OpenComputerUseDesktop
 
         private void Disclosure()
         {
-            destination.Text = I18n.F(pixels.IsChecked == true ? "bar.shareImage" : "bar.shareText", endpoint.Text.Trim());
+            string target = provider.SelectedIndex == 5 ? T("agent") + " " + model.Text : endpoint.Text.Trim();
+            destination.Text = I18n.F(pixels.IsChecked == true ? "bar.shareImage" : "bar.shareText", target);
+            if (provider.SelectedIndex == 5) destination.Text += " " + T("agentNotice");
+            state.Text = T(provider.SelectedIndex == 5 ? "agentHint" : "keyHint");
         }
 
         private void Configure()
@@ -218,8 +250,8 @@ namespace OpenComputerUseDesktop
             password.Clear();
             model.Text = saved.Model ?? "";
             pixels.IsChecked = saved.Pixels;
+            remember.IsChecked = !String.IsNullOrEmpty(saved.Remember);
             Disclosure();
-            state.Text = T("keyHint");
             Place(new WindowInteropHelper(this).Handle);
         }
 
@@ -230,7 +262,49 @@ namespace OpenComputerUseDesktop
             main.Visibility = Visibility.Visible;
             settings.IsEnabled = true;
             pause.IsEnabled = stop.IsEnabled = false;
-            state.Text = saved.Valid() ? T("idle") + " · " + new Uri(saved.Endpoint).Host : T("configure");
+            if (incoming != null) instruction.Clear();
+            incoming = null;
+            state.Text = saved.Valid() ? T("idle") + " · " +
+                (saved.IsAgent ? T("agent") + " " + saved.Model : new Uri(saved.Endpoint).Host) : T("configure");
+        }
+
+        private async void CheckInbox()
+        {
+            if (checking || !saved.IsAgent || !IsVisible || cancel != null || config.IsVisible
+                || incoming != null || instruction.Text.Length != 0) return;
+            var profile = saved;
+            checking = true;
+            try {
+                int port;
+                string bearer;
+                if (!DesktopView.TryReadHubEndpoint(out port, out bearer)) return;
+                var client = new TextPlanner(port, bearer);
+                var reply = await client.Call("inbox", CancellationToken.None, new Json { { "code", profile.Model } });
+                if (profile != saved || cancel != null || config.IsVisible || instruction.Text.Length != 0) return;
+                if ((string)reply["state"] == "unpaired") { state.Text = T("unpaired"); return; }
+                if ((string)reply["state"] != "request") return;
+                incoming = (string)reply["instruction"];
+                instruction.Text = incoming;
+                state.Text = T("request") + " " + incoming;
+                stop.IsEnabled = true;
+            } catch { state.Text = T("offline"); }
+            finally { checking = false; }
+        }
+
+        private async void Dismiss()
+        {
+            instruction.Clear();
+            stop.IsEnabled = false;
+            state.Text = T("stopped");
+            if (incoming == null) return;
+            try {
+                int port;
+                string bearer;
+                if (DesktopView.TryReadHubEndpoint(out port, out bearer))
+                    await new TextPlanner(port, bearer).Call("decline", CancellationToken.None,
+                        new Json { { "code", saved.Model } });
+            } catch { state.Text = T("offline"); }
+            finally { incoming = null; }
         }
 
         private void Interrupt(string op)
@@ -266,6 +340,7 @@ namespace OpenComputerUseDesktop
                     var report = await client.Call("status", token);
                     token.ThrowIfCancellationRequested();
                     string code = (string)report["state"];
+                    if (report.ContainsKey("candidate")) proposal = (string)report["candidate"];
                     if (code == "finished" || code == "expired") continue;
                     if (code == "paused" || code == "stale" || code == "disconnected" || code == "stopped") {
                         Interrupt("pause");
@@ -287,6 +362,8 @@ namespace OpenComputerUseDesktop
             start.IsEnabled = settings.IsEnabled = instruction.IsEnabled = false;
             pause.IsEnabled = stop.IsEnabled = true;
             polling = null;
+            proposal = null;
+            incoming = null;
             cancel = new CancellationTokenSource();
             lastState = "rejected";
             detail = "";
@@ -308,12 +385,22 @@ namespace OpenComputerUseDesktop
                 session = new TextPlanner(port, bearer);
                 polling = Poll(session, token);
                 state.Text = T("observing");
-                var snapshot = await session.Call("observe", token, new Json { { "hwnd", handle }, { "pixels", saved.Pixels } });
+                var fields = new Json { { "hwnd", handle }, { "pixels", saved.Pixels }, { "remember", saved.Remember } };
+                if (saved.IsAgent) {
+                    fields["code"] = saved.Model;
+                    fields["instruction"] = instruction.Text.Trim();
+                }
+                var snapshot = await session.Call("observe", token, fields);
                 token.ThrowIfCancellationRequested();
                 if ((string)snapshot["state"] != "planning") { lastState = (string)snapshot["state"]; return; }
                 if (!Excluded() || GetForegroundWindow().ToInt64() != handle) { lastState = "stale"; return; }
                 state.Text = T("planning");
-                var action = await TextPlanner.Plan(saved, instruction.Text.Trim(), (Json)snapshot["view"], token);
+                string action;
+                if (saved.IsAgent) {
+                    while (proposal == null) await Task.Delay(50, token);
+                    action = proposal;
+                }
+                else action = await TextPlanner.Plan(saved, instruction.Text.Trim(), (Json)snapshot["view"], token);
                 token.ThrowIfCancellationRequested();
                 lastState = "unknown";
                 state.Text = T("executing");
@@ -348,7 +435,9 @@ namespace OpenComputerUseDesktop
             session = null;
             stopping = null;
             start.IsEnabled = settings.IsEnabled = instruction.IsEnabled = true;
-            pause.IsEnabled = stop.IsEnabled = false;
+            pause.IsEnabled = false;
+            stop.IsEnabled = lastState == "paused";
+            if (saved.IsAgent && (lastState == "changed" || lastState == "unchanged")) instruction.Clear();
             state.Text = T(lastState) + detail;
             if (closing) Close();
         }

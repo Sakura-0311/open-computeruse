@@ -534,5 +534,13 @@
   "bar.stale": "Vue ou focus modifié, ou délai dépassé. Sélectionnez à nouveau la fenêtre.",
   "bar.offline": "Lancez le HTTP local en mode sécurisé OCU.",
   "bar.busy": "Premier plan occupé.",
-  "bar.disconnected": "Déconnecté. Vérifiez la fenêtre."
+  "bar.disconnected": "Déconnecté. Vérifiez la fenêtre.",
+  "bar.agent": "Agent local",
+  "bar.code": "Code de jumelage",
+  "bar.agentHint": "Demandez à l’Agent d’appeler connect_bar et saisissez son code. Aucune clé cloud requise.",
+  "bar.agentNotice": "Vérifiez si l’Agent utilise un modèle distant.",
+  "bar.request": "Vérifiez la demande, exécutez une action ou refusez avec Arrêter.",
+  "bar.unpaired": "Jumelage expiré. Saisissez un nouveau code.",
+  "bar.remember": "Mémoriser ce modèle et les applis autorisées pour observer et cliquer sur les contrôles ordinaires",
+  "bar.expired": "Vue ou focus modifié, ou délai dépassé. Sélectionnez à nouveau la fenêtre."
 }

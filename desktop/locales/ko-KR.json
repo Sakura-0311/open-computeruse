@@ -534,5 +534,13 @@
   "bar.stale": "화면이나 포커스가 변경되었거나 시간이 초과되었습니다. 다시 선택하세요.",
   "bar.offline": "먼저 OCU 안전 모드에서 로컬 HTTP를 시작하세요.",
   "bar.busy": "다른 작업이 전경을 사용 중입니다.",
-  "bar.disconnected": "연결 끊김. 창을 확인하세요."
+  "bar.disconnected": "연결 끊김. 창을 확인하세요.",
+  "bar.agent": "로컬 Agent",
+  "bar.code": "페어링 코드",
+  "bar.agentHint": "Agent에서 connect_bar를 호출하고 코드를 입력하세요. 클라우드 키는 필요 없습니다.",
+  "bar.agentNotice": "Agent의 클라우드 모델 설정을 확인하세요.",
+  "bar.request": "Agent 요청입니다. 확인 후 실행하거나 중지로 거절하세요.",
+  "bar.unpaired": "페어링이 만료되었습니다. 새 코드를 입력하세요.",
+  "bar.remember": "이 모델과 승인한 앱의 관찰 및 일반 컨트롤 클릭 권한 유지",
+  "bar.expired": "화면이나 포커스가 변경되었거나 시간이 초과되었습니다. 다시 선택하세요."
 }

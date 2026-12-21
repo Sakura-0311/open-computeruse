@@ -64,6 +64,15 @@ class StepFixture : Form
                 }
                 if (command == "focus") other.Focus();
                 if (command == "resize") Width += 10;
+                if (command == "away") {
+                    using (var pop = new Form { Text = "Second test window", Width = 300, Height = 160 }) {
+                        var dismiss = new Timer { Interval = 320 };
+                        dismiss.Tick += delegate { dismiss.Stop(); pop.Close(); };
+                        dismiss.Start();
+                        pop.ShowDialog(this);
+                        dismiss.Dispose();
+                    }
+                }
                 if (command == "close") Close();
             } catch (IOException) { }
         };
