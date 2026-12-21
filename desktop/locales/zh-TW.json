@@ -776,7 +776,7 @@
   "tabs.full_off": "完全存取模式外掛已關閉",
   "tabs.host_ready": "Native Host 已備妥。請在所選瀏覽器安裝或載入隨附擴充功能；橋接連通後才能配對。",
   "ego.title": "隔離瀏覽器後端",
-  "ego.help": "預設使用內建瀏覽器。實驗性 EgoLite 支援固定離線 QA 測試頁 ocu://ego-probe 的唯讀快照，以及經 ocu://ego-manual-read/<精確白名單主機> 的實驗性手動 HTTPS 標題/Origin 回執。獨立 Space 交給使用者手動導覽；明確接管時須透過本機 L3 逐次確認，僅取得經脫敏的 Origin 和標題，再將控制權還給使用者。禁止一般自動導覽、讀取網頁正文/框架內容或寫入。關閉/禁用立即撤銷 OCU 權限，使用者控制的 Space 可能保持開啟。不遷移瀏覽器資料。",
+  "ego.help": "預設使用內建瀏覽器。EgoLite 為選用、實驗功能；OCU 目前僅提供受限唯讀能力，並非任意網頁操作。不遷移瀏覽器資料。 僅固定離線合成 QA 測試頁 ocu://ego-probe 支援唯讀快照，不支援一般網址導覽與任何網頁寫入。 僅固定離線合成 QA 測試頁 ocu://ego-probe 支援唯讀快照，不支援一般網址導覽、網頁中繼資料讀取與任何網頁寫入。",
   "ego.builtin": "內建瀏覽器",
   "ego.external": "EgoLite（實驗）",
   "ego.install": "開啟官方安裝網站",

@@ -776,7 +776,7 @@
   "tabs.full_off": "Estensione in accesso completo disattivata",
   "tabs.host_ready": "Native Host pronto. Installa o carica l’estensione inclusa nel browser selezionato; l’associazione richiede una connessione attiva.",
   "ego.title": "Backend del browser isolato",
-  "ego.help": "Il browser integrato è predefinito. EgoLite sperimentale consente snapshot in sola lettura della pagina QA offline fissa ocu://ego-probe e una ricevuta sperimentale di titolo/origine HTTPS manuale tramite ocu://ego-manual-read/<host esatto consentito>. Uno Space dedicato viene affidato all’utente per navigazione manuale; la ripresa esplicita richiede conferma L3 locale per ogni lettura, ottiene solo origine e titolo sanificati e restituisce il controllo all’utente. Nessuna navigazione automatizzata ordinaria, lettura di contenuti/frame o scrittura. Chiudere/disattivare revoca subito l’accesso OCU; lo Space a controllo utente può restare aperto. Nessun dato del browser viene importato.",
+  "ego.help": "Il browser integrato è l’impostazione predefinita. EgoLite è opzionale e sperimentale; OCU offre attualmente solo capacità limitate di lettura, non il controllo arbitrario delle pagine. Nessun dato del browser viene importato. Solo la pagina QA sintetica offline ocu://ego-probe consente snapshot in sola lettura; navigazione verso URL generici e scrittura non sono supportate. Solo la pagina QA sintetica offline ocu://ego-probe consente snapshot in sola lettura; navigazione verso URL generici, metadati web e scrittura non sono supportati.",
   "ego.builtin": "Browser integrato",
   "ego.external": "EgoLite (sperimentale)",
   "ego.install": "Sito ufficiale di installazione",
