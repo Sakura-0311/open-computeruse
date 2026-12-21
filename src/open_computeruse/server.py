@@ -1114,10 +1114,10 @@ def _build_mcp_server(
     if profile.name == REAL_TAB_PROFILE:
         from .tab_bridge import RealTabBridge
 
-        if full_access is not None:
-            raise ValueError("The Chrome tab profile is only available to the ordinary MCP instance.")
         if private_tab_bridge is None:
-            controls.tab_bridge = RealTabBridge(state.config.get("real_tab_allowed_origins"), state.folder / "tab-native")
+            # Full-access instance folders rotate. Native Messaging needs a stable registration.
+            root = state.folder.parent if full_access is not None else state.folder
+            controls.tab_bridge = RealTabBridge(state.config.get("real_tab_allowed_origins"), root / "tab-native")
     phase_one_excluded = {"launch_app", "navigate_browser", "browser_run", "browser_isolated_download",
                           "batch_actions", "paste_text", "workspace_read", "workspace_write"}
 
@@ -2341,7 +2341,7 @@ def _build_mcp_server(
     async def browser_real_tab_click(
         ctx: Context, lease: Token, snapshot_id: Token, element_ref: BrowserElementReference,
     ) -> dict[str, Any]:
-        return await desktop_call(ctx, "browser_real_tab_click", "L2", controls.real_tab_action,
+        return await desktop_call(ctx, "browser_real_tab_click", "L3", controls.real_tab_action,
                                   "click", lease, tab_session(ctx), snapshot_id, element_ref)
 
     @register_tab()

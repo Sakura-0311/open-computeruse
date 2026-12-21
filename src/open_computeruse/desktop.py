@@ -407,7 +407,7 @@ class Desktop(ScopedActions):
 
     @timed("policy_ms")
     def approve(self, action: str, target: str, details: str, risk: str = "L2", *,
-                scope: str = "window_grants") -> None:
+                scope: str = "window_grants", require_confirmation: bool = False) -> None:
         self.require_scope(scope)
         batch = current_batch.get()
         if batch is not None and risk == "L3":
@@ -416,7 +416,7 @@ class Desktop(ScopedActions):
             category = {"destructive_delete": "file_write", "shell": "command"}.get(scope, "click")
             self._authorize_scope(category, action, target, details, risk="L3")
             return
-        if self.approval_settings.scope_only:
+        if self.approval_settings.scope_only and not require_confirmation:
             self.require_running()
             if risk == "L3":
                 self.used_high_risk_approval = True

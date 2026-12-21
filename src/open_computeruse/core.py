@@ -900,6 +900,12 @@ class Controls:
         return bridge.leases.offer(task, self.desktop.transport, window_lease, bridge.origin,
                                    owner.expires_at, browser=browser)
 
+    def _authorize_tab_read(self, task, grant, origin):
+        from .tab_bridge import tab_prompts
+        action, description, _, _ = tab_prompts()
+        self.desktop._authorize_scope("observe", action, origin, description, session=task,
+                                      application=grant.application, risk="L1", boundary=origin)
+
     def bind_real_tab(self, task, window_lease, origin, mcp_session):
         bridge = self.tab_bridge
         self.desktop.require_scope("browser")
@@ -917,7 +923,13 @@ class Controls:
         if not foreground or foreground.get("hwnd") != window["hwnd"]:
             raise TabError("foreground_changed")
         expires = min(owner.expires_at, grant.expires_at or owner.expires_at)
-        if self.desktop.approval_settings.scope_only:
+        scoped = self.desktop.scopes.enabled is True
+        if scoped:
+            self._authorize_tab_read(task, grant, origin)
+            self.desktop._grant(window_lease)
+            if (self.observer.foreground_window() or {}).get("hwnd") != window["hwnd"]:
+                raise TabError("foreground_changed")
+        if self.desktop.approval_settings.scope_only or scoped:
             token = bridge.request_bind(task, self.desktop.transport, window_lease, origin, expires,
                                         mcp_session, browser=browser)
             return {"state": "bound", "lease": token, "origin": origin, "browser": browser.family}
@@ -988,6 +1000,10 @@ class Controls:
 
         check()
         if operation == "snapshot":
+            if bridge.title is None and self.desktop.scopes.enabled is True:
+                grant = self.desktop._grant(lease.window_lease)
+                self._authorize_tab_read(lease.task, grant, lease.origin)
+                check()
             result = bridge.snapshot(lease)
             check()
             return result
@@ -999,8 +1015,10 @@ class Controls:
         bridge.check_snapshot(lease, snapshot_id, element_ref)
         if bridge.title is None:
             # Button scripts can have side effects even without an HTML form.
-            self.desktop.approve("确认 Chrome 标签页操作", lease.origin, "单击已绑定的页面元素",
-                                 risk="L3", scope="sensitive_actions")
+            from .tab_bridge import tab_prompts
+            _, _, action, warning = tab_prompts()
+            self.desktop.approve(action, lease.origin, f"{warning} · {element_ref} · {bridge.labels[element_ref]}",
+                                 risk="L3", scope="sensitive_actions", require_confirmation=True)
             check()
 
         def commit(deliver):

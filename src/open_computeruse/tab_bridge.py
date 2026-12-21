@@ -123,6 +123,33 @@ def decode(body):
         raise TabError("tab_protocol_error") from None
 
 
+def tab_prompts():
+    from .updater import resolve_active_locale
+
+    locale = resolve_active_locale()
+    prompts = {
+        "en-US": ("Read browser tab", "Read buttons on the approved tab", "Confirm browser click",
+                  "This may submit a form, send a message or change data."),
+        "zh-CN": ("读取浏览器标签页", "读取已授权标签页的按钮", "确认浏览器点击",
+                  "可能提交表单、发送消息或修改数据。"),
+        "zh-TW": ("讀取瀏覽器分頁", "讀取已授權分頁的按鈕", "確認瀏覽器點擊",
+                  "可能提交表單、傳送訊息或修改資料。"),
+        "ja-JP": ("タブを読み取る", "許可されたタブのボタンを読み取る", "クリックの確認",
+                  "フォームやメッセージを送信したり、データを変更したりする可能性があります。"),
+        "ko-KR": ("브라우저 탭 읽기", "허용된 탭의 버튼 읽기", "클릭 확인",
+                  "양식이나 메시지를 보내거나 데이터를 변경할 수 있습니다."),
+        "de-DE": ("Tab lesen", "Schaltflächen des erlaubten Tabs lesen", "Klick bestätigen",
+                  "Kann Formulare oder Nachrichten senden oder Daten ändern."),
+        "fr-FR": ("Lire l’onglet", "Lire les boutons de l’onglet autorisé", "Confirmer le clic",
+                  "Peut envoyer un formulaire ou un message, ou modifier des données."),
+        "it-IT": ("Leggi scheda", "Leggi i pulsanti della scheda autorizzata", "Conferma il clic",
+                  "Può inviare un modulo o un messaggio o modificare dati."),
+        "ru-RU": ("Чтение вкладки", "Прочитать кнопки разрешённой вкладки", "Подтвердить нажатие",
+                  "Возможна отправка формы, сообщения или изменение данных."),
+    }
+    return prompts.get(locale, prompts["en-US"])
+
+
 class PrivateTabBridge:
     """One browser connection and one outstanding, correlated DOM read."""
 
@@ -204,7 +231,7 @@ class PrivateTabBridge:
                         pending["sent"] = True
                         return {"request": pending["id"], "op": "bind",
                                 "pairing": pending["pairing"], "origin": pending["origin"]}
-                    return {}
+                    return {"revoked": True}
                 if request and request["lease"] == lease and not request["sent"]:
                     request["sent"] = True
                     return {"request": request["id"], "op": request["op"], **request["args"]}
@@ -306,6 +333,7 @@ class PrivateTabBridge:
             self.snapshot_lease = lease
             self.snapshot_time = time.monotonic()
             self.refs = frozenset(row["element_ref"] for row in elements)
+            self.labels = {row["element_ref"]: row["name"] for row in elements}
             self.snapshot_title = result["title"]
             return {"snapshot_id": self.snapshot_id, "elements": elements}
 
@@ -330,22 +358,33 @@ class PrivateTabBridge:
             yield
 
 
+def validate_origins(origins):
+    if not isinstance(origins, (list, tuple)) or not origins or len(origins) > 32:
+        raise ValueError("real_tab_allowed_origins requires 1–32 exact HTTPS origins.")
+    for origin in origins:
+        try:
+            if not isinstance(origin, str) or origin != f"https://{_hostname(urlsplit(origin).hostname or '')}":
+                raise ValueError
+        except (ValueError, BrowserError):
+            raise ValueError("real_tab_allowed_origins requires exact HTTPS DNS origins.") from None
+    return frozenset(origins)
+
+
 class RealTabBridge(PrivateTabBridge):
     """Opt-in browser bridge for exact HTTPS origins."""
 
     def __init__(self, origins, directory):
-        if not isinstance(origins, list) or not origins or len(origins) > 32:
-            raise ValueError("real_tab_allowed_origins requires 1–32 exact HTTPS origins.")
-        for origin in origins:
-            try:
-                if not isinstance(origin, str) or origin != f"https://{_hostname(urlsplit(origin).hostname or '')}":
-                    raise ValueError
-            except (ValueError, BrowserError):
-                raise ValueError("real_tab_allowed_origins requires exact HTTPS DNS origins.") from None
-        self.origins = frozenset(origins)
+        self.origins = validate_origins(origins)
         self.directory = directory
         self.title = None
         self._initialize()
+
+    def connection_status(self, family):
+        if family:
+            (self.directory / ("connected-" + family)).touch()
+        else:
+            for name in ("chrome", "edge"):
+                (self.directory / ("connected-" + name)).unlink(missing_ok=True)
 
     def accepts_browser(self, browser):
         return browser is not None and browser.family in {"chrome", "edge"}
@@ -365,15 +404,30 @@ class RealTabBridge(PrivateTabBridge):
                 owner = 0
             if owner and owner != os.getpid():
                 try:
-                    os.kill(owner, 0)
-                except OSError:
+                    # On Windows signal zero can terminate the previous service.
+                    if os.name == "nt":
+                        import win32api
+                        import pywintypes
+                        try:
+                            process = win32api.OpenProcess(0x1000, False, owner)
+                        except pywintypes.error as error:
+                            if error.winerror != 87:
+                                raise
+                            owner = 0
+                        else:
+                            process.Close()
+                    else:
+                        os.kill(owner, 0)
+                except ProcessLookupError:
                     owner = 0
             if owner:
                 raise RuntimeError("Another V2 bridge instance owns the Native Host descriptor.")
         with super().listen():
+            self.connection_status(False)
             write_instance_file(directory, {"pipe": self.name, "secret": self.secret,
                                             "pid": os.getpid(), "epoch": self.epoch})
             try:
                 yield
             finally:
                 descriptor.unlink(missing_ok=True)
+                self.connection_status(False)

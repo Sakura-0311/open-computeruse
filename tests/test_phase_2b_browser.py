@@ -1,5 +1,7 @@
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
+import threading
 import time
 from unittest import TestCase
 from unittest.mock import Mock, PropertyMock, patch
@@ -8,6 +10,9 @@ from open_computeruse.browser import BrowserError, IsolatedBrowser
 from open_computeruse.browser_executor import BrowserExecutors, IsolatedLease
 from open_computeruse.browser_routing import BrowserRoutes
 from open_computeruse.core import Controls
+from open_computeruse.desktop import Desktop, ActionRejected
+from open_computeruse.full_access import apply_tab_settings, load_settings
+from open_computeruse.tab_settings import diagnose
 from open_computeruse.recovery import recovery_text
 from open_computeruse.tab_bridge import RealTabBridge
 from open_computeruse.tab_leases import TabError
@@ -26,6 +31,61 @@ def paired():
 def recovery(code):
     lines = recovery_text(code, "redacted", tool="browser_isolated_navigate").splitlines()
     return json.loads(next(line.removeprefix("Recovery: ") for line in lines if line.startswith("Recovery: ")))
+
+
+class TabSetup(TestCase):
+    def test_each_missing_prerequisite_is_reported_independently(self):
+        config = dict(tool_profile="gemini_v1_real_tab", real_tab_allowed_origins=[ORIGIN])
+        for field, label in (("tool_profile", "profile"), ("real_tab_allowed_origins", "origins"),
+                             ("registration", "host")):
+            state = diagnose({k: v for k, v in config.items() if k != field}, field != "registration")
+            self.assertEqual([k for k in ("profile", "origins", "host") if not state[k]], [label])
+        self.assertTrue(diagnose(config, True, "lean")["override"])
+
+    def test_frozen_allowlist_is_required_even_in_full_access(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            for origins in (None, (), ("https://*.example.com",), ("https://example.com/path",),
+                            ("http://example.com",), ("https://example.com:444",), (ORIGIN,) * 33):
+                with self.assertRaises(ValueError):
+                    RealTabBridge(origins, root)
+            self.assertEqual(RealTabBridge((ORIGIN,), root).origins, {ORIGIN})
+            path = root / "tabs.toml"
+            path.write_text('tool_profile = "gemini_v1_real_tab"', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_settings(path, root / "ordinary")
+            path.write_text('data_roots = ["C:/"]', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                apply_tab_settings({}, path)
+
+    def test_read_grants_are_bound_to_the_tab_origin(self):
+        desktop = Mock()
+        grant = Mock(application=("browser", "digest"))
+        Controls._authorize_tab_read(Mock(desktop=desktop), "task", grant, ORIGIN)
+        options = desktop._authorize_scope.call_args.kwargs
+        self.assertEqual(options, dict(session="task", application=grant.application, risk="L1", boundary=ORIGIN))
+
+    def test_click_prompts_even_when_sensitive_scope_is_selected(self):
+        bridge, lease = paired()
+        with patch.object(bridge, "rpc", return_value={
+            "title": "Sample", "elements": [{"element_ref": "e1", "role": "button", "name": "Save record"}]
+        }):
+            snap = bridge.snapshot(lease)
+        controls = Mock()
+        controls.tab_bridge = bridge
+        desktop = controls.desktop
+        desktop.transport = lease.transport
+        desktop.scopes.enabled = False
+        desktop.approval_settings.scope_only = True
+        desktop._approval_lock = threading.Lock()
+        desktop.approve.side_effect = lambda *a, **kw: Desktop.approve(desktop, *a, **kw)
+        with patch("open_computeruse.desktop.confirm", return_value=False) as confirm:
+            with self.assertRaises(ActionRejected):
+                Controls.fixture_tab_action(controls, "click", snap["snapshot_id"], "e1")
+            self.assertEqual(confirm.call_count, 1)
+            self.assertEqual(confirm.call_args.args[3], "L3")
+            self.assertIn("Save record", confirm.call_args.args[2])
+            desktop.click_fixture_tab.assert_not_called()
 
 
 class BrowserTracks(TestCase):

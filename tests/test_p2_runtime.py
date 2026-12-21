@@ -92,6 +92,26 @@ class ProfileTests(unittest.TestCase):
         })
         self.assertTrue(names[0] < names[1])
 
+    def test_explicit_full_access_tab_profile_uses_stable_host_and_four_tools(self):
+        from open_computeruse.full_access import FullAccess, load_settings
+        from open_computeruse.server import _build_mcp_server
+
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = root / "tabs.toml"
+            settings.write_text('tool_profile = "gemini_v1_real_tab"\n'
+                                'real_tab_allowed_origins = ["https://example.com"]', encoding="utf-8")
+            state = LocalState(root / "instance", startup_config=load_settings(settings, root / "ordinary"))
+            controls = Mock(full_access=FullAccess.issue(), hotkey_registered=True)
+            _, profile, enabled = _build_mcp_server(state, controls, port=18001)
+            self.assertEqual(controls.tab_bridge.directory, root / "tab-native")
+            self.assertEqual(controls.tab_bridge.origins, {"https://example.com"})
+            self.assertEqual({name for name in profile.catalog if name.startswith("browser_real_tab_") and enabled(name)},
+                             {"browser_real_tab_" + op for op in ("bind", "snapshot", "click", "release")})
+            controls.hotkey_registered = False
+            with self.assertRaisesRegex(ValueError, "emergency hotkey"):
+                _build_mcp_server(state, controls, port=18001)
+
     def test_catalog_and_profiles_over_mcp(self):
         received = {}
         for name in ("gemini_v1_lean", "gemini_v1_compact", "gemini_v1_full", "desktop_minimal", "background_automation", "web_isolated"):

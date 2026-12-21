@@ -22,6 +22,7 @@ TASK_MINUTES = 15
 _BROWSER_SETTINGS = {
     "browser_allowed_hosts": list, "browser_headless": bool, "browser_channel": str,
     "browser_upstream_proxy": str, "allow_browser_visibility_override": bool,
+    "tool_profile": str, "real_tab_allowed_origins": list,
     "allowed_origins": list, "trace_mcp_transport": bool, "disable_update_check": bool,
 }
 SHELL_LIMITS = {
@@ -95,6 +96,20 @@ class FullAccess:
                 logger.removeFilter(filter_record)
 
 
+def apply_tab_settings(settings, path):
+    """The desktop tab editor may only configure the tab bridge."""
+    if not path.is_file():
+        return
+    from .tab_bridge import validate_origins
+    from .tool_profiles import REAL_TAB_PROFILE
+    tab = tomllib.loads(path.read_text(encoding="utf-8"))
+    if set(tab) - {"tool_profile", "real_tab_allowed_origins"}:
+        raise ValueError("Unexpected setting in tabs.toml")
+    if tab.get("tool_profile") == REAL_TAB_PROFILE:
+        validate_origins(tab.get("real_tab_allowed_origins"))
+        settings.update(tab)
+
+
 def load_settings(path: Path | None, legacy_state: Path) -> dict:
     settings = {}
     if path is not None:
@@ -125,7 +140,13 @@ def load_settings(path: Path | None, legacy_state: Path) -> dict:
             raise ValueError(f"{name} is outside its allowed range.")
     if settings["shell_default_timeout_s"] > settings["shell_max_timeout_s"]:
         raise ValueError("The default Shell timeout must not exceed the configured maximum.")
-    settings["tool_profile"] = "gemini_v1_full"
+    from .tool_profiles import REAL_TAB_PROFILE
+    profile = settings.setdefault("tool_profile", "gemini_v1_full")
+    if profile not in ("gemini_v1_full", REAL_TAB_PROFILE):
+        raise ValueError("Unsupported full-access tool profile.")
+    if profile == REAL_TAB_PROFILE or "real_tab_allowed_origins" in settings:
+        from .tab_bridge import validate_origins
+        validate_origins(settings.get("real_tab_allowed_origins"))
     return settings
 
 

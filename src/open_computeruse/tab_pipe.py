@@ -157,6 +157,11 @@ class PipeServer:
                 pass
             finally:
                 self.bridge.leases.disconnect(connection)
+                if hasattr(self.bridge, "connection_status"):
+                    try:
+                        self.bridge.connection_status(False)
+                    except OSError:
+                        pass
                 self.bridge.extension_closed()
                 self._disconnect()
 
@@ -198,9 +203,13 @@ class PipeServer:
                 hello["secret"].encode(), self.bridge.secret.encode())):
             return
         self._write({"ok": True, "epoch": self.bridge.epoch})
+        heartbeat = 0
         while not self.stop.is_set():
             message = self._message()
             try:
+                if browser and hasattr(self.bridge, "connection_status") and time.monotonic() >= heartbeat:
+                    self.bridge.connection_status(browser.family)
+                    heartbeat = time.monotonic() + 2
                 result = self.bridge.message(connection, message, browser=browser)
             except TabError as error:
                 self._write({"ok": False, "code": error.code})

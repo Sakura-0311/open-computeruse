@@ -19,7 +19,7 @@ from .approval import FULL_ACCESS_STOP_HOTKEY_LABEL, STOP_HOTKEY_LABEL, StopHotk
 from .capture_worker import wgc_status
 from .core import Controls
 from .endpoint import ENDPOINT
-from .full_access import FullAccess, load_settings, make_state_directory
+from .full_access import FullAccess, apply_tab_settings, load_settings, make_state_directory
 from .hub_daemon import (
     build_hub_runtime_info,
     clear_hub_runtime,
@@ -32,7 +32,7 @@ from .hub_daemon import (
 from .local_policy import initialize_policy, service_policy_path
 from .macos_backend import MacOSEscapeMonitor, build_mac_doctor_report, format_mac_doctor_report
 from .oauth import default_user_data_dir
-from .platform_compat import is_macos, is_windows
+from .platform_compat import get_app_state_dir, is_macos, is_windows
 from .server import create_app, create_stdio_server
 from .state import CLIENT_CREDENTIALS, LocalState
 from .stdio_bridge import run_stdio_bridge
@@ -132,13 +132,13 @@ def serve_full_access(settings_path: Path | None) -> int:
         raise ValueError("Full access requires a visible Windows Console Host control console.")
     settings_path = settings_path.resolve(strict=True) if settings_path is not None else None
     settings = load_settings(settings_path, default_state_dir())
+    if settings_path is None:
+        apply_tab_settings(settings, get_app_state_dir("OpenComputerUse-FullAccess") / "tabs.toml")
     shell_label = "提权 Shell（已显式放行）" if elevated else "非提权 Shell"
     if not confirm("启动完全访问实例", BRAND_NAME,
                    f"共享回环端口 {ENDPOINT.bind_host}:{ENDPOINT.bind_port} · 窗口控制 · {shell_label} · {len(settings['data_roots'])} 个文件数据根", "L3"):
         raise ValueError("Full access was not confirmed locally.")
     activation = FullAccess.issue(console_hwnd=console_hwnd, settings_path=settings_path)
-    from .platform_compat import get_app_state_dir
-
     folder = make_state_directory(get_app_state_dir("OpenComputerUse-FullAccess"),
                                   activation, default_state_dir())
     state = LocalState(folder, startup_config=settings)

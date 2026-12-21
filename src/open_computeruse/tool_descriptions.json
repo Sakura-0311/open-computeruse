@@ -241,19 +241,19 @@
   },
   "browser_real_tab_bind": {
     "group": "browser_real_tab",
-    "description": "Offer one short Chrome tab lease for an approved Chrome window, task and configured HTTPS origin. The local user must click the extension and enter the one-time pairing code."
+    "description": "Bind one foreground Chrome or Edge tab for the approved task, window and exact HTTPS origin. If waiting for pairing, have the user enter the one-time code only after the bridge connects."
   },
   "browser_real_tab_snapshot": {
     "group": "browser_real_tab",
-    "description": "Read bounded redacted button references in the locally paired top-level Chrome tab. After finishing a native dialog manually, set resume=true to revalidate the page."
+    "description": "Read bounded redacted button references in the locally paired top-level Chrome or Edge tab. After finishing a native dialog manually, set resume=true to revalidate the page."
   },
   "browser_real_tab_click": {
     "group": "browser_real_tab",
-    "description": "Click one approved button reference from a fresh snapshot in the paired foreground Chrome tab. Use human interaction for authentication, protected dialogs and security challenges."
+    "description": "Request one local confirmation per button click from a fresh snapshot of the paired foreground Chrome or Edge tab. Use human interaction for authentication, protected dialogs and security challenges."
   },
   "browser_real_tab_release": {
     "group": "browser_real_tab",
-    "description": "Revoke the tab lease and its references while leaving the Chrome window and tab open."
+    "description": "Revoke the tab lease and its references while leaving the browser window and tab open."
   },
   "agent_register": {
     "group": "desktop_core",
