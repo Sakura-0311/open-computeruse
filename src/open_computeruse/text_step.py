@@ -2,7 +2,10 @@
 
 import asyncio
 import base64
+import ctypes
+from ctypes import wintypes
 import json
+import os
 import re
 import secrets
 import threading
@@ -13,6 +16,80 @@ from .core import ExecutionError, prepare_desktop_screenshot
 from .desktop import ActionRejected, focus_identity, window_identity
 from .foreground_guard import ForegroundGuard, current_step
 from .windows import WindowsObservationError
+
+
+def _window_monitor_work_rect(hwnd, fallback_rect):
+    """Return physical work area [left, top, right, bottom] for the monitor hosting hwnd."""
+    if os.name == "nt" and hwnd:
+        class _RECT(ctypes.Structure):
+            _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG),
+                        ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
+
+        class _MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", _RECT),
+                        ("rcWork", _RECT), ("dwFlags", wintypes.DWORD)]
+
+        try:
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            hmon = user32.MonitorFromWindow(wintypes.HWND(hwnd), 2)
+            if hmon:
+                info = _MONITORINFO()
+                info.cbSize = ctypes.sizeof(_MONITORINFO)
+                if user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+                    return [int(info.rcWork.left), int(info.rcWork.top),
+                            int(info.rcWork.right), int(info.rcWork.bottom)]
+        except OSError:
+            pass
+    return list(fallback_rect) if fallback_rect else [0, 0, 1920, 1080]
+
+
+def _control_summary_list(refs, focused):
+    items = []
+    for ref, el in refs.items():
+        entry = {
+            "element_ref": ref,
+            "name": str(el.get("name") or "")[:128],
+            "role": el.get("control_type"),
+            "focused": focus_identity(el) == focused,
+        }
+        rect = el.get("rect")
+        if isinstance(rect, (list, tuple)) and len(rect) == 4:
+            entry["rect"] = [int(v) for v in rect]
+        items.append(entry)
+    return items
+
+
+def build_step_evidence(before_title, after_title, before_refs, after_refs, image_changed, focus_changed):
+    """Build structured post-observation evidence so callers never guess or blindly retry."""
+    before_names = {str(el.get("name") or "").strip() for el in before_refs.values() if el.get("name")}
+    after_names = {str(el.get("name") or "").strip() for el in after_refs.values() if el.get("name")}
+    added = sorted(after_names - before_names)[:8]
+    removed = sorted(before_names - after_names)[:8]
+    title_changed = before_title != after_title
+    uncertain = not (image_changed or title_changed or focus_changed or added or removed)
+    parts = []
+    if image_changed:
+        parts.append("画面已变化")
+    if title_changed:
+        parts.append(f"标题变为「{after_title[:40]}」")
+    if focus_changed:
+        parts.append("焦点已切换")
+    if added:
+        parts.append("新增控件：" + "、".join(added[:3]))
+    if removed:
+        parts.append("移除控件：" + "、".join(removed[:3]))
+    summary = "；".join(parts) if parts else "未检测到明显变化，标为待确认"
+    return {
+        "changed": bool(image_changed),
+        "title_before": before_title,
+        "title_after": after_title,
+        "title_changed": bool(title_changed),
+        "focus_changed": bool(focus_changed),
+        "controls_added": added,
+        "controls_removed": removed,
+        "uncertain": bool(uncertain),
+        "summary": summary,
+    }
 
 
 def _unique(pairs):
@@ -30,6 +107,16 @@ def parse_candidate(raw, refs, allow_pixels):
         raise ValueError("Expected one action")
     if set(item) == {"element_ref"} and isinstance(item["element_ref"], str) and item["element_ref"] in refs:
         return "element", item["element_ref"]
+    if set(item) == {"type"} and isinstance(item["type"], str):
+        value = item["type"]
+        if 1 <= len(value) <= 400 and "\x00" not in value:
+            return "type", value
+    if set(item) == {"key"} and isinstance(item["key"], str):
+        chord = item["key"].strip()
+        if 1 <= len(chord) <= 40 and chord.isprintable():
+            return "key", chord
+    if set(item) == {"scroll"} and type(item["scroll"]) is int and -20 <= item["scroll"] <= 20 and item["scroll"] != 0:
+        return "scroll", item["scroll"]
     if allow_pixels:
         for kind, size in (("click", 2), ("drag", 4)):
             if set(item) != {kind} or not isinstance(item[kind], list):
@@ -66,10 +153,13 @@ class Step:
         self.collected = False
         self.planner_id = "local"
         self.observation_grant = None
+        self.approval_info = None
+        self.before_title = ""
 
-    def dialog(self, hwnd):
+    def dialog(self, hwnd, info=None):
         if self.monitor:
             self.monitor.dialog = hwnd
+        self.approval_info = info if hwnd and isinstance(info, dict) else None
         self.phase = "waiting" if hwnd else ("executing" if self.locked else "observing")
 
     def cancel(self, reason):
@@ -157,11 +247,17 @@ class Step:
         saved = self.desktop._grant(self.lease).observation
         self.deadline = saved["time"] + 20
         self.before = image
+        self.before_title = str(self.window.get("title") or "")
         self.rect = meta["rect"]
         self.refs = saved.get("element_refs", {})
-        view = {"controls": [{"element_ref": ref, "name": str(el.get("name") or "")[:128],
-                              "role": el.get("control_type"), "focused": focus_identity(el) == self.focused}
-                             for ref, el in self.refs.items()]}
+        view = {
+            "title": self.before_title,
+            "process": str(self.window.get("process") or ""),
+            "rect": [int(v) for v in self.rect],
+            "dpi": int(self.window.get("dpi") or 96),
+            "monitor_rect": _window_monitor_work_rect(hwnd, self.rect),
+            "controls": _control_summary_list(self.refs, self.focused),
+        }
         if self.pixels:
             jpeg, _ = prepare_desktop_screenshot(image, meta, "jpeg", 78, 960)
             view["jpeg"] = base64.b64encode(jpeg).decode("ascii")
@@ -180,6 +276,12 @@ class Step:
         self.validate()
         if kind == "element":
             self.desktop.click_element(self.lease, None, None, observation=self.snapshot, element_ref=target)
+        elif kind == "type":
+            self.desktop.type_text(self.lease, target)
+        elif kind == "key":
+            self.desktop.press(self.lease, target)
+        elif kind == "scroll":
+            self.desktop.scroll(self.lease, target)
         else:
             point = self.desktop._normalized_point(self.rect, *target[:2])
             if kind == "click":
@@ -197,9 +299,37 @@ class Step:
         self.monitor.interrupted.wait(0.12)
         self.check()
         image, meta = self.desktop.observe_window(self.lease, max_nodes=48, max_depth=6)
+        after_grant = self.desktop._grant(self.lease).observation
+        after_refs = after_grant.get("element_refs", {}) if after_grant else {}
+        after_window = self.desktop.current(self.lease)
+        after_title = str(after_window.get("title") or "")
+        after_focus = focus_identity(self.desktop.observer.focused_element(after_window["hwnd"]) or {})
+        evidence = build_step_evidence(
+            self.before_title,
+            after_title,
+            self.refs,
+            after_refs,
+            image != self.before,
+            after_focus != self.focused,
+        )
+        after_view = {
+            "title": after_title,
+            "process": str(after_window.get("process") or ""),
+            "rect": [int(v) for v in meta["rect"]],
+            "dpi": int(after_window.get("dpi") or 96),
+            "monitor_rect": _window_monitor_work_rect(after_window["hwnd"], meta["rect"]),
+            "controls": _control_summary_list(after_refs, after_focus),
+        }
         self.ms["feedback"] = _elapsed(start)
-        return {"state": "observed", "changed": image != self.before,
-                "fresh": meta["observation"] != self.snapshot, "ms": self.ms}
+        return {
+            "state": "observed",
+            "changed": evidence["changed"],
+            "uncertain": evidence["uncertain"],
+            "evidence": evidence,
+            "after_view": after_view,
+            "fresh": meta["observation"] != self.snapshot,
+            "ms": self.ms,
+        }
 
     def run(self, function, arg):
         token = current_step.set(self)
@@ -275,6 +405,8 @@ class TextSteps:
             return {"state": "invalid"}
         if op in {"connect", "inbox", "decline", "request", "collect", "propose", "receipt"}:
             return self.planners.handle(op, body)
+        if op == "peek":
+            return await self._peek(body)
         if not isinstance(task, str) or not re.fullmatch("[a-f0-9]{32}", task):
             return {"state": "invalid"}
         step = self.active.get(task)
@@ -314,6 +446,8 @@ class TextSteps:
             response = {"state": step.reason or step.phase}
             if not step.reason and step.planner and step.candidate is not None:
                 response["candidate"] = step.candidate
+            if not step.reason and step.phase == "waiting" and step.approval_info:
+                response["approval_prompt"] = step.approval_info
             return response
         elif op == "execute" and not step.busy and step.phase == "planning":
             if (body.get("snapshot") != step.snapshot or
@@ -353,3 +487,63 @@ class TextSteps:
                 self.finish(task, step)
         return {"state": step.reason or ("unknown" if step.dispatched else "rejected"),
                 "unknown": step.dispatched, "ms": step.ms, **step.receipt}
+
+    async def _peek(self, body):
+        """Read-only window snapshot for pure Q&A and mid-task Q&A without taking the input lock."""
+        want_pixels = bool(body.get("pixels", False))
+        hwnd = body.get("hwnd")
+        if hwnd is not None and type(hwnd) is not int:
+            return {"state": "invalid"}
+        owner = "peek:" + secrets.token_hex(12)
+
+        def read_once():
+            desktop = self.controls.desktop
+            target = None
+            if hwnd is not None:
+                target = next((w for w in desktop.observer.list_windows() if w.get("hwnd") == hwnd), None)
+            if target is None:
+                target = desktop.observer.foreground_window()
+            if not target:
+                return {"state": "unavailable"}
+            if target.get("password"):
+                return {"state": "sensitive"}
+            try:
+                tree = desktop.observer.inspect_ui(target["hwnd"], max_nodes=40, max_depth=5)
+                elements = tree.get("elements") or []
+            except Exception:
+                elements = []
+            controls = []
+            for idx, el in enumerate(elements[:40]):
+                if el.get("password"):
+                    continue
+                item = {
+                    "element_ref": f"p{idx}",
+                    "name": str(el.get("name") or "")[:128],
+                    "role": el.get("control_type"),
+                }
+                if isinstance(el.get("rect"), (list, tuple)) and len(el["rect"]) == 4:
+                    item["rect"] = [int(v) for v in el["rect"]]
+                controls.append(item)
+            rect = list(target.get("rect") or [0, 0, 0, 0])
+            view = {
+                "title": str(target.get("title") or ""),
+                "process": str(target.get("process") or ""),
+                "rect": [int(v) for v in rect],
+                "dpi": int(target.get("dpi") or 96),
+                "monitor_rect": _window_monitor_work_rect(target["hwnd"], rect),
+                "controls": controls,
+            }
+            if want_pixels:
+                try:
+                    image, meta = desktop.observer.screenshot_background(target["hwnd"])
+                    jpeg, _ = prepare_desktop_screenshot(image, meta, "jpeg", 75, 960)
+                    view["jpeg"] = base64.b64encode(jpeg).decode("ascii")
+                except Exception:
+                    pass
+            return {"state": "peeked", "view": view}
+
+        try:
+            return await asyncio.to_thread(read_once)
+        except Exception:
+            return {"state": "unavailable"}
+

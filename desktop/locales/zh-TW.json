@@ -600,5 +600,12 @@
   "bar.subtitle_opacity": "透明度",
   "bar.detail_expand": "展開詳情",
   "bar.detail_collapse": "收合詳情",
-  "bar.detail_copy": "複製"
+  "bar.detail_copy": "複製",
+  "bar.resume": "繼續任務",
+  "bar.step_progress": "第 {0}/{1} 步",
+  "bar.step_uncertain": "此步驟待確認，將重新觀察",
+  "bar.done": "任務完成",
+  "bar.answered": "已回答",
+  "bar.clarify": "等待你的選擇",
+  "bar.uncertain": "結果不確定，已暫停待確認"
 }

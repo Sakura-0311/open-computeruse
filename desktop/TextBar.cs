@@ -26,11 +26,25 @@ namespace OpenComputerUseDesktop
             BorderThickness = new Thickness(3, 0, 0, 0), Padding = new Thickness(9, 7, 9, 7),
             Margin = new Thickness(0, 9, 0, 0) };
         private readonly Button start = Button("run");
+        private readonly Button resumeBtn = Button("resume");
         private readonly Button pause = Button("pause");
         private readonly Button stop = Button("stop");
         private readonly Button settings = Button("settings");
         private readonly Button pinSubtitle = Button("subtitle_pin");
         private readonly StackPanel main = new StackPanel();
+        private readonly WrapPanel clarifyPanel = new WrapPanel { Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+        private const int MaxSteps = 12;
+        private readonly ConversationContext conversation = new ConversationContext();
+        private readonly System.Collections.Generic.List<Json> stepHistory = new System.Collections.Generic.List<Json>();
+        private string pendingGoal = "";
+        private long targetHwnd;
+        private int currentStepIndex;
+        private int currentTotalSteps;
+        private bool taskPaused;
+        private bool taskCompleted;
+        private CancellationTokenSource qaCancel;
+        private string lastApprovalSignature = "";
+        private Json lastView;
         private readonly StackPanel config = new StackPanel();
         private readonly StackPanel detailSection = new StackPanel { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
         private readonly Button detailToggle = Button("detail_expand");
@@ -121,7 +135,10 @@ namespace OpenComputerUseDesktop
             panel.Children.Add(main);
             panel.Children.Add(config);
             var input = new DockPanel();
-            var buttons = Row(start, pause, stop);
+            resumeBtn.Visibility = Visibility.Collapsed;
+            resumeBtn.Background = ColorOf("#195A45");
+            resumeBtn.Foreground = Brushes.White;
+            var buttons = Row(start, resumeBtn, pause, stop);
             DockPanel.SetDock(buttons, Dock.Right);
             input.Children.Add(buttons);
             instruction.FontSize = 14;
@@ -130,6 +147,7 @@ namespace OpenComputerUseDesktop
             instruction.ToolTip = T("title");
             input.Children.Add(instruction);
             main.Children.Add(input);
+            main.Children.Add(clarifyPanel);
             statusPanel.Child = state;
             panel.Children.Add(statusPanel);
             BuildDetailSection();
@@ -152,13 +170,15 @@ namespace OpenComputerUseDesktop
                 UpdatePinButton();
             };
             settings.Click += delegate { Configure(); };
-            start.Click += delegate { Begin(); };
+            start.Click += delegate { Begin(false); };
+            resumeBtn.Click += delegate { Begin(true); };
             instruction.KeyDown += delegate(object sender, KeyEventArgs args) {
-                if (args.Key == Key.Enter) { args.Handled = true; Begin(); }
+                if (args.Key == Key.Enter) { args.Handled = true; HandleEnterInput(); }
             };
             pause.Click += delegate { Interrupt("pause"); };
             stop.Click += delegate {
                 if (cancel != null) Interrupt("stop");
+                else if (taskPaused) ResetPausedTask();
                 else Dismiss();
             };
             BuildSettings();
@@ -463,14 +483,171 @@ namespace OpenComputerUseDesktop
             finally { incoming = null; }
         }
 
+        private void ClearClarify()
+        {
+            clarifyPanel.Children.Clear();
+            clarifyPanel.Visibility = Visibility.Collapsed;
+        }
+
+        private void ShowClarifyOptions(System.Collections.Generic.List<string> options)
+        {
+            clarifyPanel.Children.Clear();
+            if (options == null || options.Count == 0)
+            {
+                clarifyPanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+            for (int i = 0; i < options.Count; i++)
+            {
+                string opt = options[i];
+                var btn = new Button
+                {
+                    Content = opt,
+                    Padding = new Thickness(10, 5, 10, 5),
+                    Margin = new Thickness(0, 0, 6, 4),
+                    MinHeight = 28,
+                    Cursor = Cursors.Hand,
+                    BorderThickness = new Thickness(1),
+                    BorderBrush = ColorOf("#B7CFC2"),
+                    Background = ColorOf("#F1F7F4"),
+                    Foreground = ColorOf("#1A4838")
+                };
+                btn.Click += delegate
+                {
+                    ClearClarify();
+                    conversation.Add("user", opt);
+                    if (string.IsNullOrWhiteSpace(pendingGoal))
+                        instruction.Text = opt;
+                    else
+                        pendingGoal = pendingGoal + "\n用户补充选择：" + opt;
+                    Begin(true);
+                };
+                clarifyPanel.Children.Add(btn);
+            }
+            clarifyPanel.Visibility = Visibility.Visible;
+        }
+
+        private void ResetPausedTask()
+        {
+            taskPaused = false;
+            pendingGoal = "";
+            targetHwnd = 0;
+            currentStepIndex = 0;
+            currentTotalSteps = 0;
+            stepHistory.Clear();
+            ClearClarify();
+            resumeBtn.Visibility = Visibility.Collapsed;
+            stop.IsEnabled = false;
+            instruction.Clear();
+            SetStatus("stopped");
+            if (subtitle != null) subtitle.ShowStopped();
+        }
+
+        private void HandleEnterInput()
+        {
+            string text = (instruction.Text ?? "").Trim();
+            if (text.Length == 0) return;
+            // Highest priority: "停" stops immediately in any state.
+            if (SubtitleSanitizer.IsStopPhrase(text))
+            {
+                instruction.Clear();
+                if (cancel != null) Interrupt("stop");
+                else if (taskPaused) ResetPausedTask();
+                else if (subtitle != null) subtitle.ShowStopped();
+                return;
+            }
+            if (cancel != null)
+            {
+                // Mid-task question: answer through subtitle without interrupting the task.
+                instruction.Clear();
+                AnswerMidTaskQuestion(text);
+                return;
+            }
+            Begin(false);
+        }
+
+        private async void AnswerMidTaskQuestion(string question)
+        {
+            if (string.IsNullOrWhiteSpace(question) || !saved.Valid() || saved.IsAgent) return;
+            if (qaCancel != null) { try { qaCancel.Cancel(); qaCancel.Dispose(); } catch { } }
+            qaCancel = new CancellationTokenSource();
+            var token = qaCancel.Token;
+            conversation.Add("user", question);
+            if (subtitle != null) subtitle.BeginStream("");
+            try
+            {
+                int port;
+                string bearer;
+                Json peekView = lastView;
+                if (DesktopView.TryReadHubEndpoint(out port, out bearer))
+                {
+                    var peekClient = new TextPlanner(port, bearer);
+                    var peekFields = new Json { { "pixels", saved.Pixels } };
+                    if (targetHwnd != 0) peekFields["hwnd"] = targetHwnd;
+                    var reply = await peekClient.Call("peek", token, peekFields);
+                    if (reply != null && reply.ContainsKey("state") && (string)reply["state"] == "peeked" && reply.ContainsKey("view"))
+                    {
+                        peekView = reply["view"] as Json;
+                        lastView = peekView;
+                    }
+                }
+                string full = await TextPlanner.AnswerStream(saved, question, peekView, conversation, delegate(string acc)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (subtitle != null) subtitle.UpdateStream(acc);
+                        if (acc.Length > 72) SetDetail(acc, true);
+                    }));
+                }, token);
+                if (!token.IsCancellationRequested && !string.IsNullOrWhiteSpace(full))
+                {
+                    conversation.Add("assistant", full);
+                    string detailOut;
+                    SubtitleSanitizer.SplitConclusionAndDetail(full, out detailOut, 72);
+                    if (detailOut != null) SetDetail(detailOut, true);
+                    if (subtitle != null) subtitle.FinishStream(full);
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch
+            {
+                if (!token.IsCancellationRequested && subtitle != null)
+                    subtitle.FinishStream("暂时没法回答这个问题，当前任务不受影响。");
+            }
+        }
+
+        private string StepBadge()
+        {
+            if (currentStepIndex > 0 && currentTotalSteps >= currentStepIndex)
+                return string.Format("{0}/{1}", currentStepIndex, currentTotalSteps);
+            if (currentStepIndex > 0)
+                return currentStepIndex.ToString();
+            return "";
+        }
+
+        private string StepPrefix()
+        {
+            if (currentStepIndex > 0 && currentTotalSteps >= currentStepIndex)
+                return I18n.F("bar.step_progress", currentStepIndex, currentTotalSteps) + " · ";
+            return "";
+        }
+
         private void Interrupt(string op)
         {
             if (cancel == null || stopping != null) return;
             lastState = op == "pause" ? "paused" : "stopped";
             if (op == "stop")
             {
+                taskPaused = false;
+                pendingGoal = "";
+                ClearClarify();
                 instruction.Clear();
+                if (qaCancel != null) { try { qaCancel.Cancel(); } catch { } }
                 if (subtitle != null) subtitle.ShowStopped();
+            }
+            else if (op == "pause")
+            {
+                if (subtitle != null) subtitle.ShowMessage("你接管了，我停下", StepBadge(), false);
             }
             stopping = session == null ? Task.FromResult(new Json()) : session.Call(op, CancellationToken.None);
             cancel.Cancel();
@@ -503,81 +680,305 @@ namespace OpenComputerUseDesktop
                     if (report.ContainsKey("candidate")) proposal = (string)report["candidate"];
                     if (code == "finished" || code == "expired") continue;
                     if (code == "paused" || code == "stale" || code == "disconnected" || code == "stopped") {
-                        Interrupt("pause");
+                        Interrupt(code == "stopped" ? "stop" : "pause");
                         lastState = code;
                         return;
                     }
-                    SetStatus(code);
+                    if (code == "waiting" && report.ContainsKey("approval_prompt"))
+                    {
+                        var prompt = report["approval_prompt"] as Json;
+                        if (prompt != null)
+                        {
+                            string act = prompt.ContainsKey("action") ? Convert.ToString(prompt["action"]) : "";
+                            string tgt = prompt.ContainsKey("target") ? Convert.ToString(prompt["target"]) : "";
+                            string sig = act + "|" + tgt + "|" + currentStepIndex;
+                            if (sig != lastApprovalSignature)
+                            {
+                                lastApprovalSignature = sig;
+                                if (subtitle != null)
+                                    subtitle.ShowMessage(SubtitleSanitizer.FormatHighRisk(act, tgt, currentStepIndex, currentTotalSteps), StepBadge(), true);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        lastApprovalSignature = "";
+                    }
+                    SetStatus(code, StepPrefix() + T(code));
                 }
             } catch {
                 if (!token.IsCancellationRequested) { Interrupt("pause"); lastState = "unknown"; }
             }
         }
 
-        private async void Begin()
+        private async void Begin(bool resuming)
         {
-            if (cancel != null || String.IsNullOrWhiteSpace(instruction.Text)) return;
+            if (cancel != null) return;
+            string goal = resuming ? pendingGoal : (instruction.Text ?? "").Trim();
+            if (String.IsNullOrWhiteSpace(goal)) return;
             if (!saved.Valid()) { SetStatus("configure"); return; }
             if (!Excluded()) { SetStatus("excluded"); return; }
-            start.IsEnabled = settings.IsEnabled = instruction.IsEnabled = false;
+            if (subtitle != null && subtitleSettings.Enabled && !subtitle.IsCaptureExcluded())
+            {
+                subtitle.ShowMessage("", "", false);
+            }
+            ClearClarify();
+            if (!resuming)
+            {
+                pendingGoal = goal;
+                stepHistory.Clear();
+                currentStepIndex = 0;
+                currentTotalSteps = 0;
+                targetHwnd = 0;
+                conversation.Add("user", goal);
+            }
+            taskPaused = false;
+            taskCompleted = false;
+            resumeBtn.Visibility = Visibility.Collapsed;
+            start.IsEnabled = settings.IsEnabled = false;
+            instruction.IsEnabled = true;
+            if (!resuming) instruction.Clear();
             pause.IsEnabled = stop.IsEnabled = true;
             polling = null;
             proposal = null;
             incoming = null;
+            lastApprovalSignature = "";
             cancel = new CancellationTokenSource();
             lastState = "rejected";
             detail = "";
-            await Run(cancel.Token);
+            await RunMultiStep(goal, resuming, cancel.Token);
             await Finish();
         }
 
         private Task polling;
         private string detail;
+        private string customResultText;
 
-        private async Task Run(CancellationToken token)
+        private async Task RunMultiStep(string goal, bool resuming, CancellationToken token)
         {
-            try {
+            customResultText = null;
+            try
+            {
                 int port;
                 string bearer;
                 if (!DesktopView.TryReadHubEndpoint(out port, out bearer)) { lastState = "offline"; return; }
-                long handle = await PickTarget(token);
-                token.ThrowIfCancellationRequested();
-                session = new TextPlanner(port, bearer);
-                polling = Poll(session, token);
-                SetStatus("observing");
-                var fields = new Json { { "hwnd", handle }, { "pixels", saved.Pixels }, { "planner_id", saved.PlannerId } };
-                if (saved.IsAgent) {
-                    fields["code"] = saved.Model;
-                    fields["instruction"] = instruction.Text.Trim();
+                if (!resuming || targetHwnd == 0)
+                {
+                    targetHwnd = await PickTarget(token);
                 }
-                var snapshot = await session.Call("observe", token, fields);
                 token.ThrowIfCancellationRequested();
-                if ((string)snapshot["state"] != "planning") { lastState = (string)snapshot["state"]; return; }
-                if (!Excluded() || GetForegroundWindow().ToInt64() != handle) { lastState = "stale"; return; }
-                SetStatus("planning");
-                string action;
-                if (saved.IsAgent) {
-                    while (proposal == null) await Task.Delay(50, token);
-                    action = proposal;
+                if (subtitle != null)
+                {
+                    subtitle.AttachTargetWindow(new IntPtr(targetHwnd));
+                    subtitle.ShowMessage(resuming ? "我重新看看这个窗口，继续刚才的任务" : "我先看看这个窗口里有什么", StepBadge(), false);
                 }
-                else action = await TextPlanner.Plan(saved, instruction.Text.Trim(), (Json)snapshot["view"], token);
-                token.ThrowIfCancellationRequested();
-                lastState = "unknown";
-                SetStatus("executing");
-                var result = await session.Call("execute", token, new Json {
-                    { "snapshot", snapshot["snapshot"] }, { "candidate", action }
-                });
-                token.ThrowIfCancellationRequested();
-                lastState = (string)result["state"];
-                if (lastState == "observed") {
-                    lastState = (bool)result["changed"] ? "changed" : "unchanged";
-                    var ms = (Json)result["ms"];
-                    detail = I18n.F("bar.times", ms["observe"], ms["plan"], ms["execute"], ms["feedback"]);
-                } else if (result.ContainsKey("unknown") && (bool)result["unknown"]) lastState = "unknown";
+
+                for (int iteration = 0; iteration < MaxSteps; iteration++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    session = new TextPlanner(port, bearer);
+                    polling = Poll(session, token);
+                    SetStatus("observing", StepPrefix() + T("observing"));
+                    var fields = new Json { { "hwnd", targetHwnd }, { "pixels", saved.Pixels }, { "planner_id", saved.PlannerId } };
+                    if (saved.IsAgent)
+                    {
+                        fields["code"] = saved.Model;
+                        fields["instruction"] = goal;
+                    }
+                    var snapshot = await session.Call("observe", token, fields);
+                    token.ThrowIfCancellationRequested();
+                    if ((string)snapshot["state"] != "planning") { lastState = (string)snapshot["state"]; return; }
+                    if (!Excluded() || GetForegroundWindow().ToInt64() != targetHwnd) { lastState = "stale"; return; }
+                    var view = snapshot["view"] as Json;
+                    lastView = view;
+
+                    SetStatus("planning", StepPrefix() + T("planning"));
+                    PlanTurnResult turn;
+                    if (saved.IsAgent)
+                    {
+                        proposal = null;
+                        while (proposal == null) await Task.Delay(50, token);
+                        turn = TextPlanner.ParseTurnResult(proposal);
+                    }
+                    else
+                    {
+                        turn = await TextPlanner.PlanNextStep(saved, goal, view, stepHistory, conversation, token);
+                    }
+                    token.ThrowIfCancellationRequested();
+
+                    if (turn.StepIndex > 0) currentStepIndex = turn.StepIndex;
+                    else currentStepIndex = stepHistory.Count + 1;
+                    if (turn.TotalSteps > 0) currentTotalSteps = Math.Max(currentTotalSteps, turn.TotalSteps);
+
+                    if (turn.Mode == "answer")
+                    {
+                        // Pure Q&A: zero desktop actions.
+                        await CloseActiveStep();
+                        string fullAnswer = !string.IsNullOrWhiteSpace(turn.Detail) ? turn.Detail : turn.Speech;
+                        conversation.Add("assistant", fullAnswer);
+                        string detailOut;
+                        string line = SubtitleSanitizer.SplitConclusionAndDetail(fullAnswer, out detailOut, 72);
+                        if (subtitle != null) subtitle.ShowMessage(fullAnswer, "", false);
+                        if (detailOut != null) SetDetail(detailOut, true);
+                        else if (!string.IsNullOrWhiteSpace(turn.Detail)) SetDetail(turn.Detail, false);
+                        lastState = "answered";
+                        customResultText = line;
+                        taskCompleted = true;
+                        return;
+                    }
+
+                    if (turn.Mode == "clarify")
+                    {
+                        await CloseActiveStep();
+                        conversation.Add("assistant", turn.Speech);
+                        if (subtitle != null) subtitle.ShowMessage(turn.Speech, StepBadge(), true);
+                        ShowClarifyOptions(turn.Options);
+                        lastState = "clarify";
+                        customResultText = turn.Speech;
+                        taskPaused = true;
+                        return;
+                    }
+
+                    if (turn.Mode == "done")
+                    {
+                        await CloseActiveStep();
+                        conversation.Add("assistant", turn.Speech);
+                        string evidenceText = BuildEvidenceReport(turn.Evidence);
+                        if (!string.IsNullOrWhiteSpace(evidenceText)) SetDetail(evidenceText, true);
+                        if (subtitle != null) subtitle.ShowMessage(string.IsNullOrWhiteSpace(turn.Speech) ? "任务已完成" : turn.Speech, StepBadge(), false);
+                        lastState = "done";
+                        customResultText = (string.IsNullOrWhiteSpace(turn.Speech) ? T("done") : turn.Speech) + detail;
+                        taskCompleted = true;
+                        return;
+                    }
+
+                    if (turn.Mode != "step" || string.IsNullOrWhiteSpace(turn.CandidateJson))
+                    {
+                        await CloseActiveStep();
+                        string msg = string.IsNullOrWhiteSpace(turn.Speech) ? "这一步不太确定，我先停下来等你看看" : turn.Speech;
+                        if (subtitle != null) subtitle.ShowMessage(msg, StepBadge(), false);
+                        lastState = "uncertain";
+                        customResultText = msg;
+                        taskPaused = true;
+                        return;
+                    }
+
+                    string speak = string.IsNullOrWhiteSpace(turn.Speech)
+                        ? I18n.F("bar.step_progress", currentStepIndex, Math.Max(currentStepIndex, currentTotalSteps)) + "：准备执行"
+                        : turn.Speech;
+                    if (subtitle != null) subtitle.ShowMessage(speak, StepBadge(), false);
+
+                    lastState = "unknown";
+                    SetStatus("executing", StepPrefix() + T("executing"));
+                    var result = await session.Call("execute", token, new Json {
+                        { "snapshot", snapshot["snapshot"] }, { "candidate", turn.CandidateJson }
+                    });
+                    token.ThrowIfCancellationRequested();
+                    string execState = (string)result["state"];
+                    await CloseActiveStep();
+
+                    if (execState == "observed")
+                    {
+                        var ms = result.ContainsKey("ms") ? result["ms"] as Json : null;
+                        if (ms != null)
+                            detail = I18n.F("bar.times", ms["observe"], ms["plan"], ms["execute"], ms["feedback"]);
+                        bool uncertain = result.ContainsKey("uncertain") && result["uncertain"] is bool && (bool)result["uncertain"];
+                        bool changed = result.ContainsKey("changed") && result["changed"] is bool && (bool)result["changed"];
+                        var ev = result.ContainsKey("evidence") ? result["evidence"] as Json : null;
+                        string evSummary = (ev != null && ev.ContainsKey("summary")) ? Convert.ToString(ev["summary"]) : (changed ? "画面有变化" : "未检测到变化");
+                        var record = new Json
+                        {
+                            { "step", currentStepIndex },
+                            { "speech", speak },
+                            { "candidate", turn.CandidateJson },
+                            { "changed", changed },
+                            { "uncertain", uncertain },
+                            { "status", uncertain ? "待确认" : "已完成" },
+                            { "evidence", evSummary }
+                        };
+                        stepHistory.Add(record);
+                        if (uncertain)
+                        {
+                            if (subtitle != null) subtitle.ShowMessage("这一步结果不太确定，我重新看看窗口", StepBadge(), false);
+                            SetStatus("feedback", StepPrefix() + T("step_uncertain"));
+                        }
+                        if (saved.IsAgent || (turn.TotalSteps <= 1 && iteration == 0 && !saved.Pixels && stepHistory.Count == 1))
+                        {
+                            lastState = changed ? "changed" : "unchanged";
+                            SetDetail(BuildEvidenceReport(null), false);
+                            taskCompleted = true;
+                            return;
+                        }
+                        continue;
+                    }
+                    else if (execState == "paused" || execState == "stopped" || execState == "stale")
+                    {
+                        lastState = execState;
+                        if (execState == "paused")
+                        {
+                            taskPaused = true;
+                            if (subtitle != null) subtitle.ShowMessage("你接管了，我停下", StepBadge(), false);
+                        }
+                        else if (execState == "stale")
+                        {
+                            if (subtitle != null) subtitle.ShowMessage("画面变了，我重新看看", StepBadge(), false);
+                            continue;
+                        }
+                        return;
+                    }
+                    else
+                    {
+                        lastState = (result.ContainsKey("unknown") && (bool)result["unknown"]) ? "unknown" : execState;
+                        return;
+                    }
+                }
+                lastState = "uncertain";
+                customResultText = "已达到最大步数上限，请核对当前窗口。";
+                SetDetail(BuildEvidenceReport(null), true);
             }
             catch (TimeoutException) { lastState = "idle"; }
             catch (OperationCanceledException) { }
             catch (Exception) { if (!token.IsCancellationRequested && lastState != "unknown") lastState = "failed"; }
+        }
+
+        private async Task CloseActiveStep()
+        {
+            var activeSession = session;
+            var activePoll = polling;
+            session = null;
+            polling = null;
+            if (activeSession != null)
+            {
+                try { await activeSession.Call("stop", CancellationToken.None); } catch { }
+            }
+            if (activePoll != null)
+            {
+                try { await activePoll; } catch { }
+            }
+        }
+
+        private string BuildEvidenceReport(System.Collections.Generic.List<string> extraEvidence)
+        {
+            var sb = new System.Text.StringBuilder();
+            if (stepHistory.Count > 0)
+            {
+                sb.AppendLine("步骤记录与后观察依据：");
+                for (int i = 0; i < stepHistory.Count; i++)
+                {
+                    var r = stepHistory[i];
+                    sb.AppendFormat("{0}. [{1}] {2} — {3}", r["step"], r["status"], r["speech"], r["evidence"]);
+                    sb.AppendLine();
+                }
+            }
+            if (extraEvidence != null && extraEvidence.Count > 0)
+            {
+                sb.AppendLine("完成依据：");
+                for (int i = 0; i < extraEvidence.Count; i++)
+                {
+                    sb.Append("- ").AppendLine(extraEvidence[i]);
+                }
+            }
+            return sb.ToString().Trim();
         }
 
         private async Task Finish()
@@ -596,9 +997,17 @@ namespace OpenComputerUseDesktop
             stopping = null;
             start.IsEnabled = settings.IsEnabled = instruction.IsEnabled = true;
             pause.IsEnabled = false;
-            stop.IsEnabled = lastState == "paused";
-            if (saved.IsAgent && (lastState == "changed" || lastState == "unchanged")) instruction.Clear();
-            SetStatus(lastState, T(lastState) + detail);
+            if (lastState == "paused") taskPaused = true;
+            resumeBtn.Visibility = (taskPaused && !string.IsNullOrWhiteSpace(pendingGoal)) ? Visibility.Visible : Visibility.Collapsed;
+            stop.IsEnabled = lastState == "paused" || taskPaused;
+            if (taskCompleted && saved.IsAgent) instruction.Clear();
+            if (taskCompleted)
+            {
+                pendingGoal = "";
+                taskPaused = false;
+            }
+            string statusText = customResultText ?? (StepPrefix() + T(lastState) + detail);
+            SetStatus(lastState, statusText);
             if (closing) Close();
         }
     }

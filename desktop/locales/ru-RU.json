@@ -600,5 +600,12 @@
   "bar.subtitle_opacity": "Непрозрачность",
   "bar.detail_expand": "Показать детали",
   "bar.detail_collapse": "Скрыть детали",
-  "bar.detail_copy": "Копировать"
+  "bar.detail_copy": "Копировать",
+  "bar.resume": "Продолжить",
+  "bar.step_progress": "Шаг {0}/{1}",
+  "bar.step_uncertain": "Неясно; повторное наблюдение",
+  "bar.done": "Задача выполнена",
+  "bar.answered": "Отвечено",
+  "bar.clarify": "Ожидание вашего выбора",
+  "bar.uncertain": "Результат неясен; пауза"
 }

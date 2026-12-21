@@ -99,8 +99,11 @@ def _request_approval(
             f"影响及参数　{_display_value(details, 2048)}",
         ))
         deadline = time.monotonic() + timeout_seconds
+        prompt_info = {"action": _display_value(action, 120), "target": _display_value(target, 512),
+                       "risk": _display_value(risk, 24)}
         result = _show_confirmation(summary, deadline, cancelled, application=application,
-                                    allow_remember=allow_remember, **({"durations": True} if durations else {}))
+                                    allow_remember=allow_remember, prompt_info=prompt_info,
+                                    **({"durations": True} if durations else {}))
         if time.monotonic() < deadline and (cancelled is None or not cancelled()):
             return result
     except Exception:
@@ -214,6 +217,7 @@ def _dialog_template(summary: str, *, application: bool = False, allow_remember:
 def _show_confirmation(
     summary: str, deadline: float, cancelled: Callable[[], bool] | None, *,
     application: bool = False, allow_remember: bool = False, durations=False,
+    prompt_info: dict | None = None,
 ) -> int:
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     dialog_proc_type = ctypes.WINFUNCTYPE(
@@ -261,7 +265,10 @@ def _show_confirmation(
         try:
             if message == _WM_INITDIALOG:
                 if step is not None:
-                    step.dialog(hwnd)
+                    try:
+                        step.dialog(hwnd, prompt_info)
+                    except TypeError:
+                        step.dialog(hwnd)
                 if durations and not user32.CheckRadioButton(
                     hwnd, _FIRST_DURATION, _FIRST_DURATION + 4, _FIRST_DURATION + _DURATIONS.index("30d")
                 ):

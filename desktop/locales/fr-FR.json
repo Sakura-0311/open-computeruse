@@ -600,5 +600,12 @@
   "bar.subtitle_opacity": "Opacité",
   "bar.detail_expand": "Afficher les détails",
   "bar.detail_collapse": "Masquer les détails",
-  "bar.detail_copy": "Copier"
+  "bar.detail_copy": "Copier",
+  "bar.resume": "Reprendre",
+  "bar.step_progress": "Étape {0}/{1}",
+  "bar.step_uncertain": "Résultat incertain ; nouvelle observation",
+  "bar.done": "Tâche terminée",
+  "bar.answered": "Répondu",
+  "bar.clarify": "En attente de votre choix",
+  "bar.uncertain": "Résultat incertain ; en pause"
 }

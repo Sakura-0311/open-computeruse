@@ -600,5 +600,12 @@
   "bar.subtitle_opacity": "不透明度",
   "bar.detail_expand": "詳細を表示",
   "bar.detail_collapse": "詳細を閉じる",
-  "bar.detail_copy": "コピー"
+  "bar.detail_copy": "コピー",
+  "bar.resume": "再開",
+  "bar.step_progress": "手順 {0}/{1}",
+  "bar.step_uncertain": "結果が未確認のため再観察します",
+  "bar.done": "タスク完了",
+  "bar.answered": "回答しました",
+  "bar.clarify": "選択待ち",
+  "bar.uncertain": "結果が不明なため一時停止しました"
 }

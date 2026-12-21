@@ -600,5 +600,12 @@
   "bar.subtitle_opacity": "불투명도",
   "bar.detail_expand": "자세히 보기",
   "bar.detail_collapse": "자세히 닫기",
-  "bar.detail_copy": "복사"
+  "bar.detail_copy": "복사",
+  "bar.resume": "계속",
+  "bar.step_progress": "{0}/{1}단계",
+  "bar.step_uncertain": "결과 미확인, 다시 관찰합니다",
+  "bar.done": "작업 완료",
+  "bar.answered": "답변 완료",
+  "bar.clarify": "선택 대기 중",
+  "bar.uncertain": "결과가 불확실하여 일시 중지됨"
 }

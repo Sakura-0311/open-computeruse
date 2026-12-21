@@ -600,5 +600,12 @@
   "bar.subtitle_opacity": "Deckkraft",
   "bar.detail_expand": "Details zeigen",
   "bar.detail_collapse": "Details ausblenden",
-  "bar.detail_copy": "Kopieren"
+  "bar.detail_copy": "Kopieren",
+  "bar.resume": "Fortsetzen",
+  "bar.step_progress": "Schritt {0}/{1}",
+  "bar.step_uncertain": "Unklar; beobachte erneut",
+  "bar.done": "Aufgabe erledigt",
+  "bar.answered": "Beantwortet",
+  "bar.clarify": "Warte auf Ihre Auswahl",
+  "bar.uncertain": "Ergebnis unklar; pausiert"
 }

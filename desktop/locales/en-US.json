@@ -600,5 +600,12 @@
   "bar.subtitle_opacity": "Opacity",
   "bar.detail_expand": "Show details",
   "bar.detail_collapse": "Hide details",
-  "bar.detail_copy": "Copy"
+  "bar.detail_copy": "Copy",
+  "bar.resume": "Resume",
+  "bar.step_progress": "Step {0}/{1}",
+  "bar.step_uncertain": "Uncertain outcome; re-observing",
+  "bar.done": "Task complete",
+  "bar.answered": "Answered",
+  "bar.clarify": "Waiting for your choice",
+  "bar.uncertain": "Uncertain outcome; paused for review"
 }
