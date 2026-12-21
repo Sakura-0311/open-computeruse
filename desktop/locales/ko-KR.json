@@ -607,5 +607,9 @@
   "bar.done": "작업 완료",
   "bar.answered": "답변 완료",
   "bar.clarify": "선택 대기 중",
-  "bar.uncertain": "결과가 불확실하여 일시 중지됨"
+  "bar.uncertain": "결과가 불확실하여 일시 중지됨",
+  "bar.guide_toggle": "실행 전 Guide 강조 표시 및 확인 대기",
+  "bar.guide_confirm": "확인 후 실행",
+  "bar.guide_cancel": "취소",
+  "bar.guide_waiting": "대상 표시됨, 확인 후 실행합니다"
 }

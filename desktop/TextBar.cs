@@ -65,6 +65,12 @@ namespace OpenComputerUseDesktop
         private readonly TextBlock subtitleOpacityValue = Label("");
         private SubtitleSettings subtitleSettings;
         private SubtitleOverlay subtitle;
+        private GuideOverlay guideOverlay;
+        private readonly CheckBox guideConfirmCheck = new CheckBox { IsChecked = true, Margin = new Thickness(0, 4, 0, 4) };
+        private readonly StackPanel guideConfirmPanel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+        private readonly Button confirmGuideBtn = Button("guide_confirm");
+        private readonly Button cancelGuideBtn = Button("guide_cancel");
+        private TaskCompletionSource<bool> guideDecision;
         private bool detailExpanded;
         private readonly ComboBox provider = new ComboBox();
         private readonly TextBox endpoint = new TextBox { MaxLength = 400 };
@@ -148,6 +154,16 @@ namespace OpenComputerUseDesktop
             input.Children.Add(instruction);
             main.Children.Add(input);
             main.Children.Add(clarifyPanel);
+            confirmGuideBtn.Background = ColorOf("#195A45");
+            confirmGuideBtn.Foreground = Brushes.White;
+            confirmGuideBtn.Margin = new Thickness(0, 0, 6, 0);
+            confirmGuideBtn.Click += delegate { ResolveGuide(true); };
+            cancelGuideBtn.Background = ColorOf("#FBE7DD");
+            cancelGuideBtn.Foreground = ColorOf("#902E19");
+            cancelGuideBtn.Click += delegate { ResolveGuide(false); };
+            guideConfirmPanel.Children.Add(confirmGuideBtn);
+            guideConfirmPanel.Children.Add(cancelGuideBtn);
+            main.Children.Add(guideConfirmPanel);
             statusPanel.Child = state;
             panel.Children.Add(statusPanel);
             BuildDetailSection();
@@ -159,6 +175,7 @@ namespace OpenComputerUseDesktop
             stop.Foreground = ColorOf("#902E19");
             subtitleSettings = SubtitleSettings.Read();
             subtitle = new SubtitleOverlay(subtitleSettings);
+            guideOverlay = new GuideOverlay();
             subtitle.DetailAvailable += delegate(string fullText) {
                 Dispatcher.BeginInvoke(new Action(delegate { SetDetail(fullText, false); }));
             };
@@ -190,6 +207,7 @@ namespace OpenComputerUseDesktop
             inbox.Start();
             Closed += delegate {
                 inbox.Stop();
+                if (guideOverlay != null) { guideOverlay.ClearGuide(); guideOverlay.Close(); guideOverlay = null; }
                 if (subtitle != null) { subtitle.Close(); subtitle = null; }
             };
             SourceInitialized += delegate {
@@ -343,6 +361,8 @@ namespace OpenComputerUseDesktop
             config.Children.Add(model);
             Field("API key · DPAPI", password);
             config.Children.Add(pixels);
+            guideConfirmCheck.Content = T("guide_toggle");
+            config.Children.Add(guideConfirmCheck);
             BuildSubtitleSettingsUI();
             var grants = Button("remember");
             grants.HorizontalAlignment = HorizontalAlignment.Left;
@@ -641,12 +661,16 @@ namespace OpenComputerUseDesktop
                 taskPaused = false;
                 pendingGoal = "";
                 ClearClarify();
+                ResolveGuide(false);
+                if (guideOverlay != null) guideOverlay.ClearGuide();
                 instruction.Clear();
                 if (qaCancel != null) { try { qaCancel.Cancel(); } catch { } }
                 if (subtitle != null) subtitle.ShowStopped();
             }
             else if (op == "pause")
             {
+                ResolveGuide(false);
+                if (guideOverlay != null) guideOverlay.ClearGuide();
                 if (subtitle != null) subtitle.ShowMessage("你接管了，我停下", StepBadge(), false);
             }
             stopping = session == null ? Task.FromResult(new Json()) : session.Call(op, CancellationToken.None);
@@ -753,6 +777,96 @@ namespace OpenComputerUseDesktop
         private Task polling;
         private string detail;
         private string customResultText;
+
+        private void ResolveGuide(bool approved)
+        {
+            var pending = guideDecision;
+            guideDecision = null;
+            guideConfirmPanel.Visibility = Visibility.Collapsed;
+            if (guideOverlay != null) guideOverlay.ClearGuide();
+            if (pending != null) pending.TrySetResult(approved);
+        }
+
+        private static int[] FindControlPhysicalRect(Json view, string candidateJson)
+        {
+            if (view == null || !view.ContainsKey("controls") || string.IsNullOrWhiteSpace(candidateJson)) return null;
+            try
+            {
+                var parsed = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Json>(candidateJson);
+                if (parsed == null || !parsed.ContainsKey("element_ref")) return null;
+                string targetRef = Convert.ToString(parsed["element_ref"]);
+                var list = view["controls"] as System.Collections.IList;
+                if (list == null) return null;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var item = list[i] as Json;
+                    if (item == null || !item.ContainsKey("element_ref")) continue;
+                    if (Convert.ToString(item["element_ref"]) != targetRef) continue;
+                    if (!item.ContainsKey("rect")) return null;
+                    var rList = item["rect"] as System.Collections.IList;
+                    if (rList == null || rList.Count != 4) return null;
+                    return new int[] {
+                        Convert.ToInt32(rList[0]), Convert.ToInt32(rList[1]),
+                        Convert.ToInt32(rList[2]), Convert.ToInt32(rList[3])
+                    };
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static int[] ExtractWindowRect(Json view)
+        {
+            if (view == null || !view.ContainsKey("rect")) return null;
+            var rList = view["rect"] as System.Collections.IList;
+            if (rList == null || rList.Count != 4) return null;
+            try
+            {
+                return new int[] {
+                    Convert.ToInt32(rList[0]), Convert.ToInt32(rList[1]),
+                    Convert.ToInt32(rList[2]), Convert.ToInt32(rList[3])
+                };
+            }
+            catch { return null; }
+        }
+
+        // Returns "confirm", "cancel", or "stale".
+        private async Task<string> WaitForGuideConfirmation(Json view, PlanTurnResult turn, string speak, CancellationToken token)
+        {
+            if (guideOverlay == null) return "confirm";
+            int[] winRect = ExtractWindowRect(view);
+            int[] elemRect = FindControlPhysicalRect(view, turn.CandidateJson);
+            string label = !string.IsNullOrWhiteSpace(turn.GuideLabel)
+                ? (StepBadge().Length > 0 ? StepBadge() + " · " + turn.GuideLabel : turn.GuideLabel)
+                : StepPrefix().TrimEnd(' ', '·');
+            bool shown = guideOverlay.ShowGuide(
+                new IntPtr(targetHwnd), winRect, elemRect, turn.GuideBox, turn.GuideArrowFrom, label, false);
+            if (!shown) return "confirm";
+
+            guideDecision = new TaskCompletionSource<bool>();
+            guideConfirmPanel.Visibility = Visibility.Visible;
+            SetStatus("waiting", StepPrefix() + T("guide_waiting"));
+            if (subtitle != null) subtitle.ShowMessage(speak, StepBadge(), true);
+
+            while (!guideDecision.Task.IsCompleted)
+            {
+                token.ThrowIfCancellationRequested();
+                if (guideOverlay.IsTargetMoved() || GetForegroundWindow().ToInt64() != targetHwnd)
+                {
+                    ResolveGuide(false);
+                    if (subtitle != null) subtitle.ShowMessage("画面已变化，标注已失效，重新观察", StepBadge(), false);
+                    return "stale";
+                }
+                await Task.Delay(150, token);
+            }
+            return guideDecision.Task.Result ? "confirm" : "cancel";
+        }
+
+        private bool ShouldConfirmWithGuide(Json view, PlanTurnResult turn)
+        {
+            if (guideConfirmCheck.IsChecked != true) return false;
+            return turn.GuideBox != null || FindControlPhysicalRect(view, turn.CandidateJson) != null;
+        }
 
         private async Task RunMultiStep(string goal, bool resuming, CancellationToken token)
         {
@@ -866,7 +980,26 @@ namespace OpenComputerUseDesktop
                     string speak = string.IsNullOrWhiteSpace(turn.Speech)
                         ? I18n.F("bar.step_progress", currentStepIndex, Math.Max(currentStepIndex, currentTotalSteps)) + "：准备执行"
                         : turn.Speech;
-                    if (subtitle != null) subtitle.ShowMessage(speak, StepBadge(), false);
+                    if (ShouldConfirmWithGuide(view, turn))
+                    {
+                        string decision = await WaitForGuideConfirmation(view, turn, speak, token);
+                        if (decision == "stale")
+                        {
+                            await CloseActiveStep();
+                            continue;
+                        }
+                        if (decision != "confirm")
+                        {
+                            await CloseActiveStep();
+                            lastState = "stopped";
+                            if (subtitle != null) subtitle.ShowStopped();
+                            return;
+                        }
+                    }
+                    else if (subtitle != null)
+                    {
+                        subtitle.ShowMessage(speak, StepBadge(), false);
+                    }
 
                     lastState = "unknown";
                     SetStatus("executing", StepPrefix() + T("executing"));

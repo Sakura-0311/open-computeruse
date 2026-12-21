@@ -607,5 +607,9 @@
   "bar.done": "Tâche terminée",
   "bar.answered": "Répondu",
   "bar.clarify": "En attente de votre choix",
-  "bar.uncertain": "Résultat incertain ; en pause"
+  "bar.uncertain": "Résultat incertain ; en pause",
+  "bar.guide_toggle": "Afficher le cadre Guide et attendre confirmation",
+  "bar.guide_confirm": "Confirmer",
+  "bar.guide_cancel": "Annuler",
+  "bar.guide_waiting": "Cible mise en évidence ; confirmez pour exécuter"
 }

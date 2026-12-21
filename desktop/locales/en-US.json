@@ -607,5 +607,9 @@
   "bar.done": "Task complete",
   "bar.answered": "Answered",
   "bar.clarify": "Waiting for your choice",
-  "bar.uncertain": "Uncertain outcome; paused for review"
+  "bar.uncertain": "Uncertain outcome; paused for review",
+  "bar.guide_toggle": "Show Guide highlight and wait for confirmation before acting",
+  "bar.guide_confirm": "Confirm",
+  "bar.guide_cancel": "Cancel",
+  "bar.guide_waiting": "Target highlighted; confirm to run"
 }

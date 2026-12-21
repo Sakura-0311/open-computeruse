@@ -607,5 +607,9 @@
   "bar.done": "タスク完了",
   "bar.answered": "回答しました",
   "bar.clarify": "選択待ち",
-  "bar.uncertain": "結果が不明なため一時停止しました"
+  "bar.uncertain": "結果が不明なため一時停止しました",
+  "bar.guide_toggle": "実行前に Guide の枠を表示して確認を待つ",
+  "bar.guide_confirm": "実行する",
+  "bar.guide_cancel": "キャンセル",
+  "bar.guide_waiting": "対象を表示中。確認後に実行します"
 }

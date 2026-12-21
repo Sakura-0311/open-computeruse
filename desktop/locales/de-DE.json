@@ -607,5 +607,9 @@
   "bar.done": "Aufgabe erledigt",
   "bar.answered": "Beantwortet",
   "bar.clarify": "Warte auf Ihre Auswahl",
-  "bar.uncertain": "Ergebnis unklar; pausiert"
+  "bar.uncertain": "Ergebnis unklar; pausiert",
+  "bar.guide_toggle": "Guide-Markierung anzeigen und Bestätigung abwarten",
+  "bar.guide_confirm": "Ausführen",
+  "bar.guide_cancel": "Abbrechen",
+  "bar.guide_waiting": "Ziel markiert; zum Ausführen bestätigen"
 }

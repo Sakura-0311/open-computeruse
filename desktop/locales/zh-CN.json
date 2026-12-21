@@ -607,5 +607,9 @@
   "bar.done": "任务完成",
   "bar.answered": "已回答",
   "bar.clarify": "等待你的选择",
-  "bar.uncertain": "结果不确定，已暂停待确认"
+  "bar.uncertain": "结果不确定，已暂停待确认",
+  "bar.guide_toggle": "执行前显示 Guide 标注框并等待确认",
+  "bar.guide_confirm": "确认执行",
+  "bar.guide_cancel": "取消",
+  "bar.guide_waiting": "已标出目标位置，确认后执行"
 }

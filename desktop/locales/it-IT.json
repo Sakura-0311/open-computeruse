@@ -607,5 +607,9 @@
   "bar.done": "Attività completata",
   "bar.answered": "Risposto",
   "bar.clarify": "In attesa della tua scelta",
-  "bar.uncertain": "Esito incerto; in pausa"
+  "bar.uncertain": "Esito incerto; in pausa",
+  "bar.guide_toggle": "Mostra evidenziazione Guide e attendi conferma",
+  "bar.guide_confirm": "Conferma",
+  "bar.guide_cancel": "Annulla",
+  "bar.guide_waiting": "Obiettivo evidenziato; conferma per eseguire"
 }

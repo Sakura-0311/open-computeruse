@@ -607,5 +607,9 @@
   "bar.done": "Задача выполнена",
   "bar.answered": "Отвечено",
   "bar.clarify": "Ожидание вашего выбора",
-  "bar.uncertain": "Результат неясен; пауза"
+  "bar.uncertain": "Результат неясен; пауза",
+  "bar.guide_toggle": "Показывать рамку Guide и ждать подтверждения",
+  "bar.guide_confirm": "Выполнить",
+  "bar.guide_cancel": "Отмена",
+  "bar.guide_waiting": "Цель выделена; подтвердите выполнение"
 }
