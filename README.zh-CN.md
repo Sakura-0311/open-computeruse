@@ -25,7 +25,7 @@ Windows v3.4.0 的[本地 Agent 连接](docs/local-agents-v3.4.0.md)新增 15 �
 
 Windows v3.7.1 新增[完全访问模式下的 Chrome 和 Edge 插件、三项前置诊断与自动重连](docs/browser-tabs-v3.7.1.md)，并支持[原生自有域名模式](docs/custom-domain-v3.7.1-validation.md)。
 
-控制台插件及插件完全访问默认关闭；环境配置自动准备 Native Host，缺少安装时打开所选浏览器扩展管理页，引导加载已解压扩展并刷新检测。稳定版仍须用户确认安装与逐站点授权。可选的 [EgoLite 实验探针](docs/egolite-optional-v3.7.1.md) 默认关闭，Windows 固定合成测试页的读取与清理已真机验收，不属于通用浏览器后端。
+控制台插件及插件完全访问默认关闭；环境配置自动准备 Native Host，缺少安装时在所选浏览器打开本地安装指引。Windows 稳定版 Chrome/Edge 不接受通过启动参数直接打开内部扩展管理页，用户复制指引中的地址至浏览器地址栏、加载已解压扩展并刷新检测，仍须确认安装及逐站点授权。可选的 [EgoLite 实验探针](docs/egolite-optional-v3.7.1.md) 默认关闭，Windows 固定合成测试页的读取与清理已真机验收，不属于通用浏览器后端。
 
 ## 📦 下载 / Downloads
 
