@@ -175,6 +175,7 @@ class PipeServer:
         data = bytearray()
         end = time.monotonic() + 3
         while len(data) < size:
+            self.bridge.require_enabled()
             if self.stop.is_set() or time.monotonic() >= end:
                 raise OSError("Pipe read ended.")
             _, available, _ = win32pipe.PeekNamedPipe(self.pipe, 0)
@@ -198,6 +199,7 @@ class PipeServer:
             raise OSError("Incomplete pipe write.")
 
     def _serve(self, connection, browser):
+        self.bridge.require_enabled()
         hello = self._message()
         if (hello["type"] != "hello" or not secrets.compare_digest(
                 hello["secret"].encode(), self.bridge.secret.encode())):
@@ -206,6 +208,7 @@ class PipeServer:
         heartbeat = 0
         while not self.stop.is_set():
             message = self._message()
+            self.bridge.require_enabled(message.get("origin"))
             try:
                 if browser and hasattr(self.bridge, "connection_status") and time.monotonic() >= heartbeat:
                     self.bridge.connection_status(browser.family)

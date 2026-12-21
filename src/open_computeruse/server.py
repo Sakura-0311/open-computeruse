@@ -1204,7 +1204,9 @@ def _build_mcp_server(
         if private_tab_bridge is None:
             # Full-access instance folders rotate. Native Messaging needs a stable registration.
             root = state.folder.parent if full_access is not None else state.folder
-            controls.tab_bridge = RealTabBridge(state.config.get("real_tab_allowed_origins"), root / "tab-native")
+            from .plugin_control import control_path
+            controls.tab_bridge = RealTabBridge(state.config.get("real_tab_allowed_origins"), root / "tab-native",
+                                                control_path=control_path(), full=full_access is not None)
     phase_one_excluded = {"launch_app", "navigate_browser", "browser_run", "browser_isolated_download",
                           "batch_actions", "paste_text", "workspace_read", "workspace_write"}
 

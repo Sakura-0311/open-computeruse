@@ -1001,6 +1001,7 @@ class Controls:
         if (bridge is None or not mcp_session or self.desktop.transport is None
                 or origin not in getattr(bridge, "origins", ())):
             raise TabError("tab_pairing_denied")
+        bridge.require_enabled(origin)
         grant = self.desktop._grant(window_lease)
         owner = self.desktop.authorizations.valid_session(task, self.desktop.transport)
         window = self.observer.window_info(grant.window["hwnd"])
@@ -1076,6 +1077,7 @@ class Controls:
         lease = bridge.leases.current()
 
         def check():
+            bridge.require_enabled(lease.origin, high_risk=operation == "click")
             self.desktop.require_running()
             self.desktop.require_scope("browser")
             if self.desktop.transport != lease.transport or bridge.leases.current() != lease:
@@ -1111,7 +1113,8 @@ class Controls:
             check()
 
         def commit(deliver):
-            with bridge.leases.lock:
+            with bridge.leases.lock, bridge.commit_guard():
+                bridge.require_enabled(lease.origin, high_risk=True)
                 self.desktop.require_running()
                 if bridge.leases.current() != lease:
                     raise TabError("tab_lease_revoked")

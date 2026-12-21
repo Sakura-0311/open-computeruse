@@ -185,7 +185,15 @@ class PrivateTabBridge:
         self.snapshot_title = None
         self.waiting_token = None
 
+    def require_enabled(self, origin=None, *, high_risk=False):
+        """Private loopback fixtures are not subject to the GUI companion switch."""
+
+    def commit_guard(self):
+        from contextlib import nullcontext
+        return nullcontext()
+
     def message(self, connection, message, *, browser=None):
+        self.require_enabled(message.get("origin"))
         kind = message["type"]
         with self.changed:
             if kind in {"claim", "resume"}:
@@ -249,6 +257,7 @@ class PrivateTabBridge:
                      browser=None, timeout=6.0):
         """Offer a lease and wait for the connected companion to claim it silently."""
         with self.changed:
+            self.require_enabled(origin)
             pairing = self.leases.offer(task, transport, window_lease, origin, expires, mcp_session,
                                         browser=browser)
             token = self.leases.lease.token
@@ -259,6 +268,9 @@ class PrivateTabBridge:
             end = time.monotonic() + timeout
             try:
                 while True:
+                    self.require_enabled(origin)
+                    if not self.leases.lease:
+                        raise TabError("tab_lease_revoked")
                     if self.leases.stopped:
                         raise TabError("emergency_stop")
                     if self.bind_error:
@@ -289,6 +301,7 @@ class PrivateTabBridge:
 
     def rpc(self, lease, op, **args):
         with self.changed:
+            self.require_enabled(lease.origin)
             if self.pending:
                 raise TabError("tab_lease_busy")
             request = {"lease": lease, "op": op, "args": args, "id": secrets.token_hex(12), "sent": False}
@@ -296,6 +309,7 @@ class PrivateTabBridge:
             end = time.monotonic() + 2
             try:
                 while True:
+                    self.require_enabled(lease.origin)
                     if self.leases.current() != lease:
                         raise TabError("stale_observation")
                     if lease.document is None:
@@ -346,6 +360,7 @@ class PrivateTabBridge:
         return point, result
 
     def check_snapshot(self, lease, snapshot_id, ref):
+        self.require_enabled(lease.origin)
         if (self.snapshot_id != snapshot_id or self.snapshot_lease != lease
                 or time.monotonic() - self.snapshot_time >= 20 or ref not in self.refs):
             raise TabError("stale_observation")
@@ -373,14 +388,61 @@ def validate_origins(origins):
 class RealTabBridge(PrivateTabBridge):
     """Opt-in browser bridge for exact HTTPS origins."""
 
-    def __init__(self, origins, directory):
+    def __init__(self, origins, directory, *, control_path=None, full=False):
         self.origins = validate_origins(origins)
         self.directory = directory
         self.title = None
+        self.control_path = control_path
+        self.full = full
+        self.policy_revision = None
         self._initialize()
+        if control_path is not None:
+            self.leases.access_check = self.require_enabled
+            self.refresh_policy()
+
+    def refresh_policy(self):
+        from .plugin_control import read_policy
+        with self.changed:
+            policy = read_policy(self.control_path)
+            allowed = policy.allowed(self.full) & self.origins
+            if policy.revision != self.policy_revision or not allowed:
+                self.policy_revision = policy.revision
+                self.leases.revoke()
+                self.bind_request = None
+                self.bind_error = "tab_lease_revoked"
+                self.snapshot_id = self.snapshot_lease = self.snapshot_title = self.waiting_token = None
+                self.refs = frozenset()
+                self.labels = {}
+                self.changed.notify_all()
+                try:
+                    self.connection_status(False)
+                except OSError:
+                    pass
+            return policy, allowed
+
+    def require_enabled(self, origin=None, *, high_risk=False):
+        if self.control_path is None:
+            return  # explicit unit-test bridge / isolated fixture
+        policy, allowed = self.refresh_policy()
+        if not allowed or (origin is not None and origin not in allowed):
+            raise TabError("tab_lease_revoked")
+        if high_risk and policy.confirmation_method != "local":
+            raise TabError("approval_unavailable")
+
+    def commit_guard(self):
+        if self.control_path is None:
+            return super().commit_guard()
+        from .plugin_control import policy_mutex
+        return policy_mutex(self.control_path)
+
+    def _watch_policy(self, stop):
+        # Revoke idle/disconnected leases independently of any new tool call.
+        while not stop.wait(.05):
+            self.refresh_policy()
 
     def connection_status(self, family):
         if family:
+            self.require_enabled()
             (self.directory / ("connected-" + family)).touch()
         else:
             for name in ("chrome", "edge"):
@@ -426,8 +488,16 @@ class RealTabBridge(PrivateTabBridge):
             self.connection_status(False)
             write_instance_file(directory, {"pipe": self.name, "secret": self.secret,
                                             "pid": os.getpid(), "epoch": self.epoch})
+            stop = threading.Event()
+            watcher = None
+            if self.control_path is not None:
+                watcher = threading.Thread(target=self._watch_policy, args=(stop,), name="tab-policy", daemon=True)
+                watcher.start()
             try:
                 yield
             finally:
+                stop.set()
+                if watcher is not None:
+                    watcher.join(2)
                 descriptor.unlink(missing_ok=True)
                 self.connection_status(False)

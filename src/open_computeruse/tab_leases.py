@@ -49,11 +49,14 @@ class TabLeases:
         self.lease = None
         self.pairing = None
         self.stopped = False
+        self.access_check = None
 
     def offer(self, task, transport, window_lease, origin, expires, mcp_session=None, *, browser=None):
         with self.lock:
             if self.stopped:
                 raise TabError("emergency_stop")
+            if self.access_check is not None:
+                self.access_check(origin)
             self._expire()
             if self.lease:
                 raise TabError("tab_lease_busy")
@@ -66,6 +69,8 @@ class TabLeases:
             return self.pairing[0]
 
     def _expire(self):
+        if self.access_check is not None:
+            self.access_check(self.lease.origin if self.lease else None)
         lease = self.lease
         now = self.clock()
         if lease and (now >= lease.expires

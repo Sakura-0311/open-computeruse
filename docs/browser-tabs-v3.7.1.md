@@ -1,5 +1,17 @@
 # Chrome and Edge on Windows · v3.7.1
 
+## Companion setup and live controls
+
+The console detects the selected installed browser and prepares the bundled Native Host registration. It does not grant any site access or activate the companion. Stable Windows Chrome requires a Chrome Web Store signed extension for direct installation; Edge Add-ons is the corresponding normal distribution channel. This bundle contains unpacked extension source, not a verified signed store package. Therefore the console reports the manual installation fallback and exact bundled folder rather than claiming silent extension installation. No enterprise policy is changed. See [Chrome extension distribution](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions) and [Microsoft Edge distribution](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-manage-extensions-webstore).
+
+The master switch and full-access companion switch default off; existing TOML alone is not consent to enable them. Explicitly confirm the full-access companion switch and save exact site scopes for the selected mode. L3 actions use local one-time confirmation or deny-all, never automatic approval. Disabling the master/full switch or changing site scope invalidates active leases and pending snapshots without a service restart. Restart the selected service to enable a newly selected tool profile or expand its frozen site list. A click completed before a switch save is not rolled back; the final physical delivery and switch write are serialized so a click cannot be committed after the disable has been saved.
+
+## 插件自动准备及实时控制
+
+控制台检测所选浏览器并尝试准备 Native Host 注册；不会自动开启插件、完全访问或新增授权站点。当前发行包没有未经验证的商店签名安装包，不声称 Chrome / Edge Windows 稳定版可以静默安装解压插件。若尚未安装，请在浏览器开发者模式中载入控制台提示的随包目录；不修改浏览器企业策略。
+
+总开关、完全访问插件开关默认关闭。完全访问插件需明确确认，各模式单独保存精确站点范围。L3 仅支持逐次本地确认或一律拒绝。关闭权限、清空或更改站点即时撤销租约及旧快照；新工具配置或扩大服务启动时冻结的站点范围需要重启对应服务。点击已在关闭保存之前完成的动作不能回滚，关闭保存与最后提交互斥，保证保存关闭后才到提交边界的旧点击不会执行。
+
 1. Load the unpacked `extension` folder in Chrome or Edge using Developer mode.
 2. In the console, choose Full Access and the matching browser. Save and enable 1–32 trusted HTTPS origins such as `https://example.com`. Omit paths and wildcards.
 3. Register the Native Host, restart the service for this mode and refresh diagnostics. Check `tool_profile`, `real_tab_allowed_origins` and Native Host registration separately. If you change modes, check registration again.
