@@ -57,11 +57,18 @@ def signed_vendor_cli() -> Path:
     version, exe = max(candidates)
     if version != (0, 6, 5, 39):
         raise BrowserError("The installed EgoLite runtime version is not verified for the fixed probe.", code="ego_unavailable")
-    env = dict(os.environ, OCU_SIGNED_EGO_PATH=str(exe))
     ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    modules = ps.parent / "Modules"
+    security_module = modules / "Microsoft.PowerShell.Security" / "Microsoft.PowerShell.Security.psd1"
+    # PowerShell 7's inherited module path can prevent this Windows PowerShell
+    # child from locating its own security cmdlet. Load only the system module
+    # from the exact sibling path and fail closed on every error.
+    env = dict(os.environ, OCU_SIGNED_EGO_PATH=str(exe), OCU_SECURITY_MODULE_PATH=str(security_module),
+               PSModulePath=str(modules))
     try:
         result = subprocess.run([str(ps), "-NoProfile", "-NonInteractive", "-Command",
-            "$s=Get-AuthenticodeSignature -LiteralPath $env:OCU_SIGNED_EGO_PATH; "
+            "$ErrorActionPreference='Stop'; Import-Module $env:OCU_SECURITY_MODULE_PATH; "
+            "$s=Microsoft.PowerShell.Security\\Get-AuthenticodeSignature -LiteralPath $env:OCU_SIGNED_EGO_PATH; "
             r"if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '^CN=CITRO LABS PTE\. LIMITED(?:,|$)') {exit 1}; exit 0"],
             env=env, capture_output=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired):

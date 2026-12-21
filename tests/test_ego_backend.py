@@ -1,13 +1,14 @@
 import json
+import os
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 import uuid
 
 from open_computeruse.browser import BrowserError
-from open_computeruse.ego_backend import EgoReadOnlyBrowser, enabled_generation, SETTINGS_FILE, PROBE_URL, MANUAL_PREFIX, FIXTURE_TEXT
+from open_computeruse.ego_backend import EgoReadOnlyBrowser, enabled_generation, SETTINGS_FILE, PROBE_URL, MANUAL_PREFIX, FIXTURE_TEXT, signed_vendor_cli
 import test_isolated_browser_flow as fixtures
 
 
@@ -143,3 +144,32 @@ class ManualGuardTests(TestCase):
                     probe.start()
                 runner.assert_called_once()
                 self.assertIsNone(probe._space)
+
+
+class VendorSignatureTests(TestCase):
+    @skipUnless(os.name == "nt", "Windows signature command")
+    def test_explicit_trusted_system_security_module_and_fail_closed(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cli = root / "Citro Labs" / "ego lite" / "Application" / "0.6.5.39" / "ego-browser.exe"
+            cli.parent.mkdir(parents=True)
+            cli.touch()
+            with patch.dict(os.environ, {"ProgramW6432": str(root), "PSModulePath": "inherited-untrusted"}), \
+                 patch("open_computeruse.ego_backend.subprocess.run") as run:
+                run.return_value.returncode = 0
+                self.assertEqual(signed_vendor_cli(), cli)
+                args, kwargs = run.call_args
+                ps = Path(args[0][0])
+                modules = ps.parent / "Modules"
+                self.assertEqual(kwargs["env"]["PSModulePath"], str(modules))
+                self.assertEqual(kwargs["env"]["OCU_SECURITY_MODULE_PATH"], str(modules / "Microsoft.PowerShell.Security" / "Microsoft.PowerShell.Security.psd1"))
+                command = args[0][-1]
+                self.assertIn("$ErrorActionPreference='Stop'", command)
+                self.assertIn("Import-Module $env:OCU_SECURITY_MODULE_PATH", command)
+                self.assertIn(r"Microsoft.PowerShell.Security\Get-AuthenticodeSignature", command)
+                self.assertIn("$s.Status -ne 'Valid'", command)
+                self.assertIn(r"^CN=CITRO LABS PTE\. LIMITED(?:,|$)", command)
+                run.return_value.returncode = 1
+                with self.assertRaisesRegex(BrowserError, "signature was not verified"):
+                    signed_vendor_cli()
+                self.assertEqual(run.call_count, 2)  # no fallback validation
