@@ -719,5 +719,19 @@
   "sidekick.replay_empty": "Записей пока нет",
   "sidekick.replay_select_hint": "Выберите задачу для просмотра ленты",
   "sidekick.replay_no_shot": "Нет скриншота",
-  "sidekick.replay_rescued": "Найдено через зум"
+  "sidekick.replay_rescued": "Найдено через зум",
+  "tabs.title": "Расширение для вкладок",
+  "tabs.help": "Укажите разрешённые HTTPS-сайты через пробел, например https://example.com. Сохранение включает профиль.",
+  "tabs.save": "Сохранить и включить",
+  "tabs.register": "Регистрация Native Host",
+  "tabs.refresh": "Проверить",
+  "tabs.disable": "Профиль по умолчанию",
+  "tabs.missing": "Отсутствует или неверно",
+  "tabs.service": "Запустите или перезапустите службу в этом режиме",
+  "tabs.extension": "Загрузите extension в выбранном браузере. Ожидание подключения",
+  "tabs.connected": "Мост подключён",
+  "tabs.offline": "Мост отключён",
+  "tabs.invalid": "Укажите 1–32 домена HTTPS без пути, порта и подстановочных знаков.",
+  "tabs.restart": "Сохранено. Перезапустите службу.",
+  "tabs.failed": "Проверьте среду, настройки и конфликты регистрации."
 }

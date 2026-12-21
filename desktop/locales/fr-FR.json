@@ -719,5 +719,19 @@
   "sidekick.replay_empty": "Aucune relecture enregistrée",
   "sidekick.replay_select_hint": "Sélectionnez une tâche pour voir la chronologie",
   "sidekick.replay_no_shot": "Sans capture",
-  "sidekick.replay_rescued": "Relocalisé par zoom"
+  "sidekick.replay_rescued": "Relocalisé par zoom",
+  "tabs.title": "Extension pour les onglets réels",
+  "tabs.help": "Séparez les sites HTTPS autorisés par des espaces, par exemple https://example.com. Enregistrer active le profil.",
+  "tabs.save": "Enregistrer et activer",
+  "tabs.register": "Enregistrer Native Host",
+  "tabs.refresh": "Vérifier",
+  "tabs.disable": "Profil par défaut",
+  "tabs.missing": "Absent ou incorrect",
+  "tabs.service": "Démarrez ou redémarrez le service dans ce mode",
+  "tabs.extension": "Chargez extension dans le navigateur choisi. Reconnexion en attente",
+  "tabs.connected": "Pont connecté",
+  "tabs.offline": "Pont déconnecté",
+  "tabs.invalid": "Saisissez 1 à 32 domaines HTTPS sans chemin, port ni joker.",
+  "tabs.restart": "Enregistré. Redémarrez le service.",
+  "tabs.failed": "Vérifiez le moteur, la configuration et les conflits d’enregistrement."
 }

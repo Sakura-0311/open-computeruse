@@ -152,7 +152,7 @@ namespace OpenComputerUseDesktop
         internal static readonly IEasingFunction Ease = new CubicEase { EasingMode = EasingMode.EaseOut };
     }
 
-    internal sealed class DesktopView
+    internal sealed partial class DesktopView
     {
         private static string AddressNotice { get { return I18n.T("address.notice"); } }
         private const string CopyShape = "M 4,1 H 11 V 9 H 4 Z M 2,4 H 1 V 12 H 8 V 11";
@@ -474,6 +474,7 @@ namespace OpenComputerUseDesktop
             coordinationTimer.Tick += delegate
             {
                 RefreshCoordinationStatusAsync();
+                UpdateTabStatus();
                 if (FullAccess) RefreshFullAccessTokensUi(false);
             };
             oauthCountdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -485,6 +486,7 @@ namespace OpenComputerUseDesktop
 
             InitializeLanguageSelector();
             InitializeApprovalScopes();
+            InitializeTabs();
             LoadMode();
             LoadPersistFullTokensSetting();
             ApplyMode(animate: false);
@@ -664,6 +666,7 @@ namespace OpenComputerUseDesktop
             if (languageSelector == null)
                 return;
             languageSelector.ItemsSource = I18n.SupportedLocales;
+            TranslateTabs();
             SelectLanguageInDropdown(I18n.CurrentLocale);
             languageSelector.SelectionChanged += OnLanguageSelectionChanged;
             I18n.Changed += OnLanguageChanged;
@@ -953,6 +956,7 @@ namespace OpenComputerUseDesktop
         private void ApplyMode(bool animate)
         {
             var full = FullAccess;
+            if (tabMode != full) LoadTabs("read");
             heroBorder.To(full ? "#8A5528" : "#25483A", animate);
             heroModeBackground.To(full ? "#4A250C" : "#1F4A3B", animate);
             heroModeBorder.To(full ? "#8A5528" : "#2F6350", animate);

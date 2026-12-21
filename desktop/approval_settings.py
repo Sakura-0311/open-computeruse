@@ -1,4 +1,4 @@
-"""Save the connection console's approval selections in its normal startup TOML."""
+"""Read and save desktop console settings outside the MCP tool surface."""
 
 import json
 import os
@@ -25,7 +25,7 @@ def preference(config: dict) -> dict:
     }
 
 
-def _without_approval(source: str) -> str:
+def _without_settings(source: str, keys=APPROVAL_KEYS) -> str:
     """Identify TOML statements without interpreting the text inside multiline values."""
     kept = []
     statement = []
@@ -42,9 +42,9 @@ def _without_approval(source: str) -> str:
             continue
         if text.lstrip().startswith("["):
             table = next(iter(fields))
-            remove = table in APPROVAL_KEYS
+            remove = table in keys
         else:
-            remove = table in APPROVAL_KEYS or (table is None and not APPROVAL_KEYS.isdisjoint(fields))
+            remove = table in keys or (table is None and not keys.isdisjoint(fields))
         if not remove:
             kept.append(text)
         statement.clear()
@@ -66,7 +66,7 @@ def _replace_preference(source: str, selected: dict) -> str:
     scopes = ", ".join(f"{key} = {str(value).lower()}" for key, value in selected["approval_scopes"].items())
     approval = newline.join((f'approval_mode = "{selected["approval_mode"]}"',
                              f"approval_scopes = {{ {scopes} }}", ""))
-    body = _without_approval(source) if not APPROVAL_KEYS.isdisjoint(previous) else source
+    body = _without_settings(source) if not APPROVAL_KEYS.isdisjoint(previous) else source
     updated = approval + body
     candidate = tomllib.loads(updated)
     if preference(candidate) != selected or not _same_settings(
@@ -91,6 +91,11 @@ def save(path: Path, config: dict) -> dict:
     if preference(tomllib.loads(source)) == selected:
         return selected
     encoded = _replace_preference(source, selected).encode("utf-8")
+    replace_settings(path, previous, encoded)
+    return selected
+
+
+def replace_settings(path, previous, encoded):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
@@ -105,13 +110,15 @@ def save(path: Path, config: dict) -> dict:
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-    return selected
 
 
 def main() -> int:
     path = PROJECT / ".state" / "config.toml"
     try:
-        if sys.argv[1:] == ["grants"]:
+        if sys.argv[1:] == ["tabs"]:
+            from open_computeruse.tab_settings import configure
+            selected = configure(PROJECT, json.load(sys.stdin), _without_settings, replace_settings)
+        elif sys.argv[1:] == ["grants"]:
             from open_computeruse.scope_store import ScopeStore
             payload = json.load(sys.stdin)
             selected = ScopeStore().manage(payload.get("operation"), payload.get("id"))

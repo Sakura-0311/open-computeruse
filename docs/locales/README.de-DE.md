@@ -44,3 +44,9 @@ Ohne eigene Domain oder VPS erhalten Sie über Tailscale Funnel eine feste öffe
 1. Installieren und melden Sie Tailscale auf diesem PC an.
 2. Aktivieren Sie HTTPS und Funnel für diesen Knoten in der Tailscale-Adminkonsole.
 3. Starten Sie den lokalen Dienst in `Open Computer Use.exe`, aktivieren Sie **Domainloser Erweiterungsmodus (Tailscale Funnel)** und kopieren Sie die URL.
+
+## Erweiterung für echte Tabs · Brücke getrennt
+
+Modus und Browser auswählen, Websites speichern, Native Host registrieren, Ordner `extension` laden und Dienst neu starten. Den Code erst nach der Verbindung eingeben. Passende Leserechte bleiben gültig. Jeden Klick einzeln bestätigen. Nach dem Schließen des Tabs erneut koppeln.
+
+`tool_profile = "gemini_v1_real_tab"` · `real_tab_allowed_origins = ["https://example.com"]` · Native Host

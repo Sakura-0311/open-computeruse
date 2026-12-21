@@ -53,6 +53,24 @@ The same extension supports the HTTPS profile. Only one instance should own
 the HKCU registration at a time. Uninstall the old registration before pointing
 the script at a different instance.
 
+## Full Access on Windows
+
+Enable the same profile and exact HTTPS list in the console for Full Access.
+The default file is `%LOCALAPPDATA%\OpenComputerUse-FullAccess\tabs.toml`.
+An explicit `--full-access-settings` file takes precedence. The service
+creates a new private state directory on startup. Its registration stays in
+`%LOCALAPPDATA%\OpenComputerUse-FullAccess\tab-native` across restarts.
+The console can prepare a registration before the first start. Only one
+service can use a particular browser registration at a time.
+
+If the popup says **Bridge disconnected**, check the profile, origin list
+and Native Host registration in the console before trying a code. The
+extension waits for an authenticated host handshake and retries after a
+disconnect. A brief interruption can resume the same document within the
+five-second lease grace period. Rebind after expiry or a worker restart.
+No click is replayed. The popup receives only connection status and the
+paired site, and clears the masked pairing code on submission.
+
 ## Microsoft Edge fixture
 
 Run `python tab_fixture_smoke.py --browser edge` with the same `PYTHONPATH`.

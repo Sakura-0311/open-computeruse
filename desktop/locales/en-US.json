@@ -719,5 +719,19 @@
   "sidekick.replay_empty": "No replay records yet",
   "sidekick.replay_select_hint": "Select a task to inspect its step timeline",
   "sidekick.replay_no_shot": "No screenshot",
-  "sidekick.replay_rescued": "Zoom relocated"
+  "sidekick.replay_rescued": "Zoom relocated",
+  "tabs.title": "Real tab extension",
+  "tabs.help": "Enter allowed HTTPS sites separated by spaces, e.g. https://example.com. Saving enables the extension profile.",
+  "tabs.save": "Save and enable",
+  "tabs.register": "Register Native Host",
+  "tabs.refresh": "Check again",
+  "tabs.disable": "Restore default profile",
+  "tabs.missing": "Missing or invalid",
+  "tabs.service": "Start or restart the service in this mode",
+  "tabs.extension": "Load extension in the selected browser. Waiting for reconnection",
+  "tabs.connected": "Bridge connected",
+  "tabs.offline": "Bridge disconnected",
+  "tabs.invalid": "Enter 1–32 HTTPS domains without paths, ports or wildcards.",
+  "tabs.restart": "Saved. Restart the service in this mode.",
+  "tabs.failed": "Check the runtime, configuration and registration conflicts."
 }

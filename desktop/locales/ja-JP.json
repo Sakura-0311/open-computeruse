@@ -719,5 +719,19 @@
   "sidekick.replay_empty": "リプレイ記録がありません",
   "sidekick.replay_select_hint": "タスクを選択してタイムラインを表示",
   "sidekick.replay_no_shot": "画像なし",
-  "sidekick.replay_rescued": "拡大再検出"
+  "sidekick.replay_rescued": "拡大再検出",
+  "tabs.title": "実際のタブの拡張機能",
+  "tabs.help": "許可する HTTPS サイトを空白で区切って入力します。例 https://example.com。保存すると拡張機能用の設定が有効になります。",
+  "tabs.save": "保存して有効化",
+  "tabs.register": "Native Host を登録",
+  "tabs.refresh": "再確認",
+  "tabs.disable": "既定の設定に戻す",
+  "tabs.missing": "未設定または無効",
+  "tabs.service": "このモードのサービスを起動または再起動してください",
+  "tabs.extension": "選択したブラウザーで extension を読み込んでください。再接続待ちです",
+  "tabs.connected": "ブリッジ接続済み",
+  "tabs.offline": "ブリッジ未接続",
+  "tabs.invalid": "パス、ポート、ワイルドカードを含まない HTTPS ドメインを 1～32 個入力してください。",
+  "tabs.restart": "保存しました。サービスを再起動してください。",
+  "tabs.failed": "実行環境、設定、登録の競合を確認してください。"
 }

@@ -719,5 +719,19 @@
   "sidekick.replay_empty": "暫無任務回放紀錄",
   "sidekick.replay_select_hint": "請選擇任務檢視完整時間軸",
   "sidekick.replay_no_shot": "無截圖",
-  "sidekick.replay_rescued": "放大重定位"
+  "sidekick.replay_rescued": "放大重定位",
+  "tabs.title": "實際分頁擴充功能",
+  "tabs.help": "僅填允許的 HTTPS 網站，以空格分隔，如 https://example.com。儲存會啟用擴充功能設定。",
+  "tabs.save": "儲存並啟用",
+  "tabs.register": "註冊 Native Host",
+  "tabs.refresh": "重新檢查",
+  "tabs.disable": "還原預設設定",
+  "tabs.missing": "缺少或無效",
+  "tabs.service": "請啟動或重新啟動目前模式的服務",
+  "tabs.extension": "請在所選瀏覽器載入 extension，等待重新連線",
+  "tabs.connected": "橋接已連線",
+  "tabs.offline": "橋接已中斷",
+  "tabs.invalid": "請填寫 1 至 32 個 HTTPS 網域，不含路徑、連接埠或萬用字元。",
+  "tabs.restart": "已儲存。請重新啟動目前模式的服務。",
+  "tabs.failed": "操作失敗，請檢查執行環境、設定檔和註冊衝突。"
 }

@@ -43,3 +43,9 @@
 1. 이 PC에 Tailscale을 설치하고 로그인합니다.
 2. Tailscale 관리 콘솔에서 이 노드의 HTTPS 및 Funnel을 활성화합니다.
 3. `Open Computer Use.exe`에서 로컬 서비스를 시작한 뒤 **도메인 없는 확장 모드(Tailscale Funnel)**를 켜고 주소를 복사합니다.
+
+## 실제 탭 확장 프로그램 · 브리지 연결 끊김
+
+모드와 브라우저를 선택하고 사이트를 저장한 뒤 Native Host를 등록하세요. `extension` 폴더를 로드하고 서비스를 다시 시작하세요. 연결된 후 코드를 입력하세요. 일치하는 읽기 권한은 재사용되며 클릭마다 확인이 필요합니다. 탭을 닫으면 다시 페어링하세요.
+
+`tool_profile = "gemini_v1_real_tab"` · `real_tab_allowed_origins = ["https://example.com"]` · Native Host

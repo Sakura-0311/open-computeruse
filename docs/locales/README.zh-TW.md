@@ -44,3 +44,9 @@
 1. 在本機安裝並登入 Tailscale 用戶端。
 2. 在 Tailscale 管理後台為目前節點啟用 HTTPS 與 Funnel 權限。
 3. 啟動 `Open Computer Use.exe` 本地服務後，於「無網域擴充模式（Tailscale Funnel）」卡片點擊開啟並複製接入位址。
+
+## 實際分頁擴充功能 · 橋接已中斷
+
+選擇目前模式和瀏覽器，儲存網站清單，註冊 Native Host，載入 `extension` 資料夾並重新啟動服務。未連線時無需輸入配對碼。可沿用既有授權，點擊網頁按鈕仍須逐次確認。關閉分頁後請重新配對。
+
+`tool_profile = "gemini_v1_real_tab"` · `real_tab_allowed_origins = ["https://example.com"]` · Native Host

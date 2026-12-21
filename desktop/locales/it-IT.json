@@ -719,5 +719,19 @@
   "sidekick.replay_empty": "Nessun replay",
   "sidekick.replay_select_hint": "Seleziona un'attività per vedere la cronologia",
   "sidekick.replay_no_shot": "Nessuno screenshot",
-  "sidekick.replay_rescued": "Trovato con zoom"
+  "sidekick.replay_rescued": "Trovato con zoom",
+  "tabs.title": "Estensione per schede reali",
+  "tabs.help": "Separa i siti HTTPS consentiti con spazi, ad esempio https://example.com. Il salvataggio attiva il profilo.",
+  "tabs.save": "Salva e attiva",
+  "tabs.register": "Registra Native Host",
+  "tabs.refresh": "Ricontrolla",
+  "tabs.disable": "Profilo predefinito",
+  "tabs.missing": "Mancante o non valido",
+  "tabs.service": "Avvia o riavvia il servizio in questa modalità",
+  "tabs.extension": "Carica extension nel browser scelto. In attesa di riconnessione",
+  "tabs.connected": "Ponte connesso",
+  "tabs.offline": "Ponte disconnesso",
+  "tabs.invalid": "Inserisci da 1 a 32 domini HTTPS senza percorso, porta o caratteri jolly.",
+  "tabs.restart": "Salvato. Riavvia il servizio.",
+  "tabs.failed": "Verifica ambiente, configurazione e conflitti di registrazione."
 }

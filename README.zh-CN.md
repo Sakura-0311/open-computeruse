@@ -224,11 +224,11 @@ UIA 观察默认省略 `IsOffscreen=true` 的控件，仍在遍历限额内寻�
 
 `browser_isolated_start` 默认使用临时资料。启用独立客户端凭据和 `enable_persistent_browser_profiles` 后，可按任务指定 `profile="persistent_isolated"`。资料保存在 `.state/browser-profiles` 下，由客户端凭据代际和域名配置隔离。同一凭据可继续使用自己的站点资料，凭据撤销再发放后使用新目录。该功能使用 V2 的专用资料目录。
 
-### 可选的 Chrome 单标签页轨道
+### Chrome 和 Edge 真实标签页插件
 
-安全模式下 `gemini_v1_full` 默认列出 68 项工具，`browser_isolated_*` 仍只操作隔离浏览器。要显式启用真实标签页，在本地启动配置选择 `tool_profile = "gemini_v1_real_tab"`，并设置 `real_tab_allowed_origins` 为精确 HTTPS origin 列表。该 profile 增加 `browser_real_tab_bind`、`browser_real_tab_snapshot`、`browser_real_tab_click` 和 `browser_real_tab_release`。
+Windows 安全日常和完全访问模式都要显式开启。在控制台「真实标签页插件」选择 Edge 或 Chrome，填入信任的站点，点「保存并启用」。这会设置 `tool_profile = "gemini_v1_real_tab"` 和 `real_tab_allowed_origins`，后者只接受 1 至 32 个精确 HTTPS 来源，例如 `https://example.com`。点「注册 Native Host」，加载解压后的 `extension` 文件夹，重启当前模式的服务。安全日常使用 `.state\config.toml`，完全访问使用 `%LOCALAPPDATA%\OpenComputerUse-FullAccess\tabs.toml`。显式传入 `--full-access-settings` 时以指定文件为准。切换模式后可能需要重新注册。
 
-使用支持状态会话的 MCP 客户端，先授权 Chrome 窗口，再用窗口租约、任务令牌和 origin 请求配对。用户在目标标签页点扩展图标并输入一次性码。快照只提供脱敏按钮引用。点击要求新的快照、经验证的前台视口和本地敏感操作权限。表单及身份验证由用户处理。同源重载保留租约并使旧快照失效，跨 origin、关闭标签页、空闲超时和急停均撤销整个租约。Chrome 仍保持打开。
+支持有状态会话的 MCP 客户端可在已授权的前台窗口调用 `browser_real_tab_bind`、`browser_real_tab_snapshot`、`browser_real_tab_click` 和 `browser_real_tab_release`。交互配对使用一次性码，同站点匹配的观察授权可以复用。网页按钮可能触发脚本写入，每次点击都需单独确认。表单、登录和被过滤的敏感控件交给用户处理。同源刷新会使旧引用失效。关闭标签页或离开授权站点后需重新绑定。
 
 安装扩展与 Native Host 的步骤见 [Native Host 说明](native_host/README.md)。桥接走 Native Messaging 和 Named Pipe，无额外 TCP 监听。
 
@@ -410,12 +410,11 @@ handle @mcp_oauth {
 
 ### 2. 浏览器插件连不上（隧道 / Cloudflare 通了也没用）
 
-插件连的是**本机服务**，跟 Cloudflare 隧道无关。按顺序查：
+看到 **Bridge disconnected（桥未连接）** 时先别输码。打开「真实标签页插件」，确认当前模式和浏览器。
 
-1. 本机服务在跑吗：控制台是启动状态，浏览器打开 `http://127.0.0.1:8001/mcp` 返回 401 才算通。
-2. 配对了吗：打开要操控的标签页 → 点工具栏插件图标 → 输入控制台给的一次性配对码。没配对是最常见原因。
-3. 插件加载路径对吗：`chrome://extensions` 里看插件是不是从当前包的 `extension` 文件夹加载的；换过包 / 移过文件夹要删掉重新「加载已解压的扩展程序」，更新包后点一次重新加载。
-4. native host 注册还在吗：移动过整个文件夹、或改过 `extension\` / `native_host\`，要重新跑一遍注册脚本。
+1. 缺少 `tool_profile` 或 `real_tab_allowed_origins` 时填写精确 HTTPS 站点，点「保存并启用」，重启服务。若配置未生效，检查是否有环境变量覆盖。
+2. 缺少 Native Host 时点「注册 Native Host」。遇到其他程序的注册冲突会停止，不会覆盖。
+3. 三项齐全时检查本机服务和 `extension` 加载路径，重新加载插件。主机掉线会自动重试，手动断开后点「重连」。桥已连接后再配对。
 
 ### 3. 为什么 Gemini 不能走 A 线路（stdio）？
 

@@ -719,5 +719,19 @@
   "sidekick.replay_empty": "暂无任务回放记录",
   "sidekick.replay_select_hint": "请选择左侧/上方任务查看完整时间线",
   "sidekick.replay_no_shot": "无截图",
-  "sidekick.replay_rescued": "放大重定位"
+  "sidekick.replay_rescued": "放大重定位",
+  "tabs.title": "真实标签页插件",
+  "tabs.help": "仅填允许的 HTTPS 站点，用空格分隔，如 https://example.com。保存会启用插件配置。",
+  "tabs.save": "保存并启用",
+  "tabs.register": "注册 Native Host",
+  "tabs.refresh": "重新检查",
+  "tabs.disable": "恢复默认配置",
+  "tabs.missing": "缺少或无效",
+  "tabs.service": "请启动或重启当前模式的服务",
+  "tabs.extension": "请在所选浏览器加载 extension，正在等待重连",
+  "tabs.connected": "桥已连接",
+  "tabs.offline": "桥未连接",
+  "tabs.invalid": "请填写 1 至 32 个 HTTPS 域名，不含路径、端口或通配符。",
+  "tabs.restart": "已保存。请重启当前模式的服务。",
+  "tabs.failed": "操作失败，请检查运行环境、配置文件和注册冲突。"
 }

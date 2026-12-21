@@ -47,3 +47,9 @@
 1. 在本机安装并登录 Tailscale 客户端。
 2. 在 Tailscale 管理控制台为当前节点开启 HTTPS 与 Funnel 权限。
 3. 启动 `Open Computer Use.exe` 本地服务后，在「无域名扩展模式（Tailscale Funnel）」卡片点击开启并复制接入地址。
+
+## 真实标签页插件 · 桥未连接
+
+选择当前模式和浏览器，保存网站列表，注册 Native Host，加载 `extension` 文件夹，重启服务。桥未连接时无需输码。已有授权可复用，真实网页按钮每次都需确认。关闭标签页后重新绑定。
+
+`tool_profile = "gemini_v1_real_tab"` · `real_tab_allowed_origins = ["https://example.com"]` · Native Host

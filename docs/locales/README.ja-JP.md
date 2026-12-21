@@ -43,3 +43,9 @@
 1. この PC に Tailscale をインストールしてサインインします。
 2. Tailscale 管理コンソールでこのノードの HTTPS と Funnel を有効にします。
 3. `Open Computer Use.exe` でローカルサービスを起動し、「ドメイン不要拡張モード（Tailscale Funnel）」を有効にして URL をコピーします。
+
+## 実際のタブの拡張機能 · ブリッジ未接続
+
+モードとブラウザーを選択し、サイトを保存して Native Host を登録します。`extension` フォルダーを読み込み、サービスを再起動します。接続後にコードを入力してください。対応する読み取り許可は再利用できます。クリックは毎回確認が必要です。タブを閉じたら再度ペアリングしてください。
+
+`tool_profile = "gemini_v1_real_tab"` · `real_tab_allowed_origins = ["https://example.com"]` · Native Host

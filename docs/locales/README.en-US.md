@@ -48,3 +48,9 @@ If you do not have a custom domain or VPS, use Tailscale Funnel to get a fixed p
 1. Install and sign in to Tailscale on this PC.
 2. Enable HTTPS and Funnel for this node in the Tailscale admin console.
 3. Start the local service in `Open Computer Use.exe`, toggle on **Domainless Extension (Tailscale Funnel)**, and copy the public MCP URL.
+
+## Real tab extension · Bridge disconnected
+
+Select the mode and browser, save the sites, register Native Host, load the `extension` folder and restart the service. Wait for a connection before entering a code. Matching read grants are reusable. Every real button click requires confirmation. Bind again after closing the tab.
+
+`tool_profile = "gemini_v1_real_tab"` · `real_tab_allowed_origins = ["https://example.com"]` · Native Host

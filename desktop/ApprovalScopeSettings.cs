@@ -57,13 +57,18 @@ namespace OpenComputerUseDesktop
             return Run(new { operation = operation, id = id }, true);
         }
 
-        private Dictionary<string, object> Run(object selection, bool grants = false)
+        internal Dictionary<string, object> Tabs(bool full, string action, string sites, string browser)
+        {
+            return Run(new { full, action, sites, browser }, false, true);
+        }
+
+        private Dictionary<string, object> Run(object selection, bool grants = false, bool tabs = false)
         {
             var script = Path.Combine(root, "desktop", "approval_settings.py");
             var start = new ProcessStartInfo
             {
                 FileName = Path.Combine(root, ".venv", "Scripts", "python.exe"),
-                Arguments = "-I -B -X utf8 \"" + script + "\" " + (grants ? "grants" : selection == null ? "read" : "write"),
+                Arguments = "-I -B -X utf8 \"" + script + "\" " + (tabs ? "tabs" : grants ? "grants" : selection == null ? "read" : "write"),
                 WorkingDirectory = root,
                 CreateNoWindow = true,
                 UseShellExecute = false,
@@ -87,7 +92,7 @@ namespace OpenComputerUseDesktop
                         input.BaseStream.Write(payload, 0, payload.Length);
                     }
                 }
-                if (!process.WaitForExit(5000))
+                if (!process.WaitForExit(tabs ? 25000 : 5000))
                 {
                     try { process.Kill(); }
                     catch (InvalidOperationException) { }

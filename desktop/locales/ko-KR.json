@@ -719,5 +719,19 @@
   "sidekick.replay_empty": "리플레이 기록 없음",
   "sidekick.replay_select_hint": "작업을 선택해 타임라인을 확인하세요",
   "sidekick.replay_no_shot": "이미지 없음",
-  "sidekick.replay_rescued": "확대 재탐색"
+  "sidekick.replay_rescued": "확대 재탐색",
+  "tabs.title": "실제 탭 확장 프로그램",
+  "tabs.help": "허용할 HTTPS 사이트를 공백으로 구분하세요. 예 https://example.com. 저장하면 확장 프로그램 프로필이 활성화됩니다.",
+  "tabs.save": "저장 및 활성화",
+  "tabs.register": "Native Host 등록",
+  "tabs.refresh": "다시 확인",
+  "tabs.disable": "기본 프로필 복원",
+  "tabs.missing": "누락 또는 오류",
+  "tabs.service": "현재 모드에서 서비스를 시작하거나 다시 시작하세요",
+  "tabs.extension": "선택한 브라우저에서 extension을 로드하세요. 다시 연결하는 중입니다",
+  "tabs.connected": "브리지 연결됨",
+  "tabs.offline": "브리지 연결 끊김",
+  "tabs.invalid": "경로, 포트, 와일드카드 없이 HTTPS 도메인 1~32개를 입력하세요.",
+  "tabs.restart": "저장했습니다. 서비스를 다시 시작하세요.",
+  "tabs.failed": "실행 환경과 설정, 등록 충돌을 확인하세요."
 }

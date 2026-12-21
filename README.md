@@ -223,11 +223,11 @@ If the local machine can only reach the internet via a proxy (e.g. a TUN-mode cl
 
 `browser_isolated_start` uses a temporary profile by default. After enabling standalone client credentials and `enable_persistent_browser_profiles`, a task can specify `profile="persistent_isolated"`. Profiles live under `.state/browser-profiles`, isolated by client credential generation and domain configuration. The same credential can keep using its own site data; after revocation and reissue a new directory is used. This feature uses V2's dedicated profile directory.
 
-### Optional real Chrome tab track
+### Chrome and Edge extension for real tabs
 
-In safe mode, `gemini_v1_full` lists 68 tools by default, and `browser_isolated_*` still operates only the isolated browser. To explicitly enable a real tab, choose `tool_profile = "gemini_v1_real_tab"` in the local start configuration and set `real_tab_allowed_origins` to a list of exact HTTPS origins. This profile adds `browser_real_tab_bind`, `browser_real_tab_snapshot`, `browser_real_tab_click` and `browser_real_tab_release`.
+On Windows, both Safe Daily and Full Access require explicit setup. In **Real tab extension**, select Edge or Chrome, enter only the HTTPS sites you trust and choose **Save and enable**. This sets `tool_profile = "gemini_v1_real_tab"` and `real_tab_allowed_origins` (1–32 exact origins such as `https://example.com`). Select **Register Native Host** for this browser. Load the unpacked `extension` folder and restart the service in this mode. Safe Daily uses `.state\config.toml`. Full Access uses `%LOCALAPPDATA%\OpenComputerUse-FullAccess\tabs.toml` unless an explicit `--full-access-settings` file is supplied. Switching modes can require registering the host again.
 
-Using an MCP client that supports stateful sessions, first authorize the Chrome window, then request pairing with the window lease, task token and origin. The user clicks the extension icon on the target tab and enters the one-time code. Snapshots provide only redacted button references. Clicks require a fresh snapshot, a verified foreground viewport and local sensitive-operation permission. Forms and authentication are handled by the user. Same-origin reloads keep the lease and invalidate old snapshots; cross-origin navigation, tab close, idle timeout and emergency stop all revoke the whole lease. Chrome stays open.
+A stateful MCP client can request `browser_real_tab_bind`, `browser_real_tab_snapshot`, `browser_real_tab_click` and `browser_real_tab_release` for an authorized foreground window. Interactive pairing uses a one-time code. Matching observation grants can be reused for the same site. Every exposed webpage button requires separate approval because JavaScript can cause side effects. Forms, sign-in and excluded controls stay manual. Reloading the same origin invalidates old references. Closing a tab or leaving its origin requires a new binding.
 
 For extension and Native Host installation steps, see the [Native Host guide](native_host/README.md). The bridge uses Native Messaging and Named Pipes, with no extra TCP listener.
 
@@ -409,12 +409,11 @@ Prerequisite: install uv first (`winget install astral-sh.uv`, reopen the termin
 
 ### 2. The browser extension can't connect (tunnel / Cloudflare being up doesn't help)
 
-The extension connects to the **local service**; it has nothing to do with the Cloudflare tunnel. Check in order:
+**Bridge disconnected** means pairing is unavailable. Open **Real tab extension** and check the selected browser and mode.
 
-1. Is the local service running: the console is in started state, and opening `http://127.0.0.1:8001/mcp` in a browser returns 401.
-2. Is it paired: open the tab to control → click the toolbar extension icon → enter the one-time pairing code from the console. Not pairing is the most common cause.
-3. Is the extension load path right: in `chrome://extensions`, check whether the extension was loaded from the current package's `extension` folder; if you changed packages or moved the folder, remove it and "Load unpacked" again, and click reload once after updating the package.
-4. Is the native host registration still there: if you moved the whole folder, or changed `extension\` / `native_host\`, re-run the registration script.
+1. For a missing `tool_profile` or `real_tab_allowed_origins`, enter exact HTTPS sites and choose **Save and enable**. Restart the service. Check for an environment override if the profile stays unchanged.
+2. For a missing Native Host, choose **Register Native Host**. A conflicting third-party registration is left untouched.
+3. With all three checks passing, verify the local service and reload the current `extension` folder. The host retries automatically. After a manual disconnect choose **Reconnect**. Enter a pairing code only once the bridge is connected.
 
 ### 3. Why can't Gemini use Route A (stdio)?
 

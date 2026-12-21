@@ -44,3 +44,9 @@ Senza dominio o VPS, Tailscale Funnel fornisce un indirizzo HTTPS pubblico fisso
 1. Installa e accedi a Tailscale su questo PC.
 2. Abilita HTTPS e Funnel per questo nodo nella console Tailscale.
 3. Avvia il servizio locale in `Open Computer Use.exe`, attiva **Modalità estensione senza dominio (Tailscale Funnel)** e copia l’URL.
+
+## Estensione per schede reali · Ponte disconnesso
+
+Scegli modalità e browser, salva i siti, registra Native Host, carica la cartella `extension` e riavvia il servizio. Attendi la connessione prima di inserire il codice. Puoi riutilizzare le autorizzazioni di lettura valide. Conferma ogni clic. Ripeti l’abbinamento dopo la chiusura della scheda.
+
+`tool_profile = "gemini_v1_real_tab"` · `real_tab_allowed_origins = ["https://example.com"]` · Native Host

@@ -1,10 +1,16 @@
-param([Parameter(Mandatory)][string]$Directory, [ValidateSet('chrome','edge','both')][string]$Browser='chrome')
+param([Parameter(Mandatory)][string]$Directory, [ValidateSet('chrome','edge','both')][string]$Browser='chrome',
+      [switch]$Prepare, [string]$PreviousDirectory)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath $Directory).Path
 $manifest = Join-Path $root 'host.json'
 $descriptor = Join-Path $root 'instance.json'
-if (-not (Test-Path -LiteralPath $descriptor -PathType Leaf)) { throw 'Start the private fixture first.' }
+if (-not $Prepare -and -not (Test-Path -LiteralPath $descriptor -PathType Leaf)) { throw 'Start the private fixture first.' }
 $name = 'com.gemini_mcp.tab_fixture'
+$previous = if ($PreviousDirectory) { Join-Path $PreviousDirectory 'host.json' }
+foreach ($file in 'host.json','TabFixtureHost.exe') {
+    $target = Get-Item -LiteralPath (Join-Path $root $file) -Force -ErrorAction SilentlyContinue
+    if ($target -and ($target.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Redirected host file.' }
+}
 $keyNames = @()
 if ($Browser -in 'chrome','both') { $keyNames += "Software\Google\Chrome\NativeMessagingHosts\$name" }
 if ($Browser -in 'edge','both') { $keyNames += "Software\Microsoft\Edge\NativeMessagingHosts\$name" }
@@ -14,7 +20,7 @@ foreach ($view in ('Registry32', 'Registry64')) {
         foreach ($keyName in $keyNames) {
             $key = $base.OpenSubKey($keyName)
             if ($null -ne $key) {
-                try { if ($key.GetValue('') -ne $manifest) { throw "Conflicting Native Messaging registration in $view for $keyName." } }
+                try { if ($key.GetValue('') -ne $manifest -and (-not $previous -or $key.GetValue('') -ne $previous)) { throw "Conflicting Native Messaging registration in $view for $keyName." } }
                 finally { $key.Dispose() }
             }
         }

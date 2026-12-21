@@ -967,6 +967,30 @@
                             </StackPanel>
                         </Border>
 
+                        <Border x:Name="TabCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock x:Name="TabTitle" FontSize="16" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="TabStatus" Margin="0,6" TextWrapping="Wrap" FontSize="13"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock x:Name="TabHelp" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12"/>
+                                <TextBox x:Name="TabSites" Margin="0,6" Padding="6" TextWrapping="Wrap"
+                                         MaxHeight="92" VerticalScrollBarVisibility="Auto" MaxLength="9000"
+                                         AutomationProperties.Name="real_tab_allowed_origins"/>
+                                <WrapPanel>
+                                    <ComboBox x:Name="TabBrowser" MinWidth="96" SelectedIndex="0" Margin="0,3,6,3">
+                                        <ComboBoxItem Content="Edge"/>
+                                        <ComboBoxItem Content="Chrome"/>
+                                    </ComboBox>
+                                    <Button x:Name="TabSave" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                    <Button x:Name="TabRegister" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                    <Button x:Name="TabRefresh" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                    <Button x:Name="TabDisable" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="TabFeedback" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                        </Border>
+
                         <!-- Permission scopes -->
                         <Border x:Name="ScopeCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
                             <StackPanel>
