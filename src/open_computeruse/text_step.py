@@ -43,6 +43,81 @@ def _window_monitor_work_rect(hwnd, fallback_rect):
     return list(fallback_rect) if fallback_rect else [0, 0, 1920, 1080]
 
 
+def normalize_zoom_region(region) -> list[int]:
+    """Clamp a normalized [x1, y1, x2, y2] ROI to [0..1000] with minimum span 120."""
+    default = [200, 200, 800, 800]
+    if not isinstance(region, (list, tuple)) or len(region) != 4:
+        return default
+    try:
+        vals = [max(0, min(1000, int(round(float(v))))) for v in region]
+    except (TypeError, ValueError):
+        return default
+    x1, x2 = min(vals[0], vals[2]), max(vals[0], vals[2])
+    y1, y2 = min(vals[1], vals[3]), max(vals[1], vals[3])
+    if x2 - x1 < 120:
+        cx = (x1 + x2) // 2
+        x1 = max(0, min(880, cx - 60))
+        x2 = x1 + 120
+    if y2 - y1 < 120:
+        cy = (y1 + y2) // 2
+        y1 = max(0, min(880, cy - 60))
+        y2 = y1 + 120
+    return [x1, y1, x2, y2]
+
+
+def map_zoom_point_to_window(point_1000, region_1000) -> list[int]:
+    """Map [x, y] in 0..1000 of a zoomed ROI image back to 0..1000 of the full window."""
+    rx1, ry1, rx2, ry2 = normalize_zoom_region(region_1000)
+    px = max(0, min(1000, int(round(float(point_1000[0])))))
+    py = max(0, min(1000, int(round(float(point_1000[1])))))
+    wx = int(round(rx1 + (rx2 - rx1) * (px / 1000.0)))
+    wy = int(round(ry1 + (ry2 - ry1) * (py / 1000.0)))
+    return [max(0, min(1000, wx)), max(0, min(1000, wy))]
+
+
+def crop_and_zoom_image(image_bytes: bytes, region, scale: float = 2.0, max_edge: int = 1280) -> tuple[bytes, list[int]]:
+    """Crop the normalized ROI from a window screenshot and enlarge it with Lanczos resampling."""
+    from io import BytesIO
+    from PIL import Image
+
+    roi = normalize_zoom_region(region)
+    with Image.open(BytesIO(image_bytes)) as img:
+        rgb = img.convert("RGB")
+        w, h = rgb.size
+        left = max(0, min(w - 1, int(round(w * roi[0] / 1000.0))))
+        top = max(0, min(h - 1, int(round(h * roi[1] / 1000.0))))
+        right = max(left + 1, min(w, int(round(w * roi[2] / 1000.0))))
+        bottom = max(top + 1, min(h, int(round(h * roi[3] / 1000.0))))
+        cropped = rgb.crop((left, top, right, bottom))
+        cw, ch = cropped.size
+        factor = max(1.0, min(4.0, float(scale)))
+        tw = max(1, int(round(cw * factor)))
+        th = max(1, int(round(ch * factor)))
+        if max(tw, th) > max_edge:
+            ratio = max_edge / float(max(tw, th))
+            tw = max(1, int(round(tw * ratio)))
+            th = max(1, int(round(th * ratio)))
+        resampler = getattr(Image, "Resampling", Image).LANCZOS
+        zoomed = cropped.resize((tw, th), resampler)
+        buf = BytesIO()
+        zoomed.save(buf, format="JPEG", quality=85)
+        return buf.getvalue(), roi
+
+
+def _control_intersects_region(ctrl_rect, win_rect, roi_1000) -> bool:
+    if not isinstance(ctrl_rect, (list, tuple)) or len(ctrl_rect) != 4:
+        return False
+    if not isinstance(win_rect, (list, tuple)) or len(win_rect) != 4:
+        return False
+    ww = max(1, win_rect[2] - win_rect[0])
+    wh = max(1, win_rect[3] - win_rect[1])
+    ax1 = win_rect[0] + ww * roi_1000[0] / 1000.0
+    ay1 = win_rect[1] + wh * roi_1000[1] / 1000.0
+    ax2 = win_rect[0] + ww * roi_1000[2] / 1000.0
+    ay2 = win_rect[1] + wh * roi_1000[3] / 1000.0
+    return not (ctrl_rect[2] < ax1 or ctrl_rect[0] > ax2 or ctrl_rect[3] < ay1 or ctrl_rect[1] > ay2)
+
+
 def _control_summary_list(refs, focused):
     items = []
     for ref, el in refs.items():
@@ -327,14 +402,66 @@ class Step:
         self.view = view
         return {"state": self.phase, "snapshot": self.snapshot, "view": view}
 
+    def zoom_observe(self, region):
+        """Re-observe the same authorized window with deeper UIA scan and a 2x zoomed ROI image."""
+        start = time.monotonic()
+        self.validate()
+        roi = normalize_zoom_region(region)
+        image, meta = self.desktop.observe_window(self.lease, max_nodes=80, max_depth=8)
+        self.validate()
+        self.snapshot = meta["observation"]
+        saved = self.desktop._grant(self.lease).observation
+        self.deadline = saved["time"] + 20
+        self.before = image
+        self.before_title = str(self.window.get("title") or "")
+        self.rect = meta["rect"]
+        self.refs = saved.get("element_refs", {})
+        all_controls = _control_summary_list(self.refs, self.focused)
+        roi_controls = [c for c in all_controls if _control_intersects_region(c.get("rect"), self.rect, roi)]
+        view = {
+            "title": self.before_title,
+            "process": str(self.window.get("process") or ""),
+            "rect": [int(v) for v in self.rect],
+            "dpi": int(self.window.get("dpi") or 96),
+            "monitor_rect": _window_monitor_work_rect(self.window["hwnd"], self.rect),
+            "controls": all_controls,
+            "zoom_controls": roi_controls,
+            "zoom_region": roi,
+        }
+        if self.pixels:
+            zoom_jpeg, roi = crop_and_zoom_image(image, roi, scale=2.0, max_edge=1280)
+            view["zoom_jpeg"] = base64.b64encode(zoom_jpeg).decode("ascii")
+        self.check()
+        self.ms["zoom_observe"] = _elapsed(start)
+        self.phase = "planning"
+        self.plan_start = time.monotonic()
+        self.view = view
+        return {"state": "planning", "snapshot": self.snapshot, "view": view, "zoom_region": roi}
+
     def act(self, candidate):
         self.ms["plan"] = _elapsed(self.plan_start)
         self.phase = "executing"
         start = time.monotonic()
-        kind, target = parse_candidate(candidate, self.refs, self.pixels)
+        try:
+            kind, target = parse_candidate(candidate, self.refs, self.pixels)
+        except ValueError as exc:
+            try:
+                parsed = json.loads(candidate) if isinstance(candidate, str) else {}
+            except Exception:
+                parsed = {}
+            if isinstance(parsed, dict) and set(parsed) == {"element_ref"}:
+                self.phase = "planning"
+                return {"state": "locate_failed", "reason": "element_ref_missing", "message": str(exc)}
+            raise
         self.validate()
         if kind == "element":
-            self.desktop.click_element(self.lease, None, None, observation=self.snapshot, element_ref=target)
+            try:
+                self.desktop.click_element(self.lease, None, None, observation=self.snapshot, element_ref=target)
+            except (ActionRejected, WindowsObservationError) as exc:
+                if getattr(exc, "code", "") in {"control_not_found", "element_not_found", "not_found"}:
+                    self.phase = "planning"
+                    return {"state": "locate_failed", "reason": exc.code}
+                raise
         elif kind == "type":
             self.desktop.type_text(self.lease, target)
         elif kind == "key":
@@ -517,6 +644,9 @@ class TextSteps:
         elif op == "confirm_decision":
             accepted = step.submit_inline_decision(body.get("approval_id"), body.get("decision"))
             return {"state": "accepted" if accepted else "stale"}
+        elif op == "zoom_observe" and not step.busy and step.phase == "planning":
+            step.busy = True
+            function, arg = step.zoom_observe, body.get("region")
         elif op == "execute" and not step.busy and step.phase == "planning":
             if (body.get("snapshot") != step.snapshot or
                     (step.planner and (step.candidate is None or step.candidate != body.get("candidate")))):
@@ -535,7 +665,7 @@ class TextSteps:
             result = await self.controls.run("text_bar_" + op, "L2", step.run, function, arg,
                                              transport=step.owner, session_key=step.owner, agent_id=step.owner)
             if not step.interrupted():
-                keep = op == "observe"
+                keep = op in {"observe", "zoom_observe"} or (op == "execute" and isinstance(result, dict) and result.get("state") == "locate_failed")
                 if not keep:
                     step.response = result
                 return result

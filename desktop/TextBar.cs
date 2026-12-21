@@ -1352,6 +1352,52 @@ namespace OpenComputerUseDesktop
             }
         }
 
+        private static bool CandidateRefExists(Json view, string candidateJson)
+        {
+            if (string.IsNullOrWhiteSpace(candidateJson)) return false;
+            try
+            {
+                var parsed = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Json>(candidateJson);
+                if (parsed == null || !parsed.ContainsKey("element_ref")) return true;
+                string targetRef = Convert.ToString(parsed["element_ref"]);
+                if (view == null || !view.ContainsKey("controls")) return false;
+                var list = view["controls"] as System.Collections.IList;
+                if (list == null) return false;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var item = list[i] as Json;
+                    if (item != null && item.ContainsKey("element_ref") && Convert.ToString(item["element_ref"]) == targetRef)
+                        return true;
+                }
+                return false;
+            }
+            catch { return true; }
+        }
+
+        private async Task<PlanTurnResult> TryZoomRelocate(
+            Json snapshot, string goal, string targetHint, int[] searchRegion, CancellationToken token)
+        {
+            if (sidekickSettings != null && !sidekickSettings.RelocateOnFail) return null;
+            if (saved.IsAgent) return null;
+            if (subtitle != null) subtitle.ShowMessage("没找到目标，正在放大局部区域重新定位…", StepBadge(), false);
+            var region = (searchRegion != null && searchRegion.Length == 4)
+                ? searchRegion
+                : new int[] { 200, 200, 800, 800 };
+            var zoomReply = await session.Call("zoom_observe", token, new Json { { "region", region } });
+            if (zoomReply == null || (string)zoomReply["state"] != "planning") return null;
+            snapshot["snapshot"] = zoomReply["snapshot"];
+            snapshot["view"] = zoomReply["view"];
+            var zoomView = zoomReply["view"] as Json;
+            var roiArr = region;
+            if (zoomReply.ContainsKey("zoom_region") && zoomReply["zoom_region"] is System.Collections.IList)
+            {
+                var rl = (System.Collections.IList)zoomReply["zoom_region"];
+                if (rl.Count == 4)
+                    roiArr = new int[] { Convert.ToInt32(rl[0]), Convert.ToInt32(rl[1]), Convert.ToInt32(rl[2]), Convert.ToInt32(rl[3]) };
+            }
+            return await TextPlanner.RelocateInZoom(saved, goal, targetHint, zoomView, roiArr, token);
+        }
+
         private async Task RunMultiStep(string goal, bool resuming, CancellationToken token)
         {
             customResultText = null;
@@ -1458,6 +1504,32 @@ namespace OpenComputerUseDesktop
                         return;
                     }
 
+                    bool rescuedThisStep = false;
+                    if ((turn.Mode == "locate_failed" || (turn.Mode == "step" && !CandidateRefExists(view, turn.CandidateJson)))
+                        && sidekickSettings != null && sidekickSettings.RelocateOnFail && !saved.IsAgent)
+                    {
+                        string hint = string.IsNullOrWhiteSpace(turn.TargetHint) ? "目标控件" : turn.TargetHint;
+                        var relocated = await TryZoomRelocate(snapshot, goal, hint, turn.SearchRegion, token);
+                        if (relocated != null && relocated.Mode == "step" && !string.IsNullOrWhiteSpace(relocated.CandidateJson))
+                        {
+                            turn = relocated;
+                            view = snapshot["view"] as Json;
+                            lastView = view;
+                            rescuedThisStep = true;
+                            if (subtitle != null) subtitle.ShowMessage("放大后已重新找到目标", StepBadge(), false);
+                        }
+                        else
+                        {
+                            await CloseActiveStep();
+                            string notFoundMsg = "放大后还是没找到「" + SubtitleSanitizer.Sanitize(hint, 28) + "」，我先停下来等你指引";
+                            if (subtitle != null) subtitle.ShowMessage(notFoundMsg, StepBadge(), true);
+                            lastState = "paused";
+                            customResultText = notFoundMsg;
+                            taskPaused = true;
+                            return;
+                        }
+                    }
+
                     if (turn.Mode != "step" || string.IsNullOrWhiteSpace(turn.CandidateJson))
                     {
                         await CloseActiveStep();
@@ -1501,6 +1573,29 @@ namespace OpenComputerUseDesktop
                     });
                     token.ThrowIfCancellationRequested();
                     string execState = (string)result["state"];
+                    if (execState == "locate_failed" && !rescuedThisStep && sidekickSettings != null && sidekickSettings.RelocateOnFail && !saved.IsAgent)
+                    {
+                        var relocated = await TryZoomRelocate(snapshot, goal, turn.TargetHint, turn.SearchRegion, token);
+                        if (relocated != null && relocated.Mode == "step" && !string.IsNullOrWhiteSpace(relocated.CandidateJson))
+                        {
+                            rescuedThisStep = true;
+                            result = await session.Call("execute", token, new Json {
+                                { "snapshot", snapshot["snapshot"] }, { "candidate", relocated.CandidateJson }
+                            });
+                            token.ThrowIfCancellationRequested();
+                            execState = (string)result["state"];
+                        }
+                        else
+                        {
+                            await CloseActiveStep();
+                            string notFoundMsg = "放大后还是没找到目标，我先停下来等你指引";
+                            if (subtitle != null) subtitle.ShowMessage(notFoundMsg, StepBadge(), true);
+                            lastState = "paused";
+                            customResultText = notFoundMsg;
+                            taskPaused = true;
+                            return;
+                        }
+                    }
                     await CloseActiveStep();
 
                     if (execState == "observed")
@@ -1519,6 +1614,7 @@ namespace OpenComputerUseDesktop
                             { "candidate", turn.CandidateJson },
                             { "changed", changed },
                             { "uncertain", uncertain },
+                            { "rescued", rescuedThisStep },
                             { "status", uncertain ? "待确认" : "已完成" },
                             { "evidence", evSummary }
                         };
