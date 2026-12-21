@@ -15,6 +15,7 @@ from .agent_planning import LocalPlanners
 from .core import ExecutionError, prepare_desktop_screenshot
 from .desktop import ActionRejected, focus_identity, window_identity
 from .foreground_guard import ForegroundGuard, current_step
+from .sidekick_replay import TaskReplayStore, is_valid_task_id
 from .windows import WindowsObservationError
 
 
@@ -207,7 +208,8 @@ def _elapsed(start):
 
 
 class Step:
-    def __init__(self, controls, pixels, takeover_pause=True, confirm_mode="dialog"):
+    def __init__(self, controls, pixels, takeover_pause=True, confirm_mode="dialog",
+                 replay_task_id=None, replay_step_index=0):
         self.controls = controls
         self.desktop = controls.desktop
         self.owner = "bar:" + secrets.token_hex(16)
@@ -215,6 +217,9 @@ class Step:
         self.takeover_pause = bool(takeover_pause)
         # Never allow turning confirmation off completely; unknown values fall back to native dialog.
         self.confirm_mode = confirm_mode if confirm_mode in {"dialog", "subtitle_bar"} else "dialog"
+        self.replay_task_id = replay_task_id if is_valid_task_id(replay_task_id) else None
+        self.replay_step_index = max(0, int(replay_step_index or 0))
+        self._replay_store = TaskReplayStore() if self.replay_task_id else None
         self.phase = "observing"
         self.reason = None
         self.monitor = None
@@ -436,7 +441,16 @@ class Step:
         self.phase = "planning"
         self.plan_start = time.monotonic()
         self.view = view
-        return {"state": "planning", "snapshot": self.snapshot, "view": view, "zoom_region": roi}
+        resp = {"state": "planning", "snapshot": self.snapshot, "view": view, "zoom_region": roi}
+        if self._replay_store and self.replay_step_index > 0:
+            try:
+                zoom_bytes, _ = crop_and_zoom_image(image, roi, scale=2.0, max_edge=1280)
+                resp["replay_zoom_screenshot"] = self._replay_store.save_screenshot_file(
+                    self.replay_task_id, self.replay_step_index, zoom_bytes, suffix="zoom"
+                )
+            except Exception:
+                pass
+        return resp
 
     def act(self, candidate):
         self.ms["plan"] = _elapsed(self.plan_start)
@@ -507,7 +521,7 @@ class Step:
             "controls": _control_summary_list(after_refs, after_focus),
         }
         self.ms["feedback"] = _elapsed(start)
-        return {
+        resp = {
             "state": "observed",
             "changed": evidence["changed"],
             "uncertain": evidence["uncertain"],
@@ -516,6 +530,15 @@ class Step:
             "fresh": meta["observation"] != self.snapshot,
             "ms": self.ms,
         }
+        if self._replay_store and self.replay_step_index > 0:
+            try:
+                shot_name = self._replay_store.save_screenshot_file(
+                    self.replay_task_id, self.replay_step_index, image
+                )
+                resp["replay_screenshot"] = shot_name
+            except Exception:
+                pass
+        return resp
 
     def run(self, function, arg):
         token = current_step.set(self)
@@ -607,7 +630,18 @@ class TextSteps:
             confirm_mode = body.get("confirm_mode", "dialog")
             if confirm_mode not in {"dialog", "subtitle_bar"}:
                 confirm_mode = "dialog"
-            step = Step(self.controls, body["pixels"], takeover_pause=takeover_pause, confirm_mode=confirm_mode)
+            replay_task_id = body.get("replay_task_id") if isinstance(body.get("replay_task_id"), str) else None
+            replay_step_index = body.get("replay_step_index", 0)
+            if type(replay_step_index) is not int or replay_step_index < 0:
+                replay_step_index = 0
+            step = Step(
+                self.controls,
+                body["pixels"],
+                takeover_pause=takeover_pause,
+                confirm_mode=confirm_mode,
+                replay_task_id=replay_task_id,
+                replay_step_index=replay_step_index,
+            )
             generation = body.get("planner_id")
             if generation:
                 if not isinstance(generation, str) or not re.fullmatch("[a-f0-9]{32}", generation):

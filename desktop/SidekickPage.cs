@@ -139,6 +139,7 @@ namespace OpenComputerUseDesktop
         internal event Action<TaskTemplate> RunTemplateRequested;
         internal event Func<bool> IsBarOpenQuery;
         private TemplatesSectionView templatesView;
+        private ReplaySectionView replayView;
 
         private static string T(string key) { return I18n.T("sidekick." + key); }
         private static Brush BrushOf(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
@@ -747,6 +748,8 @@ namespace OpenComputerUseDesktop
                 if (loading || retentionCombo.SelectedIndex < 0) return;
                 sidekickSettings.LogRetentionDays = retentionChoices[retentionCombo.SelectedIndex];
                 SaveAndNotifySidekick();
+                try { SidekickReplayStore.PruneExpired(sidekickSettings.LogRetentionDays); } catch { }
+                if (replayView != null) replayView.RefreshTasks();
             };
             retRow.Children.Add(retentionLabel);
             retRow.Children.Add(retentionCombo);
@@ -762,6 +765,8 @@ namespace OpenComputerUseDesktop
                 if (RunTemplateRequested != null) RunTemplateRequested(tpl);
             };
             ExtraSectionsHost.Children.Add(templatesView);
+            replayView = new ReplaySectionView();
+            ExtraSectionsHost.Children.Add(replayView);
             rootStack.Children.Add(ExtraSectionsHost);
         }
 
@@ -944,6 +949,7 @@ namespace OpenComputerUseDesktop
                 retentionCombo.SelectedIndex = rIdx >= 0 ? rIdx : 3;
                 openLogsBtn.Content = T("open_logs");
                 if (templatesView != null) templatesView.ApplyLanguage();
+                if (replayView != null) replayView.ApplyLanguage();
             }
             finally
             {

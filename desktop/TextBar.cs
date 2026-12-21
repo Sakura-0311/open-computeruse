@@ -89,6 +89,9 @@ namespace OpenComputerUseDesktop
         private int currentTotalSteps;
         private bool taskPaused;
         private bool taskCompleted;
+        private string activeReplayTaskId = "";
+        private int replayStepSeq;
+        private string lastZoomShot = "";
         private CancellationTokenSource qaCancel;
         private string lastApprovalSignature = "";
         private Json lastView;
@@ -1218,6 +1221,17 @@ namespace OpenComputerUseDesktop
                 currentTotalSteps = 0;
                 targetHwnd = 0;
                 conversation.Add("user", goal);
+                if (sidekickSettings == null || sidekickSettings.ReplayEnabled)
+                {
+                    try { SidekickReplayStore.PruneExpired(sidekickSettings != null ? sidekickSettings.LogRetentionDays : 14); } catch { }
+                    activeReplayTaskId = SidekickReplayStore.NewTaskId();
+                    replayStepSeq = 0;
+                    SidekickReplayStore.StartTask(activeReplayTaskId, goal);
+                }
+                else
+                {
+                    activeReplayTaskId = "";
+                }
             }
             taskPaused = false;
             taskCompleted = false;
@@ -1383,8 +1397,10 @@ namespace OpenComputerUseDesktop
             var region = (searchRegion != null && searchRegion.Length == 4)
                 ? searchRegion
                 : new int[] { 200, 200, 800, 800 };
+            lastZoomShot = "";
             var zoomReply = await session.Call("zoom_observe", token, new Json { { "region", region } });
             if (zoomReply == null || (string)zoomReply["state"] != "planning") return null;
+            lastZoomShot = zoomReply.ContainsKey("replay_zoom_screenshot") ? Convert.ToString(zoomReply["replay_zoom_screenshot"]) : "";
             snapshot["snapshot"] = zoomReply["snapshot"];
             snapshot["view"] = zoomReply["view"];
             var zoomView = zoomReply["view"] as Json;
@@ -1432,6 +1448,11 @@ namespace OpenComputerUseDesktop
                         { "takeover_pause", sidekickSettings == null || sidekickSettings.HumanTakeoverPause },
                         { "confirm_mode", sidekickSettings != null ? sidekickSettings.HighRiskConfirmMode : "dialog" }
                     };
+                    if (!string.IsNullOrEmpty(activeReplayTaskId))
+                    {
+                        fields["replay_task_id"] = activeReplayTaskId;
+                        fields["replay_step_index"] = replayStepSeq + 1;
+                    }
                     if (saved.IsAgent)
                     {
                         fields["code"] = saved.Model;
@@ -1522,6 +1543,20 @@ namespace OpenComputerUseDesktop
                         {
                             await CloseActiveStep();
                             string notFoundMsg = "放大后还是没找到「" + SubtitleSanitizer.Sanitize(hint, 28) + "」，我先停下来等你指引";
+                            if (!string.IsNullOrEmpty(activeReplayTaskId))
+                            {
+                                replayStepSeq++;
+                                SidekickReplayStore.AppendStep(activeReplayTaskId, new ReplayStepEntry
+                                {
+                                    Step = replayStepSeq,
+                                    Subtitle = notFoundMsg,
+                                    Action = "",
+                                    Status = "定位失败",
+                                    Evidence = "放大重定位后仍未找到，未执行点击",
+                                    Screenshot = lastZoomShot,
+                                    Rescued = true
+                                });
+                            }
                             if (subtitle != null) subtitle.ShowMessage(notFoundMsg, StepBadge(), true);
                             lastState = "paused";
                             customResultText = notFoundMsg;
@@ -1589,6 +1624,20 @@ namespace OpenComputerUseDesktop
                         {
                             await CloseActiveStep();
                             string notFoundMsg = "放大后还是没找到目标，我先停下来等你指引";
+                            if (!string.IsNullOrEmpty(activeReplayTaskId))
+                            {
+                                replayStepSeq++;
+                                SidekickReplayStore.AppendStep(activeReplayTaskId, new ReplayStepEntry
+                                {
+                                    Step = replayStepSeq,
+                                    Subtitle = notFoundMsg,
+                                    Action = "",
+                                    Status = "定位失败",
+                                    Evidence = "放大重定位后仍未找到，未执行点击",
+                                    Screenshot = lastZoomShot,
+                                    Rescued = true
+                                });
+                            }
                             if (subtitle != null) subtitle.ShowMessage(notFoundMsg, StepBadge(), true);
                             lastState = "paused";
                             customResultText = notFoundMsg;
@@ -1619,6 +1668,21 @@ namespace OpenComputerUseDesktop
                             { "evidence", evSummary }
                         };
                         stepHistory.Add(record);
+                        if (!string.IsNullOrEmpty(activeReplayTaskId))
+                        {
+                            replayStepSeq++;
+                            string shotName = result.ContainsKey("replay_screenshot") ? Convert.ToString(result["replay_screenshot"]) : "";
+                            SidekickReplayStore.AppendStep(activeReplayTaskId, new ReplayStepEntry
+                            {
+                                Step = replayStepSeq,
+                                Subtitle = speak,
+                                Action = turn.CandidateJson,
+                                Status = uncertain ? "待确认" : "已完成",
+                                Evidence = evSummary,
+                                Screenshot = shotName,
+                                Rescued = rescuedThisStep
+                            });
+                        }
                         if (uncertain)
                         {
                             if (subtitle != null) subtitle.ShowMessage("这一步结果不太确定，我重新看看窗口", StepBadge(), false);
@@ -1727,6 +1791,11 @@ namespace OpenComputerUseDesktop
             {
                 pendingGoal = "";
                 taskPaused = false;
+            }
+            if (!string.IsNullOrEmpty(activeReplayTaskId) && !taskPaused)
+            {
+                SidekickReplayStore.FinishTask(activeReplayTaskId, lastState ?? "finished");
+                activeReplayTaskId = "";
             }
             string statusText = customResultText ?? (StepPrefix() + T(lastState) + detail);
             SetStatus(lastState, statusText);

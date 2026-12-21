@@ -552,6 +552,49 @@ class BearerGate:
                 payload = await self.text_steps.handle(command)
                 await JSONResponse(payload, headers={"Cache-Control": "no-store"})(scope, receive, send)
                 return
+            if scope["path"] == "/_hub/admin/sidekick-replay":
+                if self.text_steps is None or self.full_access is not None or self.client_credentials:
+                    await Response(status_code=403)(scope, receive, send)
+                    return
+                raw = bytearray()
+                while True:
+                    event = await receive()
+                    if event["type"] != "http.request":
+                        return
+                    raw.extend(event.get("body", b""))
+                    if len(raw) > 4096:
+                        await Response(status_code=413)(scope, receive, send)
+                        return
+                    if not event.get("more_body"):
+                        break
+                try:
+                    command = json.loads(raw) if raw else {}
+                    if not isinstance(command, dict):
+                        raise ValueError
+                except (ValueError, RecursionError):
+                    await Response(status_code=400)(scope, receive, send)
+                    return
+                from .sidekick_replay import TaskReplayStore
+                store = TaskReplayStore()
+                op = command.get("op")
+                try:
+                    if op == "list":
+                        payload = {"ok": True, "tasks": store.list_tasks(int(command.get("limit", 40)))}
+                    elif op == "get":
+                        task = store.get_task(str(command.get("task_id", "")))
+                        payload = {"ok": task is not None, "task": task}
+                    elif op == "delete":
+                        payload = {"ok": store.delete_task(str(command.get("task_id", "")))}
+                    elif op == "prune":
+                        removed = store.prune_expired(int(command.get("retention_days", 14)))
+                        payload = {"ok": True, "removed": removed}
+                    else:
+                        payload = {"ok": False, "error": "invalid_op"}
+                except (ValueError, TypeError):
+                    await JSONResponse({"ok": False, "error": "invalid_request"}, status_code=400)(scope, receive, send)
+                    return
+                await JSONResponse(payload, headers={"Cache-Control": "no-store"})(scope, receive, send)
+                return
             if scope["path"] in {"/_hub/admin/voice-status", "/_hub/admin/voice-download", "/_hub/admin/voice-transcribe"}:
                 if self.text_steps is None or self.full_access is not None or self.client_credentials:
                     await Response(status_code=403)(scope, receive, send)
