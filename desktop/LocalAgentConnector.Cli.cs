@@ -57,10 +57,12 @@ namespace OpenComputerUseDesktop
                     else if (command != null) args.AddRange(new[] { ServerKey, command, "--" });
                     else args.AddRange(new[] { "--transport", "http", "--header", "Authorization: Bearer " + placeholder, ServerKey, url });
                     break;
+                case LocalAgentKind.QoderCN:
                 case LocalAgentKind.Qoder:
                 case LocalAgentKind.CodeBuddy:
-                    bool qoder = agent.Kind == LocalAgentKind.Qoder;
-                    config = qoder ? @".qoder\settings.json" : @".codebuddy\mcp.json";
+                    bool qoderCn = agent.Kind == LocalAgentKind.QoderCN;
+                    bool qoder = agent.Kind == LocalAgentKind.Qoder || qoderCn;
+                    config = qoderCn ? @".qoder-cn\settings.json" : (qoder ? @".qoder\settings.json" : @".codebuddy\mcp.json");
                     args.AddRange(new[] { "-s", "user" });
                     if (remove) args.Add(ServerKey);
                     else if (command != null) args.AddRange(new[] { ServerKey, "--", command });

@@ -43,7 +43,7 @@ namespace OpenComputerUseDesktop
         public string DisplayName;
         public string DisplayLabel
         {
-            get { return Kind == LocalAgentKind.QoderCN ? I18n.F("agent.experimental", DisplayName) : DisplayName; }
+            get { return DisplayName; }
         }
         public string ConfigPath;
         public string TargetDescription;

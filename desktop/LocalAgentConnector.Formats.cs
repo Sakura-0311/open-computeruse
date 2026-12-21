@@ -27,8 +27,9 @@ namespace OpenComputerUseDesktop
                 Cli("trae-cn", path), Path.Combine(home, ".trae-cn"), Path.Combine(programs, "Trae CN"), Path.Combine(roaming, "Trae CN"));
             Detect(agents, LocalAgentKind.Trae, "trae", "Trae", Path.Combine(roaming, @"Trae\User\mcp.json"),
                 Cli("trae", path), Path.Combine(home, ".trae"), Path.Combine(programs, "Trae"), Path.Combine(roaming, "Trae"));
-            Detect(agents, LocalAgentKind.QoderCN, "qoder-cn", "Qoder CN", Path.Combine(home, @".qoder-cn\mcp.json"),
-                Cli("qoder-cn", path), Path.Combine(home, ".qoder-cn"), Path.Combine(local, "Qoder CN"), Path.Combine(programs, "Qoder CN"));
+            Detect(agents, LocalAgentKind.QoderCN, "qoder-cn", "Qoder CN", Path.Combine(home, @".qoder-cn\settings.json"),
+                Cli("qoderclicn", path) ?? Cli("qodercn", path) ?? Cli("qoder-cn", path),
+                Path.Combine(home, ".qoder-cn"), Path.Combine(local, "Qoder CN"), Path.Combine(programs, "Qoder CN"));
             Detect(agents, LocalAgentKind.Qoder, "qoder", "Qoder", Path.Combine(home, @".qoder\settings.json"),
                 Cli("qoder", path) ?? Cli("qodercli", path), Path.Combine(home, ".qoder"), Path.Combine(local, "Qoder"), Path.Combine(programs, "Qoder"));
             Detect(agents, LocalAgentKind.WorkBuddy, "workbuddy", "WorkBuddy", Path.Combine(home, @".workbuddy\mcp.json"),
@@ -151,6 +152,7 @@ namespace OpenComputerUseDesktop
                 case LocalAgentKind.VSCode:
                 case LocalAgentKind.CodeBuddy:
                 case LocalAgentKind.WorkBuddy:
+                case LocalAgentKind.QoderCN:
                 case LocalAgentKind.Qoder: entry["type"] = "http"; break;
             }
             string field = kind == LocalAgentKind.Antigravity || kind == LocalAgentKind.Windsurf ? "serverUrl"

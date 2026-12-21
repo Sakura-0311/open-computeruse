@@ -6,7 +6,7 @@
 
 在 Windows 控制台的「本地 Agent 连接」中，选择独立 stdio 或本地 HTTP，再打开已安装工具旁的开关。新增 OpenCode、Trae 和 Qoder 的国内版与国际版、WorkBuddy、CodeBuddy、Windsurf、VS Code、Cline、Roo Code、Continue、Zed、Kimi Code 和 Gemini CLI。
 
-Qoder 国内版为实验性支持。尚未确认客户端会读取 `~/.qoder-cn/mcp.json`，请在重启后核对工具列表。
+Qoder 国内版已核实从 `~/.qoder-cn/settings.json` 加载顶层 `mcpServers`，并已移除实验性标注。
 
 开启后请重启对应工具。WorkBuddy 还需要点一次「信任」。点击「测试连接」后，只有成功调用 `get_status` 才会显示已连接。HTTP 配置使用本机令牌，轮换时可同步，撤销后可自动清理。
 
@@ -16,7 +16,7 @@ DeepSeek Harness 只提供打开配置文件的入口，控制台不会修改补
 
 In the Windows console, choose isolated stdio or local HTTP under Local Agent Connections and turn on an installed tool. New integrations include OpenCode, both regional editions of Trae and Qoder, WorkBuddy, CodeBuddy, Windsurf, VS Code, Cline, Roo Code, Continue, Zed, Kimi Code and Gemini CLI.
 
-Qoder CN support is experimental. We could not confirm that the client reads `~/.qoder-cn/mcp.json`. Check its tool list after restarting.
+Qoder CN reads top-level `mcpServers` from `~/.qoder-cn/settings.json`; the experimental label has been removed.
 
 Restart the client after enabling it. In WorkBuddy, also select Trust. Test Connection shows Connected only after a successful `get_status` call. Local HTTP connections can sync a rotated local token. Revoking the token removes managed HTTP entries.
 

@@ -22,7 +22,7 @@ Python now uses `open_computeruse`. The old import `gemini_computer_use` forward
 
 ## 📦 Downloads
 
-Windows v3.4.0 adds [local agent connections](docs/local-agents-v3.4.0.md) for 15 more clients and editions. Qoder CN support is experimental.
+Windows v3.4.0 adds [local agent connections](docs/local-agents-v3.4.0.md) for 15 more clients and editions. Qoder CN now uses `~/.qoder-cn/settings.json` directly.
 
 Windows v3.5.0: [single-step text bar POC, optional saved grants and validation notes](docs/skydive-v3.5-preview.md), plus [public tunnel resilience](docs/tunnel-recovery-2026-12-21.md).
 

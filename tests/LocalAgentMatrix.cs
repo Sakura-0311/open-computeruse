@@ -20,7 +20,7 @@ internal static class LocalAgentMatrix
             {"opencode", @".config\opencode\opencode.json"},
             {"trae-cn", @"Roaming\Trae CN\User\mcp.json"},
             {"trae", @"Roaming\Trae\User\mcp.json"},
-            {"qoder-cn", @".qoder-cn\mcp.json"},
+            {"qoder-cn", @".qoder-cn\settings.json"},
             {"qoder", @".qoder\settings.json"},
             {"workbuddy", @".workbuddy\mcp.json"},
             {"codebuddy", @".codebuddy\mcp.json"},
@@ -46,8 +46,8 @@ internal static class LocalAgentMatrix
             if (pair.Key == "gemini-cli") File.WriteAllText(file, "{}");
             var agent = scan().Find(x => x.Id == pair.Key);
             Check(agent != null && agent.ConfigPath == file, pair.Key + " path");
-            Check(agent.DisplayLabel.Contains("agent.experimental") == (pair.Key == "qoder-cn"),
-                "Only Qoder CN needs the experimental label");
+            Check(!agent.DisplayLabel.Contains("agent.experimental"),
+                "No agent should carry the experimental label: " + pair.Key);
             if (pair.Key == "dsh")
             {
                 const string patch = "- name: '@deepseek-ai/dsh-mcp-manager/server'\n";

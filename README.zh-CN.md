@@ -21,7 +21,7 @@ Python 包已改为 `open_computeruse`。旧名 `gemini_computer_use` 会转发�
 
 <!-- mcp-name: io.github.Sakura-0311/open-computeruse -->
 
-Windows v3.4.0 的[本地 Agent 连接](docs/local-agents-v3.4.0.md)新增 15 个可写目标，其中 Qoder 国内版为实验性支持。
+Windows v3.4.0 的[本地 Agent 连接](docs/local-agents-v3.4.0.md)新增 15 个可写目标；Qoder 国内版已核实使用 `~/.qoder-cn/settings.json` 并移除实验性标注。
 
 v3.5.0 正式版（Windows）：[单步文本悬浮栏 POC、可选长期授权与验收记录](docs/skydive-v3.5-preview.md)，[公网隧道稳定性优化](docs/tunnel-recovery-2026-12-21.md)。
 
