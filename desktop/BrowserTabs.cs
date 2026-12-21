@@ -16,9 +16,17 @@ namespace OpenComputerUseDesktop
         private bool tabBusy;
         private bool tabRefreshPending;
         private string tabFeedbackKey;
+        private readonly HashSet<string> tabGuideOpened = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         private void InitializeTabs()
         {
+            Find<Button>("TabGuide").Click += delegate { LoadTabs("guide"); };
+            Find<Button>("TabCopyPath").Click += delegate {
+                var path = Find<TextBox>("TabExtensionPath").Text;
+                if (!String.IsNullOrEmpty(path))
+                    try { Clipboard.SetText(path); }
+                    catch (System.Runtime.InteropServices.ExternalException) { Find<TextBlock>("TabFeedback").Text = I18n.T("tabs.copy_failed"); }
+            };
             Find<Button>("TabSave").Click += delegate { LoadTabs("save"); };
             Find<Button>("TabRegister").Click += delegate { LoadTabs("register"); };
             Find<Button>("TabRefresh").Click += delegate { LoadTabs("read"); };
@@ -56,7 +64,7 @@ namespace OpenComputerUseDesktop
         {
             Find<TextBlock>("TabTitle").Text = I18n.T("tabs.title");
             Find<TextBlock>("TabHelp").Text = I18n.T("tabs.help") + " " + I18n.T("tabs.optional_site") + " " + I18n.T("tabs.os_boundary");
-            foreach (var key in new[] {"Save", "Register", "Refresh", "Disable"})
+            foreach (var key in new[] {"Save", "Register", "Refresh", "Disable", "Guide", "CopyPath"})
                 Find<Button>("Tab" + key).Content = I18n.T("tabs." + key.ToLowerInvariant());
             Find<CheckBox>("TabEnabled").Content = I18n.T("tabs.master");
             Find<CheckBox>("TabFullEnabled").Content = I18n.T("tabs.full");
@@ -125,9 +133,28 @@ namespace OpenComputerUseDesktop
                         tabFeedbackKey = "tabs.registration_failed";
                     }
                 }
+                // Open the fixed extension manager once per selected browser and app root.
+                // No browser permissions or installs are performed by the console.
+                object install;
+                var installState = result.TryGetValue("extension_installation", out install) ? install as string : "unverified";
+                var guideKey = root + "|" + browser;
+                if ((action == "save" || action == "register" || (action == "set_switches" && enabled)) && TabFlag(result, "browser_installed") &&
+                    TabFlag(result, "extension_present") && installState != "record_detected" &&
+                    !String.Equals(result["extension_status"] as string, "connected", StringComparison.Ordinal) &&
+                    tabGuideOpened.Add(guideKey))
+                {
+                    var guided = await Task.Run(() => new ApprovalScopeSettingsStore(root).Tabs(full, "guide", value, browser));
+                    if (serial != tabRead || closing) return;
+                    if (!guided.ContainsKey("error")) result = guided;
+                    tabFeedbackKey = TabFlag(guided, "guide_opened") ? "tabs.guide_opened" : "tabs.guide_failed";
+                }
+                if (action == "guide")
+                    tabGuideOpened.Add(guideKey);
+                if (action == "guide")
+                    tabFeedbackKey = TabFlag(result, "guide_opened") ? "tabs.guide_opened" : "tabs.guide_failed";
                 tabChecks = result;
                 if (action != "register") sites.Text = (string)result["sites"];
-                if (action == "save") tabFeedbackKey = "tabs.restart";
+                if (action == "save" && String.IsNullOrEmpty(tabFeedbackKey)) tabFeedbackKey = "tabs.restart";
                 else if (action == "disable")
                     tabFeedbackKey = "tabs.profile_restored";
                 else if (action == "set_switches")
@@ -137,6 +164,7 @@ namespace OpenComputerUseDesktop
                         String.Equals(actualMethod as string, method, StringComparison.Ordinal) &&
                         TabFlag(result, "enabled") == enabled && TabFlag(result, "full_access_enabled") == fullEnabled;
                     tabFeedbackKey = !matched ? "tabs.failed" :
+                        enabled && (tabFeedbackKey == "tabs.guide_opened" || tabFeedbackKey == "tabs.guide_failed") ? tabFeedbackKey :
                         !enabled ? "tabs.revoked_now" : (full && !fullEnabled) || method == "deny" ? "tabs.restriction_now" : "tabs.restart";
                 }
                 UpdateTabStatus();
@@ -196,6 +224,14 @@ namespace OpenComputerUseDesktop
                 confirmation.IsEnabled = master.IsEnabled && master.IsChecked == true;
             }
             finally { updatingTabControls = false; }
+            var guideStatus = Find<TextBlock>("TabGuideStatus");
+            var pathBox = Find<TextBox>("TabExtensionPath");
+            var guideButton = Find<Button>("TabGuide");
+            var copyButton = Find<Button>("TabCopyPath");
+            guideStatus.Text = "";
+            pathBox.Text = "";
+            guideButton.IsEnabled = false;
+            copyButton.IsEnabled = false;
             if (state == null)
             {
                 view.Text = I18n.T("tabs.status_unknown");
@@ -215,8 +251,10 @@ namespace OpenComputerUseDesktop
             bool connected;
             try
             {
-                connected = live && File.Exists(marker) &&
-                    File.GetLastWriteTimeUtc(marker) > DateTime.UtcNow.AddSeconds(-5);
+                var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(marker);
+                connected = TabFlag(state, "enabled") && (!FullAccess || TabFlag(state, "full_access_enabled")) &&
+                    String.Equals(state["extension_status"] as string, "connected", StringComparison.Ordinal) &&
+                    live && File.Exists(marker) && age >= TimeSpan.Zero && age < TimeSpan.FromSeconds(5);
             }
             catch (IOException) { connected = false; }
             catch (UnauthorizedAccessException) { connected = false; }
@@ -228,10 +266,27 @@ namespace OpenComputerUseDesktop
                 Find<TextBlock>("TabHostStatus").Text = I18n.T("tabs.registration_failed");
             else if (state.ContainsKey("extension_present") && !TabFlag(state, "extension_present"))
                 Find<TextBlock>("TabHostStatus").Text = I18n.T("tabs.bundle_missing");
-            else if (TabFlag(state, "host") && !connected)
+            else if (TabFlag(state, "host") && !connected && !String.Equals(state["extension_installation"] as string, "record_detected", StringComparison.Ordinal))
                 Find<TextBlock>("TabHostStatus").Text = I18n.T("tabs.host_ready");
+            object extensionPath, installation, developer;
+            state.TryGetValue("extension_directory", out extensionPath);
+            state.TryGetValue("extension_installation", out installation);
+            state.TryGetValue("developer_mode", out developer);
+            var installState = installation as string ?? "unverified";
+            guideButton.IsEnabled = TabFlag(state, "browser_installed") && TabFlag(state, "extension_present");
+            pathBox.Text = TabFlag(state, "extension_present") ? extensionPath as string ?? "" : "";
+            copyButton.IsEnabled = !String.IsNullOrEmpty(pathBox.Text);
+            var installKey = !TabFlag(state, "browser_installed") ? "tabs.guide_browser" :
+                !TabFlag(state, "extension_present") ? "tabs.bundle_missing" :
+                connected ? "tabs.guide_connected" :
+                installState == "record_detected" ? "tabs.guide_record" :
+                installState == "disabled" ? "tabs.guide_disabled" :
+                installState == "update_required" ? "tabs.guide_update" :
+                developer is bool && (bool)developer ? "tabs.guide_load" :
+                installState == "not_detected" ? "tabs.guide_developer" : "tabs.guide_unknown";
+            guideStatus.Text = I18n.T(installKey);
             var reason = missing.Count > 0 ? I18n.T("tabs.missing") + " " + String.Join(", ", missing)
-                : !live ? I18n.T("tabs.service") : I18n.T("tabs.extension");
+                : !live ? I18n.T("tabs.service") : I18n.T(installKey);
             var missingSuffix = missing.Count > 0 ? " · " + I18n.T("tabs.missing") + " " + String.Join(", ", missing) : "";
             view.Text = !TabFlag(state, "enabled") ? I18n.T("tabs.master_off") + missingSuffix : FullAccess && !TabFlag(state, "full_access_enabled") ? I18n.T("tabs.full_off") + missingSuffix : connected && missing.Count == 0 ? I18n.T("tabs.connected")
                 : I18n.T("tabs.offline") + " · " + reason;

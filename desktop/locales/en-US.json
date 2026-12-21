@@ -801,5 +801,18 @@
   "tabs.profile_restored": "The current-mode profile was restored; restart to refresh the tool catalogue. Use the master switch to revoke all plugin access immediately.",
   "tabs.optional_site": "Bridge connected does not mean a site is permitted by the browser. On a site already authorized in OCU, open the installed extension popup and explicitly choose Allow this site.",
   "tabs.os_boundary": "OCU controls only its own authorization path. Local unrestricted shell/OS access can bypass those controls.",
-  "tabs.mode_config_invalid": "Current-mode configuration is invalid. Site/profile changes are blocked; turning the master switch off still immediately revokes plugin access."
+  "tabs.mode_config_invalid": "Current-mode configuration is invalid. Site/profile changes are blocked; turning the master switch off still immediately revokes plugin access.",
+  "tabs.guide": "Open installation guide",
+  "tabs.copypath": "Copy folder",
+  "tabs.copy_failed": "Could not copy the folder. Select and copy it manually.",
+  "tabs.guide_failed": "Could not open the browser extension page. Open it manually.",
+  "tabs.guide_opened": "Extension page opened. Complete the steps and refresh.",
+  "tabs.guide_browser": "Install the selected browser or select another browser first.",
+  "tabs.guide_connected": "Extension bridge connected. Site permission still requires your approval.",
+  "tabs.guide_record": "Installation record detected in the last-used profile. Enable the plugin and start the service to verify the bridge.",
+  "tabs.guide_disabled": "The extension is disabled in the last-used profile. Enable it in the extensions page, then refresh.",
+  "tabs.guide_update": "An older or different extension folder is recorded. Reload the correct bundled folder, then refresh.",
+  "tabs.guide_load": "Developer mode is enabled. Click Load unpacked, select the folder below, then return and refresh.",
+  "tabs.guide_developer": "1. Enable Developer mode. 2. Click Load unpacked and select the folder below. 3. Return and refresh.",
+  "tabs.guide_unknown": "Installation cannot be verified from the last-used profile. Open extensions, enable Developer mode, load the folder below if missing, then refresh."
 }

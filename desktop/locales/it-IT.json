@@ -801,5 +801,18 @@
   "tabs.profile_restored": "Profilo della modalità corrente ripristinato; riavvia solo per aggiornare il catalogo. Usa l’interruttore principale per revocare immediatamente ogni accesso all’estensione.",
   "tabs.optional_site": "La connessione del bridge non equivale a un permesso del browser per il sito. Su un sito già autorizzato da OCU, apri il popup dell’estensione installata e scegli esplicitamente Consenti questo sito.",
   "tabs.os_boundary": "OCU controlla solo il proprio percorso di autorizzazione. L’accesso locale illimitato alla shell o al sistema operativo può aggirare questi controlli.",
-  "tabs.mode_config_invalid": "Configurazione della modalità corrente non valida. Le modifiche a siti/profilo sono bloccate; spegnere l’interruttore principale revoca comunque immediatamente l’accesso all’estensione."
+  "tabs.mode_config_invalid": "Configurazione della modalità corrente non valida. Le modifiche a siti/profilo sono bloccate; spegnere l’interruttore principale revoca comunque immediatamente l’accesso all’estensione.",
+  "tabs.guide": "Apri guida di installazione",
+  "tabs.copypath": "Copia cartella",
+  "tabs.copy_failed": "Impossibile copiare la cartella. Copiala manualmente.",
+  "tabs.guide_failed": "Impossibile aprire la pagina delle estensioni. Aprila manualmente.",
+  "tabs.guide_opened": "Pagina delle estensioni aperta. Completa i passaggi e aggiorna.",
+  "tabs.guide_browser": "Installa il browser selezionato o scegline un altro.",
+  "tabs.guide_connected": "Bridge connesso. L’autorizzazione del sito richiede ancora conferma.",
+  "tabs.guide_record": "Installazione rilevata nell’ultimo profilo usato. Attiva il plugin e avvia il servizio per verificare il bridge.",
+  "tabs.guide_disabled": "Estensione disabilitata nell’ultimo profilo. Abilitala e aggiorna.",
+  "tabs.guide_update": "Versione precedente o cartella diversa rilevata. Carica la cartella corretta qui sotto e aggiorna.",
+  "tabs.guide_load": "Modalità sviluppatore attiva. Carica l’estensione non pacchettizzata, scegli la cartella sotto e aggiorna.",
+  "tabs.guide_developer": "1. Attiva la modalità sviluppatore. 2. Carica l’estensione non pacchettizzata dalla cartella sotto. 3. Torna e aggiorna.",
+  "tabs.guide_unknown": "Installazione non verificabile nell’ultimo profilo. Apri le estensioni, attiva la modalità sviluppatore, carica la cartella se assente e aggiorna."
 }

@@ -801,5 +801,18 @@
   "tabs.profile_restored": "目前模式設定已恢復，重新啟動僅用於更新工具目錄。使用總開關立即撤銷所有外掛存取。",
   "tabs.optional_site": "橋接已連接不等於瀏覽器網站權限已授權。請在 OCU 已授權網站開啟已安裝的擴充功能彈窗，明確選擇「允許此網站」。",
   "tabs.os_boundary": "OCU 僅控制自身授權路徑。本機不受限制 Shell/作業系統存取可能繞過這些控制。",
-  "tabs.mode_config_invalid": "目前模式設定無效。網站或設定修改已阻止；關閉總開關仍可立即撤銷外掛存取。"
+  "tabs.mode_config_invalid": "目前模式設定無效。網站或設定修改已阻止；關閉總開關仍可立即撤銷外掛存取。",
+  "tabs.guide": "開啟安裝引導",
+  "tabs.copypath": "複製資料夾",
+  "tabs.copy_failed": "無法複製資料夾，請手動選取複製。",
+  "tabs.guide_failed": "無法開啟擴充功能管理頁，請手動開啟。",
+  "tabs.guide_opened": "已開啟擴充功能管理頁，完成步驟後重新整理。",
+  "tabs.guide_browser": "請先安裝所選瀏覽器或選擇其他瀏覽器。",
+  "tabs.guide_connected": "擴充功能橋接已連線；網站權限仍需親自授權。",
+  "tabs.guide_record": "最近使用的設定檔有安裝記錄。啟用外掛並啟動服務後驗證橋接。",
+  "tabs.guide_disabled": "最近使用的設定檔中擴充功能已停用。請在管理頁啟用後重新整理。",
+  "tabs.guide_update": "記錄顯示舊版本或不同資料夾，請載入下方正確資料夾後重新整理。",
+  "tabs.guide_load": "已開啟開發人員模式。點選載入未封裝項目，選取下方資料夾，再重新整理。",
+  "tabs.guide_developer": "1. 開啟開發人員模式。2. 點選載入未封裝項目，選取下方資料夾。3. 返回重新整理。",
+  "tabs.guide_unknown": "無法驗證最近使用的設定檔。開啟管理頁及開發人員模式，若未安裝則載入下方資料夾，再重新整理。"
 }

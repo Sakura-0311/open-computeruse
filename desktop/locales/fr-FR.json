@@ -801,5 +801,18 @@
   "tabs.profile_restored": "Profil du mode actuel restauré ; redémarrage uniquement pour actualiser le catalogue. Utilisez l’interrupteur principal pour révoquer immédiatement tout accès à l’extension.",
   "tabs.optional_site": "La connexion du pont ne signifie pas que le navigateur autorise le site. Sur un site déjà autorisé par OCU, ouvrez le popup de l’extension installée et sélectionnez explicitement Autoriser ce site.",
   "tabs.os_boundary": "OCU ne contrôle que son propre chemin d’autorisation. Un accès local non restreint au shell ou au système peut contourner ces contrôles.",
-  "tabs.mode_config_invalid": "Configuration du mode actuel invalide. Les modifications de sites/profil sont bloquées ; désactiver l’interrupteur principal révoque toujours immédiatement l’accès à l’extension."
+  "tabs.mode_config_invalid": "Configuration du mode actuel invalide. Les modifications de sites/profil sont bloquées ; désactiver l’interrupteur principal révoque toujours immédiatement l’accès à l’extension.",
+  "tabs.guide": "Ouvrir le guide d’installation",
+  "tabs.copypath": "Copier le dossier",
+  "tabs.copy_failed": "Copie impossible. Sélectionnez et copiez le dossier manuellement.",
+  "tabs.guide_failed": "Impossible d’ouvrir la page des extensions. Ouvrez-la manuellement.",
+  "tabs.guide_opened": "Page des extensions ouverte. Terminez les étapes et actualisez.",
+  "tabs.guide_browser": "Installez le navigateur choisi ou sélectionnez-en un autre.",
+  "tabs.guide_connected": "Pont de l’extension connecté. L’autorisation du site reste à confirmer.",
+  "tabs.guide_record": "Installation enregistrée dans le dernier profil utilisé. Activez l’extension et le service pour vérifier le pont.",
+  "tabs.guide_disabled": "Extension désactivée dans le dernier profil utilisé. Activez-la puis actualisez.",
+  "tabs.guide_update": "Ancienne version ou dossier différent détecté. Chargez le bon dossier ci-dessous puis actualisez.",
+  "tabs.guide_load": "Mode développeur activé. Chargez l’extension non empaquetée, choisissez le dossier ci-dessous, puis actualisez.",
+  "tabs.guide_developer": "1. Activez le mode développeur. 2. Chargez l’extension non empaquetée et choisissez le dossier ci-dessous. 3. Revenez et actualisez.",
+  "tabs.guide_unknown": "Installation non vérifiée dans le dernier profil. Ouvrez les extensions, activez le mode développeur, chargez le dossier si absent et actualisez."
 }

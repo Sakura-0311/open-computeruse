@@ -801,5 +801,18 @@
   "tabs.profile_restored": "当前模式配置已恢复，重启仅用于刷新工具目录。使用总开关立即撤销全部插件访问。",
   "tabs.optional_site": "桥接已连接不等于浏览器站点权限已授权。请在 OCU 已授权站点打开已安装的扩展弹窗，明确选择「允许此网站」。",
   "tabs.os_boundary": "OCU 仅控制自身授权路径。本机不受限 Shell/操作系统访问可能绕过这些控制。",
-  "tabs.mode_config_invalid": "当前模式配置无效。站点或配置修改已阻止；关闭总开关仍可立即撤销插件访问。"
+  "tabs.mode_config_invalid": "当前模式配置无效。站点或配置修改已阻止；关闭总开关仍可立即撤销插件访问。",
+  "tabs.guide": "打开安装引导",
+  "tabs.copypath": "复制目录",
+  "tabs.copy_failed": "复制目录失败，请手动选中复制。",
+  "tabs.guide_failed": "未能打开扩展管理页，请手动打开。",
+  "tabs.guide_opened": "扩展管理页已打开，按步骤操作后刷新检测。",
+  "tabs.guide_browser": "请先安装所选浏览器或选择其他浏览器。",
+  "tabs.guide_connected": "扩展桥接已连接；网站权限仍需你亲自授权。",
+  "tabs.guide_record": "最近使用的浏览器配置有安装记录。启用插件、启动服务后验证桥接。",
+  "tabs.guide_disabled": "最近使用的配置中扩展已禁用。在扩展管理页启用后刷新检测。",
+  "tabs.guide_update": "记录显示旧版本或其他扩展目录，请加载正确的下方目录后刷新。",
+  "tabs.guide_load": "开发者模式已开启。点击加载已解压的扩展程序，选择下方目录，然后返回刷新。",
+  "tabs.guide_developer": "1. 开启开发者模式。2. 点击加载已解压的扩展程序，选择下方目录。3. 返回刷新检测。",
+  "tabs.guide_unknown": "无法验证最近使用的配置是否安装。打开扩展管理页，启用开发者模式，若未安装则加载下方目录，再刷新。"
 }

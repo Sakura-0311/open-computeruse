@@ -1077,6 +1077,13 @@
                                     <Button x:Name="TabRefresh" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
                                     <Button x:Name="TabDisable" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
                                 </WrapPanel>
+                                <TextBlock x:Name="TabGuideStatus" Margin="0,8,0,3" TextWrapping="Wrap" FontSize="12"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                                <TextBox x:Name="TabExtensionPath" Padding="4" IsReadOnly="True" TextWrapping="Wrap"/>
+                                <WrapPanel>
+                                    <Button x:Name="TabGuide" IsEnabled="False" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                    <Button x:Name="TabCopyPath" IsEnabled="False" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                </WrapPanel>
                                 <TextBlock x:Name="TabFeedback" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"
                                            AutomationProperties.LiveSetting="Polite"/>
                             </StackPanel>

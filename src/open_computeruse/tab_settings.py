@@ -1,6 +1,7 @@
 """Local console checks. No MCP tools can call this editor."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tomllib
@@ -41,11 +42,93 @@ def diagnose(config, host, override=""):
             "origins": valid, "host": host, "override": bool(override and override != REAL_TAB_PROFILE)}
 
 
-def browser_installed(browser):
+def browser_executable(browser):
     suffix = {"chrome": ("Google", "Chrome", "Application", "chrome.exe"),
               "edge": ("Microsoft", "Edge", "Application", "msedge.exe")}[browser]
-    roots = {os.environ.get(key) for key in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")}
-    return any(Path(root).joinpath(*suffix).is_file() for root in roots if root)
+    for key in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        root = os.environ.get(key)
+        if root:
+            path = Path(root).joinpath(*suffix)
+            if path.is_file():
+                return path
+    return None
+
+
+def browser_installed(browser):
+    return browser_executable(browser) is not None
+
+
+def _profile_json(path):
+    # Read only the bounded browser metadata needed to verify this exact ID.
+    # Never return or log profile names, unrelated extensions, or raw browser data.
+    if path.resolve() != path.absolute():
+        raise ValueError("Redirected browser metadata")
+    with path.open("rb") as stream:
+        data = stream.read(32 * 1024 * 1024 + 1)
+    if len(data) > 32 * 1024 * 1024:
+        raise ValueError("Browser metadata too large")
+    parsed = json.loads(data)
+    if not isinstance(parsed, dict):
+        raise ValueError("Invalid browser metadata")
+    return parsed
+
+
+def extension_installation(browser, directory):
+    """Advisory last-used profile record, never proof of live bridge readiness."""
+    suffix = {"chrome": ("Google", "Chrome", "User Data"),
+              "edge": ("Microsoft", "Edge", "User Data")}[browser]
+    base = Path(os.environ["LOCALAPPDATA"]).absolute().joinpath(*suffix)
+    developer = None
+    try:
+        try:
+            last = _profile_json(base / "Local State").get("profile", {}).get("last_used", "Default")
+        except FileNotFoundError:
+            return "unverified", developer
+        if not isinstance(last, str) or not re.fullmatch(r"Default|Profile [0-9]+", last):
+            return "unverified", developer
+        record = None
+        seen = False
+        for name in ("Preferences", "Secure Preferences"):
+            try:
+                metadata = _profile_json(base / last / name)
+            except FileNotFoundError:
+                continue
+            seen = True
+            settings = metadata.get("extensions", {})
+            value = settings.get("ui", {}).get("developer_mode")
+            if type(value) is bool:
+                developer = value
+            candidate = settings.get("settings", {}).get("mlpbfolfbhdcgikodafakfpgbcghgmgf")
+            if isinstance(candidate, dict):
+                record = candidate
+        if not seen:
+            return "unverified", developer
+        if record is None:
+            return "not_detected", developer
+        version = record.get("manifest", {}).get("version")
+        expected = _profile_json(directory / "manifest.json").get("version")
+        path = record.get("path")
+        if (version is not None and version != expected) or not isinstance(path, str) or not Path(path).is_absolute() or Path(path).resolve() != directory.resolve():
+            return "update_required", developer
+        if record.get("state") == 0 or bool(record.get("disable_reasons")):
+            return "disabled", developer
+        return "record_detected", developer
+    except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
+        return "unverified", developer
+
+
+def open_extension_manager(browser):
+    exe = browser_executable(browser)
+    if exe is None:
+        return False
+    url = {"chrome": "chrome://extensions/", "edge": "edge://extensions/"}[browser]
+    try:
+        subprocess.Popen([str(exe), url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, creationflags=subprocess.DETACHED_PROCESS |
+                         subprocess.CREATE_NEW_PROCESS_GROUP)
+        return True
+    except OSError:
+        return False
 
 
 def configure(project, request, remove_keys, replace):
@@ -59,7 +142,7 @@ def configure(project, request, remove_keys, replace):
     directory = root / "tab-native"
     path = root / ("tabs.toml" if full else "config.toml")
     action = request["action"]
-    if action not in {"read", "save", "disable", "register", "auto", "set_switches"}:
+    if action not in {"read", "save", "disable", "register", "auto", "set_switches", "guide"}:
         raise ValueError("Unknown companion setting action")
     control = control_path()
     policy = read_policy(control)
@@ -84,7 +167,7 @@ def configure(project, request, remove_keys, replace):
             raise ValueError("Unexpected setting in tabs.toml")
     except (OSError, ValueError, RuntimeError):
         # Global switch changes cannot be blocked by a broken per-mode config.
-        if action not in ("read", "set_switches"):
+        if action not in ("read", "set_switches", "guide"):
             raise
         config, override, previous, source = {}, "", None, ""
         config_error = "mode_config_invalid"
@@ -147,10 +230,12 @@ def configure(project, request, remove_keys, replace):
         connected = False
     extension_directory = (project / "extension").absolute()
     extension_present = (extension_directory / "manifest.json").is_file()
+    installation, developer = extension_installation(browser, extension_directory) if installed and extension_present else ("unverified", None)
+    guide_opened = action == "guide" and installed and extension_present and open_extension_manager(browser)
     state.update(browser=browser, directory=str(directory), sites=" ".join(sites),
                  enabled=policy.enabled, full_access_enabled=policy.full_access_enabled,
                  confirmation_method=policy.confirmation_method, browser_installed=installed,
                  extension_supported_install=False, extension_status="connected" if connected else "manual_required",
                  extension_directory=str(extension_directory), extension_present=extension_present, auto_error=auto_error,
-                 config_error=config_error)
+                 config_error=config_error, extension_installation=installation, developer_mode=developer, guide_opened=guide_opened)
     return state

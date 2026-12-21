@@ -801,5 +801,18 @@
   "tabs.profile_restored": "Profil des aktuellen Modus wiederhergestellt; Neustart nur zum Aktualisieren des Katalogs. Hauptschalter widerruft sofort sämtlichen Erweiterungszugriff.",
   "tabs.optional_site": "Eine Bridge-Verbindung bedeutet keine Browser-Webseitenberechtigung. Öffnen Sie auf einer bereits in OCU freigegebenen Seite das Popup der installierten Erweiterung und wählen Sie ausdrücklich Diese Website erlauben.",
   "tabs.os_boundary": "OCU kontrolliert nur den eigenen Autorisierungspfad. Uneingeschränkter lokaler Shell-/OS-Zugriff kann diese Kontrollen umgehen.",
-  "tabs.mode_config_invalid": "Konfiguration des aktuellen Modus ungültig. Website-/Profiländerungen gesperrt; Ausschalten des Hauptschalters widerruft dennoch sofort den Erweiterungszugriff."
+  "tabs.mode_config_invalid": "Konfiguration des aktuellen Modus ungültig. Website-/Profiländerungen gesperrt; Ausschalten des Hauptschalters widerruft dennoch sofort den Erweiterungszugriff.",
+  "tabs.guide": "Installationshilfe öffnen",
+  "tabs.copypath": "Ordner kopieren",
+  "tabs.copy_failed": "Ordner konnte nicht kopiert werden. Bitte manuell kopieren.",
+  "tabs.guide_failed": "Erweiterungsseite konnte nicht geöffnet werden. Bitte manuell öffnen.",
+  "tabs.guide_opened": "Erweiterungsseite geöffnet. Schritte abschließen und aktualisieren.",
+  "tabs.guide_browser": "Zuerst gewählten Browser installieren oder einen anderen wählen.",
+  "tabs.guide_connected": "Erweiterungsbrücke verbunden. Website-Berechtigung weiterhin separat bestätigen.",
+  "tabs.guide_record": "Installation im zuletzt verwendeten Profil vermerkt. Erweiterung und Dienst aktivieren, um die Brücke zu prüfen.",
+  "tabs.guide_disabled": "Erweiterung im zuletzt verwendeten Profil deaktiviert. Aktivieren und aktualisieren.",
+  "tabs.guide_update": "Ältere Version oder anderer Ordner erkannt. Richtigen Ordner unten laden und aktualisieren.",
+  "tabs.guide_load": "Entwicklermodus aktiv. Entpackte Erweiterung laden, Ordner unten wählen und aktualisieren.",
+  "tabs.guide_developer": "1. Entwicklermodus aktivieren. 2. Entpackte Erweiterung laden und Ordner unten wählen. 3. Zurückkehren und aktualisieren.",
+  "tabs.guide_unknown": "Installation im zuletzt verwendeten Profil nicht verifizierbar. Erweiterungen öffnen, Entwicklermodus aktivieren, fehlenden Ordner laden und aktualisieren."
 }
