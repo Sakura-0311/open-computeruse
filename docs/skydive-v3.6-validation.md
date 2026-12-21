@@ -4,9 +4,10 @@
 
 QA 产物保留在仓库同级 `ocu-qa/v360/`，不提交到仓库。
 
-- 候选桌面程序：`Open Computer Use.exe`（`1,060,352` 字节，SHA-256 `0B0EE1DE12144080F976FC5526B78628CF3FA1A72696B2622B668F95638C05D3`）
-- 回归报告：`ocu-qa/v360/full-regression.xml`（SHA-256 `17801B52B2775AEDF308FB541B6BBBAAE7CA7D9ED931C128624C214AD9943B01`）
-- 验收数据：`ocu-qa/v360/v360-acceptance.json`（SHA-256 `11778C200EC8DB7E7FE85B4A53EAC2255B0B9BF0BC4CF06799F3299DFD947CA9`）
+- 候选桌面程序：`Open Computer Use.exe`（`1,063,424` 字节，SHA-256 `F111358AFD90416283F50B58C80337B8D9600F582D2767AFEC31ACB5081D7868`）
+- 全量回归报告（`exebox-*`，早于 `a531e47` / `efcfc14`）：`ocu-qa/v360/full-regression.xml`（`81,756` 字节，SHA-256 `17801B52B2775AEDF308FB541B6BBBAAE7CA7D9ED931C128624C214AD9943B01`）
+- `default` 桌面验收数据：`ocu-qa/v360/v360-acceptance.json`（`3,569` 字节，SHA-256 `D19E1735E8E95BB2155140319B1C381648BCED962D71B438E2A6BE938495DE7B`）
+- `default` 桌面门禁日志：`ocu-qa/v360/default-desktop-gate.log`（`33,148` 字节，SHA-256 `38EDFD18B8AEA68E09B27970AAE1969EAE888D907DB9CBE91C8E828279FBCFBA`）
 
 ## 分提交系列
 
@@ -20,60 +21,61 @@ QA 产物保留在仓库同级 `ocu-qa/v360/`，不提交到仓库。
 | `a0169dd` | 将项目协议切换为 `MITNC-1.0`，保留上游 MIT 归属说明（E2） |
 | `8d8e8c5` | 确认 Qoder 国内版配置加载路径为 `settings.json` 并移除实验性标注（E3） |
 | `9e34ab5` | 补充常见中文停止口令匹配，提升本地离线语音喊停命中率（实测补丁） |
+| `c461be4` | 记录 3.6.0 初始真机验收结果与分段时延数据 |
+| `a531e47` | 补齐多语言停止口令归一化匹配，并让语音识别语言跟随界面语言（覆盖 10 种语言） |
+| `efcfc14` | 修复 125% DPI 下 UIA 点选命中未切换物理坐标上下文的问题（`default` 桌面验收发现的真问题） |
 
 ## 逐项验收结论与边界
 
-> 环境说明：本机代理 shell 运行在隔离桌面（`thread_desktop: exebox-...`，`input_desktop: default`），且当前仅连接 1 块物理显示器。**所有需要 `default` 桌面输入队列 / `CopyFromScreen` 显示 DC / 物理混合双屏的项目均如实标注范围，不伪报通过。**
+> 执行环境说明：已通过本机 `cua-driver` 在真实 `default` 交互桌面执行门禁测试与真机验收脚本（`POLICY_EXIT=0`、`ACC_EXIT=0`）。当前机器仅连接 1 块物理显示器（`\\.\DISPLAY1`，1920×1080 物理像素，120 DPI / 125%），且自动化验收过程无真人手部操作物理键鼠。**所有仅能靠单测/几何矩阵或代码级校验覆盖的范围均如实标注，不伪报通过。**
 
-| # | 验收项 | 结论 | 实测证据 / 待补范围 |
+| # | 验收项 | 结论 | 实测证据 / 边界说明 |
 |---|---|---|---|
-| 1 | 语音一句话完成多步任务 | 核心链路已通；`default` 桌面真机点击待补 | 离线 SAPI 中文 WAV → `faster-whisper tiny` → 多步状态机/回环规划/证据记录通过；`exebox-*` 下无前景窗口点击队列，待用户在 `default` 桌面补跑 |
-| 2 | 喊停立即停且字幕变「已停下」 | 通过 | 实测 `停止操作` 离线识别命中 `is_stop_phrase == True`（`9e34ab5`）；`TextSteps` Stop 屏障 `p50/p95 = 0.1/0.1 ms` 且旧 snapshot 立即返回 `stopped`；WPF `SubtitleOverlay.ShowStopped()` 显示 `已停下` |
-| 3 | 中途提问字幕答对且任务不中断，纯问答零动作 | 通过 | `op="peek"` 不取前台输入锁、不打断活跃 `Step`；纯问答返回 `OCU-v360-Fixture` 标题与计数且零动作；敏感密码控件已从 `peek` 过滤 |
-| 4 | 长回答字幕结论 + 悬浮栏详情、流式无卡顿 | 通过 | `LiveProbe.exe` 实测 18 分片流式更新，字幕仅保留两句核心结论并追加 `（详情在悬浮栏）`，完整三句内容写入详情回调；回环 SSE 首包 `p50 = 6.2 ms` |
-| 5 | 人工抢占暂停 | 单测与逻辑通过；`default` 桌面真机输入待补 | `Takeover` 仅对非注入按键/点击/滚轮置位 `interrupted`；`TextBar` 收到 `paused` 显示 `你接管了，我停下` 并保留任务待用户点「继续任务」 |
-| 6 | 高风险单独确认且字幕与确认框一致 | 通过 | `approval.py` 将确认框实际 `action`/`target`/`risk` 同步至 `Step.dialog(..., info)` 并在 `status` 中透出 `approval_prompt`；字幕生成中立文本（例：`第 2/3 步：高风险操作「删除文件」目标「草稿报告」，等你确认`），无诱导批准词，路径/令牌已过滤 |
-| 7 | Guide 标注准确、联动、不进截图 | 样式/排除/移动失效通过；像素抓图待 `default` 桌面补跑 | `GuideOverlay` 实测 `IsCaptureExcluded == True`（`WDA_EXCLUDEFROMCAPTURE == 0x11`），扩展样式 `0x80800A8`，`MoveWindow` 后 `IsTargetMoved` 由 `False -> True`；`exebox-*` 无显示 DC，`CopyFromScreen` 诚实记为 `skipped_sandbox_exebox` |
-| 8 | 字幕不挡点击、双屏在任务屏 | 样式/坐标矩阵通过；真实鼠标穿透与物理双屏待补 | `SubtitleOverlay` 实测居中顶置 `[704, 22, 1215, 123]`、扩展样式 `0x80800A8`（含 `WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`）与 `WDA_EXCLUDEFROMCAPTURE == 0x11`；100%/125%/150% 混合 DPI 及负坐标副屏（`[-1920, -340, 0, 740]`）C# 几何单测通过。物理双屏与真实点击穿透需在 `default` 桌面实测 |
-| 9 | 本地识别断网可用 | 通过 | `tiny`（int8 CPU）模型预先下载至隔离目录后，强制 `HF_HUB_OFFLINE=1` 且阻断 `socket.create_connection`，N=10 次推理全部离线成功。注：默认 HF Xet 在本机网络卡住 0 字节，使用 `HF_HUB_DISABLE_XET=1` + `hf-mirror.com` 完成下载（85.9s） |
-| 10 | 分段时延 p50/p95 | 已采集 | 见下表（全部为实测值，无硬编码占位） |
+| 1 | 语音一句话完成多步任务 | 通过（`default` 桌面真点击） | 离线 SAPI 中文 WAV → `faster-whisper tiny` → `FixtureApp.exe` 真实完成 3 步点击（`计数 +1` × 2、`保存` × 1），终态 `{"count": 2, "saves": 1, "deletes": 0}` |
+| 2 | 喊停立即停且字幕变「已停下」 | 通过 | 实测 `停止操作` 离线识别命中 `is_stop_phrase == True`；10 种语言停止口令归一化匹配与近似词防误触发单测全过（`a531e47`）；`TextSteps` Stop 屏障 `p50/p95 = 1.1/3.0 ms` 且旧 snapshot 立即返回 `stopped`；WPF `SubtitleOverlay.ShowStopped()` 显示 `已停下`（`151.7 ms`） |
+| 3 | 中途提问字幕答对且任务不中断，纯问答零动作 | 通过 | `op="peek"` 不取前台输入锁、不打断活跃任务；纯问答返回 `当前窗口标题是「OCU-v360-Fixture」，计数:0 保存:0 删除:0` 且零动作；第 1 步后插问准确返回 `计数:1 保存:0 删除:0` 并继续完成第 2/3 步 |
+| 4 | 长回答字幕结论 + 悬浮栏详情、流式无卡顿 | 通过 | `LiveProbe.exe` 实测 18 分片流式更新，字幕仅保留两句核心结论并追加 `（详情在悬浮栏）`，完整三句内容写入详情回调；回环 SSE 11 分片首字 `p50 = 6.2 ms` |
+| 5 | 人工抢占暂停 | 钩子健康 + 路径通过；物理手部输入未测 | `default` 桌面下 `ForegroundGuard` 真实挂载健康（`foreground_guard_healthy: true`）；注入事件被忽略（`takeover_injected_ignored: true`），非注入事件触发中断（`takeover_non_injected_triggers: true`）；**未在自动化中由真人手按物理键鼠** |
+| 6 | 高风险单独确认且字幕与确认框一致 | 通过 | L3 `删除文件` 在已授 L1+L2 范围下仍被拦截（`deletes: 0`、`high_risk_reusable: false`、`high_risk_blocked: true`）；实时字幕 `第 1/1 步：高风险操作「点击 UI 控件（点击和滚动）」目标「[已隐藏路径]」，等你确认`，无诱导批准词且自动隐藏完整路径；独立模板测试 `第 2/3 步：高风险操作「删除文件」目标「草稿报告」，等你确认` |
+| 7 | Guide 标注准确、联动、不进截图 | 通过（`default` 桌面真抓图） | `GuideOverlay` 实测 `capture_screen_status: "ok"`、`guide_capture_excluded: true`（`WDA_EXCLUDEFROMCAPTURE == 0x11`）、真实 `CopyFromScreen` 下 **`guide_leaked_pixels: 0`**；扩展样式 `0x80800A8`；`MoveWindow` 后 `guide_moved_before: false -> guide_moved_after: true` |
+| 8 | 字幕不挡点击、双屏在任务屏 | 真点击穿透通过；物理双屏待人工确认 | `default` 桌面实测 `SubtitleOverlay` 居中顶置 `[704, 22, 1215, 123]`、扩展样式 `0x80800A8`（含 `WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`）、`WDA_EXCLUDEFROMCAPTURE == 0x11`；**真实鼠标点击 `[781, 90]`（位于字幕覆盖区域内）穿透至底层按钮，`subtitle_click_through_count: 1`**。100%/125%/150% 混合 DPI 及负坐标副屏（`[-1920, -340, 0, 740]`）由 C# 几何单测覆盖，物理双屏未接测 |
+| 9 | 本地识别断网可用 | 通过 | `tiny`（int8 CPU）模型缓存后强制 `HF_HUB_OFFLINE=1` 且阻断 `socket.create_connection`，N=10 次推理全部离线成功。识别语言已改为跟随 `I18n.CurrentLocale`（不再硬编码中文） |
+| 10 | 分段时延 p50/p95 | 已采集（`default` 桌面实测） | 见下表（全部为实测值，无硬编码占位） |
 | E1 | 一键安装窗口闪退 + `install.log` + 查看日志按钮 | 通过 | `install.ps1` 增加 `-NoPause`、全流程日志与失败停住提示（UTF-8 BOM）；模拟 `uv` 失败退出码非零且写入 `.state/install.log`；控制台新增 `InstallLogButton` |
 | E2 | MITNC-1.0 协议与 metadata | 通过 | `LICENSE` 采用 `the-shop/mitnc` 官方全文（版权改为 `Copyright (c) 2026 Sakura-0311`，保留上游 MIT 归属说明）；`uv build` wheel 元数据实测 `License-Expression: LicenseRef-MITNC-1.0`、`License-File: LICENSE` |
-| E3 | Qoder 国内版去实验性 | 通过 | 检查本机 `E:\Qoder CN\resources\app.asar` 确认用户配置从 `.qoder-cn/settings.json` 加载顶层 `mcpServers`；隔离副本实测合并开启/关闭保留 `enabledPlugins` 与 `providers` 且移除实验性标注（关闭后按既有 JSON 编辑器语义保留空 `mcpServers: {}`） |
+| E3 | Qoder 国内版去实验性 | 通过 | 检查本机 `E:\Qoder CN\resources\app.asar` 确认用户配置从 `.qoder-cn/settings.json` 加载顶层 `mcpServers`；隔离副本实测保留 `enabledPlugins` 与 `providers` 且已移除实验性标注（`qoder_cn.ok: true`） |
 
-## 分段时延统计（本机实测，N=10）
+## 分段时延统计（`default` 桌面实测，N=10）
 
 | 阶段 | p50 (ms) | p95 (ms) | 说明 |
 |---|---:|---:|---|
-| `stt_ms`（本地 Whisper `tiny` int8 CPU，断网） | 540.8 | 1339.4 | 含首轮冷热混合样本（首轮 1959.2 ms，热态约 484–582 ms） |
-| `guide_ms`（`GuideOverlay.ShowGuide` + Render） | 2.0 | 64.3 | 首轮 113.3 ms，后续 0.6–4.5 ms |
-| `plan_ms`（回环 OpenAI 兼容规划服务） | 6.4 | 27.9 | 不含外部云端模型网络往返 |
-| `sse_first_chunk_ms`（回环 SSE 首字） | 6.2 | 21.3 | 11 分片流式响应 |
-| `sse_total_ms`（回环 SSE 完整流） | 115.2 | 128.6 | 模拟 10ms/分片 |
-| `feedback_evidence_ms`（后观察证据比对） | 0.1 | 0.1 | 纯内存差异汇总，不含截图抓取 |
-| `stop_ack_ms`（`TextSteps` Stop 屏障） | 0.1 | 0.1 | 非忙碌态立即失效并清理 |
+| `stt_ms`（本地 Whisper `tiny` int8 CPU，断网） | 742.5 | 1735.4 | 含首轮冷样本 `2526.5 ms`，热态约 `602.7–768.4 ms` |
+| `guide_ms`（`GuideOverlay.ShowGuide` + Render） | 2.2 | 29.8 | 首轮 `43.46 ms`，后续 `0.47–13.02 ms` |
+| `observe_ms`（`TextSteps` 前观察） | 835.0 | 1350.8 | `default` 桌面真实 `FixtureApp.exe` |
+| `plan_ms`（回环 OpenAI 兼容规划服务） | 22.4 | 28.1 | 不含外部云端模型网络往返 |
+| `execute_ms`（真实点击执行） | 619.0 | 701.0 | `default` 桌面真实 `FixtureApp.exe` |
+| `feedback_ms`（真实后观察复核） | 898.5 | 1055.0 | `default` 桌面真实 UIA 后观察 |
+| `stop_ack_ms`（`TextSteps` Stop 屏障） | 1.1 | 3.0 | 立即失效并清理旧 snapshot |
+| `subtitle_stop_ack_ms`（字幕切换「已停下」） | 151.7 | — | 单次 live 探针实测 |
+| `sse_first_chunk_ms`（回环 SSE 首字，前轮） | 6.2 | 21.3 | 11 分片流式响应 |
+| `sse_total_ms`（回环 SSE 完整流，前轮） | 115.2 | 128.6 | 模拟 10ms/分片 |
 
-> 完整 `observe_ms` / `execute_ms` / `CopyFromScreen` 抓图需在 `default` 交互桌面上补采；v3.5.0 同机参考基线为观察 1489 ms / 执行 515 ms / 复核 832 ms。
+> 参考对比：v3.5.0 同机基线为观察 `1489 ms` / 执行 `515 ms` / 复核 `832 ms`；本轮 `default` 桌面实测观察 `835 ms` / 执行 `619 ms` / 复核 `898.5 ms`，量级一致。
 
-## 完整本地回归测试（发版门禁）
+## 回归测试与门禁结果
 
-命令：
-```powershell
-$env:PYTHONPATH = "src;tests;."
-uv run --frozen --extra ocr --extra browser --extra capture --extra voice --with pytest --with pyyaml python -m pytest tests -q --tb=short
-```
+1. **`default` 桌面 `PromptFreeStartTests` 门禁（`tests/test_v15_phase24_policy.py`）**
+   - 命令：`uv run --frozen --extra ocr --extra browser --extra capture --extra voice --with pytest --with pyyaml python -m pytest tests/test_v15_phase24_policy.py -q --tb=short`
+   - 结果：**`6 passed in 0.92s`（`POLICY_EXIT=0`）**。此前在 `exebox-*` 下失败的 3 项已全部在真实 `default` 桌面通过。
+2. **`efcfc14`（`windows.py` 125% DPI 修复）后定向回归**
+   - 命令：`pytest tests/test_ui_tree.py tests/test_foreground_guard.py tests/test_text_step.py tests/test_subtitle_and_filter.py tests/test_multistep_and_qa.py tests/test_guide_overlay.py tests/test_voice_stt.py -q --tb=short`
+   - 结果：**`32 passed, 121 subtests passed in 3.12s`**（1 条既有 `PytestCollectionWarning: TestGuard`）。
+3. **此前全量回归（`exebox-*`，早于 `a531e47` / `efcfc14`）**
+   - 结果：`544 passed, 330 subtests passed, 1 skipped (macOS), 3 failed`（耗时 219.65s），唯一 3 项失败即上述 `PromptFreeStartTests` 的 `desktop_unavailable`。
 
-结果（`exebox-*` 沙盒桌面下）：
-- **544 passed, 330 subtests passed, 1 skipped (macOS), 3 failed**（耗时 219.65s）。
-- 唯一 3 项失败均为既有 `tests/test_v15_phase24_policy.py::PromptFreeStartTests`，报错 `ActionRejected: The Windows input desktop is unavailable.`（`desktop_unavailable`），已核实原因仅为当前代理 shell 运行在 `exebox-*` 非 `default` 桌面。
-- 所有新增及受影响的 v3.6.0 单测全部通过（`test_subtitle_and_filter.py` 12 passed / 20 subtests、`test_multistep_and_qa.py`、`test_guide_overlay.py`、`test_voice_stt.py`、`test_install_script.py`、`test_i18n_and_packaging.py`、`test_local_agent_connector.py`、`test_lazy_imports.py`、`test_text_step.py`）。
+> 备注：`default-desktop-gate.log` 中 `run_v360_acceptance.py` 尾部有 `TextSteps.watch()` 的 `LeaseExpired` 未捕获警告，原因是验收脚本的 `LocalControls.run` 桩未像真实 `ControlService.run` 那样将 `LeaseExpired` 转译为 `ExecutionError`，不影响生产路径与断言结果（`ACC_EXIT=0`）。
 
-## 发版前用户本机复核命令（`default` 桌面）
+## 仍需人工确认的物理边界（未代为伪造）
 
-在普通 Windows PowerShell 窗口（`default` 桌面）执行以下两行即可补齐最终 `default` 桌面门禁与抓图/点击穿透实测：
-
-```powershell
-cd "C:\Users\27831\Documents\Google-Agent-Harness\open-computeruse"
-$env:PYTHONPATH = "src;tests;."; uv run --frozen --extra ocr --extra browser --extra capture --extra voice --with pytest --with pyyaml python -m pytest tests/test_v15_phase24_policy.py -q
-$env:HF_HUB_OFFLINE = "1"; .\.venv\Scripts\python.exe "C:\Users\27831\Documents\Google-Agent-Harness\ocu-qa\v360\run_v360_acceptance.py"
-```
+1. **物理双屏 / 混合 DPI**：当前仅 1 块显示器，待接副屏确认字幕和 Guide 标注落在任务屏。
+2. **真人物理键鼠抢占**：已验证 `ForegroundGuard` 钩子健康及非注入事件触发逻辑，待真人手点鼠标/按键复核一次暂停与「继续任务」恢复体验。
