@@ -114,6 +114,7 @@ class Controls:
         self.tailscale_funnel = TailscaleFunnelManager()
         self._active_public_base_url: str | None = None
         self._funnel_owned: bool = False
+        self._fallback_funnel_owned: bool = False
         self._public_url_listener = None
         self._emergency_stop_listeners: list = [self.gemini_subagents.emergency_stop]
         self._session_aliases: dict[str, str] = {}
@@ -378,6 +379,8 @@ class Controls:
     def set_active_public_url(self, public_base_url: str | None, *, from_funnel: bool = False) -> dict[str, Any]:
         self._active_public_base_url = public_base_url
         self._funnel_owned = bool(public_base_url) and from_funnel
+        if not public_base_url:
+            self._fallback_funnel_owned = False
         if self._public_url_listener is not None:
             self._public_url_listener(public_base_url)
         return self.tunnel_extension_status()
@@ -400,6 +403,7 @@ class Controls:
             "public_url": active_url,
             "mcp_url": f"{active_url}/mcp" if active_url else None,
             "funnel_running": bool(funnel_state.get("running")),
+            "fallback_owned": bool(self._fallback_funnel_owned and funnel_state.get("running")),
         }
 
     def warm_capture(self) -> None:

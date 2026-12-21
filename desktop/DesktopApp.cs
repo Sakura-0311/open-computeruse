@@ -410,6 +410,15 @@ namespace OpenComputerUseDesktop
             tailscaleUrlText = Find<TextBox>("TailscaleUrlText");
             tailscaleCopyButton = Find<Button>("TailscaleCopyButton");
             tailscaleCopyLabel = Find<TextBlock>("TailscaleCopyLabel");
+            var autoFallback = Find<CheckBox>("TunnelAutoFallbackToggle");
+            autoFallback.IsChecked = TunnelRecoverySettings.AutoFallback;
+            autoFallback.Click += delegate {
+                try { TunnelRecoverySettings.Save(autoFallback.IsChecked == true); }
+                catch { autoFallback.IsChecked = TunnelRecoverySettings.AutoFallback; ShowAddressError(I18n.T("tunnel.setting_error")); }
+            };
+            Find<Button>("TunnelLogButton").Click += delegate {
+                if (!TunnelRecoverySettings.OpenLog(runtime.Root)) ShowAddressError(I18n.T("tunnel.log_missing"));
+            };
             addressFeedback = Find<TextBlock>("AddressFeedback");
             address = Find<TextBox>("AddressText");
             scopeOnly = Find<CheckBox>("ScopeOnlyToggle");
@@ -461,7 +470,7 @@ namespace OpenComputerUseDesktop
             };
             oauthCountdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             oauthCountdownTimer.Tick += delegate { TickOAuthConsentWindow(); };
-            fullAccessTunnelTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            fullAccessTunnelTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
             fullAccessTunnelTimer.Tick += ProbeFullAccessTunnel;
             updateCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(24) };
             updateCheckTimer.Tick += delegate { updateManager.CheckSilentAsync(); };
@@ -559,8 +568,16 @@ namespace OpenComputerUseDesktop
                 }
             };
             window.SizeChanged += delegate { FitLayout(); };
-            runtime.Changed += delegate { UpdateView(); };
-            fullAccess.Changed += delegate { UpdateView(); };
+            runtime.Changed += delegate {
+                if (revealed && !FullAccess && runtime.Reason == "fallback-online" && address.Text != runtime.FallbackUrl) HideAddress();
+                if (revealed && !FullAccess && runtime.Reason != "fallback-online" && address.Text.IndexOf(".ts.net/mcp", StringComparison.OrdinalIgnoreCase) >= 0) HideAddress();
+                UpdateView();
+            };
+            fullAccess.Changed += delegate {
+                if (revealed && FullAccess && fullAccess.TunnelPhase == "fallback-online" && address.Text != fullAccess.TunnelPublicUrl) HideAddress();
+                if (revealed && FullAccess && fullAccess.TunnelPhase != "fallback-online" && address.Text.IndexOf(".ts.net/mcp", StringComparison.OrdinalIgnoreCase) >= 0) HideAddress();
+                UpdateView();
+            };
             fullAccess.TunnelOnline += delegate
             {
                 if (fullAccessTunnelStatus != FullAccessTunnelState.Connected)
@@ -712,6 +729,9 @@ namespace OpenComputerUseDesktop
             Find<TextBlock>("CancelAllDispatchesLabel").Text = I18n.T("coord.cancel_dispatches");
             AutomationProperties.SetName(cancelAllDispatchesButton, I18n.T("coord.cancel_dispatches_name"));
             tailscaleTitle.Text = I18n.T("ts.title");
+            Find<CheckBox>("TunnelAutoFallbackToggle").Content = I18n.T("tunnel.auto_fallback");
+            Find<TextBlock>("TunnelFallbackHint").Text = I18n.T("tunnel.fallback_hint");
+            Find<Button>("TunnelLogButton").Content = I18n.T("tunnel.view_log");
             AutomationProperties.SetName(tailscaleToggleButton, I18n.T("ts.toggle_name"));
             AutomationProperties.SetName(tailscaleCopyButton, I18n.T("ts.copy_name"));
             if (!tailscaleExtensionActive && string.IsNullOrEmpty(tailscaleErrorOverride))
@@ -1371,7 +1391,7 @@ namespace OpenComputerUseDesktop
                     stateText = I18n.T("state.connecting"); detail = I18n.T("detail.safe_connecting"); tunnelText = I18n.T("state.connecting_short");
                     badgeColor = "#445B41"; dotColor = "#E1CC84"; signal = 0.55; break;
                 case LauncherMode.Online:
-                    stateText = I18n.T("state.connected"); detail = I18n.T("detail.safe_connected"); tunnelText = I18n.T("state.connected");
+                    stateText = I18n.T("state.connected"); detail = runtime.Reason == "fallback-online" ? I18n.T("tunnel.switched") : I18n.T("detail.safe_connected"); tunnelText = runtime.Reason == "fallback-online" ? "Funnel" : I18n.T("state.connected");
                     badgeColor = "#335B3E"; dotColor = "#DCFC92"; signal = 1; break;
                 case LauncherMode.Reconnecting:
                     if (runtime.Reason == "gateway-check")
@@ -1391,12 +1411,15 @@ namespace OpenComputerUseDesktop
                             : I18n.T("state.reconnecting");
                         detail = runtime.Reason == "remote-port-busy"
                             ? I18n.T("explain.safe_remote_port_busy")
-                            : I18n.T("detail.safe_reconnecting");
+                            : (TunnelRecoverySettings.Diagnostic(runtime.Reason) ?? I18n.T("detail.safe_reconnecting")) + TunnelRecoverySettings.ProxyHint(runtime.Reason, runtime.ProxyConfigured);
                         tunnelText = runtime.ReconnectAttempt > 0
                             ? I18n.F("state.reconnecting_attempt", runtime.ReconnectAttempt)
                             : I18n.T("state.reconnecting_short");
                     }
                     badgeColor = "#445B41"; dotColor = "#E1CC84"; signal = 0.37; break;
+                case LauncherMode.TunnelFailed:
+                    stateText = I18n.T("state.failed"); detail = (TunnelRecoverySettings.Diagnostic(runtime.Reason) ?? Explain(runtime.Reason)) + TunnelRecoverySettings.ProxyHint(runtime.Reason, runtime.ProxyConfigured) + TunnelRecoverySettings.BackupHint(runtime.FallbackFailureReason) + " " + I18n.T("tunnel.wait_recovery"); tunnelText = I18n.T("state.disconnected");
+                    badgeColor = "#604D3D"; dotColor = "#F1BBAB"; signal = 0; break;
                 case LauncherMode.Stopping:
                     stateText = I18n.T("state.stopping"); detail = I18n.T("detail.safe_stopping"); tunnelText = I18n.T("state.disconnecting");
                     badgeColor = "#3C554B"; dotColor = "#B7C8B6"; signal = 0.11; break;
@@ -1454,7 +1477,7 @@ namespace OpenComputerUseDesktop
                 state == LauncherMode.Online ? SemanticTone.Ok : SemanticTone.Neutral);
 
             bool safeRunning = state == LauncherMode.Starting || state == LauncherMode.Connecting ||
-                state == LauncherMode.Online || state == LauncherMode.Reconnecting;
+                state == LauncherMode.Online || state == LauncherMode.Reconnecting || state == LauncherMode.TunnelFailed;
             SyncHeroActionButton(false, safeRunning, state == LauncherMode.Stopping, externalOccupied, runtime.ObservingExternal, runtime.CanStart);
 
             var idle = !safeRunning && state != LauncherMode.Stopping && !externalOccupied;
@@ -1481,6 +1504,10 @@ namespace OpenComputerUseDesktop
             if (fullAccess.Mode == FullAccessMode.Running &&
                 (fullAccess.TunnelPhase == "reconnecting" || fullAccess.TunnelPhase == "reclaiming"))
                 return FullAccessTunnelState.Reconnecting;
+            if (fullAccess.TunnelPhase == "failed-waiting" || fullAccess.TunnelPhase == "error")
+                return FullAccessTunnelState.Disconnected;
+            if (fullAccess.TunnelPhase == "fallback-online" || fullAccess.TunnelPhase == "online")
+                return fullAccessTunnelStatus;
             if (fullAccessTunnelStatus == FullAccessTunnelState.Connected)
                 return FullAccessTunnelState.Connected;
             return fullAccessTunnelStatus;
@@ -1512,6 +1539,7 @@ namespace OpenComputerUseDesktop
                     ? FullAccessTunnelState.Disconnected : FullAccessTunnelState.Unconfigured;
                 fullAccessPublicAddress = null;
             }
+            if (state == FullAccessMode.Running) SyncFullSupervisorAddress();
             var effectiveTunnel = EffectiveFullAccessTunnelState();
             var attempt = EffectiveFullAccessReconnectAttempt();
             string stateText;
@@ -1539,6 +1567,12 @@ namespace OpenComputerUseDesktop
                             : effectiveTunnel == FullAccessTunnelState.Unconfigured
                                 ? I18n.T("detail.full_running_unconfigured")
                                 : I18n.T("detail.full_running_disconnected");
+                    if (fullAccess.TunnelPhase == "fallback-online")
+                        detail = I18n.T("tunnel.switched");
+                    else if (fullAccess.TunnelPhase == "failed-waiting")
+                        detail = (TunnelRecoverySettings.Diagnostic(fullAccess.TunnelReason) ?? Explain(fullAccess.TunnelReason)) + TunnelRecoverySettings.ProxyHint(fullAccess.TunnelReason, fullAccess.ProxyConfigured) + TunnelRecoverySettings.BackupHint(fullAccess.FallbackFailureReason) + " " + I18n.T("tunnel.wait_recovery");
+                    else if (effectiveTunnel == FullAccessTunnelState.Reconnecting && TunnelRecoverySettings.Diagnostic(fullAccess.TunnelReason) != null)
+                        detail = TunnelRecoverySettings.Diagnostic(fullAccess.TunnelReason) + TunnelRecoverySettings.ProxyHint(fullAccess.TunnelReason, fullAccess.ProxyConfigured);
                     badgeColor = "#7A4A16"; dotColor = "#FFE1B0"; signal = 1; break;
                 case FullAccessMode.Stopping:
                     stateText = I18n.T("state.ending"); detail = I18n.T("detail.full_stopping");
@@ -1659,10 +1693,10 @@ namespace OpenComputerUseDesktop
             var available = FullAccess
                 ? fullAccessTunnelStatus == FullAccessTunnelState.Connected &&
                     !String.IsNullOrEmpty(fullAccessPublicAddress)
-                : runtime.HasUrl;
+                : (runtime.HasUrl || !String.IsNullOrEmpty(runtime.FallbackUrl)) && runtime.Mode != LauncherMode.TunnelFailed && runtime.Reason != "fallback-trying";
             reveal.IsEnabled = available;
             copy.IsEnabled = available;
-            if (FullAccess && revealed && !available)
+            if (revealed && !available)
                 HideAddress();
             if (!feedbackTimer.IsEnabled)
             {
@@ -1681,14 +1715,40 @@ namespace OpenComputerUseDesktop
                 }
                 else
                 {
-                    addressFeedback.Text = runtime.HasUrl ? AddressNotice : I18n.T("address.need_public_config");
+                    addressFeedback.Text = runtime.Reason == "fallback-online" ? I18n.T("tunnel.switched") : runtime.HasUrl ? AddressNotice : I18n.T("address.need_public_config");
                 }
                 addressFeedback.Foreground = Muted;
             }
         }
 
+        private bool SyncFullSupervisorAddress()
+        {
+            if (fullAccess.TunnelPhase == "fallback-online")
+            {
+                fullAccessPublicAddress = fullAccess.TunnelPublicUrl;
+                fullAccessTunnelStatus = FullAccessTunnelState.Connected;
+                return true;
+            }
+            if (fullAccess.TunnelPhase == "online")
+            {
+                try { fullAccessPublicAddress = runtime.ReadPublicUrl(); fullAccessTunnelStatus = FullAccessTunnelState.Connected; }
+                catch (InvalidOperationException) { fullAccessPublicAddress = null; fullAccessTunnelStatus = FullAccessTunnelState.Unconfigured; }
+                return true;
+            }
+            if (!String.IsNullOrEmpty(fullAccess.TunnelPhase))
+            {
+                fullAccessPublicAddress = null;
+                fullAccessTunnelStatus = fullAccess.TunnelPhase == "failed-waiting" || fullAccess.TunnelPhase == "error"
+                    ? FullAccessTunnelState.Disconnected : FullAccessTunnelState.Checking;
+                if (revealed && FullAccess) HideAddress();
+                return true;
+            }
+            return false;
+        }
+
         private void ProbeFullAccessTunnel(object sender, EventArgs e)
         {
+            if (FullAccess && SyncFullSupervisorAddress()) { UpdateAddressControls(); return; }
             if (!FullAccess || closing || Interlocked.CompareExchange(ref fullAccessProbeInProgress, 1, 0) != 0)
                 return;
 
@@ -1717,6 +1777,7 @@ namespace OpenComputerUseDesktop
                     if (closing || !FullAccess)
                         return;
 
+                    if (SyncFullSupervisorAddress()) { UpdateAddressControls(); return; }
                     fullAccessTunnelStatus = result.State;
                     fullAccessPublicAddress = result.Address;
                     if (revealed && fullAccessTunnelStatus != FullAccessTunnelState.Connected)
@@ -1741,7 +1802,7 @@ namespace OpenComputerUseDesktop
                 case FullAccessTunnelState.Connected:
                     tunnel.Text = I18n.T("state.connected");
                     tunnel.Foreground = OnlineInk;
-                    tunnelAddress.Text = I18n.T("tile.tunnel_shared_https");
+                    tunnelAddress.Text = fullAccess.TunnelPhase == "fallback-online" ? "Tailscale Funnel" : I18n.T("tile.tunnel_shared_https");
                     mask.Text = "https://••••••••••••/mcp";
                     hint.Text = I18n.T("address.hint_full_connected");
                     break;
@@ -1862,6 +1923,8 @@ namespace OpenComputerUseDesktop
 
         private string Explain(string reason)
         {
+            var tunnelDiagnostic = TunnelRecoverySettings.Diagnostic(reason);
+            if (tunnelDiagnostic != null) return tunnelDiagnostic;
             switch (reason)
             {
                 case "missing-root": return I18n.T("explain.safe_missing_root");
@@ -2353,6 +2416,7 @@ namespace OpenComputerUseDesktop
             public string LocksSummary;
             public List<SwarmAgentRowInfo> Agents = new List<SwarmAgentRowInfo>();
             public bool TunnelExtensionActive;
+            public bool TunnelExtensionFallbackOwned;
             public string TunnelExtensionMcpUrl;
             public OAuthProgressSnapshot OAuthProgress;
             public OAuthPendingSnapshot OAuthPending;
@@ -2560,6 +2624,9 @@ namespace OpenComputerUseDesktop
                         snap.TunnelExtensionActive = (bool)activeObj;
                     if (ext.TryGetValue("mcp_url", out mcpUrlObj))
                         snap.TunnelExtensionMcpUrl = mcpUrlObj as string;
+                    object fallbackObj;
+                    if (ext.TryGetValue("fallback_owned", out fallbackObj) && fallbackObj is bool)
+                        snap.TunnelExtensionFallbackOwned = (bool)fallbackObj;
                 }
             }
             ParseOAuthProgressPayload(root, snap);
@@ -2730,7 +2797,13 @@ namespace OpenComputerUseDesktop
             coordinationDetails.Text = string.Join("\n", detailLines.ToArray());
             releaseAllLocksButton.IsEnabled = snapshot.LockCount > 0;
             cancelAllDispatchesButton.IsEnabled = snapshot.RunningDispatches > 0;
-            ApplyTailscaleState(snapshot.TunnelExtensionActive, snapshot.TunnelExtensionMcpUrl);
+            if (snapshot.TunnelExtensionFallbackOwned &&
+                (FullAccess ? fullAccess.TunnelPhase != "fallback-online" : runtime.Reason != "fallback-online"))
+            {
+                ApplyTailscaleState(snapshot.TunnelExtensionActive, null);
+                tailscaleStatus.Text = I18n.T("tunnel.trying");
+            }
+            else ApplyTailscaleState(snapshot.TunnelExtensionActive, snapshot.TunnelExtensionMcpUrl);
             ApplyOAuthSnapshot(snapshot);
         }
 
@@ -3112,6 +3185,15 @@ namespace OpenComputerUseDesktop
             tailscaleActionInProgress = true;
             var stopping = tailscaleExtensionActive;
             var startedLocalBackend = false;
+            if (stopping && (FullAccess ? fullAccess.TunnelPhase == "fallback-online" : runtime.Reason == "fallback-online"))
+            {
+                try
+                {
+                    TunnelRecoverySettings.Save(false);
+                    Find<CheckBox>("TunnelAutoFallbackToggle").IsChecked = false;
+                }
+                catch { ShowAddressError(I18n.T("tunnel.setting_error")); tailscaleActionInProgress = false; return; }
+            }
             tailscaleToggleButton.IsEnabled = false;
             tailscaleErrorOverride = null;
             tailscaleStatus.Text = stopping ? I18n.T("ts.status_stopping") : I18n.T("ts.status_checking");

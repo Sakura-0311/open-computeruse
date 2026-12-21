@@ -44,6 +44,7 @@ namespace OpenComputerUseDesktop
         private bool tunnelRestartPending;
         private int tunnelRestartGeneration;
         private int tunnelCrashCount;
+        private readonly Random tunnelJitter = new Random();
         private volatile bool portListeningCached;
         private int portProbeInProgress;
         private long lastPortProbeTicks;
@@ -56,6 +57,9 @@ namespace OpenComputerUseDesktop
             endpoint = McpEndpoint.TryLoad(root, out loadedEndpoint) ? loadedEndpoint : null;
             TunnelPhase = "";
             TunnelReason = "";
+            TunnelPublicUrl = null;
+            FallbackFailureReason = null;
+            ProxyConfigured = false;
             poll = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(900) };
             poll.Tick += Sample;
         }
@@ -64,6 +68,9 @@ namespace OpenComputerUseDesktop
         internal string Reason { get; private set; }
         internal string TunnelPhase { get; private set; }
         internal string TunnelReason { get; private set; }
+        internal string TunnelPublicUrl { get; private set; }
+        internal string FallbackFailureReason { get; private set; }
+        internal bool ProxyConfigured { get; private set; }
         internal int TunnelReconnectAttempt { get; private set; }
         internal bool IsElevated { get; private set; }
         // User opt-in: persist Full Access OAuth refresh tokens across
@@ -254,6 +261,9 @@ namespace OpenComputerUseDesktop
             tunnelCrashCount = 0;
             TunnelPhase = "";
             TunnelReason = "";
+            TunnelPublicUrl = null;
+            FallbackFailureReason = null;
+            ProxyConfigured = false;
             TunnelReconnectAttempt = 0;
             SetState(FullAccessMode.Launching, "");
             poll.Start();
@@ -441,23 +451,55 @@ namespace OpenComputerUseDesktop
                     if (tunnelSupervisor != source)
                         return;
                 }
-                if (phase == "online")
+                if (phase == "proxy-config")
                 {
+                    ProxyConfigured = reason == "proxy-configured";
+                    return;
+                }
+                if (phase == "fallback-result")
+                {
+                    FallbackFailureReason = reason;
+                    return;
+                }
+                if (phase == "starting")
+                {
+                    ProxyConfigured = false;
+                    FallbackFailureReason = null;
+                }
+                if (phase == "fallback-online")
+                {
+                    string fallback;
+                    if (!TunnelRecoverySettings.TryFallbackUrl(reason, out fallback)) return;
+                    TunnelPublicUrl = fallback;
+                    tunnelCrashCount = 0;
+                    UpdateTunnelState("fallback-online", "", 0, true);
+                }
+                else if (phase == "failed-waiting")
+                {
+                    TunnelPublicUrl = null;
+                    UpdateTunnelState("failed-waiting", reason, attempt, false);
+                }
+                else if (phase == "online")
+                {
+                    TunnelPublicUrl = null;
                     tunnelCrashCount = 0;
                     UpdateTunnelState("online", "", 0, true);
                 }
                 else if (phase == "reconnecting")
                 {
+                    TunnelPublicUrl = null;
                     var nextAttempt = attempt > 0 ? attempt : Math.Max(1, TunnelReconnectAttempt + 1);
                     UpdateTunnelState("reconnecting", reason, nextAttempt, false);
                 }
                 else if (phase == "reclaiming")
                 {
+                    TunnelPublicUrl = null;
                     var nextAttempt = attempt > 0 ? attempt : Math.Max(1, TunnelReconnectAttempt);
                     UpdateTunnelState("reclaiming", reason, nextAttempt, false);
                 }
                 else if (phase == "error")
                 {
+                    TunnelPublicUrl = null;
                     UpdateTunnelState("error", reason, TunnelReconnectAttempt, false);
                 }
                 else if (phase == "starting" || phase == "connecting" || phase == "local-ready" || phase == "external")
@@ -495,9 +537,15 @@ namespace OpenComputerUseDesktop
                 if (Mode != FullAccessMode.Running && Mode != FullAccessMode.Launching)
                     return;
 
+                TunnelPublicUrl = null;
+                if (tunnelCrashCount >= 8)
+                {
+                    UpdateTunnelState("failed-waiting", reason, 8, false);
+                    return;
+                }
                 tunnelCrashCount++;
-                var nextAttempt = Math.Max(TunnelReconnectAttempt + 1, tunnelCrashCount);
-                var delaySeconds = Math.Min(30, 2 << Math.Min(4, tunnelCrashCount - 1));
+                var nextAttempt = Math.Min(8, Math.Max(TunnelReconnectAttempt + 1, tunnelCrashCount));
+                var delaySeconds = Math.Min(30, 2 << Math.Min(4, tunnelCrashCount - 1)) * (0.75 + 0.5 * tunnelJitter.NextDouble());
                 tunnelRestartPending = true;
                 var scheduledGeneration = ++tunnelRestartGeneration;
                 UpdateTunnelState("reconnecting", reason, nextAttempt, false);
@@ -523,6 +571,7 @@ namespace OpenComputerUseDesktop
         {
             var changed = TunnelPhase != phase || TunnelReason != reason || TunnelReconnectAttempt != attempt;
             TunnelPhase = phase;
+            if (phase != "fallback-online") TunnelPublicUrl = null;
             TunnelReason = reason;
             TunnelReconnectAttempt = attempt;
             if (changed)
@@ -592,6 +641,9 @@ namespace OpenComputerUseDesktop
             tunnelRestartGeneration++;
             TunnelPhase = "";
             TunnelReason = "";
+            TunnelPublicUrl = null;
+            FallbackFailureReason = null;
+            ProxyConfigured = false;
             TunnelReconnectAttempt = 0;
             SetState(FullAccessMode.Stopping, "");
             return Task.Run(() => RequestStop(process));

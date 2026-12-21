@@ -21,6 +21,7 @@ from .platform_compat import (
     terminate_process_tree,
 )
 from .worker_job import WorkerJob
+from .tunnel_network import inherited_proxy_env
 
 
 _logger = logging.getLogger(__name__)
@@ -43,6 +44,12 @@ def resolve_tailscale_cli(
     cli = which("tailscale")
     if cli:
         return cli
+    if is_windows() and path_exists is None:
+        for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
+            if base:
+                candidate = Path(base) / "Tailscale" / "tailscale.exe"
+                if candidate.is_file():
+                    return str(candidate)
     if is_macos():
         checker = path_exists or (lambda candidate: Path(candidate).is_file())
         for candidate in MACOS_TAILSCALE_CANDIDATES:
@@ -109,6 +116,7 @@ def preflight_tailscale_funnel(
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            env=inherited_proxy_env(),
             shell=False,
             creationflags=_CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
@@ -209,6 +217,25 @@ class TailscaleFunnelManager:
     def preflight(self) -> TailscalePreflightResult:
         return preflight_tailscale_funnel(which=self._which, runner=self._runner)
 
+    def can_start_automatic(self) -> bool:
+        """An automatic mode must not claim port 443 from unmanaged Serve/Funnel."""
+        cli = resolve_tailscale_cli(which=self._which)
+        if not cli:
+            return False
+        try:
+            check = self._runner([cli, "funnel", "status", "--json"],
+                capture_output=True, text=True, timeout=5.0, shell=False,
+                **({"creationflags": _CREATE_NO_WINDOW} if is_windows() else {}))
+            if check.returncode != 0:
+                return False
+            status = json.loads(check.stdout)
+            # Unknown nonempty configuration is treated as busy; never reset it.
+            if status is None or status == {}:
+                return True
+            return isinstance(status, dict) and all(k in {"TCP", "Web", "AllowFunnel", "Services", "Foreground"} and not v for k, v in status.items())
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+            return False
+
     def start(
         self,
         local_port: int,
@@ -233,9 +260,10 @@ class TailscaleFunnelManager:
             argv.append(f"http://127.0.0.1:{int(local_port)}")
             kwargs: dict[str, Any] = {
                 "stdin": subprocess.DEVNULL,
-                "stdout": subprocess.PIPE,
-                "stderr": subprocess.PIPE,
+                "stdout": subprocess.DEVNULL,
+                "stderr": subprocess.DEVNULL,
                 "shell": False,
+                "env": inherited_proxy_env(),
                 **subprocess_creation_kwargs(),
             }
             proc = self._popen_factory(argv, **kwargs)

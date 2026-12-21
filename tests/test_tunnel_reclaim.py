@@ -60,6 +60,7 @@ class TunnelReclaimTests(unittest.TestCase):
             patch.object(launcher, "read_public_url", lambda _path, _origin: "https://entry.invalid/secret/mcp"),
             patch.object(launcher, "backend_is_ready", lambda: True),
             patch.object(launcher, "wait_for_backend", lambda *_args, **_kwargs: None),
+            patch.object(launcher, "hub_funnel_call", lambda *_args: {"ok": False}),
             patch.object(launcher, "gateway_is_ready", lambda *_args, **_kwargs: gateway_ready),
             patch.object(launcher, "observe_existing_service", observe),
             patch.object(launcher, "supervise_tunnel", supervise),

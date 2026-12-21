@@ -410,7 +410,8 @@ class SshWatchdogTests(unittest.TestCase):
             ([False, False, False, False], True, 0, True),
             ([False, False, False, False, True], False, 0, False),
             ([False, False, False, False, True], True, 90, False),
-            ([False, False, True, False, False, False, True], True, 0, False),
+            ([False, False, True, False, False, True], True, 0, False),
+            ([True, False, False, False], True, 0, True),
         ):
             with self.subTest(healthy=healthy, cooldown=cooldown, results=results):
                 launcher = self.launcher()

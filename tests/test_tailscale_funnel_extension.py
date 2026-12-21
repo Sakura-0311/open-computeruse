@@ -358,6 +358,8 @@ class TailscaleFunnelExtensionTests(unittest.TestCase):
                         }),
                         stderr="",
                     )
+                if argv[1:3] == ["funnel", "status"]:
+                    return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
                 return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
             controls.tailscale_funnel = TailscaleFunnelManager(
@@ -408,6 +410,38 @@ class TailscaleFunnelExtensionTests(unittest.TestCase):
                         stopped = client.post("/_hub/admin/tunnel-extension/stop", headers=auth_hdr)
                         self.assertEqual(stopped.status_code, 200)
                         self.assertEqual(load_tunnel_extension_config()["mode"], "standard")
+
+                        # Automatic backup uses exactly the existing loopback admin
+                        # authorization, never changes the configured default mode,
+                        # and only stops routes it owns.
+                        for headers in ({"Host": "nodea.tail999.ts.net", "Authorization": f"Bearer {hub_token}"},
+                                        {**auth_hdr, "X-Forwarded-For": "192.0.2.10"},
+                                        {"Host": "127.0.0.1:8091"}):
+                            denied = client.post("/_hub/admin/tunnel-extension/fallback-start", headers=headers)
+                            self.assertIn(denied.status_code, {401, 403, 421})
+                        fake_proc.returncode = None
+                        fake_proc.terminated = False
+                        with patch("open_computeruse.tunnel_network.fallback_enabled", return_value=True):
+                            auto = client.post("/_hub/admin/tunnel-extension/fallback-start", headers=auth_hdr)
+                            self.assertEqual(auto.status_code, 200)
+                            self.assertTrue(auto.json()["tunnel_extension"]["fallback_owned"])
+                            self.assertEqual(load_tunnel_extension_config()["mode"], "standard")
+                            auto_stop = client.post("/_hub/admin/tunnel-extension/fallback-stop", headers=auth_hdr)
+                            self.assertEqual(auto_stop.status_code, 200)
+                            self.assertFalse(auto_stop.json()["tunnel_extension"]["active"])
+                            self.assertEqual(load_tunnel_extension_config()["mode"], "standard")
+                            fake_proc.returncode = None
+                            fake_proc.terminated = False
+                            manual = client.post("/_hub/admin/tunnel-extension/start", headers=auth_hdr)
+                            self.assertTrue(manual.json()["tunnel_extension"]["active"])
+                            existing = client.post("/_hub/admin/tunnel-extension/fallback-start", headers=auth_hdr)
+                            self.assertFalse(existing.json()["tunnel_extension"]["fallback_owned"])
+                            still = client.post("/_hub/admin/tunnel-extension/fallback-stop", headers=auth_hdr)
+                            self.assertTrue(still.json()["tunnel_extension"]["active"])
+                            client.post("/_hub/admin/tunnel-extension/stop", headers=auth_hdr)
+                            controls.hub.set_emergency_stopped(True)
+                            blocked = client.post("/_hub/admin/tunnel-extension/fallback-start", headers=auth_hdr)
+                            self.assertEqual(blocked.status_code, 403)
             finally:
                 controls.shutdown()
 

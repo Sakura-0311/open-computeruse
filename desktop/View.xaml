@@ -1139,6 +1139,14 @@
                                                     <TextBlock x:Name="TailscaleToggleLabel" Text="开启扩展" FontSize="12"/>
                                                 </Button>
                                             </Grid>
+                                            <StackPanel Margin="40,10,0,0">
+                                                <CheckBox x:Name="TunnelAutoFallbackToggle" IsChecked="True"
+                                                          Content="Automatically use Funnel on failure" FontSize="12"/>
+                                                <TextBlock x:Name="TunnelFallbackHint" TextWrapping="Wrap" FontSize="11.5"
+                                                           Foreground="{StaticResource Muted}" Margin="0,4,0,8"/>
+                                                <Button x:Name="TunnelLogButton" Style="{StaticResource SmallActionButton}"
+                                                        HorizontalAlignment="Left" Content="View tunnel log"/>
+                                            </StackPanel>
                                             <Grid x:Name="TailscaleAddressRow" Margin="40,8,0,0" Visibility="Collapsed">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>

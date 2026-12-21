@@ -18,7 +18,7 @@ namespace OpenComputerUseDesktop
 {
     public enum LauncherMode
     {
-        Idle, Starting, Connecting, Online, Reconnecting, Stopping, Faulted
+        Idle, Starting, Connecting, Online, Reconnecting, TunnelFailed, Stopping, Faulted
     }
 
     public enum ControlActivity
@@ -38,7 +38,9 @@ namespace OpenComputerUseDesktop
             "port-busy", "start-failed", "backend-exited",
             "ssh-failed", "gateway-check", "already-running", "backend-timeout",
             "job-failed", "shutdown-timeout", "tunnel-blocked", "remote-port-busy",
-            "reclaiming"
+            "reclaiming", "dns-failed", "connect-timeout", "tls-failed", "node-refused", "proxy-blocked",
+            "ssh-security", "remote-disabled", "fallback-trying", "fallback-disabled", "resume", "proxy-configured", "proxy-none",
+            "fallback-not-installed", "fallback-not-logged-in", "fallback-busy", "fallback-unavailable", "fallback-failed"
         };
 
         private sealed class Run
@@ -66,7 +68,8 @@ namespace OpenComputerUseDesktop
         // (safe-mode credentials are persisted, so clients stay linked), but
         // only within a small budget so a crash loop surfaces as Faulted
         // instead of spinning forever.
-        private const int MaxWatchdogRestarts = 5;
+        private const int MaxWatchdogRestarts = 8;
+        private readonly Random watchdogJitter = new Random();
         private static readonly TimeSpan WatchdogWindow = TimeSpan.FromMinutes(10);
 
         private readonly Dispatcher dispatcher;
@@ -94,6 +97,9 @@ namespace OpenComputerUseDesktop
         public string ControlTarget { get; private set; }
         public string Reason { get; private set; }
         public int ReconnectAttempt { get; private set; }
+        public string FallbackUrl { get; private set; }
+        public string FallbackFailureReason { get; private set; }
+        public bool ProxyConfigured { get; private set; }
         public event EventHandler Changed;
 
         public bool CanToggleControl
@@ -359,7 +365,7 @@ namespace OpenComputerUseDesktop
                     if (fields.Length != 3 && fields.Length != 4)
                         continue;
                     var phase = fields[1];
-                    var detail = phase == "control-activity" || phase == "control-target" || Reasons.Contains(fields[2])
+                    var detail = phase == "control-activity" || phase == "control-target" || phase == "fallback-online" || Reasons.Contains(fields[2])
                         ? fields[2] : "";
                     var attempt = 0;
                     if (fields.Length == 4)
@@ -434,7 +440,16 @@ namespace OpenComputerUseDesktop
                         NotifyChanged();
                     }
                     break;
+                case "proxy-config":
+                    ProxyConfigured = reason == "proxy-configured";
+                    break;
+                case "fallback-result":
+                    FallbackFailureReason = reason;
+                    break;
                 case "starting":
+                    ProxyConfigured = false;
+                    FallbackFailureReason = null;
+                    FallbackUrl = null;
                     ReconnectAttempt = 0;
                     SetState(LauncherMode.Starting, false, reason);
                     break;
@@ -444,9 +459,23 @@ namespace OpenComputerUseDesktop
                     break;
                 case "local-ready":
                 case "connecting":
+                    FallbackUrl = null;
                     SetState(LauncherMode.Connecting, true, reason);
                     break;
+                case "fallback-online":
+                    string fallback;
+                    if (!TunnelRecoverySettings.TryFallbackUrl(reason, out fallback)) break;
+                    FallbackUrl = fallback;
+                    ReconnectAttempt = 0;
+                    SetState(LauncherMode.Online, true, "fallback-online");
+                    break;
+                case "failed-waiting":
+                    FallbackUrl = null;
+                    ReconnectAttempt = attempt;
+                    SetState(LauncherMode.TunnelFailed, true, reason);
+                    break;
                 case "online":
+                    FallbackUrl = null;
                     ReconnectAttempt = 0;
                     SetState(LauncherMode.Online, true, "");
                     break;
@@ -458,6 +487,7 @@ namespace OpenComputerUseDesktop
                     SetState(LauncherMode.Reconnecting, true, "reclaiming");
                     break;
                 case "reconnecting":
+                    FallbackUrl = null;
                     if (attempt > 0)
                         ReconnectAttempt = attempt;
                     else if (ReconnectAttempt <= 0)
@@ -465,6 +495,7 @@ namespace OpenComputerUseDesktop
                     SetState(LauncherMode.Reconnecting, true, reason);
                     break;
                 case "stopping":
+                    FallbackUrl = null;
                     ReconnectAttempt = 0;
                     SetState(LauncherMode.Stopping, LocalReady, "");
                     break;
@@ -476,6 +507,7 @@ namespace OpenComputerUseDesktop
             if (current == run)
             {
                 current = null;
+                FallbackUrl = null;
                 ObservingExternal = false;
                 Activity = ControlActivity.Unavailable;
                 ControlTarget = "";
@@ -513,7 +545,7 @@ namespace OpenComputerUseDesktop
             watchdogRestarts.RemoveAll(at => now - at > WatchdogWindow);
             if (watchdogRestarts.Count >= MaxWatchdogRestarts)
                 return false;
-            var delaySeconds = Math.Min(30, 2 << watchdogRestarts.Count);
+            var delaySeconds = Math.Min(30, 2 << watchdogRestarts.Count) * (0.75 + 0.5 * watchdogJitter.NextDouble());
             watchdogRestarts.Add(now);
             restartPending = true;
             var generation = ++restartGeneration;
@@ -722,6 +754,7 @@ namespace OpenComputerUseDesktop
 
         public string ReadPublicUrl()
         {
+            if (Mode == LauncherMode.Online && !String.IsNullOrEmpty(FallbackUrl)) return FallbackUrl;
             if (!HasUrl)
                 throw new InvalidOperationException(I18n.T("address.url_unconfigured"));
             try

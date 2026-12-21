@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 import uvicorn
 
@@ -181,6 +182,11 @@ class FullAccessTokenStoreTests(unittest.IsolatedAsyncioTestCase):
                     "Accept": "application/json, text/event-stream",
                 })
                 self.assertEqual(st_pub_off, 403)
+                with patch("open_computeruse.tunnel_network.fallback_enabled", return_value=True):
+                    st_fallback_off, fallback_off = _req(port, "POST",
+                        "/_hub/admin/tunnel-extension/fallback-start", {}, {"Authorization": "Bearer hub-admin-secret"})
+                self.assertEqual(st_fallback_off, 403)
+                self.assertEqual(json.loads(fallback_off)["error"], "remote-disabled")
 
                 # 3. Enable remote switch via admin API -> public token allowed, local token still 401.
                 st_sw, body_sw = _req(port, "POST", "/_hub/admin/tokens/remote-switch",

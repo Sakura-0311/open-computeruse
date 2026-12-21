@@ -576,7 +576,8 @@ class BearerGate:
                 )
                 await JSONResponse(payload)(scope, receive, send)
                 return
-            if scope["path"] in {"/_hub/admin/tunnel-extension/start", "/_hub/admin/tunnel-extension/stop"}:
+            if scope["path"] in {"/_hub/admin/tunnel-extension/start", "/_hub/admin/tunnel-extension/stop",
+                                  "/_hub/admin/tunnel-extension/fallback-start", "/_hub/admin/tunnel-extension/fallback-stop"}:
                 action = scope["path"].rsplit("/", 1)[-1]
                 if self.admin_tunnel_extension_handler is None:
                     await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404)(scope, receive, send)
@@ -3639,6 +3640,8 @@ def create_app(
                 "ok": True,
                 "tunnel_extension": controls.tunnel_extension_status(),
                 "config": load_tunnel_extension_config(),
+                "remote_allowed": full_access_tokens is None or full_access_tokens.is_remote_allowed()[0],
+                "emergency_stopped": bool(controls.hub.summary().get("emergency_stopped")),
             }
         if action == "preflight":
             check = controls.tailscale_funnel.preflight()
@@ -3647,7 +3650,20 @@ def create_app(
                 "preflight": check.to_dict(),
                 "tunnel_extension": controls.tunnel_extension_status(),
             }
-        if action == "start":
+        if action in {"start", "fallback-start"}:
+            automatic = action == "fallback-start"
+            if automatic:
+                from .tunnel_network import fallback_enabled
+                if not fallback_enabled():
+                    return 403, {"ok": False, "error": "fallback-disabled"}
+                if controls.hub.summary().get("emergency_stopped"):
+                    return 403, {"ok": False, "error": "emergency-stopped"}
+                if full_access_tokens is not None and not full_access_tokens.is_remote_allowed()[0]:
+                    return 403, {"ok": False, "error": "remote-disabled"}
+                existing = controls.tunnel_extension_status()
+                if existing.get("funnel_running"):
+                    # Reuse, never take ownership of or replace a manual Funnel.
+                    return 200, {"ok": True, "tunnel_extension": existing}
             check = controls.tailscale_funnel.preflight()
             if not check.ok or not check.public_base_url:
                 state.audit("hub_tunnel_extension_start", "L0", "denied", 0, detail=check.code)
@@ -3658,7 +3674,10 @@ def create_app(
                     "tunnel_extension": controls.tunnel_extension_status(),
                 }
             cfg = load_tunnel_extension_config()
-            https_port = int(cfg.get("tailscale_funnel", {}).get("port", 443) or 443)
+            https_port = 443 if automatic else int(cfg.get("tailscale_funnel", {}).get("port", 443) or 443)
+            if automatic and not controls.tailscale_funnel.can_start_automatic():
+                state.audit("hub_tunnel_fallback_start", "L0", "denied", 0, detail="funnel-busy")
+                return 409, {"ok": False, "error": "funnel-busy"}
             try:
                 controls.tailscale_funnel.start(
                     port,
@@ -3667,6 +3686,9 @@ def create_app(
                     on_public_url=lambda u: controls.set_active_public_url(u, from_funnel=bool(u)),
                 )
             except Exception as exc:
+                if automatic:
+                    state.audit("hub_tunnel_fallback_start", "L0", "failed", 0, detail="funnel-failed")
+                    return 500, {"ok": False, "error": "funnel-failed"}
                 state.audit("hub_tunnel_extension_start", "L0", "failed", 0, detail=str(exc))
                 return 500, {
                     "ok": False,
@@ -3674,6 +3696,14 @@ def create_app(
                     "preflight": check.to_dict(),
                     "tunnel_extension": controls.tunnel_extension_status(),
                 }
+            controls._fallback_funnel_owned = automatic
+            if automatic:
+                # Recheck policy after preflight/start, which may have taken seconds.
+                if controls.hub.summary().get("emergency_stopped") or (full_access_tokens is not None and not full_access_tokens.is_remote_allowed()[0]):
+                    controls.tailscale_funnel.stop(on_public_url=controls.set_active_public_url)
+                    return 403, {"ok": False, "error": "remote-disabled"}
+                state.audit("hub_tunnel_fallback_start", "L0", "success", 0, detail="transient")
+                return 200, {"ok": True, "tunnel_extension": controls.tunnel_extension_status()}
             saved = save_tunnel_extension_config({
                 "mode": "tailscale_funnel",
                 "tailscale_funnel": {"enabled": True, "port": https_port},
@@ -3685,6 +3715,12 @@ def create_app(
                 "config": saved,
                 "tunnel_extension": controls.tunnel_extension_status(),
             }
+        if action == "fallback-stop":
+            # A launcher must never stop a manually enabled/upgraded Funnel.
+            if controls._fallback_funnel_owned:
+                controls.tailscale_funnel.stop(on_public_url=controls.set_active_public_url)
+                state.audit("hub_tunnel_fallback_stop", "L0", "success", 0)
+            return 200, {"ok": True, "tunnel_extension": controls.tunnel_extension_status()}
         if action == "stop":
             controls.tailscale_funnel.stop(on_public_url=controls.set_active_public_url)
             if keep_config:
