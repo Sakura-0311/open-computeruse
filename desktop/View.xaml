@@ -573,6 +573,10 @@
                                         Margin="8,0,0,0" Visibility="Collapsed" AutomationProperties.Name="一键安装环境">
                                     <TextBlock x:Name="InstallLabel" Text="一键安装环境"/>
                                 </Button>
+                                <Button x:Name="InstallLogButton" Style="{StaticResource GhostOnDark}"
+                                        Margin="8,0,0,0" Visibility="Collapsed" AutomationProperties.Name="查看安装日志">
+                                    <TextBlock x:Name="InstallLogLabel" Text="查看安装日志"/>
+                                </Button>
                             </WrapPanel>
                             <TextBlock x:Name="ControlStatus" Margin="0,8,0,0" FontSize="12" FontWeight="SemiBold"
                                        Foreground="#E8F2E6" Visibility="Collapsed" TextWrapping="Wrap"

@@ -633,5 +633,7 @@
   "bar.voice_mic_error": "Impossibile aprire il microfono.",
   "bar.voice_stt_failed": "Riconoscimento vocale non riuscito.",
   "bar.voice_empty": "Nessun parlato rilevato.",
-  "bar.voice_echo": "Trascritto. Modifica ed esegui o cancella."
+  "bar.voice_echo": "Trascritto. Modifica ed esegui o cancella.",
+  "action.view_install_log": "Apri log di installazione",
+  "explain.install_log_missing": "Nessun log di installazione trovato (install.log)."
 }

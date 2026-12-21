@@ -633,5 +633,7 @@
   "bar.voice_mic_error": "Не удалось открыть микрофон.",
   "bar.voice_stt_failed": "Ошибка распознавания речи.",
   "bar.voice_empty": "Речь не распознана.",
-  "bar.voice_echo": "Распознано. Измените и запустите или очистите."
+  "bar.voice_echo": "Распознано. Измените и запустите или очистите.",
+  "action.view_install_log": "Открыть журнал установки",
+  "explain.install_log_missing": "Журнал установки (install.log) ещё не создан."
 }

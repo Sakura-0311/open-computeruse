@@ -633,5 +633,7 @@
   "bar.voice_mic_error": "Could not open the microphone. Check device and permissions.",
   "bar.voice_stt_failed": "Speech recognition failed. Check settings and try again.",
   "bar.voice_empty": "No speech detected. Try again.",
-  "bar.voice_echo": "Transcribed. Edit and run, or clear to cancel."
+  "bar.voice_echo": "Transcribed. Edit and run, or clear to cancel.",
+  "action.view_install_log": "View install log",
+  "explain.install_log_missing": "No install log found yet (install.log)."
 }

@@ -633,5 +633,7 @@
   "bar.voice_mic_error": "无法打开麦克风，请检查录音设备与系统权限。",
   "bar.voice_stt_failed": "语音识别失败，请重试或检查配置。",
   "bar.voice_empty": "没有听清，请再说一次。",
-  "bar.voice_echo": "已识别，可修改后执行或清空取消"
+  "bar.voice_echo": "已识别，可修改后执行或清空取消",
+  "action.view_install_log": "查看安装日志",
+  "explain.install_log_missing": "暂无安装日志（install.log）。"
 }

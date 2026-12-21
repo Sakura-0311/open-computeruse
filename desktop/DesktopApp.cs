@@ -180,6 +180,8 @@ namespace OpenComputerUseDesktop
         private readonly Button control;
         private readonly Button installButton;
         private readonly TextBlock installLabel;
+        private readonly Button installLogButton;
+        private readonly TextBlock installLogLabel;
         private bool installInProgress;
         private readonly Button reveal;
         private readonly Button copy;
@@ -337,6 +339,8 @@ namespace OpenComputerUseDesktop
             control = Find<Button>("ControlButton");
             installButton = Find<Button>("InstallButton");
             installLabel = Find<TextBlock>("InstallLabel");
+            installLogButton = Find<Button>("InstallLogButton");
+            installLogLabel = Find<TextBlock>("InstallLogLabel");
             reveal = Find<Button>("RevealButton");
             copy = Find<Button>("CopyButton");
             authorization = Find<Button>("AuthorizationButton");
@@ -506,6 +510,7 @@ namespace OpenComputerUseDesktop
             action.Click += ToggleConnection;
             control.Click += ToggleControl;
             installButton.Click += InstallEnvironment;
+            installLogButton.Click += OpenInstallLog;
             reveal.Click += ToggleAddress;
             copy.Click += CopyAddress;
             authorization.Click += ShowAuthorizationSettings;
@@ -1486,6 +1491,11 @@ namespace OpenComputerUseDesktop
             installButton.IsEnabled = !closing && !installInProgress;
             installLabel.Text = I18n.T(installInProgress ? "action.installing_env" : "action.install_env");
             AutomationProperties.SetName(installButton, installLabel.Text);
+            var installLogPath = runtime.Root == null ? null : System.IO.Path.Combine(runtime.Root, ".state", "install.log");
+            var showInstallLog = idle && installLogPath != null && System.IO.File.Exists(installLogPath);
+            installLogButton.Visibility = showInstallLog ? Visibility.Visible : Visibility.Collapsed;
+            installLogLabel.Text = I18n.T("action.view_install_log");
+            AutomationProperties.SetName(installLogButton, installLogLabel.Text);
 
             UpdateControlActivity();
 
@@ -1521,6 +1531,7 @@ namespace OpenComputerUseDesktop
         private void UpdateFullAccessView()
         {
             installButton.Visibility = Visibility.Collapsed;
+            installLogButton.Visibility = Visibility.Collapsed;
             var state = fullAccess.Mode;
             var externalListener = state == FullAccessMode.Idle && fullAccess.IsPortListening;
             if (state == FullAccessMode.Running)
@@ -2006,6 +2017,25 @@ namespace OpenComputerUseDesktop
                         description.Text = I18n.T("explain.safe_install_failed");
                 }));
             });
+        }
+
+        private void OpenInstallLog(object sender, RoutedEventArgs e)
+        {
+            if (runtime.Root == null) return;
+            var logPath = System.IO.Path.Combine(runtime.Root, ".state", "install.log");
+            if (!System.IO.File.Exists(logPath))
+            {
+                description.Text = I18n.T("explain.install_log_missing");
+                return;
+            }
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(logPath) { UseShellExecute = true });
+            }
+            catch
+            {
+                description.Text = I18n.T("explain.install_log_missing");
+            }
         }
 
         private static bool IsUvAvailable()

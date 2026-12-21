@@ -633,5 +633,7 @@
   "bar.voice_mic_error": "マイクを開けません。権限と機器を確認してください。",
   "bar.voice_stt_failed": "音声認識に失敗しました。設定を確認してください。",
   "bar.voice_empty": "音声を検出できませんでした。",
-  "bar.voice_echo": "認識完了。編集して実行または消去できます。"
+  "bar.voice_echo": "認識完了。編集して実行または消去できます。",
+  "action.view_install_log": "インストールログを表示",
+  "explain.install_log_missing": "インストールログ（install.log）はまだありません。"
 }

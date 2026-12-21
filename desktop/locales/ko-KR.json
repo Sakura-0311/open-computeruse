@@ -633,5 +633,7 @@
   "bar.voice_mic_error": "마이크를 열 수 없습니다. 장치와 권한을 확인하세요.",
   "bar.voice_stt_failed": "음성 인식에 실패했습니다.",
   "bar.voice_empty": "음성이 감지되지 않았습니다.",
-  "bar.voice_echo": "인식됨. 수정 후 실행하거나 지워 취소할 수 있습니다."
+  "bar.voice_echo": "인식됨. 수정 후 실행하거나 지워 취소할 수 있습니다.",
+  "action.view_install_log": "설치 로그 보기",
+  "explain.install_log_missing": "설치 로그(install.log)가 아직 없습니다."
 }

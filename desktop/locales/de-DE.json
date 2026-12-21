@@ -633,5 +633,7 @@
   "bar.voice_mic_error": "Mikrofon konnte nicht geöffnet werden.",
   "bar.voice_stt_failed": "Spracherkennung fehlgeschlagen.",
   "bar.voice_empty": "Keine Sprache erkannt.",
-  "bar.voice_echo": "Erkannt. Bearbeiten und starten oder löschen."
+  "bar.voice_echo": "Erkannt. Bearbeiten und starten oder löschen.",
+  "action.view_install_log": "Installationslog öffnen",
+  "explain.install_log_missing": "Noch kein Installationslog vorhanden (install.log)."
 }

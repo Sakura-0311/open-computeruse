@@ -633,5 +633,7 @@
   "bar.voice_mic_error": "Impossible d'ouvrir le microphone.",
   "bar.voice_stt_failed": "Échec de la reconnaissance vocale.",
   "bar.voice_empty": "Aucune parole détectée.",
-  "bar.voice_echo": "Texte transcrit. Modifiez puis exécutez ou effacez."
+  "bar.voice_echo": "Texte transcrit. Modifiez puis exécutez ou effacez.",
+  "action.view_install_log": "Voir le journal d'installation",
+  "explain.install_log_missing": "Aucun journal d'installation trouvé (install.log)."
 }

@@ -633,5 +633,7 @@
   "bar.voice_mic_error": "無法開啟麥克風，請檢查錄音裝置與系統權限。",
   "bar.voice_stt_failed": "語音辨識失敗，請重試或檢查設定。",
   "bar.voice_empty": "沒有聽清楚，請再說一次。",
-  "bar.voice_echo": "已辨識，可修改後執行或清空取消"
+  "bar.voice_echo": "已辨識，可修改後執行或清空取消",
+  "action.view_install_log": "查看安裝日誌",
+  "explain.install_log_missing": "暫無安裝日誌（install.log）。"
 }
