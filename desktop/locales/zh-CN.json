@@ -776,7 +776,7 @@
   "tabs.full_off": "完全访问模式插件已关闭",
   "tabs.host_ready": "Native Host 已准备好。请在所选浏览器安装或加载随附扩展；桥接连通后才能配对。",
   "ego.title": "隔离浏览器后端",
-  "ego.help": "默认使用内置浏览器。EgoLite 可选、处于实验阶段；OCU 当前仅暴露受限只读能力，不是任意网页操控。不迁移浏览器数据。 仅固定离线合成 QA 测试页 ocu://ego-probe 支持只读快照，不支持普通网址导航和任何网页写入。",
+  "ego.help": "默认使用内置浏览器。实验性 EgoLite 支持固定离线 QA 测试页 ocu://ego-probe 的只读快照，以及经 ocu://ego-manual-read/<精确白名单主机> 的实验性手动 HTTPS 标题/Origin 回执。独立 Space 交给用户手动导航；显式接管时须通过本地 L3 逐次确认，仅获经过脱敏的 Origin 和标题，再把控制权还给用户。禁止普通自动导航、读取网页正文/框架内容或写入。关闭/禁用立即撤销 OCU 权限，用户控制的 Space 可能保持打开。不迁移浏览器数据。",
   "ego.builtin": "内置浏览器",
   "ego.external": "EgoLite（实验）",
   "ego.install": "打开官方安装网站",
@@ -790,5 +790,6 @@
   "ego.disabled_feedback": "EgoLite 已关闭，选用内置浏览器。",
   "ego.failed": "无法保存或核验配置，请检查运行环境和设置。",
   "tabs.browser_missing": "未检测到所选浏览器。",
-  "tabs.registration_failed": "Native Host 自动准备失败，请检查配置并手动注册。"
+  "tabs.registration_failed": "Native Host 自动准备失败，请检查配置并手动注册。",
+  "tabs.bundle_missing": "随附的浏览器扩展缺失，请先修复本地安装包，再手动设置浏览器。"
 }

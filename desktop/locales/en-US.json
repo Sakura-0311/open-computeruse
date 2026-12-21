@@ -776,7 +776,7 @@
   "tabs.full_off": "Plugin in Full Access is disabled",
   "tabs.host_ready": "Native Host ready. Install/load the bundled extension in the selected browser; pairing requires a live connection.",
   "ego.title": "Isolated browser backend",
-  "ego.help": "Built-in is the default. EgoLite is optional and experimental; OCU currently exposes a restricted read-only capability only, not arbitrary webpage control. No browser data is imported. Only the synthetic offline QA page ocu://ego-probe supports read-only snapshots; general URL navigation and all writes are unsupported.",
+  "ego.help": "Built-in is the default. Experimental EgoLite supports read-only snapshots on the fixed offline QA page ocu://ego-probe, plus an experimental manual HTTPS title/origin receipt via ocu://ego-manual-read/<exact-allowlisted-host>. A dedicated Space is handed to the user for manual navigation; explicit local L3 reclaim authorizes only sanitized origin and title, then returns control to the user. No ordinary automated navigation, page content, frames or writes. Disable/close revokes OCU access immediately; a user-controlled Space may remain open. No browser data is imported.",
   "ego.builtin": "Built-in browser",
   "ego.external": "EgoLite (experimental)",
   "ego.install": "Official installer website",
@@ -790,5 +790,6 @@
   "ego.disabled_feedback": "EgoLite disabled. Built-in backend selected.",
   "ego.failed": "Unable to save or verify configuration; check the runtime and settings.",
   "tabs.browser_missing": "Selected browser not detected.",
-  "tabs.registration_failed": "Automatic Native Host preparation failed. Check the configuration and register manually."
+  "tabs.registration_failed": "Automatic Native Host preparation failed. Check the configuration and register manually.",
+  "tabs.bundle_missing": "The bundled browser extension is missing. Repair the local package before manual browser setup."
 }

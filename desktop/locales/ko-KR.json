@@ -776,7 +776,7 @@
   "tabs.full_off": "전체 접근 확장 꺼짐",
   "tabs.host_ready": "Native Host 준비 완료. 선택한 브라우저에서 포함된 확장을 설치하거나 로드하세요. 연결 후 페어링할 수 있습니다.",
   "ego.title": "격리 브라우저 백엔드",
-  "ego.help": "내장 브라우저가 기본값입니다. EgoLite는 선택적 실험 기능이며 OCU는 현재 제한된 읽기 전용 기능만 제공하고 임의 페이지 조작은 제공하지 않습니다. 브라우저 데이터는 가져오지 않습니다. 고정 오프라인 합성 QA 페이지 ocu://ego-probe 에서만 읽기 전용 스냅샷을 지원하며 일반 URL 탐색 및 모든 쓰기는 지원하지 않습니다.",
+  "ego.help": "내장 브라우저가 기본입니다. 실험적인 EgoLite는 고정 오프라인 QA 페이지 ocu://ego-probe 의 읽기 전용 스냅샷과 ocu://ego-manual-read/<허용 목록의 정확한 호스트> 를 통한 실험적 수동 HTTPS 제목/Origin 확인을 제공합니다. 전용 Space를 사용자에게 넘겨 수동 탐색하게 하고, 명시적으로 다시 가져올 때 로컬 L3 확인을 매번 거쳐 정제된 Origin과 제목만 받은 다음 제어를 돌려줍니다. 일반 자동 탐색, 페이지 본문/프레임 읽기, 쓰기는 지원하지 않습니다. 닫기/비활성화는 OCU 접근을 즉시 철회하며 사용자 제어 Space는 열린 상태일 수 있습니다. 브라우저 데이터는 가져오지 않습니다.",
   "ego.builtin": "내장 브라우저",
   "ego.external": "EgoLite(실험)",
   "ego.install": "공식 설치 웹사이트",
@@ -790,5 +790,6 @@
   "ego.disabled_feedback": "EgoLite 끄고 내장 브라우저 선택됨.",
   "ego.failed": "설정을 저장 또는 검증할 수 없습니다. 런타임 및 설정을 확인하세요.",
   "tabs.browser_missing": "선택한 브라우저가 감지되지 않았습니다.",
-  "tabs.registration_failed": "Native Host 자동 준비에 실패했습니다. 설정을 확인하고 수동으로 등록하세요."
+  "tabs.registration_failed": "Native Host 자동 준비에 실패했습니다. 설정을 확인하고 수동으로 등록하세요.",
+  "tabs.bundle_missing": "포함된 브라우저 확장이 없습니다. 수동 브라우저 설정 전 로컬 패키지를 복구하세요."
 }

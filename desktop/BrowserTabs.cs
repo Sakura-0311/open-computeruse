@@ -179,6 +179,8 @@ namespace OpenComputerUseDesktop
                 Find<TextBlock>("TabHostStatus").Text = I18n.T("tabs.browser_missing");
             else if (String.Equals(autoError as string, "registration_failed", StringComparison.Ordinal))
                 Find<TextBlock>("TabHostStatus").Text = I18n.T("tabs.registration_failed");
+            else if (state.ContainsKey("extension_present") && !TabFlag(state, "extension_present"))
+                Find<TextBlock>("TabHostStatus").Text = I18n.T("tabs.bundle_missing");
             else if (TabFlag(state, "host") && !connected)
                 Find<TextBlock>("TabHostStatus").Text = I18n.T("tabs.host_ready");
             var reason = missing.Count > 0 ? I18n.T("tabs.missing") + " " + String.Join(", ", missing)

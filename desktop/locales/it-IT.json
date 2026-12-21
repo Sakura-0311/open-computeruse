@@ -776,7 +776,7 @@
   "tabs.full_off": "Estensione in accesso completo disattivata",
   "tabs.host_ready": "Native Host pronto. Installa o carica l’estensione inclusa nel browser selezionato; l’associazione richiede una connessione attiva.",
   "ego.title": "Backend del browser isolato",
-  "ego.help": "Il browser integrato è l’impostazione predefinita. EgoLite è opzionale e sperimentale; OCU offre attualmente solo capacità limitate di lettura, non il controllo arbitrario delle pagine. Nessun dato del browser viene importato. Solo la pagina QA sintetica offline ocu://ego-probe consente snapshot in sola lettura; navigazione verso URL generici e scrittura non sono supportate.",
+  "ego.help": "Il browser integrato è predefinito. EgoLite sperimentale consente snapshot in sola lettura della pagina QA offline fissa ocu://ego-probe e una ricevuta sperimentale di titolo/origine HTTPS manuale tramite ocu://ego-manual-read/<host esatto consentito>. Uno Space dedicato viene affidato all’utente per navigazione manuale; la ripresa esplicita richiede conferma L3 locale per ogni lettura, ottiene solo origine e titolo sanificati e restituisce il controllo all’utente. Nessuna navigazione automatizzata ordinaria, lettura di contenuti/frame o scrittura. Chiudere/disattivare revoca subito l’accesso OCU; lo Space a controllo utente può restare aperto. Nessun dato del browser viene importato.",
   "ego.builtin": "Browser integrato",
   "ego.external": "EgoLite (sperimentale)",
   "ego.install": "Sito ufficiale di installazione",
@@ -790,5 +790,6 @@
   "ego.disabled_feedback": "EgoLite disattivato; browser integrato selezionato.",
   "ego.failed": "Impossibile salvare o verificare la configurazione; controlla runtime e impostazioni.",
   "tabs.browser_missing": "Browser selezionato non rilevato.",
-  "tabs.registration_failed": "Preparazione automatica del Native Host non riuscita. Verifica la configurazione e registralo manualmente."
+  "tabs.registration_failed": "Preparazione automatica del Native Host non riuscita. Verifica la configurazione e registralo manualmente.",
+  "tabs.bundle_missing": "Manca l’estensione del browser inclusa. Ripara il pacchetto locale prima della configurazione manuale."
 }

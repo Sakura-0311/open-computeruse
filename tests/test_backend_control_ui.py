@@ -33,6 +33,7 @@ class BackendControlUiTests(unittest.TestCase):
             self.assertIn("CDP", data["ego.warning"])
             self.assertIn("OCU", data["ego.warning"])
             self.assertIn("ocu://ego-probe", data["ego.help"])
+            self.assertIn("ocu://ego-manual-read/", data["ego.help"])
         src = (DESKTOP / "EgoBackendSettings.cs").read_text(encoding="utf-8")
         self.assertIn("MessageBoxResult.No", src)
         self.assertIn("File.Replace(tmp, path, null)", src)
