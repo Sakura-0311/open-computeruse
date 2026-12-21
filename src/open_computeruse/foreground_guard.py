@@ -20,6 +20,9 @@ class InputTarget:
 input_target: ContextVar[InputTarget | None] = ContextVar("input_target", default=None)
 
 
+current_step = ContextVar("current_step", default=None)
+
+
 class Takeover:
     def __init__(self, x: int, y: int):
         self.origin = (x, y)
@@ -30,6 +33,10 @@ class Takeover:
         if injected:
             self.origin = (x, y)
         elif dx * dx + dy * dy > 25 * 25:
+            self.interrupted.set()
+
+    def button_or_key(self, *, injected: bool) -> None:
+        if not injected:
             self.interrupted.set()
 
     def escape(self, *, injected: bool) -> None:
@@ -60,7 +67,14 @@ def _api(dll, name, result, *args):
 
 if os.name == "nt":
     _HOOK = ct.WINFUNCTYPE(ct.c_ssize_t, ct.c_int, wt.WPARAM, wt.LPARAM)
+    _WIN_EVENT = ct.WINFUNCTYPE(None, wt.HANDLE, wt.DWORD, wt.HWND, wt.LONG, wt.LONG, wt.DWORD, wt.DWORD)
     _user = ct.WinDLL("user32", use_last_error=True)
+    _watch = _api(_user, "SetWinEventHook", wt.HANDLE, wt.DWORD, wt.DWORD, wt.HMODULE,
+                  _WIN_EVENT, wt.DWORD, wt.DWORD, wt.DWORD)
+    _unwatch = _api(_user, "UnhookWinEvent", wt.BOOL, wt.HANDLE)
+    _foreground = _api(_user, "GetForegroundWindow", wt.HWND)
+    _hit = _api(_user, "WindowFromPoint", wt.HWND, wt.POINT)
+    _root = _api(_user, "GetAncestor", wt.HWND, wt.HWND, wt.UINT)
     _kernel = ct.WinDLL("kernel32", use_last_error=True)
     _install = _api(_user, "SetWindowsHookExW", wt.HANDLE, ct.c_int, _HOOK, wt.HINSTANCE, wt.DWORD)
     _unhook = _api(_user, "UnhookWindowsHookEx", wt.BOOL, wt.HANDLE)
@@ -104,7 +118,11 @@ def _border(rect: tuple[int, int, int, int]):
 
 
 class ForegroundGuard:
-    def __init__(self, rect: tuple[int, int, int, int], *, overlay: bool = True):
+    def __init__(self, rect: tuple[int, int, int, int], *, overlay: bool = True, target_hwnd=None):
+        self.target_hwnd = target_hwnd
+        self.dialog = None
+        self.changed = Event()
+        self.started_input = False
         point = wt.POINT()
         if not _cursor(ct.byref(point)):
             raise OSError("Could not read the local pointer.")
@@ -146,11 +164,33 @@ class ForegroundGuard:
         previous_dpi = _dpi(wt.HANDLE(-4))  # PER_MONITOR_AWARE_V2
         hooks, windows = [], []
 
+        watches = []
+
+        @_WIN_EVENT
+        def changed(hook, kind, hwnd, obj, child, thread, when):
+            if not hwnd:
+                return
+            if kind == 3 and hwnd not in (self.target_hwnd, self.dialog):
+                self.changed.set()
+            if kind == 0x800B and hwnd == self.target_hwnd and obj == 0:
+                self.changed.set()
+            if kind == 0x8005 and not self.started_input and not self.dialog:
+                if _root(hwnd, 2) == self.target_hwnd:
+                    self.changed.set()
+
         @_HOOK
         def mouse(code, message, data):
-            if code == 0 and message == 0x0200:  # WM_MOUSEMOVE
+            if code == 0:
                 event = ct.cast(data, ct.POINTER(_MouseHook)).contents
-                self.takeover.mouse(event.point.x, event.point.y, injected=bool(event.flags & 3))
+                injected = bool(event.flags & 3)
+                # Moving to the approval dialog and answering it are part of confirmation.
+                if message == 0x0200:
+                    if not self.dialog:
+                        self.takeover.mouse(event.point.x, event.point.y, injected=injected)
+                elif message in {0x201, 0x204, 0x207, 0x20A, 0x20B, 0x20E}:
+                    if not (self.dialog and message == 0x201 and _foreground() == self.dialog
+                            and _root(_hit(event.point), 2) == self.dialog):
+                        self.takeover.button_or_key(injected=injected)
                 if self.interrupted.is_set():
                     _quit(0)
             return _next(None, code, message, data)
@@ -159,10 +199,9 @@ class ForegroundGuard:
         def keyboard(code, message, data):
             if code == 0 and message in {0x0100, 0x0104}:  # Key down and system key down
                 event = ct.cast(data, ct.POINTER(_KeyHook)).contents
-                if event.key == 0x1B:  # Escape
-                    self.takeover.escape(injected=bool(event.flags & 0x12))
-                    if self.interrupted.is_set():
-                        _quit(0)
+                self.takeover.button_or_key(injected=bool(event.flags & 0x12))
+                if self.interrupted.is_set():
+                    _quit(0)
             return _next(None, code, message, data)
 
         try:
@@ -174,6 +213,12 @@ class ForegroundGuard:
                 if not hook:
                     return
                 hooks.append(hook)
+            if self.target_hwnd:
+                for kind in (3, 0x8005, 0x800B):  # Foreground, keyboard focus, window geometry.
+                    watch = _watch(kind, kind, None, changed, 0, 0, 2)  # Ignore our own approval dialog.
+                    if not watch:
+                        return
+                    watches.append(watch)
             for geometry in _border(self._rect) if self._overlay else ():
                 # TOOLWINDOW | NOACTIVATE | LAYERED | TRANSPARENT; popup, black static rectangle.
                 hwnd = _create(0x080800A0, "STATIC", "", 0x80000004, *geometry, None, None, module, None)
@@ -187,6 +232,8 @@ class ForegroundGuard:
             while self._ok and not self._closing.is_set() and _get(ct.byref(msg), None, 0, 0) > 0:
                 _dispatch(ct.byref(msg))
         finally:
+            for watch in watches:
+                _unwatch(watch)
             for hook in reversed(hooks):
                 _unhook(hook)
             for hwnd in reversed(windows):

@@ -215,6 +215,7 @@ namespace OpenComputerUseDesktop
         private readonly TextBlock localAgentEmptyText;
         private readonly TextBlock localAgentFeedback;
         private readonly Button localAgentRefreshButton;
+        private TextBar textBar;
         private readonly Button agentTransportStdioButton;
         private readonly Button agentTransportHttpButton;
         private LocalAgentTransport selectedAgentTransport = LocalAgentTransport.Stdio;
@@ -473,6 +474,14 @@ namespace OpenComputerUseDesktop
             RefreshLocalAgents(true);
 
             Find<Button>("DoubaoCopyButton").Click += delegate { CopyDoubaoConnection(); };
+            Find<Button>("TextBarButton").Click += delegate {
+                if (textBar == null) {
+                    textBar = new TextBar();
+                    textBar.Closed += delegate { textBar = null; };
+                    textBar.Show();
+                }
+                else textBar.Activate();
+            };
             localAgentRefreshButton.Click += delegate { RefreshLocalAgents(true); };
             agentTransportStdioButton.Click += delegate { SetAgentTransport(LocalAgentTransport.Stdio); };
             agentTransportHttpButton.Click += delegate { SetAgentTransport(LocalAgentTransport.LocalHttp); };
@@ -662,6 +671,7 @@ namespace OpenComputerUseDesktop
             Find<TextBlock>("BarLocalLabel").Text = I18n.T("tile.local_label");
             Find<TextBlock>("BarTunnelLabel").Text = I18n.T("tile.tunnel_label");
             Find<TextBlock>("BarEntryLabel").Text = I18n.T("bar.entry");
+            Find<TextBlock>("TextBarLabel").Text = I18n.T("bar.title");
             Find<TextBlock>("LocalAgentTitle").Text = I18n.T("agent.title");
             Find<TextBlock>("LocalAgentHint").Text = I18n.T("agent.hint");
             Find<TextBlock>("LocalAgentRefreshLabel").Text = I18n.T("agent.refresh");
@@ -2374,7 +2384,7 @@ namespace OpenComputerUseDesktop
             return System.IO.Path.Combine(AppPaths.GetUserDataDir(), "hub-runtime.json");
         }
 
-        private static bool TryReadHubEndpoint(out int port, out string token)
+        internal static bool TryReadHubEndpoint(out int port, out string token)
         {
             port = 0;
             token = null;

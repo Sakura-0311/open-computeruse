@@ -40,7 +40,7 @@ from .desktop_auth import (
     AUTHORIZATION_ACTIONS, MCP_ACTIONS, WINDOW_ACTIONS, AuthorizationPolicy, ClientScope, DesktopAuthorizationError,
     DesktopTransport, WindowGrant, WindowGrants, window_identity,
 )
-from .foreground_guard import InputTarget, input_target
+from .foreground_guard import InputTarget, current_step, input_target
 from .input_devices import (
     ActionRejected, NUMPAD_KEYS, button_events, drag_events, key_sequence, parse_key, scroll_events, send_input,
     text_events, user32,
@@ -320,6 +320,10 @@ class Desktop:
         if self.hub is None:
             return
         caller_id, skey = self._caller_identity()
+        step = current_step.get()
+        if step is not None and step.locked:
+            step.check_lock()
+            return
         outcome = self.hub.try_acquire_lock(
             resource="foreground_input",
             agent_id=caller_id,
@@ -327,6 +331,8 @@ class Desktop:
             ttl_s=15,
             implicit=True,
         )
+        if step is not None and outcome.get("ok"):
+            step.locked = True
         if not outcome.get("ok"):
             code = "emergency_stop" if outcome.get("error_code") == "EMERGENCY_STOP" else "LOCK_HELD"
             raise ActionRejected(
@@ -343,6 +349,8 @@ class Desktop:
         self._request.high_risk_approval = value
 
     def require_running(self) -> None:
+        if step := current_step.get():
+            step.check()
         batch = current_batch.get()
         if batch is not None:
             batch.check()
@@ -372,6 +380,8 @@ class Desktop:
 
     def _approval_interrupted(self) -> bool:
         batch = current_batch.get()
+        if step := current_step.get():
+            return step.interrupted()
         return self.stopped.is_set() or self.cancelled.is_set() or (batch is not None and not batch.remaining())
 
     def require_scope(self, scope: str) -> None:
@@ -1059,7 +1069,7 @@ class Desktop:
         grant = self._grant(lease)
         window = self.observer.foreground_window()
         if not window or window_identity(window) != window_identity(grant.window):
-            if self.full_access is not None:
+            if not grant.background or self.full_access is not None:
                 grant.observation = grant.semantic_observation = grant.uia_snapshot = None
             target = self.observer.window_info(grant.window["hwnd"])
             if not target or window_identity(target) != window_identity(grant.window):
@@ -1482,6 +1492,7 @@ class Desktop:
         if window["rect"] != after["rect"] or window.get("dpi") != after.get("dpi") or window["title"] != after["title"]:
             raise ActionRejected("The window moved during capture. Capture a new observation.", code="stale_observation")
         snapshot = secrets.token_urlsafe(18)
+        self._grant(lease).semantic_observation = None
         self._grant(lease).observation = {
             "id": snapshot, "time": time.monotonic(), "window": after,
             "image": png, "rect": metadata["rect"], "scope": metadata.get("scope"), "metadata": metadata,
@@ -1553,9 +1564,12 @@ class Desktop:
                 element = {**element, "element_ref": ref}
             annotated.append(element)
         state = {**state, "elements": annotated}
+        semantic = {"element_refs": refs, "time": time.monotonic(), "window": window,
+                    "focus": focus_identity(state.get("focused_element") or {})}
         if not include_screenshot:
             self._same_target(lease, window)
-            self._grant(lease).semantic_observation = {"element_refs": refs}
+            self._grant(lease).observation = None
+            self._grant(lease).semantic_observation = semantic
             return None, {"accessibility": state}
         image, observation = self.screenshot(lease)
         self._same_target(lease, window)
@@ -1563,7 +1577,8 @@ class Desktop:
         saved["elements"] = tuple(state["elements"])
         saved["element_refs"] = refs
         saved["weak_uia"] = weak_uia_window(state["window"], state["elements"])
-        grant.semantic_observation = {"element_refs": refs}
+        saved["focus"] = semantic["focus"]
+        grant.semantic_observation = semantic
         return image, {**observation, "accessibility": state}
 
     def focus_element(self, lease: str, runtime_id: list[int]) -> dict:
@@ -1770,7 +1785,7 @@ class Desktop:
                 raise ActionRejected("Use an element reference without other selectors.")
             saved = grant.semantic_observation
             refs = (saved or {}).get("element_refs", {})
-            matched_control = refs.get(element_ref)
+            matched_control = refs.get(element_ref) if saved and time.monotonic() - saved["time"] <= 20 else None
             if matched_control is None:
                 raise ActionRejected("Choose a reference from the latest observation for this lease.", code="stale_observation")
             runtime_id = matched_control.get("runtime_id")
@@ -1833,7 +1848,17 @@ class Desktop:
                 expected = choices[index] if index < len(choices) else None
             if expected is None or (observation is not None and saved["id"] != observation):
                 raise ActionRejected("Choose a reference from the latest observation for this lease.", code="stale_observation")
+            if time.monotonic() - saved["time"] > 20:
+                raise ActionRejected("Observe the window again.", code="stale_observation")
+            self._same_geometry(saved["window"], window)
+            if saved.get("focus") and any(saved["focus"]):
+                if focus_identity(self.observer.focused_element(window["hwnd"]) or {}) != saved["focus"]:
+                    grant.observation = grant.semantic_observation = None
+                    raise ActionRejected("Keyboard focus changed.", code="stale_observation")
             runtime_id = expected["runtime_id"]
+            if current_step.get() is not None:
+                # Keep this click inside the same interruptible input path as a coordinate click.
+                return self._click_observed_element(lease, window, runtime_id, observation)
         if runtime_id is None:
             if observation is not None:
                 raise ActionRejected("Use a runtime ID or element reference with an observation token.")
@@ -2598,6 +2623,8 @@ class Desktop:
                 commit()
             return
 
+        if step := current_step.get():
+            commit = step.commit
         token = input_target.set(InputTarget(tuple(window["rect"]), validate, chunk, commit))
         try:
             send_input(events)
@@ -2685,7 +2712,11 @@ class Desktop:
                 mac_action=mac_action, mac_point=(x, y),
             )
             return
-        if not user32.SetPhysicalCursorPos(x, y):
+        if step := current_step.get():
+            moved = step.position(x, y, user32.SetPhysicalCursorPos)
+        else:
+            moved = user32.SetPhysicalCursorPos(x, y)
+        if not moved:
             raise ActionRejected("Windows rejected the mouse position.", code="input_not_delivered")
         if confirm_point is not None and not confirm_point():
             raise ActionRejected("The control under the pointer changed after moving to it.", code="control_changed")

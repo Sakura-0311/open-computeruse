@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import Literal
 
 from . import BRAND_NAME, SERVER_NAME
+from .foreground_guard import current_step
 
 
 STOP_HOTKEY_LABEL = "Ctrl+Alt+F11"
@@ -182,12 +183,16 @@ def _show_confirmation(
         if not user32.EndDialog(hwnd, result):
             closing = False
 
+    step = current_step.get()
+
     @dialog_proc_type
     def on_dialog(hwnd, message, wparam, lparam):
         nonlocal activated
         if closing:
             return 0
         try:
+            if message == _WM_INITDIALOG and step is not None:
+                step.dialog(hwnd)
             if cancelled is not None and cancelled():
                 finish(hwnd, _CANCEL)
                 return 1
@@ -228,7 +233,11 @@ def _show_confirmation(
     template = ctypes.create_string_buffer(_dialog_template(summary, application=application, allow_remember=allow_remember))
     # A modal owner makes Windows restore the original application naturally on
     # dismissal. The caller retains responsibility for revalidating its target.
-    return user32.DialogBoxIndirectParamW(None, template, owner, on_dialog, 0)
+    try:
+        return user32.DialogBoxIndirectParamW(None, template, owner, on_dialog, 0)
+    finally:
+        if step is not None:
+            step.dialog(None)
 
 
 class _Message(ctypes.Structure):

@@ -327,7 +327,7 @@ class BearerGate:
                  admin_tunnel_extension_handler=None,
                  admin_emergency_stop_handler=None,
                  admin_swarm_pause_handler=None,
-                 admin_tokens_handler=None,
+                 admin_tokens_handler=None, text_steps=None,
                  full_access_tokens=None,
                  transport_security: TransportSecuritySettings | None = None,
                  default_public_mcp_url: str | None = None):
@@ -363,6 +363,7 @@ class BearerGate:
         self.admin_emergency_stop_handler = admin_emergency_stop_handler
         self.admin_swarm_pause_handler = admin_swarm_pause_handler
         self.admin_tokens_handler = admin_tokens_handler
+        self.text_steps = text_steps
         self.full_access_tokens = full_access_tokens
         self.transport_security = transport_security
         self.default_public_mcp_url = default_public_mcp_url or (oauth.endpoints.public_mcp_url if oauth is not None else None)
@@ -523,6 +524,31 @@ class BearerGate:
                 return
             if method != "POST":
                 await Response(status_code=405)(scope, receive, send)
+                return
+            if scope["path"] == "/_hub/admin/text-step":
+                if self.text_steps is None or self.full_access is not None or self.client_credentials:
+                    await Response(status_code=403)(scope, receive, send)
+                    return
+                raw = bytearray()
+                while True:
+                    event = await receive()
+                    if event["type"] != "http.request":
+                        return
+                    raw.extend(event.get("body", b""))
+                    if len(raw) > 4096:
+                        await Response(status_code=413)(scope, receive, send)
+                        return
+                    if not event.get("more_body"):
+                        break
+                try:
+                    command = json.loads(raw)
+                    if not isinstance(command, dict):
+                        raise ValueError
+                except (ValueError, RecursionError):
+                    await Response(status_code=400)(scope, receive, send)
+                    return
+                payload = await self.text_steps.handle(command)
+                await JSONResponse(payload, headers={"Cache-Control": "no-store"})(scope, receive, send)
                 return
             if scope["path"] == "/_hub/admin/release-all-locks":
                 payload = self.admin_release_locks_handler() if self.admin_release_locks_handler else {"ok": True, "released": 0}
@@ -3649,13 +3675,18 @@ def create_app(
             }
         return 404, {"ok": False, "error": "unknown_action"}
 
+    text_steps = None
+    if os.name == "nt" and hub_local_token and full_access is None:
+        from .text_step import TextSteps
+        text_steps = TextSteps(controls)
+
     gate = BearerGate(
         transport, google_transport, state.token() if full_access is None else "", hosts, origins,
         controls.close_desktop_transport,
         trace=trace, connector_status=state.update_connector_status,
         client_credentials=state.client_token if state.config.get("require_distinct_client_credentials") is True else None,
         trace_tools=traced_tools, full_access=full_access, tab_bridge=controls.tab_bridge,
-        oauth=oauth, hub_local_token=hub_local_token,
+        oauth=oauth, hub_local_token=hub_local_token, text_steps=text_steps,
         admin_status_handler=admin_status, admin_release_locks_handler=admin_release_locks,
         admin_cancel_dispatches_handler=admin_cancel_dispatches,
         admin_public_url_handler=admin_public_url,

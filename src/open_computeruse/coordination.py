@@ -778,6 +778,18 @@ class CoordinationHub:
             self._notify_all_lock_waiters_locked()
             return {"ok": True, "released": True, "resource": canonical, "holder_agent_id": agent_id}
 
+    def deliver_foreground(self, owner: str, session: str, deliver):
+        """Keep another client from taking the lease between the last check and one input batch."""
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                "UPDATE locks SET renewed_at = ? WHERE resource = 'foreground_input' "
+                "AND holder_agent_id = ? AND owner_session = ? AND expires_at > ? RETURNING expires_at",
+                (time.time(), owner, session, time.time()),
+            ).fetchone()
+            if not row or row[0] <= time.time() or self._emergency_stopped:
+                raise PermissionError("The foreground lease is no longer owned by this session.")
+            return deliver()
+
     def release_implicit_locks(self, agent_id: str | None = None, *, resource: str = "foreground_input") -> int:
         now = time.time()
         with self._lock:

@@ -665,10 +665,16 @@
                                         <TextBlock x:Name="LocalAgentHint" Text="自动检测本地 Agent。选择连接方式后开启对应开关。"
                                                    FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                     </StackPanel>
-                                    <Button x:Name="LocalAgentRefreshButton" Grid.Column="1" Style="{StaticResource SmallActionButton}"
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                        <Button x:Name="TextBarButton" Style="{StaticResource SmallActionButton}"
+                                                Padding="12,4" MinHeight="34" Margin="0,0,6,0">
+                                            <TextBlock x:Name="TextBarLabel" Text="文本悬浮栏" FontSize="12"/>
+                                        </Button>
+                                    <Button x:Name="LocalAgentRefreshButton" Style="{StaticResource SmallActionButton}"
                                             MinHeight="34" Padding="12,4,12,4" VerticalAlignment="Top">
                                         <TextBlock x:Name="LocalAgentRefreshLabel" Text="刷新" FontSize="12"/>
                                     </Button>
+                                    </StackPanel>
                                 </Grid>
                                 <Grid Margin="0,10,0,0">
                                     <Grid.ColumnDefinitions>
