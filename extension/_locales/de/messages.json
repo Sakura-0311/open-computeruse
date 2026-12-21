@@ -1,0 +1,50 @@
+{
+  "title": {
+    "message": "Erweiterung für echte Tabs"
+  },
+  "register": {
+    "message": "Native Host registrieren"
+  },
+  "missing": {
+    "message": "Fehlt oder ungültig"
+  },
+  "service": {
+    "message": "Dienst in diesem Modus starten oder neu starten"
+  },
+  "connected": {
+    "message": "Brücke verbunden"
+  },
+  "offline": {
+    "message": "Brücke getrennt"
+  },
+  "manual": {
+    "message": "Manuell getrennt"
+  },
+  "starting": {
+    "message": "Verbindung läuft"
+  },
+  "disconnect": {
+    "message": "Trennen"
+  },
+  "reconnect": {
+    "message": "Neu verbinden"
+  },
+  "pairing": {
+    "message": "Manuell koppeln"
+  },
+  "code": {
+    "message": "Einmalcode"
+  },
+  "pair": {
+    "message": "Tab koppeln"
+  },
+  "paired": {
+    "message": "Tab gekoppelt"
+  },
+  "none": {
+    "message": "Kein Tab gekoppelt"
+  },
+  "denied": {
+    "message": "Website, Tab und Code prüfen."
+  }
+}

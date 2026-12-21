@@ -1,0 +1,50 @@
+{
+  "title": {
+    "message": "실제 탭 확장 프로그램"
+  },
+  "register": {
+    "message": "Native Host 등록"
+  },
+  "missing": {
+    "message": "누락 또는 오류"
+  },
+  "service": {
+    "message": "현재 모드에서 서비스를 시작하거나 다시 시작하세요"
+  },
+  "connected": {
+    "message": "브리지 연결됨"
+  },
+  "offline": {
+    "message": "브리지 연결 끊김"
+  },
+  "manual": {
+    "message": "수동 연결 해제"
+  },
+  "starting": {
+    "message": "연결 중"
+  },
+  "disconnect": {
+    "message": "연결 해제"
+  },
+  "reconnect": {
+    "message": "다시 연결"
+  },
+  "pairing": {
+    "message": "수동 페어링"
+  },
+  "code": {
+    "message": "일회용 코드"
+  },
+  "pair": {
+    "message": "현재 탭 페어링"
+  },
+  "paired": {
+    "message": "페어링됨"
+  },
+  "none": {
+    "message": "페어링된 탭 없음"
+  },
+  "denied": {
+    "message": "사이트와 탭, 코드를 확인하세요."
+  }
+}

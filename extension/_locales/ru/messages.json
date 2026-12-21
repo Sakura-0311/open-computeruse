@@ -1,0 +1,50 @@
+{
+  "title": {
+    "message": "Расширение для вкладок"
+  },
+  "register": {
+    "message": "Регистрация Native Host"
+  },
+  "missing": {
+    "message": "Отсутствует или неверно"
+  },
+  "service": {
+    "message": "Запустите или перезапустите службу в этом режиме"
+  },
+  "connected": {
+    "message": "Мост подключён"
+  },
+  "offline": {
+    "message": "Мост отключён"
+  },
+  "manual": {
+    "message": "Отключено вручную"
+  },
+  "starting": {
+    "message": "Подключение"
+  },
+  "disconnect": {
+    "message": "Отключить"
+  },
+  "reconnect": {
+    "message": "Подключить"
+  },
+  "pairing": {
+    "message": "Связать вручную"
+  },
+  "code": {
+    "message": "Одноразовый код"
+  },
+  "pair": {
+    "message": "Связать вкладку"
+  },
+  "paired": {
+    "message": "Вкладка связана"
+  },
+  "none": {
+    "message": "Вкладка не связана"
+  },
+  "denied": {
+    "message": "Проверьте сайт, вкладку и код."
+  }
+}

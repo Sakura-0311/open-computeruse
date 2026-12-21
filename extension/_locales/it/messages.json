@@ -1,0 +1,50 @@
+{
+  "title": {
+    "message": "Estensione per schede reali"
+  },
+  "register": {
+    "message": "Registra Native Host"
+  },
+  "missing": {
+    "message": "Mancante o non valido"
+  },
+  "service": {
+    "message": "Avvia o riavvia il servizio in questa modalità"
+  },
+  "connected": {
+    "message": "Ponte connesso"
+  },
+  "offline": {
+    "message": "Ponte disconnesso"
+  },
+  "manual": {
+    "message": "Disconnessione manuale"
+  },
+  "starting": {
+    "message": "Connessione in corso"
+  },
+  "disconnect": {
+    "message": "Disconnetti"
+  },
+  "reconnect": {
+    "message": "Riconnetti"
+  },
+  "pairing": {
+    "message": "Abbinamento manuale"
+  },
+  "code": {
+    "message": "Codice monouso"
+  },
+  "pair": {
+    "message": "Abbina questa scheda"
+  },
+  "paired": {
+    "message": "Scheda abbinata"
+  },
+  "none": {
+    "message": "Nessuna scheda abbinata"
+  },
+  "denied": {
+    "message": "Verifica sito, scheda e codice."
+  }
+}

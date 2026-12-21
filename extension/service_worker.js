@@ -2,7 +2,6 @@ const host = "com.gemini_mcp.tab_fixture";
 const IDLE_POLL_MS = 400;
 const RECONNECT_MS = 1000;
 const RECONNECT_MAX_MS = 15000;
-const RESUME_RETRY_DELAYS_MS = [350, 800, 1500];
 const BIND_ERRORS = ["tab_pairing_denied", "foreground_changed", "browser_disconnected", "viewport_unverified"];
 let port;
 let waiting;
@@ -18,17 +17,28 @@ let focusGeneration = 0;
 let navigation = 0;
 let reloading = false;
 
+let reason = "starting";
+let handshakeTimer;
+
 function connect() {
-  if (port || connecting || manual) return;
-  connecting = true;
+  if (port || manual) return;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = undefined;
+  reason = "starting";
   try {
     const current = chrome.runtime.connectNative(host);
     port = current;
+    handshakeTimer = setTimeout(() => disconnect(current, "service"), 9500);
     current.onMessage.addListener(reply => {
       if (port !== current) return;
-      if (reply && reply.type === "ready") {
+      if (!epoch) {
+        if (reply?.type !== "ready" || !reply.epoch) return disconnect(current, "service");
+        clearTimeout(handshakeTimer);
         epoch = reply.epoch;
+        reason = "";
         reconnectAttempts = 0;
+        if (lease) void resume(lease);
+        else scheduleIdlePoll();
         return;
       }
       if (!waiting) return;
@@ -38,67 +48,53 @@ function connect() {
       complete.resolve(reply);
     });
     current.onDisconnect.addListener(() => {
-      if (port !== current) return;
-      void chrome.runtime.lastError;
-      port = undefined;
-      epoch = undefined;
-      if (waiting) {
-        clearTimeout(waiting.timeout);
-        waiting.reject(new Error("tab_bridge_disconnected"));
-        waiting = undefined;
-      }
-      clearTimeout(timer);
-      clearTimeout(idleTimer);
-      if (lease) {
-        const suspended = lease;
-        timer = setTimeout(() => void resume(suspended, 0), RESUME_RETRY_DELAYS_MS[0]);
-      }
-      scheduleReconnect();
+      const message = chrome.runtime.lastError?.message || "";
+      const fault = /not found|not registered|forbidden|denied|failed to start/i.test(message);
+      disconnect(current, fault ? "host" : "service");
     });
-    scheduleIdlePoll();
   } catch {
-    port = undefined;
-    scheduleReconnect();
-  } finally {
-    connecting = false;
+    if (port) disconnect(port, "host");
+    else {
+      reason = "host";
+      scheduleReconnect();
+    }
   }
 }
 
 function scheduleReconnect() {
-  if (manual || reconnectTimer) return;
-  const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_MS * (2 ** reconnectAttempts));
-  reconnectAttempts++;
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = undefined;
-    connect();
-  }, delay);
+  if (manual || reconnectTimer || port) return;
+  const delay = Math.min(RECONNECT_MAX_MS, (lease ? 300 : RECONNECT_MS) * 2 ** reconnectAttempts++);
+  reconnectTimer = setTimeout(connect, delay);
 }
 
 function scheduleIdlePoll() {
   clearTimeout(idleTimer);
-  if (port && !lease && !manual && !reloading) idleTimer = setTimeout(() => void idlePoll(), IDLE_POLL_MS);
+  if (epoch && port && !lease && !manual && !reloading) idleTimer = setTimeout(() => void idlePoll(), IDLE_POLL_MS);
 }
 
-function disconnect(current) {
-  if (port !== current) return;
-  port = undefined;
-  current.disconnect();
+function disconnect(current, cause = "service") {
+  if (!current || port !== current) return;
+  port = epoch = undefined;
+  reason = cause;
+  clearTimeout(handshakeTimer);
+  clearTimeout(timer);
+  clearTimeout(idleTimer);
+  try { current.disconnect(); } catch { /* The native process may have exited. */ }
   if (waiting) {
     clearTimeout(waiting.timeout);
     waiting.reject(new Error("tab_bridge_disconnected"));
     waiting = undefined;
   }
+  scheduleReconnect();
 }
 
 function exchange(type, fields = {}) {
-  if (!port || waiting) throw new Error("tab_bridge_unavailable");
+  if (!port || !epoch || waiting) throw new Error("tab_bridge_unavailable");
   return new Promise((resolve, reject) => {
     const current = port;
-    waiting = {resolve, reject, timeout: setTimeout(() => {
-      disconnect(current);
-      if (lease) void resume(lease);
-    }, 2200)};
-    current.postMessage({v: 1, type, ...fields});
+    waiting = {resolve, reject, timeout: setTimeout(() => disconnect(current), 2200)};
+    try { current.postMessage({v: 1, type, ...fields}); }
+    catch { disconnect(current); }
   });
 }
 
@@ -108,19 +104,19 @@ async function clearLease() {
   navigation++;
   reloading = false;
   clearTimeout(timer);
-  if (port && !waiting) {
+  const originalPort = port;
+  while (waiting && port === originalPort) await new Promise(resolve => setTimeout(resolve, 10));
+  if (port && port === originalPort) {
     const current = port;
     try { await exchange("revoke"); } catch { /* V2 also observes the disconnect. */ }
     disconnect(current);
-  } else if (port) {
-    disconnect(port);
   }
   if (previous) {
     try {
       await chrome.tabs.sendMessage(previous.tab, {op: "clear"}, {documentId: previous.document});
     } catch { /* Closing or navigating the document destroys its references. */ }
   }
-  await chrome.storage.session.remove("tabLease");
+  scheduleReconnect();
 }
 
 async function idlePoll() {
@@ -156,7 +152,6 @@ async function bindActive(task) {
     });
     if (!reply.ok) throw new Error(reply.code || code);
     lease = {tab: tab.id, origin, document: frame.documentId, lease: reply.lease};
-    await chrome.storage.session.set({tabLease: lease});
     void poll();
   } catch (error) {
     const reported = error && error.message;
@@ -175,7 +170,7 @@ async function poll() {
   if (!current || !port || reloading) return;
   try {
     const task = await exchange("poll");
-    if (!task.ok) {
+    if (!task.ok || task.revoked) {
       await clearLease();
       return;
     }
@@ -199,43 +194,31 @@ async function poll() {
     }
     if (lease === current && !reloading) timer = setTimeout(() => void poll(), 60);
   } catch {
-    if (port && lease === current) await clearLease();
+    if (port && !reloading && lease === current) await clearLease();
   }
 }
 
-async function resume(saved, attempt = 0) {
-  if (connecting || port || !saved) return;
-  connecting = true;
-  lease = saved;
+async function resume(saved) {
+  const current = port;
   try {
     const ack = await chrome.tabs.sendMessage(saved.tab, {op: "identify"}, {documentId: saved.document});
-    if (ack.origin !== saved.origin || lease !== saved) throw new Error();
-    connecting = false;
-    connect();
-    if (!port) throw new Error();
-    if (!(await exchange("resume", saved)).ok) throw new Error();
-    reconnectAttempts = 0;
-    void poll();
-  } catch {
-    if (lease === saved && attempt + 1 < RESUME_RETRY_DELAYS_MS.length) {
-      clearTimeout(timer);
-      const nextDelay = RESUME_RETRY_DELAYS_MS[attempt + 1];
-      timer = setTimeout(() => void resume(saved, attempt + 1), nextDelay);
-    } else {
-      await clearLease();
+    if (lease !== saved || port !== current) return;
+    if (reloading || ack?.origin !== saved.origin || !(await exchange("resume", saved)).ok) {
+      throw new Error();
     }
-  } finally {
-    connecting = false;
+    if (lease === saved && port === current) void poll();
+  } catch {
+    if (lease === saved && port === current) await clearLease();
   }
 }
 
 async function pair(id, pairing) {
   if (connecting || lease) return {ok: false, code: "tab_lease_busy"};
-  manual = false;
-  if (!port) connect();
-  if (!port) return {ok: false, code: "tab_bridge_unavailable"};
+  if (!epoch || !port || manual) return {ok: false, code: "tab_bridge_unavailable"};
   connecting = true;
   try {
+    while (waiting && port) await new Promise(resolve => setTimeout(resolve, 10));
+    if (!epoch || lease || manual) throw new Error();
     const tab = await chrome.tabs.get(id);
     if (!tab.active || !tab.url) throw new Error();
     const origin = new URL(tab.url).origin;
@@ -249,7 +232,7 @@ async function pair(id, pairing) {
     const reply = await exchange("claim", {...claim, pairing});
     if (!reply.ok) {
       await clearLease();
-      return reply;
+      return {ok: false, code: "tab_pairing_denied"};
     }
     const saved = {...claim, lease: reply.lease};
     lease = saved;
@@ -257,7 +240,6 @@ async function pair(id, pairing) {
       target: {tabId: id, documentIds: [frame.documentId]}, files: ["content_script.js"]
     });
     if (lease !== saved) throw new Error();
-    await chrome.storage.session.set({tabLease: saved});
     void poll();
     return {ok: true};
   } catch {
@@ -265,6 +247,19 @@ async function pair(id, pairing) {
     return {ok: false, code: "tab_pairing_denied"};
   } finally {
     connecting = false;
+    scheduleIdlePoll();
+  }
+}
+
+// A page may still be loading when the pipe's idle deadline expires.
+async function keepAlive(current) {
+  if (!reloading || lease !== current || !epoch) return;
+  try {
+    const reply = await exchange("poll");
+    if (!reply.ok || reply.revoked) return clearLease();
+    if (reloading && lease === current) timer = setTimeout(() => void keepAlive(current), 900);
+  } catch {
+    if (port && lease === current) await clearLease();
   }
 }
 
@@ -292,9 +287,12 @@ async function documentUpdated(tab, change, info) {
     if (begin) {
       const reply = await exchange("document_lost", {tab, origin});
       if (!reply.ok) throw new Error();
-      await chrome.storage.session.remove("tabLease");
     }
-    if (change.status !== "complete" && !(change.url && info?.status === "complete")) return;
+    if (change.status !== "complete" && !(change.url && info?.status === "complete")) {
+      timer = setTimeout(() => void keepAlive(current), 900);
+      return;
+    }
+    clearTimeout(timer);
     const actual = await chrome.tabs.get(tab);
     if (new URL(actual.url).origin !== origin || actual.status !== "complete") throw new Error();
     const [frame] = await chrome.scripting.executeScript({
@@ -310,7 +308,6 @@ async function documentUpdated(tab, change, info) {
     const fresh = {...current, document: frame.documentId};
     lease = fresh;
     reloading = false;
-    await chrome.storage.session.set({tabLease: fresh});
     void poll();
   } catch {
     if (lease === current) await clearLease();
@@ -320,12 +317,14 @@ async function documentUpdated(tab, change, info) {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.url !== chrome.runtime.getURL("pair.html")) return;
   if (message.type === "status") {
-    sendResponse({connected: Boolean(port), epoch, manual,
+    sendResponse({connected: Boolean(port && epoch), reason: manual ? "manual" : reason, manual,
       lease: lease ? {tab: lease.tab, origin: lease.origin} : null});
     return;
   }
   if (message.type === "disconnect") {
     manual = true;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
     void clearLease().then(() => {
       if (port) disconnect(port);
       sendResponse({ok: true});
@@ -347,7 +346,15 @@ chrome.tabs.onRemoved.addListener(tab => { if (tab === lease?.tab) void clearLea
 chrome.tabs.onActivated.addListener(() => { focusGeneration++; });
 chrome.windows.onFocusChanged.addListener(() => { focusGeneration++; });
 chrome.tabs.onReplaced.addListener((_, old) => { if (old === lease?.tab) void clearLease(); });
-chrome.tabs.onUpdated.addListener((tab, change, info) => { void documentUpdated(tab, change, info); });
+// Loading and completion can arrive before the first native reply.
+let updates = Promise.resolve();
+chrome.tabs.onUpdated.addListener((tab, change, info) => {
+  if (tab !== lease?.tab) return;
+  const expected = lease.lease;
+  updates = updates.then(() => {
+    if (lease?.lease === expected) return documentUpdated(tab, change, info);
+  }).catch(() => clearLease());
+});
 if (chrome.alarms) {
   chrome.alarms.create("bridge", {periodInMinutes: 0.5});
   chrome.alarms.onAlarm.addListener(alarm => {
@@ -356,7 +363,4 @@ if (chrome.alarms) {
 }
 if (chrome.runtime.onStartup) chrome.runtime.onStartup.addListener(() => { if (!manual) connect(); });
 if (chrome.runtime.onInstalled) chrome.runtime.onInstalled.addListener(() => { if (!manual) connect(); });
-void chrome.storage.session.get("tabLease").then(({tabLease}) => {
-  if (tabLease) void resume(tabLease);
-  else connect();
-});
+connect();

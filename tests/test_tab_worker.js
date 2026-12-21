@@ -65,6 +65,7 @@ async function worker(options = {}) {
     chrome, sent, cleared, scripts, stored, setTimeout, clearTimeout, URL, Promise, disconnectHost() {}
   });
   vm.runInContext(source, context);
+  if (!options.pending) nativePort.onMessage.trigger({type:"ready", epoch:"test"});
   await new Promise(resolve => setImmediate(resolve));
   vm.runInContext("clearTimeout(idleTimer); clearTimeout(reconnectTimer); idleTimer = reconnectTimer = undefined;", context);
   return {chrome, sent, cleared, scripts, stored, context, native: nativePort};
@@ -89,9 +90,11 @@ for (const scenario of ["close", "replace", "navigation"]) {
     if (scenario === "close") chrome.tabs.onRemoved.trigger(7);
     if (scenario === "replace") chrome.tabs.onReplaced.trigger(8, 7);
     if (scenario === "navigation") chrome.tabs.onUpdated.trigger(7, {url: "http://127.0.0.1:54322/"});
-    assert.equal(vm.runInContext("lease", context), undefined);
     await new Promise(resolve => setImmediate(resolve));
+    assert.equal(vm.runInContext("lease", context), undefined);
     assert.deepEqual(sent, ["revoke"]);
+    assert.ok(vm.runInContext("Boolean(reconnectTimer)", context));
+    vm.runInContext("clearTimeout(reconnectTimer)", context);
     assert.deepEqual(cleared, [[7, "clear"]]);
   });
 }
@@ -150,7 +153,7 @@ test("idle bridge silently binds the active tab after a V2 bind command", async 
   assert.equal(lease.tab, 9);
   assert.equal(lease.origin, "https://example.com");
   assert.equal(scripts.length, 2);
-  assert.equal(stored.tabLease.lease, "lease-1");
+  assert.deepEqual(stored, {});
   vm.runInContext("lease = undefined; clearTimeout(timer); clearTimeout(idleTimer);", context);
 });
 
@@ -194,13 +197,29 @@ test("native disconnect schedules an automatic reconnect", async () => {
   vm.runInContext("clearTimeout(reconnectTimer); reconnectTimer = undefined;", context);
 });
 
-test("host epoch is surfaced in the popup status", async () => {
+test("popup gets readiness without the host epoch", async () => {
   const {chrome, context} = await worker();
   vm.runInContext("port.onMessage.trigger({type: 'ready', epoch: 'epoch-1'})", context);
   let state;
   chrome.runtime.onMessage.trigger({type: "status"}, {url: chrome.runtime.getURL("pair.html")},
     value => { state = value; });
   assert.equal(state.connected, true);
-  assert.equal(state.epoch, "epoch-1");
+  assert.equal(state.epoch, undefined);
   assert.equal(state.lease, null);
+});
+test("a port alone cannot accept a pairing code", async () => {
+  const {chrome, native, sent, context} = await worker({pending:true});
+  const sender = {url: chrome.runtime.getURL("pair.html")};
+  let status;
+  chrome.runtime.onMessage.trigger({type:"status"}, sender, s => {status=s;});
+  assert.equal(status.connected, false);
+  const result = await new Promise(resolve =>
+    chrome.runtime.onMessage.trigger({type:"pair", tab:7, pairing:"test"}, sender, resolve));
+  assert.equal(result.ok, false);
+  assert.deepEqual(sent, []);
+  chrome.runtime.lastError = {message:"Specified native messaging host not found."};
+  native.onDisconnect.trigger();
+  chrome.runtime.onMessage.trigger({type:"status"}, sender, s => {status=s;});
+  assert.equal(status.reason, "host");
+  vm.runInContext("clearTimeout(reconnectTimer)", context);
 });

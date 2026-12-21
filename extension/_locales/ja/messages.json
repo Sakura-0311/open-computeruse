@@ -1,0 +1,50 @@
+{
+  "title": {
+    "message": "実際のタブの拡張機能"
+  },
+  "register": {
+    "message": "Native Host を登録"
+  },
+  "missing": {
+    "message": "未設定または無効"
+  },
+  "service": {
+    "message": "このモードのサービスを起動または再起動してください"
+  },
+  "connected": {
+    "message": "ブリッジ接続済み"
+  },
+  "offline": {
+    "message": "ブリッジ未接続"
+  },
+  "manual": {
+    "message": "手動で切断"
+  },
+  "starting": {
+    "message": "接続中"
+  },
+  "disconnect": {
+    "message": "切断"
+  },
+  "reconnect": {
+    "message": "再接続"
+  },
+  "pairing": {
+    "message": "手動ペアリング"
+  },
+  "code": {
+    "message": "使い捨てコード"
+  },
+  "pair": {
+    "message": "このタブをペアリング"
+  },
+  "paired": {
+    "message": "ペアリング済み"
+  },
+  "none": {
+    "message": "未ペアリング"
+  },
+  "denied": {
+    "message": "サイト、タブ、コードを確認してください。"
+  }
+}

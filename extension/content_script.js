@@ -9,6 +9,7 @@
       : !element.closest("[contenteditable], [role=dialog], [aria-modal=true]") &&
         !/delete|remove|erase|reset|confirm|pay|buy|submit|upload|send|sign.?in|log.?in|删除|移除|清空|确认|支付|发送|提交|登录/i
           .test(element.textContent + " " + (element.getAttribute("aria-label") || "")));
+  const name = element => (element.getAttribute("aria-label") || element.textContent || "").trim();
   const title = () => (fixture && !/^Gemini Tab Fixture [a-f0-9]{24}$/.test(document.title))
     ? "" : document.title.slice(0, 200);
 
@@ -27,10 +28,9 @@
           if (!valid(element)) continue;
           if (!element.getClientRects().length || getComputedStyle(element).visibility !== "visible") continue;
           const element_ref = "e" + (elements.length + 1);
-          refs.set(element_ref, element);
-          // Only public fixture labels leave the page.
+          refs.set(element_ref, {element, label: name(element)});
           const label = fixture ? "Fixture button " + (elements.length + 1)
-            : (element.getAttribute("aria-label") || element.textContent || "").trim().slice(0, 120)
+            : name(element).slice(0, 120)
               .replace(/https?:\S+|[\w.+-]+@[\w.-]+|\b[A-Za-z0-9_-]{18,}\b|\d{6,}/g, "[redacted]");
           elements.push({element_ref, role: "button", name: label || "Button " + (elements.length + 1)});
           if (elements.length === 64) break;
@@ -38,9 +38,9 @@
       }
       respond({title: title(), elements});
     } else if (message.op === "target") {
-      const element = refs.get(message.ref);
+      const {element, label} = refs.get(message.ref) || {};
       const viewport = visualViewport;
-      if (!title() || !valid(element) || !viewport || document.visibilityState !== "visible") {
+      if (!title() || !valid(element) || name(element) !== label || !viewport || document.visibilityState !== "visible") {
         respond({title: title()});
         return;
       }

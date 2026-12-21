@@ -1,0 +1,50 @@
+{
+  "title": {
+    "message": "實際分頁擴充功能"
+  },
+  "register": {
+    "message": "註冊 Native Host"
+  },
+  "missing": {
+    "message": "缺少或無效"
+  },
+  "service": {
+    "message": "請啟動或重新啟動目前模式的服務"
+  },
+  "connected": {
+    "message": "橋接已連線"
+  },
+  "offline": {
+    "message": "橋接已中斷"
+  },
+  "manual": {
+    "message": "手動中斷"
+  },
+  "starting": {
+    "message": "正在連線"
+  },
+  "disconnect": {
+    "message": "中斷"
+  },
+  "reconnect": {
+    "message": "重新連線"
+  },
+  "pairing": {
+    "message": "手動配對"
+  },
+  "code": {
+    "message": "一次性配對碼"
+  },
+  "pair": {
+    "message": "配對此分頁"
+  },
+  "paired": {
+    "message": "已配對"
+  },
+  "none": {
+    "message": "尚未配對"
+  },
+  "denied": {
+    "message": "配對失敗，請檢查網站、分頁和配對碼。"
+  }
+}

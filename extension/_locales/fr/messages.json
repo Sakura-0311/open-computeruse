@@ -1,0 +1,50 @@
+{
+  "title": {
+    "message": "Extension pour les onglets réels"
+  },
+  "register": {
+    "message": "Enregistrer Native Host"
+  },
+  "missing": {
+    "message": "Absent ou incorrect"
+  },
+  "service": {
+    "message": "Démarrez ou redémarrez le service dans ce mode"
+  },
+  "connected": {
+    "message": "Pont connecté"
+  },
+  "offline": {
+    "message": "Pont déconnecté"
+  },
+  "manual": {
+    "message": "Déconnexion manuelle"
+  },
+  "starting": {
+    "message": "Connexion en cours"
+  },
+  "disconnect": {
+    "message": "Déconnecter"
+  },
+  "reconnect": {
+    "message": "Reconnecter"
+  },
+  "pairing": {
+    "message": "Association manuelle"
+  },
+  "code": {
+    "message": "Code à usage unique"
+  },
+  "pair": {
+    "message": "Associer cet onglet"
+  },
+  "paired": {
+    "message": "Onglet associé"
+  },
+  "none": {
+    "message": "Aucun onglet associé"
+  },
+  "denied": {
+    "message": "Vérifiez le site, l’onglet et le code."
+  }
+}

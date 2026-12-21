@@ -1,0 +1,50 @@
+{
+  "title": {
+    "message": "Real tab extension"
+  },
+  "register": {
+    "message": "Register Native Host"
+  },
+  "missing": {
+    "message": "Missing or invalid"
+  },
+  "service": {
+    "message": "Start or restart the service in this mode"
+  },
+  "connected": {
+    "message": "Bridge connected"
+  },
+  "offline": {
+    "message": "Bridge disconnected"
+  },
+  "manual": {
+    "message": "Disconnected manually"
+  },
+  "starting": {
+    "message": "Connecting"
+  },
+  "disconnect": {
+    "message": "Disconnect"
+  },
+  "reconnect": {
+    "message": "Reconnect"
+  },
+  "pairing": {
+    "message": "Manual pairing"
+  },
+  "code": {
+    "message": "One-time code"
+  },
+  "pair": {
+    "message": "Pair this tab"
+  },
+  "paired": {
+    "message": "Tab paired"
+  },
+  "none": {
+    "message": "No paired tab"
+  },
+  "denied": {
+    "message": "Pairing failed. Check the site, tab and code."
+  }
+}

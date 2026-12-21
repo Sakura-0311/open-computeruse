@@ -1,0 +1,50 @@
+{
+  "title": {
+    "message": "真实标签页插件"
+  },
+  "register": {
+    "message": "注册 Native Host"
+  },
+  "missing": {
+    "message": "缺少或无效"
+  },
+  "service": {
+    "message": "请启动或重启当前模式的服务"
+  },
+  "connected": {
+    "message": "桥已连接"
+  },
+  "offline": {
+    "message": "桥未连接"
+  },
+  "manual": {
+    "message": "手动断开"
+  },
+  "starting": {
+    "message": "正在连接"
+  },
+  "disconnect": {
+    "message": "断开"
+  },
+  "reconnect": {
+    "message": "重连"
+  },
+  "pairing": {
+    "message": "手动配对"
+  },
+  "code": {
+    "message": "一次性配对码"
+  },
+  "pair": {
+    "message": "配对此标签页"
+  },
+  "paired": {
+    "message": "已配对"
+  },
+  "none": {
+    "message": "尚未配对"
+  },
+  "denied": {
+    "message": "配对失败，请检查站点、标签页和配对码。"
+  }
+}
