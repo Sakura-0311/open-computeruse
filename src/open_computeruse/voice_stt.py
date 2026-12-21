@@ -20,6 +20,29 @@ MODEL_CHOICES = ("tiny", "base", "small")
 MAX_WAV_BYTES = 15 * 1024 * 1024
 TARGET_SAMPLE_RATE = 16000
 
+_LOCALE_TO_WHISPER_LANG = {
+    "zh": "zh",
+    "en": "en",
+    "ja": "ja",
+    "ko": "ko",
+    "fr": "fr",
+    "de": "de",
+    "it": "it",
+    "ru": "ru",
+    "es": "es",
+}
+
+
+def whisper_language_from_locale(locale: str | None) -> str | None:
+    """Map a UI locale tag (e.g. 'zh-TW', 'de-DE', 'en-US') to a Whisper ISO 639-1 code.
+
+    Returns None for empty/unrecognized tags so Whisper auto-detects instead of forcing Chinese.
+    """
+    if not isinstance(locale, str):
+        return None
+    primary = locale.strip().replace("_", "-").split("-", 1)[0].lower()
+    return _LOCALE_TO_WHISPER_LANG.get(primary)
+
 
 def default_model_dir() -> Path:
     """Return the local Whisper model directory, respecting OPEN_COMPUTERUSE_STATE_DIR."""
@@ -182,7 +205,7 @@ class LocalWhisperEngine:
         self._loaded_dir = directory
         return instance
 
-    def transcribe(self, wav_bytes: bytes, model: str = "tiny", language: str | None = "zh") -> dict:
+    def transcribe(self, wav_bytes: bytes, model: str = "tiny", language: str | None = None) -> dict:
         """Transcribe WAV audio strictly offline using locally cached model files."""
         try:
             model_name = _validate_model(model)
@@ -205,7 +228,7 @@ class LocalWhisperEngine:
             return {"ok": False, "error": "invalid_audio", "message": str(exc)}
 
         start = time.monotonic()
-        lang = language.strip().lower() if isinstance(language, str) and language.strip() else None
+        lang = whisper_language_from_locale(language)
         try:
             with self._lock:
                 engine = self._get_offline_model(model_name, directory)
@@ -220,7 +243,7 @@ class LocalWhisperEngine:
             return {
                 "ok": True,
                 "text": text,
-                "language": getattr(info, "language", lang or "zh"),
+                "language": getattr(info, "language", lang),
                 "model": model_name,
                 "ms": round((time.monotonic() - start) * 1000),
                 "offline": True,
@@ -236,5 +259,6 @@ def decode_audio_request(body: dict) -> tuple[bytes, str, str | None]:
         raise ValueError("Missing audio_b64")
     raw = base64.b64decode(b64, validate=True)
     model = body.get("model") if isinstance(body.get("model"), str) else "tiny"
-    language = body.get("language") if isinstance(body.get("language"), str) else "zh"
+    raw_lang = body.get("language")
+    language = whisper_language_from_locale(raw_lang) if isinstance(raw_lang, str) else None
     return raw, model, language

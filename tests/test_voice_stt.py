@@ -12,9 +12,12 @@ import unittest
 from unittest.mock import MagicMock, patch
 import wave
 
+import base64
 from open_computeruse.voice_stt import (
     LocalWhisperEngine,
+    decode_audio_request,
     wav_bytes_to_float32_16k,
+    whisper_language_from_locale,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -70,6 +73,20 @@ class Harness {
         byte[] wav = WaveRecorder.WrapPcmAsWav(new byte[3200], 16000, 1, 16);
         Check(wav.Length == 3244 && wav[0] == (byte)'R' && wav[1] == (byte)'I', "WAV header invalid");
 
+        // UI locale -> Whisper language mapping (never hardcoded to zh)
+        Check(VoiceTranscriber.WhisperLanguageFromLocale("zh-CN") == "zh", "zh-CN");
+        Check(VoiceTranscriber.WhisperLanguageFromLocale("zh-TW") == "zh", "zh-TW");
+        Check(VoiceTranscriber.WhisperLanguageFromLocale("en-US") == "en", "en-US");
+        Check(VoiceTranscriber.WhisperLanguageFromLocale("ja-JP") == "ja", "ja-JP");
+        Check(VoiceTranscriber.WhisperLanguageFromLocale("ko-KR") == "ko", "ko-KR");
+        Check(VoiceTranscriber.WhisperLanguageFromLocale("fr-FR") == "fr", "fr-FR");
+        Check(VoiceTranscriber.WhisperLanguageFromLocale("de-DE") == "de", "de-DE");
+        Check(VoiceTranscriber.WhisperLanguageFromLocale("it-IT") == "it", "it-IT");
+        Check(VoiceTranscriber.WhisperLanguageFromLocale("ru-RU") == "ru", "ru-RU");
+        Check(VoiceTranscriber.WhisperLanguageFromLocale("es-ES") == "es", "es-ES");
+        Check(VoiceTranscriber.WhisperLanguageFromLocale("") == null, "empty -> auto");
+        Check(VoiceTranscriber.WhisperLanguageFromLocale("unknown-XX") == null, "unknown -> auto");
+
         Console.WriteLine("OK");
         return 0;
     }
@@ -88,6 +105,21 @@ class VoiceSttTests(unittest.TestCase):
         for bad in (b"", b"not-a-wav" * 10):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 wav_bytes_to_float32_16k(bad)
+
+    def test_language_follows_locale_and_never_hardcodes_zh(self):
+        expected = {
+            "zh-CN": "zh", "zh-TW": "zh", "en-US": "en", "ja-JP": "ja",
+            "ko-KR": "ko", "fr-FR": "fr", "de-DE": "de", "it-IT": "it",
+            "ru-RU": "ru", "es-ES": "es", "": None, None: None, "xx-YY": None,
+        }
+        for locale, lang in expected.items():
+            with self.subTest(locale=locale):
+                self.assertEqual(whisper_language_from_locale(locale), lang)
+        b64 = base64.b64encode(_make_wav()).decode("ascii")
+        _, _, lang_auto = decode_audio_request({"audio_b64": b64})
+        self.assertIsNone(lang_auto)
+        _, _, lang_fr = decode_audio_request({"audio_b64": b64, "language": "fr-FR"})
+        self.assertEqual(lang_fr, "fr")
 
     def test_status_and_offline_guard(self):
         with TemporaryDirectory() as temp:

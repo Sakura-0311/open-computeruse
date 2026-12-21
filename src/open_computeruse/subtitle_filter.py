@@ -31,10 +31,47 @@ _PATH_PATTERNS = (
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[。！？!?；;\n])|(?<=\.)\s+")
 
+# Normalized stop commands (lowercase, no spaces, no punctuation) across all 9 UI locales + Spanish.
 _STOP_PHRASES = frozenset({
-    "停", "停下", "停止", "停止操作", "停止任务", "停止执行", "停下吧", "暂停任务",
-    "别动", "快停", "停下来", "暂停一下", "给我停", "马上停", "立刻停", "住手",
-    "stop", "cancel", "abort", "halt", "stop now", "please stop",
+    # zh-CN (简体中文)
+    "停", "停下", "停止", "停止操作", "停止任务", "停止执行", "停下吧",
+    "暂停任务", "暂停一下", "别动", "快停", "停下来", "给我停", "马上停",
+    "立刻停", "住手", "取消", "取消任务", "取消操作", "中止", "中止任务",
+    # zh-TW (繁體中文)
+    "停止任務", "停止執行", "暫停任務", "暫停一下", "別動", "停下來",
+    "給我停", "馬上停", "取消任務", "中止任務",
+    # en-US (English)
+    "stop", "halt", "cancel", "abort", "stopnow", "stopit",
+    "pleasestop", "stopplease", "stopall", "stoptask", "stopthetask",
+    "stopexecution", "stopoperation", "canceltask", "aborttask", "holdon",
+    # ja-JP (日本語)
+    "止まれ", "とまれ", "ストップ", "すとっぷ", "中止", "キャンセル", "きゃんせる",
+    "やめて", "止めて", "とめて", "ストップして", "停止して", "止まって", "とまって",
+    "操作を停止", "タスクを停止",
+    # ko-KR (한국어)
+    "멈춰", "멈춰줘", "멈춰라", "멈추기", "중지", "중지해", "중지해줘",
+    "중단", "중단해", "중단해줘", "그만", "그만해", "취소", "취소해",
+    "스톱", "정지", "정지해",
+    # fr-FR (Français)
+    "arrête", "arrete", "arrêtez", "arretez", "arrêter", "arreter",
+    "arrêtetoi", "arretetoi", "arrêteça", "arreteca", "annule", "annuler",
+    "annulez", "stoppe", "stopper", "stoppez", "interromps", "interrompre",
+    # de-DE (Deutsch)
+    "stopp", "stoppen", "stoppe", "anhalten", "haltan", "abbrechen",
+    "abbruch", "brichab", "beenden", "aufhören", "aufhoeren", "hörauf",
+    "hoerauf", "sofortstoppen", "bittestoppen",
+    # es (Español)
+    "detente", "deten", "detén", "detener", "detenga", "deténgase",
+    "detengase", "alto", "para", "parar", "cancela", "cancelar",
+    "aborta", "abortar", "basta", "porfavordetente",
+    # it-IT (Italiano)
+    "fermati", "ferma", "fermare", "fermate", "fermatiora", "fermatutto",
+    "annulla", "annullare", "interrompi", "interrompere", "alt",
+    "smetti", "smettila",
+    # ru-RU (Русский)
+    "стоп", "остановись", "останови", "остановить", "остановка",
+    "отмена", "отмени", "отменить", "прерви", "прервать", "хватит",
+    "прекрати", "прекратить", "стой", "постой",
 })
 
 DETAIL_HINT_ZH = "（详情在悬浮栏）"
@@ -115,13 +152,22 @@ def format_high_risk_subtitle(
     return sanitize_subtitle(f"{prefix}高风险操作「{safe_action}」目标「{safe_target}」，等你确认", max_chars=120)
 
 
+def normalize_stop_phrase(text: str) -> str:
+    """Normalize text for stop-command matching: NFKC, lowercase, strip all punctuation and whitespace."""
+    if not isinstance(text, str):
+        return ""
+    value = unicodedata.normalize("NFKC", text).casefold()
+    out = []
+    for ch in value:
+        cat = unicodedata.category(ch)
+        # Drop whitespace, separators, control/format chars, and all punctuation/symbol marks.
+        if cat[0] in ("C", "Z", "P"):
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
 def is_stop_phrase(text: str) -> bool:
     """Return True when the utterance is an immediate stop command."""
-    if not isinstance(text, str):
-        return False
-    normalized = _strip_control_and_bidi(text).casefold()
-    # Strip leading/trailing punctuation and filler whitespace.
-    normalized = re.sub(r"^[\s，。！？、,.!?;；:：\"'“”‘’「」『』（）()]+", "", normalized)
-    normalized = re.sub(r"[\s，。！？、,.!?;；:：\"'“”‘’「」『』（）()]+$", "", normalized)
-    normalized = re.sub(r"\s+", " ", normalized)
-    return normalized in _STOP_PHRASES
+    normalized = normalize_stop_phrase(text)
+    return bool(normalized) and normalized in _STOP_PHRASES

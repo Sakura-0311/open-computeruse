@@ -361,13 +361,35 @@ namespace OpenComputerUseDesktop
             }
         }
 
-        internal static async Task<Json> Transcribe(VoiceSettings settings, byte[] wavBytes, CancellationToken cancel)
+        internal static string WhisperLanguageFromLocale(string locale)
+        {
+            if (string.IsNullOrWhiteSpace(locale)) return null;
+            string primary = locale.Trim().Replace('_', '-').Split('-')[0].ToLowerInvariant();
+            switch (primary)
+            {
+                case "zh":
+                case "en":
+                case "ja":
+                case "ko":
+                case "fr":
+                case "de":
+                case "it":
+                case "ru":
+                case "es":
+                    return primary;
+                default:
+                    return null;
+            }
+        }
+
+        internal static async Task<Json> Transcribe(VoiceSettings settings, byte[] wavBytes, CancellationToken cancel, string language = null)
         {
             if (settings == null || !settings.Valid())
                 return new Json { { "ok", false }, { "error", "not_configured" } };
             if (wavBytes == null || wavBytes.Length < 44)
                 return new Json { { "ok", false }, { "error", "empty_audio" } };
 
+            string lang = WhisperLanguageFromLocale(language);
             var serializer = new JavaScriptSerializer { MaxJsonLength = 4194304 };
             if (settings.Route == 1)
             {
@@ -376,12 +398,13 @@ namespace OpenComputerUseDesktop
                 if (!DesktopView.TryReadHubEndpoint(out port, out bearer))
                     return new Json { { "ok", false }, { "error", "offline" } };
                 string url = "http://127.0.0.1:" + port + "/_hub/admin/voice-transcribe";
-                string payload = serializer.Serialize(new
+                var bodyObj = new Json
                 {
-                    audio_b64 = Convert.ToBase64String(wavBytes),
-                    model = settings.LocalModel,
-                    language = "zh"
-                });
+                    { "audio_b64", Convert.ToBase64String(wavBytes) },
+                    { "model", settings.LocalModel }
+                };
+                if (!string.IsNullOrEmpty(lang)) bodyObj["language"] = lang;
+                string payload = serializer.Serialize(bodyObj);
                 using (var req = new HttpRequestMessage(HttpMethod.Post, url))
                 {
                     req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
@@ -401,6 +424,8 @@ namespace OpenComputerUseDesktop
                     fileContent.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
                     form.Add(fileContent, "file", "speech.wav");
                     form.Add(new StringContent(settings.CloudModel), "model");
+                    if (!string.IsNullOrEmpty(lang))
+                        form.Add(new StringContent(lang), "language");
                     using (var req = new HttpRequestMessage(HttpMethod.Post, settings.CloudEndpoint))
                     {
                         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.CloudKey);

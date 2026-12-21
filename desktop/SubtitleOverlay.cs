@@ -105,14 +105,50 @@ namespace OpenComputerUseDesktop
         };
 
         private static readonly Regex SentenceSplit = new Regex(@"(?<=[。！？!?；;\n])|(?<=\.)\s+");
-        private static readonly Regex TrimPunctStart = new Regex(@"^[\s，。！？、,.!?;；:：""'“”‘’「」『』（）()]+");
-        private static readonly Regex TrimPunctEnd = new Regex(@"[\s，。！？、,.!?;；:：""'“”‘’「」『』（）()]+$");
 
-        private static readonly string[] StopPhrases = new string[]
+        // Normalized stop commands (lowercase, no spaces, no punctuation) across all 9 UI locales + Spanish.
+        private static readonly System.Collections.Generic.HashSet<string> StopPhrases =
+            new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal)
         {
-            "停", "停下", "停止", "停止操作", "停止任务", "停止执行", "停下吧", "暂停任务",
-            "别动", "快停", "停下来", "暂停一下", "给我停", "马上停", "立刻停", "住手",
-            "stop", "cancel", "abort", "halt", "stop now", "please stop"
+            // zh-CN (简体中文)
+            "停", "停下", "停止", "停止操作", "停止任务", "停止执行", "停下吧",
+            "暂停任务", "暂停一下", "别动", "快停", "停下来", "给我停", "马上停",
+            "立刻停", "住手", "取消", "取消任务", "取消操作", "中止", "中止任务",
+            // zh-TW (繁體中文)
+            "停止任務", "停止執行", "暫停任務", "暫停一下", "別動", "停下來",
+            "給我停", "馬上停", "取消任務", "中止任務",
+            // en-US (English)
+            "stop", "halt", "cancel", "abort", "stopnow", "stopit",
+            "pleasestop", "stopplease", "stopall", "stoptask", "stopthetask",
+            "stopexecution", "stopoperation", "canceltask", "aborttask", "holdon",
+            // ja-JP (日本語)
+            "止まれ", "とまれ", "ストップ", "すとっぷ", "中止", "キャンセル", "きゃんせる",
+            "やめて", "止めて", "とめて", "ストップして", "停止して", "止まって", "とまって",
+            "操作を停止", "タスクを停止",
+            // ko-KR (한국어)
+            "멈춰", "멈춰줘", "멈춰라", "멈추기", "중지", "중지해", "중지해줘",
+            "중단", "중단해", "중단해줘", "그만", "그만해", "취소", "취소해",
+            "스톱", "정지", "정지해",
+            // fr-FR (Français)
+            "arrête", "arrete", "arrêtez", "arretez", "arrêter", "arreter",
+            "arrêtetoi", "arretetoi", "arrêteça", "arreteca", "annule", "annuler",
+            "annulez", "stoppe", "stopper", "stoppez", "interromps", "interrompre",
+            // de-DE (Deutsch)
+            "stopp", "stoppen", "stoppe", "anhalten", "haltan", "abbrechen",
+            "abbruch", "brichab", "beenden", "aufhören", "aufhoeren", "hörauf",
+            "hoerauf", "sofortstoppen", "bittestoppen",
+            // es (Español)
+            "detente", "deten", "detén", "detener", "detenga", "deténgase",
+            "detengase", "alto", "para", "parar", "cancela", "cancelar",
+            "aborta", "abortar", "basta", "porfavordetente",
+            // it-IT (Italiano)
+            "fermati", "ferma", "fermare", "fermate", "fermatiora", "fermatutto",
+            "annulla", "annullare", "interrompi", "interrompere", "alt",
+            "smetti", "smettila",
+            // ru-RU (Русский)
+            "стоп", "остановись", "останови", "остановить", "остановка",
+            "отмена", "отмени", "отменить", "прерви", "прервать", "хватит",
+            "прекрати", "прекратить", "стой", "постой"
         };
 
         internal const string DetailHint = "（详情在悬浮栏）";
@@ -219,18 +255,40 @@ namespace OpenComputerUseDesktop
             return Sanitize(prefix + "高风险操作「" + safeAction + "」目标「" + safeTarget + "」，等你确认", 120);
         }
 
+        internal static string NormalizeStopPhrase(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            string nfkc = text.Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+            var sb = new StringBuilder(nfkc.Length);
+            for (int i = 0; i < nfkc.Length; i++)
+            {
+                char ch = nfkc[i];
+                var cat = System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch);
+                if (cat == System.Globalization.UnicodeCategory.Control ||
+                    cat == System.Globalization.UnicodeCategory.Format ||
+                    cat == System.Globalization.UnicodeCategory.SpaceSeparator ||
+                    cat == System.Globalization.UnicodeCategory.LineSeparator ||
+                    cat == System.Globalization.UnicodeCategory.ParagraphSeparator ||
+                    cat == System.Globalization.UnicodeCategory.ConnectorPunctuation ||
+                    cat == System.Globalization.UnicodeCategory.DashPunctuation ||
+                    cat == System.Globalization.UnicodeCategory.OpenPunctuation ||
+                    cat == System.Globalization.UnicodeCategory.ClosePunctuation ||
+                    cat == System.Globalization.UnicodeCategory.InitialQuotePunctuation ||
+                    cat == System.Globalization.UnicodeCategory.FinalQuotePunctuation ||
+                    cat == System.Globalization.UnicodeCategory.OtherPunctuation ||
+                    char.IsWhiteSpace(ch))
+                {
+                    continue;
+                }
+                sb.Append(ch);
+            }
+            return sb.ToString();
+        }
+
         internal static bool IsStopPhrase(string text)
         {
-            if (string.IsNullOrEmpty(text)) return false;
-            string norm = StripControlAndBidi(text).ToLowerInvariant();
-            norm = TrimPunctStart.Replace(norm, "");
-            norm = TrimPunctEnd.Replace(norm, "");
-            norm = Regex.Replace(norm, @"\s+", " ");
-            for (int i = 0; i < StopPhrases.Length; i++)
-            {
-                if (norm == StopPhrases[i]) return true;
-            }
-            return false;
+            string norm = NormalizeStopPhrase(text);
+            return norm.Length > 0 && StopPhrases.Contains(norm);
         }
     }
 

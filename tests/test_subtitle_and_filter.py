@@ -64,11 +64,55 @@ class Harness {
         Check(shortLine.EndsWith(SubtitleSanitizer.DetailHint), "C# long answer must hint detail pane: " + shortLine);
         Check(detail != null && detail.Contains("第三句"), "C# detail must preserve full text");
 
-        Check(SubtitleSanitizer.IsStopPhrase("停！"), "C# stop phrase zh");
-        Check(SubtitleSanitizer.IsStopPhrase("停止操作"), "C# stop phrase zh variant");
-        Check(SubtitleSanitizer.IsStopPhrase("停止任务"), "C# stop phrase zh task");
-        Check(SubtitleSanitizer.IsStopPhrase("STOP"), "C# stop phrase en");
-        Check(!SubtitleSanitizer.IsStopPhrase("帮我停在首页看看"), "C# non-stop phrase");
+        string[] mustStop = new string[] {
+            // zh-CN
+            "停！", "停 下", "停止操作。",
+            // zh-TW
+            "停止任務！", "暫停任務", "取消任務。",
+            // en-US
+            "STOP!", "  Halt. ", "Cancel", "stop now",
+            // ja-JP
+            "止まれ！", "ストップ", "キャンセル。",
+            // ko-KR
+            "멈춰!", "중지", "취소 해",
+            // fr-FR
+            "Arrête !", "arretez", "Annule.",
+            // de-DE
+            "Stopp!", "anhalten", "Abbrechen.",
+            // es
+            "¡Detente!", "PARA.", "cancelar",
+            // it-IT
+            "Fermati!", "annulla", "Interrompi.",
+            // ru-RU
+            "СТОП!", "Остановись", "Отмена."
+        };
+        for (int i = 0; i < mustStop.Length; i++)
+            Check(SubtitleSanitizer.IsStopPhrase(mustStop[i]), "C# must stop: " + mustStop[i]);
+
+        string[] mustNotStop = new string[] {
+            // zh-CN
+            "不要停", "继续",
+            // zh-TW
+            "不要停止", "繼續執行",
+            // en-US
+            "don't stop", "continue",
+            // ja-JP
+            "止めないで", "続ける",
+            // ko-KR
+            "멈추지 마", "계속해",
+            // fr-FR
+            "ne t'arrête pas", "continuez",
+            // de-DE
+            "nicht stoppen", "weiter",
+            // es
+            "no te detengas", "continúa",
+            // it-IT
+            "non fermarti", "continua",
+            // ru-RU
+            "не останавливайся", "продолжай"
+        };
+        for (int i = 0; i < mustNotStop.Length; i++)
+            Check(!SubtitleSanitizer.IsStopPhrase(mustNotStop[i]), "C# must NOT stop: " + mustNotStop[i]);
 
         Console.WriteLine("OK");
         return 0;
@@ -122,13 +166,59 @@ class SubtitleFilterTests(unittest.TestCase):
         for bad in ("请批准", "放心", "建议同意", "直接点击同意"):
             self.assertNotIn(bad, text)
 
-    def test_stop_phrases(self):
-        for phrase in ("停", "停下！", "停止", "停止操作", "停止任务", "停止执行", "别动。", "stop", "Cancel!", "  ABORT "):
-            with self.subTest(phrase=phrase):
-                self.assertTrue(is_stop_phrase(phrase))
-        for phrase in ("帮我点击保存", "不要停在登录页", "Stop recording and save file"):
-            with self.subTest(phrase=phrase):
-                self.assertFalse(is_stop_phrase(phrase))
+    def test_stop_phrases_multilingual_and_false_positives(self):
+        # At least 3 stop phrases and 2 near-miss non-stop phrases per language (9 UI locales + Spanish).
+        cases = {
+            "zh-CN": (
+                ("停", "停 下！", "停止操作。", "停止任务", "暂停一下"),
+                ("不要停", "继续", "帮我停在首页看看"),
+            ),
+            "zh-TW": (
+                ("停止任務！", "暫停任務", "取消任務", "停下來"),
+                ("不要停止", "繼續執行", "別停"),
+            ),
+            "en-US": (
+                ("STOP!", "  Halt. ", "Cancel", "  ABORT ", "stop now"),
+                ("don't stop", "continue", "Stop recording and save file"),
+            ),
+            "ja-JP": (
+                ("止まれ！", "ストップ", "キャンセル。", "やめて"),
+                ("止めないで", "続ける", "ストップウォッチを開く"),
+            ),
+            "ko-KR": (
+                ("멈춰!", "중지", "취소 해", "그만해"),
+                ("멈추지 마", "계속해", "중지하지 마세요"),
+            ),
+            "fr-FR": (
+                ("Arrête !", "arretez", "Annule.", "arrête-toi"),
+                ("ne t'arrête pas", "continuez", "annuler est impossible"),
+            ),
+            "de-DE": (
+                ("Stopp!", "anhalten", "Abbrechen.", "hör auf"),
+                ("nicht stoppen", "weiter", "fortsetzen"),
+            ),
+            "es": (
+                ("¡Detente!", "PARA.", "cancelar", "detén"),
+                ("no te detengas", "continúa", "seguir adelante"),
+            ),
+            "it-IT": (
+                ("Fermati!", "annulla", "Interrompi.", "smettila"),
+                ("non fermarti", "continua", "vai avanti"),
+            ),
+            "ru-RU": (
+                ("СТОП!", "Остановись", "Отмена.", "прервать"),
+                ("не останавливайся", "продолжай", "не отменяй"),
+            ),
+        }
+        for locale, (stop_words, non_stop_words) in cases.items():
+            self.assertGreaterEqual(len(stop_words), 3, locale)
+            self.assertGreaterEqual(len(non_stop_words), 2, locale)
+            for phrase in stop_words:
+                with self.subTest(locale=locale, stop=phrase):
+                    self.assertTrue(is_stop_phrase(phrase), f"{locale}: expected stop for {phrase!r}")
+            for phrase in non_stop_words:
+                with self.subTest(locale=locale, non_stop=phrase):
+                    self.assertFalse(is_stop_phrase(phrase), f"{locale}: unexpected stop for {phrase!r}")
 
     @unittest.skipUnless(os.name == "nt" and CSC_PATH.is_file(), "Requires Windows csc.exe")
     def test_csharp_monitor_placement_and_sanitizer(self):

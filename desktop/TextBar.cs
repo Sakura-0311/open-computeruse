@@ -753,7 +753,8 @@ namespace OpenComputerUseDesktop
             SetStatus("transcribing", StepPrefix() + T("transcribing"));
             try
             {
-                var res = await VoiceTranscriber.Transcribe(voiceSettings, wav, CancellationToken.None);
+                string sttLang = VoiceTranscriber.WhisperLanguageFromLocale(I18n.CurrentLocale);
+                var res = await VoiceTranscriber.Transcribe(voiceSettings, wav, CancellationToken.None, sttLang);
                 bool ok = res != null && res.ContainsKey("ok") && (bool)res["ok"];
                 if (!ok)
                 {
