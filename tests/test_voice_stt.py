@@ -7,7 +7,9 @@ import os
 from pathlib import Path
 import struct
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
+import types
 import unittest
 from unittest.mock import MagicMock, patch
 import wave
@@ -128,27 +130,38 @@ class VoiceSttTests(unittest.TestCase):
             st = engine.status("tiny")
             self.assertTrue(st["ok"])
             self.assertFalse(st["model_ready"])
-            # Transcribe refuses to download when missing
-            res = engine.transcribe(_make_wav(), model="tiny")
-            self.assertFalse(res["ok"])
-            self.assertEqual(res["error"], "model_not_downloaded")
+            with patch.object(engine, "_backend_installed", return_value=True):
+                # Transcribe refuses to download when missing
+                res = engine.transcribe(_make_wav(), model="tiny")
+                self.assertFalse(res["ok"])
+                self.assertEqual(res["error"], "model_not_downloaded")
 
-            # Fake downloaded weight file
-            fake_bin = model_dir / "tiny" / "model.bin"
-            fake_bin.parent.mkdir(parents=True)
-            fake_bin.write_bytes(b"0" * 1_100_000)
-            self.assertTrue(engine.status("tiny")["model_ready"])
+                # Fake downloaded weight file
+                fake_bin = model_dir / "tiny" / "model.bin"
+                fake_bin.parent.mkdir(parents=True)
+                fake_bin.write_bytes(b"0" * 1_100_000)
+                self.assertTrue(engine.status("tiny")["model_ready"])
 
-            mock_seg = MagicMock(text="打开记事本")
-            mock_info = MagicMock(language="zh")
-            mock_model = MagicMock()
-            mock_model.transcribe.return_value = ([mock_seg], mock_info)
-            with patch("faster_whisper.WhisperModel", return_value=mock_model) as ctor:
-                out = engine.transcribe(_make_wav(), model="tiny", language="zh")
-                self.assertTrue(out["ok"])
-                self.assertEqual(out["text"], "打开记事本")
-                self.assertTrue(out["offline"])
-                self.assertTrue(ctor.call_args.kwargs.get("local_files_only"))
+                mock_seg = MagicMock(text="打开记事本")
+                mock_info = MagicMock(language="zh")
+                mock_model = MagicMock()
+                mock_model.transcribe.return_value = ([mock_seg], mock_info)
+                ctor = MagicMock(return_value=mock_model)
+                fake_fw = types.SimpleNamespace(WhisperModel=ctor)
+                had_fw = "faster_whisper" in sys.modules
+                prev_fw = sys.modules.get("faster_whisper")
+                sys.modules["faster_whisper"] = fake_fw
+                try:
+                    out = engine.transcribe(_make_wav(), model="tiny", language="zh")
+                    self.assertTrue(out["ok"])
+                    self.assertEqual(out["text"], "打开记事本")
+                    self.assertTrue(out["offline"])
+                    self.assertTrue(ctor.call_args.kwargs.get("local_files_only"))
+                finally:
+                    if had_fw:
+                        sys.modules["faster_whisper"] = prev_fw
+                    else:
+                        sys.modules.pop("faster_whisper", None)
 
     @unittest.skipUnless(os.name == "nt" and CSC_PATH.is_file(), "Requires Windows csc.exe")
     def test_csharp_voice_settings_and_wav_header(self):
