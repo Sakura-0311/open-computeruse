@@ -6,9 +6,10 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 import uuid
+import re
 
 from open_computeruse.browser import BrowserError
-from open_computeruse.ego_backend import EgoReadOnlyBrowser, enabled_generation, SETTINGS_FILE, PROBE_URL, MANUAL_PREFIX, FIXTURE_TEXT, signed_vendor_cli
+from open_computeruse.ego_backend import EgoReadOnlyBrowser, enabled_generation, SETTINGS_FILE, PROBE_URL, MANUAL_PREFIX, FIXTURE_TEXT, signed_vendor_cli, verified_fixture_receipt, FRAME, CLOSE_FRAME
 import test_isolated_browser_flow as fixtures
 
 
@@ -16,6 +17,45 @@ def setting(folder, enabled=True, generation=None):
     generation = generation or str(uuid.uuid4())
     (folder / SETTINGS_FILE).write_text(json.dumps({"schema": 1, "enabled": enabled, "risk_acknowledged": enabled, "generation": generation}), encoding="utf-8")
     return generation
+
+
+def receipt_lines(name, sid=17):
+    read = FRAME + json.dumps({"fixture": True, "space_id": sid, "space_name": name}, separators=(",", ":"))
+    close = CLOSE_FRAME + json.dumps({"space_id": sid, "space_name": name, "closed": True,
+        "closed_labels": ["p1"], "kept_labels": [], "preserved_unmanaged": 0}, separators=(",", ":"))
+    footer = f'[{sid} {json.dumps(name)} closed]'
+    return read,close,footer
+
+
+def vendor_receipt(script):
+    match = re.search(r'createTaskSpace\(("OCU synthetic probe [0-9a-f]+")\)', script)
+    name = json.loads(match.group(1))
+    return ('\n'.join(receipt_lines(name)), '')
+
+
+class EgoReceiptTests(TestCase):
+    def test_exact_order_identity_and_structured_close(self):
+        name = "OCU synthetic probe 123"
+        read, closed, footer = receipt_lines(name)
+        valid = '\n'.join([read, closed, footer])
+        verified_fixture_receipt((valid, ''), name)
+        verified_fixture_receipt(('', valid), name)
+        verified_fixture_receipt(('', '\n'.join([read, closed])), name)
+        for streams in ((valid, valid), (read, '\n'.join([closed,footer])), (valid, 'prefix '+read), ('', ''), (valid,footer.replace('closed','finished')), ('\n'.join([read,closed]), footer)):
+            with self.subTest(streams=streams), self.assertRaises(BrowserError):
+                verified_fixture_receipt(streams,name)
+        for lines in ([read], [read, closed, footer.replace('closed','finished')],
+                      [read, closed, footer.replace('17','18')], [read, closed, footer.replace('123','456')],
+                      [closed, read, footer], [read, read, closed, footer], [read, closed, closed, footer], [read, closed, 'prefix '+read,footer], [read,footer,closed],
+                      ['prefix '+read, closed, footer], [read+' extra', closed, footer],
+                      [read, closed.replace('true','false'), footer], [read, closed.replace('"p1"','"p2"'), footer],
+                      [read, closed.replace('"kept_labels":[]','"kept_labels":["p2"]'), footer],
+                      [read, closed.replace('"preserved_unmanaged":0','"preserved_unmanaged":1'), footer],
+                      [read, closed.replace('"space_id":17','"space_id":18'), footer],
+                      [read, closed.replace('probe 123','probe 456'), footer],
+                      [read.replace('probe 123','probe 456'),closed,footer]):
+            with self.subTest(case=lines), self.assertRaises(BrowserError):
+                verified_fixture_receipt(('\n'.join(lines), ''),name)
 
 
 class EgoSettingsTests(TestCase):
@@ -35,7 +75,7 @@ class EgoSettingsTests(TestCase):
             path = Path(tmp)
             gen = setting(path)
             probe = EgoReadOnlyBrowser(path, Mock(), gen)
-            with patch.object(probe, "_run", return_value='OCU_EGO_RESULT:{"fixture":true}') as runner:
+            with patch.object(probe, "_run", side_effect=vendor_receipt) as runner:
                 self.assertEqual(probe.start()["backend"], "egolite_synthetic_read_only")
                 script = runner.call_args.args[0]
                 self.assertIn("createTaskSpace", script)
@@ -48,7 +88,10 @@ class EgoSettingsTests(TestCase):
                 self.assertIn("typeof targetId !== 'string'", script)
                 self.assertLess(script.index("verifyPage();"), script.index("page.goto("))
                 self.assertIn("const snapshot = await page.snapshot();\n verifyPage();", script)
-                self.assertLess(script.index("task.finish"), script.index("console.log"))
+                self.assertLess(script.index(FRAME), script.index("task.finish"))
+                self.assertLess(script.index("task.finish"), script.index(CLOSE_FRAME))
+                self.assertIn("closed.closedSpace !== true", script)
+                self.assertIn("closed.closedManagedLabels[0] !== 'p1'", script)
                 self.assertIn("data:text/html", script)
                 self.assertNotIn("listTaskSpaces", script)
                 self.assertIn(FIXTURE_TEXT, probe.snapshot()["accessibility_tree"])
@@ -77,7 +120,7 @@ class EgoLeaseTests(TestCase):
         setting(self.folder)
         with self.assertRaisesRegex(BrowserError, "explicit"):
             self.controls.start_browser(url="https://example.com")
-        with patch.object(EgoReadOnlyBrowser, "_run", return_value='OCU_EGO_RESULT:{"fixture":true}') as runner:
+        with patch.object(EgoReadOnlyBrowser, "_run", side_effect=vendor_receipt) as runner:
             result = self.controls.start_browser(url=PROBE_URL, include_snapshot=True)
             self.assertTrue(result["synthetic_only"])
             self.assertEqual(result["snapshot"]["accessibility_tree"], FIXTURE_TEXT)
@@ -97,7 +140,7 @@ class EgoLeaseTests(TestCase):
         events = []
         def vendor(*args, **kwargs):
             events.append("vendor")
-            return 'OCU_EGO_RESULT:{"fixture":true}'
+            return vendor_receipt(args[0])
         with patch.object(self.controls, "_browser_observation", side_effect=lambda session: events.append("observe")), \
              patch.object(EgoReadOnlyBrowser, "_run", side_effect=vendor):
             self.controls.start_browser(url=PROBE_URL, include_snapshot=True)

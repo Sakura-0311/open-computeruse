@@ -22,6 +22,7 @@ FIXTURE_URL = "data:text/html;charset=utf-8," + quote(
     "<title>OCU Ego fixture</title><h1>" + FIXTURE_TEXT + "</h1>"
 )
 FRAME = "OCU_EGO_RESULT:"
+CLOSE_FRAME = "OCU_EGO_CLOSED:"
 
 
 def enabled_generation(folder: Path) -> str | None:
@@ -78,6 +79,43 @@ def signed_vendor_cli() -> Path:
     return exe
 
 
+def verified_fixture_receipt(streams: tuple[str, str], name: str) -> None:
+    """Require exact read and structured TaskFinishReceipt from the same Space.
+
+    The signed Windows host may route its entire console stream to stderr. Never
+    return raw vendor output, merge streams, or trust exit status alone. An SDK
+    status footer is optional presentation, but a conflicting footer is rejected.
+    """
+    candidates = [stream for stream in streams if FRAME in stream or CLOSE_FRAME in stream]
+    if len(candidates) != 1:
+        raise BrowserError("EgoLite fixture proof stream was not verified.", code="ego_probe_failed")
+    if candidates[0].count(FRAME) != 1 or candidates[0].count(CLOSE_FRAME) != 1:
+        raise BrowserError("EgoLite fixture proof markers were not unique.", code="ego_probe_failed")
+    lines = candidates[0].splitlines()
+    read = [line for line in lines if line.startswith(FRAME)]
+    close = [line for line in lines if line.startswith(CLOSE_FRAME)]
+    try:
+        if len(read) != 1:
+            raise ValueError
+        receipt = json.loads(read[0][len(FRAME):])
+        sid = receipt["space_id"]
+        expected_read = FRAME + json.dumps({"fixture": True, "space_id": sid, "space_name": name}, separators=(",", ":"))
+        if type(sid) is not int or not 0 <= sid <= 9007199254740991 or read[0] != expected_read:
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        raise BrowserError("EgoLite fixture read receipt was not verified.", code="ego_probe_failed") from None
+    expected_close = CLOSE_FRAME + json.dumps({"space_id": sid, "space_name": name, "closed": True,
+        "closed_labels": ["p1"], "kept_labels": [], "preserved_unmanaged": 0}, separators=(",", ":"))
+    expected_footer = f"[{sid} {json.dumps(name)} closed]"
+    # Official footer state starts with [<space id> <JSON name>; a round may
+    # contain several entries, which would be a scope mismatch for this probe.
+    footers = [line for stream in streams for line in stream.splitlines() if re.match(r'^\[\d+ "', line.lstrip())]
+    if (close != [expected_close] or lines.index(read[0]) >= lines.index(expected_close)
+            or footers not in ([], [expected_footer])
+            or (footers and (expected_footer not in lines or lines.index(expected_footer) <= lines.index(expected_close)))):
+        raise BrowserError("EgoLite fixture cleanup receipt was not verified.", code="ego_probe_failed")
+
+
 class EgoReadOnlyBrowser:
     default_headless = False
     upstream_proxy = None
@@ -113,7 +151,7 @@ class EgoReadOnlyBrowser:
         exe = signed_vendor_cli()
         self._check()
         p = subprocess.Popen([str(exe), "nodejs"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+                             stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
         try:
             deadline = time.monotonic() + 25
             pending = script.encode("utf-8")
@@ -123,14 +161,14 @@ class EgoReadOnlyBrowser:
                 if remaining <= 0:
                     raise BrowserError("EgoLite probe timed out.", code="ego_timeout", outcome_unknown=True)
                 try:
-                    output, _ = p.communicate(pending, timeout=min(.25, remaining))
+                    output, errors = p.communicate(pending, timeout=min(.25, remaining))
                     break
                 except subprocess.TimeoutExpired:
                     pending = None
             self._check()
-            if p.returncode or len(output) > 65536:
+            if p.returncode or len(output) + len(errors or b"") > 65536:
                 raise BrowserError("EgoLite scoped probe did not complete.", code="ego_probe_failed")
-            return output.decode("utf-8", errors="replace")
+            return (output.decode("utf-8", errors="replace"), (errors or b"").decode("utf-8", errors="replace"))
         finally:
             if p.poll() is None:
                 p.kill()
@@ -165,16 +203,17 @@ try {{
  verifyPage();
  if ((await page.url()) !== {url} || !JSON.stringify(snapshot).includes({FIXTURE_TEXT!r})) throw Error('fixture mismatch');
  verifyPage();
+ console.log({FRAME!r}+JSON.stringify({{fixture:true,space_id:id,space_name:{name}}}));
 }} finally {{
  if (task.spaceId !== id || task.name !== {name} || task.ownership !== 'agent') throw Error('space no longer agent-owned');
- await task.finish({{keep:[]}});
-}}
-console.log({FRAME!r}+JSON.stringify({{fixture:true}}));"""
+ const closed = await task.finish({{keep:[]}});
+ if (closed.spaceId !== id || closed.closedSpace !== true || !Array.isArray(closed.closedManagedLabels) || closed.closedManagedLabels.length !== 1 || closed.closedManagedLabels[0] !== 'p1' || !Array.isArray(closed.keptManagedLabels) || closed.keptManagedLabels.length !== 0 || closed.preservedUnmanagedCount !== 0) throw Error('fixture cleanup mismatch');
+ console.log({CLOSE_FRAME!r}+JSON.stringify({{space_id:id,space_name:{name},closed:closed.closedSpace,closed_labels:closed.closedManagedLabels,kept_labels:closed.keptManagedLabels,preserved_unmanaged:closed.preservedUnmanagedCount}}));
+}}"""
         try:
             result = self._run(script)
             self._check()
-            if not any(line.strip() == FRAME + '{"fixture":true}' for line in result.splitlines()):
-                raise BrowserError("EgoLite fixture read was not verified.", code="ego_probe_failed")
+            verified_fixture_receipt(result, self._space)
             self._snapshot = {"snapshot_id": secrets.token_urlsafe(12), "url": PROBE_URL, "title": "OCU Ego synthetic fixture", "elements": [],
                               "accessibility_tree": FIXTURE_TEXT, "backend": "egolite_synthetic_read_only"}
             self._space = None
