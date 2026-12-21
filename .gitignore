@@ -10,6 +10,7 @@ mcp-endpoint.json
 oauth-clients.json
 oauth-access-tokens.json
 tunnel-extension.json
+custom-domain.json
 *.log
 *.db
 *.db-wal

@@ -47,6 +47,14 @@ MCP_DUPLICATE_ID_WAIT_SECONDS = 30.0
 from .gemini_compat import google_compatibility, is_google_client
 from .full_access import FullAccess
 from .full_access_files import TEXT_BYTES
+from .custom_domain import (
+    load_custom_domain_config,
+    log_custom_domain_event,
+    migrate_legacy_public_url_env,
+    probe_custom_domain,
+    save_custom_domain_config,
+    validate_custom_domain_url,
+)
 from .endpoint import (
     ENDPOINT,
     load_tunnel_extension_config,
@@ -317,6 +325,9 @@ class BearerGate:
         "x-forwarded-port",
         "forwarded",
         "via",
+        "cf-connecting-ip",
+        "true-client-ip",
+        "x-real-ip",
     })
 
     def __init__(self, app, google_app, token: str, hosts: list[str], origins: list[str],
@@ -326,6 +337,7 @@ class BearerGate:
                  admin_status_handler=None, admin_release_locks_handler=None,
                  admin_cancel_dispatches_handler=None, admin_public_url_handler=None,
                  admin_tunnel_extension_handler=None,
+                 admin_custom_domain_handler=None,
                  admin_emergency_stop_handler=None,
                  admin_swarm_pause_handler=None,
                  admin_tokens_handler=None, text_steps=None,
@@ -361,6 +373,7 @@ class BearerGate:
         self.admin_cancel_dispatches_handler = admin_cancel_dispatches_handler
         self.admin_public_url_handler = admin_public_url_handler
         self.admin_tunnel_extension_handler = admin_tunnel_extension_handler
+        self.admin_custom_domain_handler = admin_custom_domain_handler
         self.admin_emergency_stop_handler = admin_emergency_stop_handler
         self.admin_swarm_pause_handler = admin_swarm_pause_handler
         self.admin_tokens_handler = admin_tokens_handler
@@ -388,6 +401,8 @@ class BearerGate:
         self.base_oauth_hosts = frozenset(oauth_hosts)
         self.oauth_hosts = set(self.base_oauth_hosts)
         self.dynamic_public_host: bytes | None = None
+        self.custom_domain_host: bytes | None = None
+        self.custom_domain_mcp_url: str | None = None
         self.origins = {origin.encode("ascii") for origin in origins}
         self.close_desktop_transport = close_desktop_transport
         self.trace = TransportTrace(trace, trace_tools) if trace is not None else None
@@ -436,30 +451,61 @@ class BearerGate:
                 return True
         return False
 
-    def set_active_public_url(self, public_base_url: str | None) -> str | None:
-        normalized = validate_tailscale_public_base_url(public_base_url)
-        if normalized is None:
-            self.dynamic_public_host = None
+    def _rebuild_allowed_hosts(self) -> None:
+        """根据当前激活的公网入口重建 Host 白名单，永不修改 base_hosts（确保管理口与本地作用域隔离）。"""
+        extra_host = self.dynamic_public_host or self.custom_domain_host
+        if extra_host is None:
             self.hosts = set(self.base_hosts)
             self.oauth_hosts = set(self.base_oauth_hosts)
             if self.transport_security is not None:
                 self.transport_security.allowed_hosts = list(self.base_transport_hosts)
-            if self.oauth is not None and self.default_public_mcp_url:
-                self.oauth.update_endpoints(OAuthEndpoints.from_public_url(self.default_public_mcp_url))
-                self.mcp_paths = self.oauth.endpoints.mcp_paths
+            return
+        host_text = extra_host.decode("ascii")
+        self.hosts = set(self.base_hosts) | {extra_host}
+        self.oauth_hosts = set(self.base_oauth_hosts) | {extra_host}
+        if self.transport_security is not None:
+            self.transport_security.allowed_hosts = list(self.base_transport_hosts) + [host_text]
+
+    def set_active_public_url(self, public_base_url: str | None) -> str | None:
+        normalized = validate_tailscale_public_base_url(public_base_url)
+        if normalized is None:
+            self.dynamic_public_host = None
+            self._rebuild_allowed_hosts()
+            if self.oauth is not None:
+                fallback_url = self.custom_domain_mcp_url or self.default_public_mcp_url
+                if fallback_url:
+                    self.oauth.update_endpoints(OAuthEndpoints.from_public_url(fallback_url))
+                    self.mcp_paths = self.oauth.endpoints.mcp_paths
             return None
 
         exact_host = normalized.split("://", 1)[1]
-        host_bytes = exact_host.encode("ascii")
-        self.dynamic_public_host = host_bytes
-        self.hosts = set(self.base_hosts) | {host_bytes}
-        self.oauth_hosts = set(self.base_oauth_hosts) | {host_bytes}
-        if self.transport_security is not None:
-            self.transport_security.allowed_hosts = list(self.base_transport_hosts) + [exact_host]
+        self.dynamic_public_host = exact_host.encode("ascii")
+        self._rebuild_allowed_hosts()
         if self.oauth is not None:
             self.oauth.update_endpoints(OAuthEndpoints.from_public_url(f"{normalized}/mcp"))
             self.mcp_paths = self.oauth.endpoints.mcp_paths
         return normalized
+
+    def set_active_custom_domain(self, custom_url: str | None) -> str | None:
+        """热更新自有域名 Host 白名单与 OAuth 端点，不改动 base_hosts 也不降低任何门禁。"""
+        parsed = validate_custom_domain_url(custom_url)
+        if parsed is None:
+            self.custom_domain_host = None
+            self.custom_domain_mcp_url = None
+            self._rebuild_allowed_hosts()
+            if self.oauth is not None and self.dynamic_public_host is None and self.default_public_mcp_url:
+                self.oauth.update_endpoints(OAuthEndpoints.from_public_url(self.default_public_mcp_url))
+                self.mcp_paths = self.oauth.endpoints.mcp_paths
+            return None
+
+        mcp_url, _base_url, host_header = parsed
+        self.custom_domain_host = host_header.encode("ascii")
+        self.custom_domain_mcp_url = mcp_url
+        self._rebuild_allowed_hosts()
+        if self.oauth is not None and self.dynamic_public_host is None:
+            self.oauth.update_endpoints(OAuthEndpoints.from_public_url(mcp_url))
+            self.mcp_paths = self.oauth.endpoints.mcp_paths
+        return mcp_url
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -522,6 +568,16 @@ class BearerGate:
                     await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404)(scope, receive, send)
                     return
                 status_code, payload = self.admin_tunnel_extension_handler(action, False)
+                await JSONResponse(payload, status_code=status_code)(scope, receive, send)
+                return
+            if scope["path"] == "/_hub/admin/custom-domain/status":
+                if method != "GET":
+                    await Response(status_code=405)(scope, receive, send)
+                    return
+                if self.admin_custom_domain_handler is None:
+                    await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404)(scope, receive, send)
+                    return
+                status_code, payload = await self.admin_custom_domain_handler("status", {})
                 await JSONResponse(payload, status_code=status_code)(scope, receive, send)
                 return
             if method != "POST":
@@ -659,6 +715,37 @@ class BearerGate:
                     else {"ok": True, "swarm_paused": paused}
                 )
                 await JSONResponse(payload)(scope, receive, send)
+                return
+            if scope["path"] in {"/_hub/admin/custom-domain/configure", "/_hub/admin/custom-domain/disable",
+                                  "/_hub/admin/custom-domain/probe"}:
+                action = scope["path"].rsplit("/", 1)[-1]
+                if self.admin_custom_domain_handler is None:
+                    await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404)(scope, receive, send)
+                    return
+                chunks_cd: list[bytes] = []
+                total_cd = 0
+                while True:
+                    event = await receive()
+                    if event["type"] != "http.request":
+                        break
+                    b = event.get("body", b"")
+                    total_cd += len(b)
+                    if total_cd > 4096:
+                        await JSONResponse({"ok": False, "error": "payload_too_large"}, status_code=413)(scope, receive, send)
+                        return
+                    chunks_cd.append(b)
+                    if not event.get("more_body", False):
+                        break
+                try:
+                    raw_cd = b"".join(chunks_cd).decode("utf-8").strip()
+                    body_cd = json.loads(raw_cd) if raw_cd else {}
+                    if not isinstance(body_cd, dict):
+                        raise ValueError("Expected JSON object")
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                    await JSONResponse({"ok": False, "error": str(exc)}, status_code=400)(scope, receive, send)
+                    return
+                status_code, payload = await self.admin_custom_domain_handler(action, body_cd)
+                await JSONResponse(payload, status_code=status_code)(scope, receive, send)
                 return
             if scope["path"] in {"/_hub/admin/tunnel-extension/start", "/_hub/admin/tunnel-extension/stop",
                                   "/_hub/admin/tunnel-extension/fallback-start", "/_hub/admin/tunnel-extension/fallback-stop"}:
@@ -3594,6 +3681,8 @@ def create_app(
     traced_tools = {name for name in profile.catalog if enabled(name)} if trace is not None else set()
     if full_access is not None and trace is not None:
         traced_tools.update(("begin_desktop_session", "shell_run", "filesystem"))
+    if public_url is None:
+        migrate_legacy_public_url_env(state_config=dict(state.config))
     resolved_public_url = resolve_public_mcp_url(explicit_url=public_url, state=state, port=port)
     # Safe-mode refresh tokens always persist. Full Access persistence is
     # the user's choice (console toggle, env, or config) and defaults off:
@@ -3642,6 +3731,7 @@ def create_app(
             "control_activity": controls.activity(),
             "coordination": controls.hub.summary(),
             "tunnel_extension": controls.tunnel_extension_status(),
+            "custom_domain": load_custom_domain_config(),
             "oauth_authorization": oauth.authorization_progress(),
         }
         if full_access_tokens is not None:
@@ -3824,6 +3914,83 @@ def create_app(
             }
         return 404, {"ok": False, "error": "unknown_action"}
 
+    async def admin_custom_domain(action: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if action == "status":
+            cfg = load_custom_domain_config()
+            return 200, {
+                "ok": True,
+                "custom_domain": cfg,
+                "tunnel_extension": controls.tunnel_extension_status(),
+                "remote_allowed": full_access_tokens is None or full_access_tokens.is_remote_allowed()[0],
+            }
+        if action == "configure":
+            raw_url = body.get("url")
+            enabled = bool(body.get("enabled", True))
+            try:
+                parsed = validate_custom_domain_url(raw_url)
+                if enabled and parsed is None:
+                    raise ValueError("启用自有域名模式前请先填写有效的 HTTPS 域名。")
+                existing = load_custom_domain_config()
+                saved = save_custom_domain_config({
+                    "enabled": enabled,
+                    "url": parsed[0] if parsed is not None else existing.get("url", ""),
+                    "migrated_from_env": False,
+                    "migrated_source": "",
+                })
+            except ValueError as exc:
+                return 400, {"ok": False, "error": str(exc)}
+            if saved["enabled"]:
+                controls.tailscale_funnel.stop(on_public_url=controls.set_active_public_url)
+                ts_cfg = load_tunnel_extension_config()
+                if ts_cfg.get("mode") == "tailscale_funnel":
+                    save_tunnel_extension_config({
+                        "mode": "standard",
+                        "tailscale_funnel": {"enabled": False, "port": int(ts_cfg.get("tailscale_funnel", {}).get("port", 443) or 443)},
+                    })
+                if gate is not None:
+                    gate.set_active_custom_domain(saved["url"])
+                log_custom_domain_event(f"已启用自有域名入口：{saved['url']}")
+            else:
+                if gate is not None:
+                    gate.set_active_custom_domain(None)
+                log_custom_domain_event("已停用自有域名模式。")
+            state.audit("hub_custom_domain_configure", "L0", "success", 0, detail="enabled" if saved["enabled"] else "disabled")
+            return 200, {
+                "ok": True,
+                "custom_domain": saved,
+                "tunnel_extension": controls.tunnel_extension_status(),
+            }
+        if action == "disable":
+            existing = load_custom_domain_config()
+            saved = save_custom_domain_config({
+                "enabled": False,
+                "url": existing.get("url", ""),
+                "migrated_from_env": False,
+                "migrated_source": "",
+            })
+            if gate is not None:
+                gate.set_active_custom_domain(None)
+            log_custom_domain_event("已切换回其他公网入口，停用自有域名模式。")
+            state.audit("hub_custom_domain_disable", "L0", "success", 0)
+            return 200, {
+                "ok": True,
+                "custom_domain": saved,
+                "tunnel_extension": controls.tunnel_extension_status(),
+            }
+        if action == "probe":
+            cfg = load_custom_domain_config()
+            target_url = str(body.get("url") or cfg.get("url") or "").strip()
+            try:
+                validate_custom_domain_url(target_url)
+            except ValueError as exc:
+                return 400, {"ok": False, "error": str(exc)}
+            if not target_url:
+                return 400, {"ok": False, "error": "自有域名未配置。"}
+            # 探测走线程池，避免自检回环经 Cloudflare/反代回到本机事件循环时阻塞
+            result = await asyncio.to_thread(probe_custom_domain, target_url)
+            return 200, {"ok": True, "probe": result, "custom_domain": cfg}
+        return 404, {"ok": False, "error": "unknown_action"}
+
     text_steps = None
     if os.name == "nt" and hub_local_token and full_access is None:
         from .text_step import TextSteps
@@ -3840,6 +4007,7 @@ def create_app(
         admin_cancel_dispatches_handler=admin_cancel_dispatches,
         admin_public_url_handler=admin_public_url,
         admin_tunnel_extension_handler=admin_tunnel_extension,
+        admin_custom_domain_handler=admin_custom_domain,
         admin_emergency_stop_handler=admin_emergency_stop,
         admin_swarm_pause_handler=admin_swarm_pause,
         admin_tokens_handler=admin_tokens,
@@ -3848,4 +4016,8 @@ def create_app(
         default_public_mcp_url=resolved_public_url,
     )
     controls.set_public_url_listener(gate.set_active_public_url)
+    if public_url is None:
+        boot_custom = load_custom_domain_config()
+        if boot_custom.get("enabled") and boot_custom.get("url"):
+            gate.set_active_custom_domain(boot_custom["url"])
     return gate
