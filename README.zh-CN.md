@@ -23,7 +23,7 @@ Python 包已改为 `open_computeruse`。旧名 `gemini_computer_use` 会转发�
 
 Windows v3.4.0 的[本地 Agent 连接](docs/local-agents-v3.4.0.md)新增 15 个可写目标；Qoder 国内版已核实使用 `~/.qoder-cn/settings.json` 并移除实验性标注。
 
-v3.6.0 正式版（Windows）：[Skydive 第二阶段——语音输入、多步任务、顶部字幕层、Guide 标注、安装日志修复、MITNC-1.0 协议与验收记录](docs/skydive-v3.6-validation.md)。上版：[v3.5.0 单步文本悬浮栏 POC](docs/skydive-v3.5-preview.md)、[公网隧道稳定性优化](docs/tunnel-recovery-2026-12-21.md)。
+v3.7.0 正式版（Windows）：[伴行模式功能页（9 语言集中控制悬浮栏/字幕/语音/Guide）、任务模板库、定位失败放大重定位自救、本机任务回放时间线、125% DPI 鼠标定位修复与验收记录](docs/sidekick-v3.7-validation.md)。上版：[v3.6.0 Skydive 第二阶段](docs/skydive-v3.6-validation.md)、[v3.5.0 单步文本悬浮栏 POC](docs/skydive-v3.5-preview.md)。
 
 ## 📦 下载 / Downloads
 
@@ -31,17 +31,17 @@ v3.6.0 正式版（Windows）：[Skydive 第二阶段——语音输入、多步
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.6.0/Open-Computer-Use-v3.6.0-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.6.0/Open-Computer-Use-v3.6.0-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
-| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.6.0/Open-Computer-Use-v3.6.0-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
-| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.6.0/Open-Computer-Use-v3.6.0-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.6.0/Open-Computer-Use-v3.6.0-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.6.0/Open-Computer-Use-v3.6.0-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.6.0/Open-Computer-Use-v3.6.0-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.6.0/Open-Computer-Use-v3.6.0-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.6.0/Open-Computer-Use-v3.6.0-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
-| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.6.0/Open-Computer-Use-v3.6.0-win64.zip) | — |
-| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.6.0/Open-Computer-Use-v3.6.0-macOS-Beta.zip) | — |
+| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
+| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
+| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
+| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-win64.zip) | — |
+| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.0/Open-Computer-Use-v3.7.0-macOS-Beta.zip) | — |
 
 - **最新版本 / Latest Release**：<https://github.com/Sakura-0311/open-computeruse/releases/latest>
 - **PyPI / `--stdio` CLI**：`pip install open-computeruse` → `open-computeruse --stdio`

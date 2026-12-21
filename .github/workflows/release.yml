@@ -217,29 +217,27 @@ jobs:
           prerelease: false
           make_latest: true
           body: |
-            ## What's new in v3.6.0
+            ## What's new in v3.7.0
 
-            **Skydive Phase 2 for Windows.** Adds voice input, multi-step tasks, the top-of-screen subtitle layer, Guide visual annotations, the installer crash fix, MITNC-1.0 licensing, and Qoder CN config verification. macOS remains Beta.
+            **Sidekick Mode control page + three enhancements for Windows.** Officially names the floating bar + subtitle + voice + Guide suite **Sidekick** (伴行模式), adds a dedicated 9-language Sidekick settings page to the desktop console, and ships task templates, locate-failure zoom self-rescue, local task replay, and a 125% DPI physical cursor fix. macOS remains Beta.
 
-            - **A — Voice input:** hold-to-talk and global hotkey (`Ctrl+Shift+Space`) in the floating bar with waveform feedback and states (listening / recognizing / planning / executing / awaiting confirmation / stopped). Users explicitly choose local offline Whisper (`--extra voice`, on-demand download, default) or their own cloud API key (DPAPI-protected, explicit audio destination notice). Echoes recognized text before execution; multilingual stop phrases (10 languages, normalized & case-insensitive) interrupt through the shared Stop barrier, and recognition language follows the UI locale.
-            - **B — Multi-step tasks:** step plan and `X/Y` progress in the floating bar; every step runs observe → candidate → approval gate → execute → post-observe evidence. Low/medium steps within saved grants continue automatically; high-risk (L3) actions stop for individual confirmation. Human takeover pauses and requires explicit resume; uncertain outcomes are marked for re-observation without blind retry.
-            - **C — Top-of-screen subtitle layer:** click-through, no-activate, excluded from capture (`WDA_EXCLUDEFROMCAPTURE`), top-center rounded pill with configurable font size, opacity and pin mode. Streams spoken step updates, pure Q&A (zero desktop actions), mid-task questions without interrupting tasks, and concise conclusions with full details in the bar expander. Redacts secrets, tokens and full paths; high-risk captions match the native confirmation dialog without inducing approval.
-            - **D — Guide overlay:** box/arrow preview linked with the subtitle, confirm-before-execute, excluded from capture, and auto-invalidated when the target moves.
-            - **DPI fix:** switches UIA point hit-testing and WGC checks to physical coordinates so 125% DPI clicks hit the observed target reliably.
-            - **Queued items:** `install.ps1` now pauses on failure, writes `.state/install.log`, and adds a view-log button in the console; license switches to official `MITNC-1.0` (`LicenseRef-MITNC-1.0`, upstream MIT notices preserved); Qoder CN config path confirmed as `~/.qoder-cn/settings.json` with the experimental label removed.
-            - **Limitations:** single physical display environment — mixed-DPI dual-monitor placement is covered by geometry unit tests rather than physical dual monitors; physical human-hand takeover testing was not performed automatically (hook health and injected/non-injected paths verified on the `default` desktop).
+            - **A — Dedicated Sidekick page (9 languages):** master toggle in the page and top status bar (turning OFF stops floating bar, subtitle, voice hotkey/recorder, and Guide immediately); planner provider/endpoint/model/DPAPI API key with live **Test Connection**; voice route, local Whisper size + download progress, custom wake hotkey, voice-stop toggle, and UI-follow/manual language; subtitle toggle, font size, opacity, top/bottom position, pin or auto-fade seconds, streaming toggle with live screen preview; Guide overlay toggle, accent color, low-risk auto/confirm mode; multi-step max steps, human takeover pause toggle, and high-risk confirmation mode (`dialog` or `subtitle_bar` — cannot be disabled); local replay toggle, retention days, and open logs folder button. All changes apply immediately, persist across restarts, and migrate v3.6.0 configs cleanly.
+            - **B — Task template library:** built-in starter templates plus create/edit/delete and 1-click run from the Sidekick page or floating bar. Templates obey the same approval gate and high-risk confirmation rules and strictly reject bypass-confirmation directives.
+            - **C — Locate-failure self-rescue:** when visual/UIA targeting fails (`locate_failed`), automatically crops and zooms the ROI once (`zoom_observe`) to relocate; if the second attempt still misses, explicitly states not found on the subtitle and pauses for user guidance without blind clicking.
+            - **D — Local task replay:** records redacted step subtitles, actions, and local screenshots per task, browsable as a timeline inside the Sidekick page and auto-pruned by retention days. Replay screenshots stay strictly local and never enter any outbound payload when `pixels=False`.
+            - **DPI cursor fix:** switches the thread DPI awareness context to `PER_MONITOR_AWARE_V2` around `SetPhysicalCursorPos` and `GetPhysicalCursorPos` (`pointer_at` / `ForegroundGuard`), preventing 1.25x coordinate virtualization drift on 125% DPI displays.
+            - **Limitations:** verified on a single physical display (`1920×1080 @ 125% DPI`), without physical human-hand takeover input during automated runs, and with `Test Connection` verified against a local OpenAI-compatible loopback endpoint.
 
-            ## 本版更新（v3.6.0）
+            ## 本版更新（v3.7.0）
 
-            **Windows Skydive 第二阶段正式版。** 新增语音输入、多步任务、屏幕顶部字幕层、Guide 视觉标注，并合入一键安装闪退修复、MITNC-1.0 协议切换与 Qoder 国内版去实验性。macOS 保持 Beta。
+            **Windows 伴行模式功能页 + 三项补强正式版。** 将悬浮栏 + 字幕 + 语音 + Guide 正式命名为**「伴行模式」（Sidekick）**，在控制台新增 9 语言独立功能页集中控制，并新增任务模板库、定位失败放大重定位自救、本机任务回放时间线及 125% DPI 物理鼠标定位修复。macOS 保持 Beta。
 
-            - **A 语音输入：** 悬浮栏支持按住说话与全局热键（`Ctrl+Shift+Space`），带波形反馈和状态显示。识别路线由用户明选（默认本地离线 Whisper，按需下载；或自填云端 API key，DPAPI 保护并明示音频去向）。识别结果先回显再执行，支持 10 种语言停止口令归一化匹配（不区分大小写，含防误触发近似词），识别语言跟随界面语言设置。
-            - **B 多步任务：** 悬浮栏显示步骤计划与 `X/Y` 进度，每步走观察→候选→授权门→执行→后观察证据记录。长期授权内的低中风险步骤自动继续，高风险（L3）单独确认；人工接管暂停后需确认恢复；结果不明标待确认靠重新观察解决，不盲重试。
-            - **C 屏幕顶部字幕层：** 鼠标穿透、不抢焦点、不进观察截图（`WDA_EXCLUDEFROMCAPTURE`），支持开关、字号、透明度与常显。支持流式播报、纯问答零动作、中途插问不中断任务、长回答摘要配悬浮栏详情；过滤密码/令牌/完整路径，高风险提示与确认框一致且不诱导批准。
-            - **D Guide 视觉标注：** 框选/箭头预览并与字幕联动，用户确认后执行，不进截图，目标移动自动失效。
-            - **125% DPI 修复：** 为 UIA 点选命中和 WGC 检查补上物理坐标上下文，解决高分屏点击偏移导致的 `control_changed`。
-            - **排队项清理：** `install.ps1` 失败停住并写入 `.state/install.log`，控制台新增查看日志按钮；协议切换为官方 `MITNC-1.0`（`LicenseRef-MITNC-1.0`，保留上游 MIT 归属说明）；确认 Qoder 国内版加载 `~/.qoder-cn/settings.json` 并移除实验性标注。
-            - **已知限制：** 本机仅接单屏，混合 DPI 与负坐标副屏由几何单测覆盖，未做物理双屏实测；自动化验收未由真人手按物理键鼠（已在 `default` 桌面验证 `ForegroundGuard` 钩子健康及非注入事件触发路径）。
+            - **A 伴行模式独立功能页（9 语言同步）：** 总开关（关闭后悬浮栏、字幕、语音热键、Guide 全部停下，顶部状态栏实时可见）；规划模型供应商/端点/模型/DPAPI 密钥（不回显明文）及真实**测试连接**；语音识别路线、本地 Whisper 模型大小与下载进度、自定义唤起热键、语音喊停开关与语言模式；字幕开关、字号、透明度、顶部/底部位置、常显或自动淡出秒数、流式开关及屏幕实时预览；Guide 标注开关、自定义颜色、低风险自动/确认执行模式；多步最大步数、人工抢占暂停开关、高风险确认方式（弹窗或字幕+悬浮栏内联确认，不可关闭）；任务回放开关、保留天数与打开日志目录按钮。全部设置即时生效、重启保留且无缝兼容升级 v3.6.0 配置。
+            - **B 任务模板库：** 预置常用模板并支持新增、编辑、删除与一键运行；执行仍严格走授权门与高风险确认，拒绝任何绕过确认的模板指令。
+            - **C 定位失败自救：** 视觉/UIA 定位失败时自动放大目标局部区域重定位一次；二轮仍未找到则在字幕明说没找到并停下等待用户指引，绝不盲点。
+            - **D 本机任务回放：** 每步仅在本机保存截图、脱敏后的字幕与动作记录，功能页按任务查看完整时间线并按保留天数自动清理，截图绝不进入任何外发通道。
+            - **125% DPI 物理鼠标定位修复：** 为 `SetPhysicalCursorPos` 与 `GetPhysicalCursorPos` 补上线程级 `PER_MONITOR_AWARE_V2` 上下文切换，解决高分屏点击坐标被虚拟化放大导致偏移的问题。
+            - **已知限制：** 本机仅接单屏（`1920×1080 @ 125%`），未在物理双屏上实测；自动化验收未包含真人手部物理键鼠抢占；规划模型连通性测试基于本机 OpenAI 兼容回环服务实测。
 
             ---
 

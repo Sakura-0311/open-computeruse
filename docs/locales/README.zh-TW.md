@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v3.6.0) — 繁體中文使用指南
+# Open Computer Use MCP (v3.7.0) — 繁體中文使用指南
 
 > 本壓縮檔預設介面語言為 **繁體中文 (`zh-TW`)**（由同目錄 `package-locale.json` 指定）。您亦可隨時在 `Open Computer Use.exe` 頂部語言下拉選單切換至其他語言，偏好會儲存在 `%LOCALAPPDATA%\OpenComputerUse\`。
 

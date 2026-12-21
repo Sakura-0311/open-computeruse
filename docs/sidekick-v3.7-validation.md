@@ -1,13 +1,13 @@
-# 3.7 候选验收记录（伴行模式功能页 + 三项补强，Windows，2026-12-21）
+# 3.7 正式发版验收记录（伴行模式功能页 + 三项补强，Windows，2026-12-21）
 
-此文记录 `v3.7.0` 候选版本（分支 `feature/v3.7.0-sidekick`，基于 `v3.6.0` / `c24cfd0`）。当前 `pyproject.toml` 版本号仍保持 `3.6.0`，**已完成真实 `default` 桌面验收与全量本地回归门禁（`564 passed, 0 failed`），未升版、未推送、未打标签、未发版，等待用户确认后再进入正式发版。**
+此文记录 `v3.7.0` 正式发版（基于 `v3.6.0` / `c24cfd0`）。**已完成真实 `default` 桌面验收与全量本地回归门禁（`564 passed, 0 failed`）并按用户确认进入正式发版。**
 
 QA 产物保留在仓库同级 `ocu-qa/v370/`，不提交到仓库。
 
-- 桌面程序：`Open Computer Use.exe`（`1,198,080` 字节，SHA-256 `199D40DC62CE12650E029EC2C2EEA2C0CD3017CC79A01D3156B91093CB3DB2A3`）
-- `default` 桌面验收报告：`ocu-qa/v370/v370-acceptance.json`（`1,728` 字节，SHA-256 `C819A450D1725866B0F4D5472AEF31A12C623C7180F12225F6BE9D501AD3E650`）
-- `default` 桌面全量回归 XML：`ocu-qa/v370/v370-full-gate.xml`（`81,903` 字节，SHA-256 `4DB7A2F6E04D8715A992B68D7E2CA9F92531DA1B070E1DAD6E0DD21F50D8F6AD`）
-- `default` 桌面门禁日志：`ocu-qa/v370/v370-default-gate.log`（`3,126` 字节，SHA-256 `419115819A2201E2FFF76A0312F36E20F9F09548F2654FCAC7E2878CC7CA82E3`）
+- 正式桌面程序：`Open Computer Use.exe`（`3.7.0.0`，`1,198,080` 字节，SHA-256 `7DDA77BAD8B1400D8AD71C5D75F7A78A096CE225F7B71FEFACCA40C5B6259240`）
+- `default` 桌面验收报告：`ocu-qa/v370/v370-acceptance.json`（`1,728` 字节，SHA-256 `5B920A8A8FB541D161C4752746F74C73A8F82C7D886318FE49B3A3ABE84244E6`）
+- `default` 桌面全量回归 XML：`ocu-qa/v370/v370-full-gate.xml`（`81,903` 字节，SHA-256 `DBEAEABA070283528C6993E7A69B6F6D9BB8E7E952AD9995ADD16B12C1CFB8AA`）
+- `default` 桌面门禁日志：`ocu-qa/v370/v370-default-gate.log`（`3,391` 字节，SHA-256 `9A5C20E8A3E30E04DC96A8E60DC99A65F157CBABA16D477CD679B1E0E3866B3C`）
 
 ## 分提交系列（`v3.6.0..HEAD`）
 
@@ -21,7 +21,7 @@ QA 产物保留在仓库同级 `ocu-qa/v370/`，不提交到仓库。
 
 ## 逐项验收结论与边界
 
-> 执行环境说明：已通过本机 `cua-driver` 在真实 `default` 交互桌面执行验收脚本与全量回归门禁（`2026-12-21T15:15:37`–`15:19:30`，`ACC_EXIT=0`、`FULL_EXIT=0`）。当前机器仅连接 1 块物理显示器（`1920×1080` 物理像素，`125%` DPI），自动化验收过程无真人手部操作物理键鼠，规划模型连通性测试使用本机 OpenAI 兼容回环服务。**所有未在物理硬件或外部付费接口上执行的范围均如实标注，不伪报通过。**
+> 执行环境说明：已通过本机 `cua-driver` 在真实 `default` 交互桌面执行验收脚本与全量回归门禁（`2026-12-21T15:29:12`–`15:33:10`，`ACC_EXIT=0`、`FULL_EXIT=0`）。当前机器仅连接 1 块物理显示器（`1920×1080` 物理像素，`125%` DPI），自动化验收过程无真人手部操作物理键鼠，规划模型连通性测试使用本机 OpenAI 兼容回环服务。**所有未在物理硬件或外部付费接口上执行的范围均如实标注，不伪报通过。**
 
 ### 核心验收项
 
@@ -39,7 +39,7 @@ QA 产物保留在仓库同级 `ocu-qa/v370/`，不提交到仓库。
 | 模块 | 覆盖内容 | 实测结论 / 说明 |
 |---|---|---|
 | A1 总开关与状态栏 | 伴行模式开/关、顶部状态栏可见、关时四件套全停 | `suite_open_before: true` → `suite_closed_after: true`、`suite_hotkey_registered_after: false` |
-| A2 规划模型 | 供应商/端点/模型/API Key（DPAPI 加密不回显）、测试连接 | `planner_dpapi_encrypted: true`；`planner_test_connection_ok: true`（`连接成功（HTTP 200，35 ms）`，本机回环 OpenAI 兼容端点实测） |
+| A2 规划模型 | 供应商/端点/模型/API Key（DPAPI 加密不回显）、测试连接 | `planner_dpapi_encrypted: true`；`planner_test_connection_ok: true`（`连接成功（HTTP 200，29 ms）`，本机回环 OpenAI 兼容端点实测） |
 | A3 语音 | 路线选择、本地模型大小与下载进度、自定义热键、喊停开关、语言模式 | 热键注册/注销已由探针实测；下载进度轮询与多语言喊停已由 `pytest` 单测覆盖 |
 | A4 字幕 | 开关、字号、透明度、顶部/底部位置、常显/自动淡出、流式开关、实时预览 | `subtitle_top_y: 22`、`subtitle_bottom_y: 893`、`subtitle_capture_excluded: true`、`subtitle_ex_style_hex: "0x80800A8"` |
 | A5 Guide 标注 | 开关、自定义颜色、低风险自动/确认模式 | `guide_custom_color_ok: true`、`guide_capture_excluded: true` |
@@ -57,7 +57,7 @@ QA 产物保留在仓库同级 `ocu-qa/v370/`，不提交到仓库。
 
 - **完整本机回归门禁（真实 `default` 桌面）**
   - 命令：`uv run --frozen --extra ocr --extra browser --extra capture --extra voice --with pytest --with pyyaml python -m pytest tests -q --tb=short --junitxml="C:\Users\27831\Documents\Google-Agent-Harness\ocu-qa\v370\v370-full-gate.xml"`
-  - 结果：**`564 passed, 1 skipped, 1 warning, 405 subtests passed in 211.12s (0:03:31)`（`FULL_EXIT=0`）**。
+  - 结果：**`564 passed, 1 skipped, 1 warning, 405 subtests passed in 202.19s (0:03:22)`（`FULL_EXIT=0`）**。
   - 跳过项：`tests.test_macos_backend :: test_macos_live_vision_ocr_and_permissions_non_crashing`（`Real Apple Vision / TCC checks require macOS`）。
   - 告警项：`tests/test_foreground_guard.py:13` 的 `PytestCollectionWarning`（辅助桩类 `TestGuard` 含 `__init__`）。
 
@@ -66,4 +66,3 @@ QA 产物保留在仓库同级 `ocu-qa/v370/`，不提交到仓库。
 1. **物理双屏 / 混合 DPI**：当前仅 1 块显示器（`1920×1080 @ 125%`），多屏/负坐标副屏仅由几何逻辑覆盖。
 2. **真人手部物理键鼠抢占**：自动化脚本未由真人手按物理键鼠复核暂停与恢复交互。
 3. **外部云端规划模型 API 实连**：`planner_test_connection_ok` 基于本机 OpenAI 兼容回环服务实测，真实第三方云端 API 需由用户填入自己的 API Key 后确认。
-4. **升版与发布门禁**：当前尚未修改版本号、尚未推送、未打标签、未发布 GitHub Release / PyPI / MCP Registry，等待用户确认验收结论。

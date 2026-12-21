@@ -659,7 +659,7 @@ namespace OpenComputerUseDesktop
                 return new LocalAgentOpResult { Ok = false, Message = "本地作用域长期令牌不存在或已撤销，无法验证 HTTP 连接。" };
             try
             {
-                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"3.6.0\"}}}";
+                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"3.7.0\"}}}";
                 int code;
                 string sessionId;
                 string initResp = PostJsonRpc(url, initBody, bearerToken, null, out code, out sessionId);
@@ -755,7 +755,7 @@ namespace OpenComputerUseDesktop
                 };
                 proc.BeginErrorReadLine();
 
-                proc.StandardInput.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"3.6.0\"}}}");
+                proc.StandardInput.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"3.7.0\"}}}");
                 proc.StandardInput.Flush();
                 string initLine = ReadLineWithTimeout(proc.StandardOutput, 30000);
                 if (initLine == null || initLine.IndexOf("\"result\"", StringComparison.Ordinal) < 0)
