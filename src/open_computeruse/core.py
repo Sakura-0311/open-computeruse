@@ -23,7 +23,7 @@ from .approval_settings import ApprovalSettings
 from .background_worker import BackgroundError
 from .browser import BrowserError, CdpAttachedBrowser, IsolatedBrowser, cdp_attach_allowed, validate_cdp_url
 from .browser_host_client import HostedBrowser, select_browser
-from .ego_backend import EgoReadOnlyBrowser, EgoManualReadBrowser, PROBE_URL, MANUAL_PREFIX, enabled_generation, manual_host
+from .ego_backend import EgoReadOnlyBrowser, PROBE_URL, MANUAL_PREFIX, enabled_generation
 from .browser_executor import BrowserExecutors, IsolatedLease
 from .browser_routing import BrowserRoutes
 from .cli_dispatcher import CliDispatcher
@@ -728,16 +728,13 @@ class Controls:
         if ego_generation is not None or url == PROBE_URL or (url and url.startswith(MANUAL_PREFIX)):
             if ego_generation is None:
                 raise BrowserError("Enable EgoLite locally and acknowledge its risk before the probe.", code="ego_disabled")
-            host = manual_host(url, self.browser_hosts)
-            if (url != PROBE_URL and host is None) or profile != "ephemeral" or profile_name is not None or visible is False:
-                raise BrowserError("EgoLite supports only explicit ocu://ego-probe or ocu://ego-manual-read/<host> read-only routes; web navigation is unavailable.", code="ego_unsupported")
-            if host is not None and include_snapshot:
-                raise BrowserError("Manually navigate and approve resume before reading page metadata.", code="ego_manual_handoff_required")
+            if url != PROBE_URL or profile != "ephemeral" or profile_name is not None or visible is False:
+                raise BrowserError("EgoLite supports only the explicit ocu://ego-probe synthetic QA route; real website navigation and metadata are unavailable.", code="ego_unsupported")
             if not self.browser_hosts or self.browser is None:
                 raise ActionRejected("Configure browser_allowed_hosts locally before using the browser probe.")
             if self.browser.running:
                 raise ActionRejected("An isolated browser session is already active.")
-            return self._start_ego_probe(desktop_session, include_snapshot, ego_generation, host)
+            return self._start_ego_probe(desktop_session, include_snapshot, ego_generation)
         if include_snapshot and not url:
             raise BrowserError("Supply url to include the initial snapshot.", code="browser_start_url_required")
         if not self.browser:
@@ -843,7 +840,7 @@ class Controls:
             if url is not None and not complete:
                 rollback()
 
-    def _start_ego_probe(self, desktop_session, include_snapshot, generation, host=None):
+    def _start_ego_probe(self, desktop_session, include_snapshot, generation):
         created_task = None
         created = None
         lease = None
@@ -857,8 +854,7 @@ class Controls:
             if lease is not None and (self.browser_grant != lease or self.browser_transport != transport):
                 raise ActionRejected("The EgoLite browser lease is no longer active.")
 
-        probe = (EgoManualReadBrowser(self.state.folder, self.state.audit, generation, host, check_owner) if host
-                 else EgoReadOnlyBrowser(self.state.folder, self.state.audit, generation, check_owner))
+        probe = EgoReadOnlyBrowser(self.state.folder, self.state.audit, generation, check_owner)
 
         def remember_task(session):
             nonlocal created_task
@@ -875,8 +871,8 @@ class Controls:
 
         try:
             created = self.desktop.authorize_mcp_action(
-                desktop_session, "browser_start", "EgoLite manual metadata" if host else "EgoLite synthetic QA probe",
-                host or "Browser", "Create dedicated blank Space for manual user navigation; no OCU navigation" if host else "Read fixed offline synthetic fixture; no website access",
+                desktop_session, "browser_start", "EgoLite synthetic QA probe",
+                "Browser", "Read fixed offline synthetic fixture; no website access",
                 on_task_created=remember_task,
             )
             check_owner()
@@ -893,8 +889,8 @@ class Controls:
             self.browser_session = created
             self.browser_transport = self.desktop.transport
             result = {"lease": lease, "desktop_session": created, "profile": "ephemeral", "profile_name": None,
-                      "visible": True, **response, "capabilities": ["snapshot", "handoff", "close"] if host else ["snapshot", "close"],
-                      "synthetic_only": host is None, "metadata_only": host is not None}
+                      "visible": True, **response, "capabilities": ["snapshot", "close"],
+                      "synthetic_only": True, "metadata_only": False}
             if include_snapshot:
                 snap = self.browser_snapshot(lease, False, None)
                 result["snapshot"] = snap
@@ -1508,15 +1504,6 @@ class Controls:
 
     def browser_handoff(self, lease: str, resume: bool = False, reason: str = "human_takeover") -> dict[str, Any]:
         browser = self.scoped_browser(lease)
-        if isinstance(browser, EgoManualReadBrowser) and resume:
-            def authorize_metadata():
-                self.desktop.approve("EgoLite manual metadata read", browser.host,
-                    "Confirm user has manually opened the approved origin; read only bounded title and HTTPS origin, then hand control back.",
-                    risk="L3", scope="sensitive_actions")
-                self.desktop.require_running()
-                self.scoped_browser(lease)
-            result = browser.finish_handoff(authorize_metadata)
-            return {**result, "snapshot": self.browser_snapshot(lease, False, None)}
         if not resume:
             request = browser.begin_handoff(reason)
             return {**request, "paused": True}

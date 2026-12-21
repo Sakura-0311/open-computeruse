@@ -11,7 +11,7 @@ import time
 import uuid
 from urllib.parse import quote
 
-from .browser import BrowserError, _hostname, _https_url, validate_public_browser_host
+from .browser import BrowserError
 
 SETTINGS_FILE = "ego-backend.json"
 PROBE_URL = "ocu://ego-probe"
@@ -102,18 +102,16 @@ class EgoReadOnlyBrowser:
 
     validate_navigation = navigate = bind_role = bind_label = bind_ref = ref_name = scroll = click_role = type_label = click_ref = type_ref = press_key = download = wait = handoff = screenshot = _unsupported
 
-    def _run(self, script: str, *, cleanup=False):
+    def _run(self, script: str):
         exe = signed_vendor_cli()
-        if not cleanup:
-            self._check()
+        self._check()
         p = subprocess.Popen([str(exe), "nodejs"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         try:
             deadline = time.monotonic() + 25
             pending = script.encode("utf-8")
             while True:
-                if not cleanup:
-                    self._check()
+                self._check()
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise BrowserError("EgoLite probe timed out.", code="ego_timeout", outcome_unknown=True)
@@ -122,6 +120,7 @@ class EgoReadOnlyBrowser:
                     break
                 except subprocess.TimeoutExpired:
                     pending = None
+            self._check()
             if p.returncode or len(output) > 65536:
                 raise BrowserError("EgoLite scoped probe did not complete.", code="ego_probe_failed")
             return output.decode("utf-8", errors="replace")
@@ -164,12 +163,9 @@ try {{
     def close(self):
         self._generation = None
         self._snapshot = None
-        space, self._space = self._space, None
-        if space:
-            try:
-                self._run(f"const task = await useTaskSpace({json.dumps(space)}); await task.finish({{keep:[]}});", cleanup=True)
-            except (BrowserError, OSError):
-                pass
+        # A killed vendor script may leave the synthetic fixture Space visible. Never
+        # reattach by mutable name: only the still-running original task may finish it.
+        self._space = None
         return {"state": "closed"}
 
     def snapshot(self, include_console_errors=False, network_idle_timeout_ms=None, check=None, selector=None):
@@ -200,127 +196,3 @@ try {{
         if name.startswith("_"):
             raise AttributeError(name)
         return self._unsupported
-
-
-
-def manual_host(url: str | None, allowed_hosts) -> str | None:
-    if not url or not url.startswith(MANUAL_PREFIX):
-        return None
-    host = url[len(MANUAL_PREFIX):]
-    try:
-        canonical = _hostname(host)
-        if host != canonical or canonical not in {_hostname(item) for item in allowed_hosts}:
-            raise BrowserError("The manual target must be an exact configured HTTPS hostname.", code="ego_host_denied")
-        _https_url("https://" + host + "/", frozenset({host}))
-        return host
-    except (TypeError, ValueError, BrowserError):
-        raise BrowserError("The manual target must be an exact configured HTTPS hostname.", code="ego_host_denied") from None
-
-
-class EgoManualReadBrowser(EgoReadOnlyBrowser):
-    """A dedicated Space whose user manually navigates; only approved origin/title are read."""
-
-    def __init__(self, folder, audit, generation, host, owner_check=None):
-        super().__init__(folder, audit, generation, owner_check)
-        self.host = host
-        self._space_id = None
-        self._handed = False
-
-    def _receipt(self, text):
-        marked = [line.strip()[len(FRAME):] for line in text.splitlines() if line.strip().startswith(FRAME)]
-        try:
-            if len(marked) != 1:
-                raise ValueError
-            value = json.loads(marked[0])
-            if not isinstance(value, dict):
-                raise ValueError
-            return value
-        except (ValueError, TypeError):
-            raise BrowserError("EgoLite did not return the expected private broker receipt.", code="ego_probe_failed") from None
-
-    def start(self, profile=None, *, headless=None):
-        if profile is not None or headless is True:
-            self._unsupported()
-        self._generation = self._expected_generation
-        self._check()
-        validate_public_browser_host(self.host)
-        self._check()
-        self._space = "OCU manual origin read " + uuid.uuid4().hex
-        name = json.dumps(self._space)
-        # On handoff the dedicated page remains with the user; never claim arbitrary Spaces.
-        script = f"""const task = await createTaskSpace({name});
-if (task.name !== {name} || task.ownership !== 'agent' || !Number.isSafeInteger(task.spaceId)) throw Error('space mismatch');
-const page = task.page('p1');
-if (page.label !== 'p1' || page.spaceId !== task.spaceId || page.openedBy !== 'agent' || (await page.url()) !== 'about:blank') throw Error('page mismatch');
-const id = task.spaceId;
-await task.handOff();
-console.log({FRAME!r}+JSON.stringify({{space_id:id,handed:true}}));"""
-        try:
-            # Once the operation may have handed off, leave the Space alone on close/revocation.
-            self._handed = True
-            receipt = self._receipt(self._run(script))
-            self._check()
-            sid = receipt.get("space_id")
-            if type(sid) is not int or sid < 0 or receipt.get("handed") is not True:
-                raise BrowserError("EgoLite handoff was not verified.", code="ego_probe_failed")
-            self._space_id = sid
-            self.audit("ego_manual_handoff", "L2", "success", 0, detail=self.host)
-            return {"state": "awaiting_user_navigation", "backend": "egolite_manual_metadata", "paused": True,
-                    "allowed_origin": "https://" + self.host,
-                    "instructions": "In the dedicated EgoLite OCU Space p1, manually navigate to the approved origin. Then request resume and approve the local metadata read."}
-        except BaseException:
-            self.close()
-            raise
-
-    def begin_handoff(self, reason="human_takeover"):
-        self._check()
-        if not self._handed:
-            self._unsupported()
-        return {"state": "awaiting_user_navigation", "allowed_origin": "https://" + self.host}
-
-    def finish_handoff(self, authorize=None):
-        self._check()
-        if not callable(authorize) or not self._handed or self._space_id is None or not self._space:
-            self._unsupported()
-        self._snapshot = None
-        # Local L3 is invoked by Controls before any reclaim/read and checked again afterwards.
-        authorize()
-        self._check()
-        validate_public_browser_host(self.host)
-        self._check()
-        name, space_id, host = json.dumps(self._space), self._space_id, json.dumps(self.host)
-        script = f"""const task = await takeOverTaskSpace({name});
-if (task.name !== {name} || task.spaceId !== {space_id} || task.ownership !== 'agent') throw Error('space identity mismatch');
-try {{
- const page = task.page('p1');
- if (page.label !== 'p1' || page.spaceId !== {space_id} || page.openedBy !== 'agent') throw Error('page identity mismatch');
- const before = await page.url();
- const location = new URL(before);
- if (location.protocol !== 'https:' || location.hostname !== {host} || location.port || location.username || location.password) throw Error('host or scheme mismatch');
- const title = String(await page.title()).slice(0, 160);
- if ((await page.url()) !== before || task.ownership !== 'agent') throw Error('page changed');
- console.log({FRAME!r}+JSON.stringify({{origin:location.origin,title}}));
-}} finally {{ await task.handOff(); }}"""
-        try:
-            result = self._receipt(self._run(script))
-            self._check()
-            if result.get("origin") != "https://" + self.host or type(result.get("title")) is not str:
-                raise BrowserError("EgoLite receipt did not match the approved origin.", code="ego_host_denied")
-            from .clipboard import _redact
-            title = _redact(" ".join(result["title"].split())[:160])["text"]
-            self._snapshot = {"snapshot_id": secrets.token_urlsafe(12), "url": "https://" + self.host, "title": title,
-                              "elements": [], "accessibility_tree": "", "backend": "egolite_manual_metadata",
-                              "metadata_only": True, "paused": True}
-            self.audit("ego_manual_metadata", "L3", "success", 0, detail=self.host)
-            return {"state": "metadata_read_handed_to_user", "paused": True}
-        except BaseException:
-            self._snapshot = None
-            raise
-
-    def close(self):
-        self._generation = None
-        self._snapshot = None
-        self._space = None
-        self._space_id = None
-        # A handed-off Space is now user-controlled: never reclaim or close it without a new approval.
-        return {"state": "closed", "user_controlled_space_retained": self._handed}
