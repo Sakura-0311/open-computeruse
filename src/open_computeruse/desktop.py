@@ -30,10 +30,13 @@ def _load_pil_image():
 
 from .adapter_registry import load_adapter_selector, requires_ocr
 from .application_policy import (
-    eligible_full_access_window, eligible_window, load_registered_apps, pin_launch_executable, remember_application,
+    eligible_full_access_window, eligible_window, load_registered_apps, pin_launch_executable, process_file_identity,
+    remember_application,
 )
 from .approval import confirm, confirm_application
 from .approval_settings import ApprovalSettings
+from .scope_store import ScopeStore
+from .scope_auth import ScopedActions, WINDOW_CATEGORIES
 from .background_worker import BackgroundError, request_background
 from .batch_control import current_batch
 from .desktop_auth import (
@@ -187,10 +190,11 @@ _ROI_REPAINT_WAIT_SECONDS = 0.2
 _ROI_REPAINT_POLL_SECONDS = 0.02
 
 
-class Desktop:
+class Desktop(ScopedActions):
     def __init__(self, observer: WindowsObserver, stopped, cancelled, policy_path: Path, *, paused=None,
                  control_target=None, verify_client=None, full_access: FullAccess | None = None,
                  approval_settings: ApprovalSettings = ApprovalSettings()):
+        self.scopes = ScopeStore()
         self.observer = observer
         self.stopped = stopped
         self.paused = paused
@@ -349,6 +353,7 @@ class Desktop:
         self._request.high_risk_approval = value
 
     def require_running(self) -> None:
+        self._check_receipts()
         if step := current_step.get():
             step.check()
         batch = current_batch.get()
@@ -407,6 +412,10 @@ class Desktop:
         batch = current_batch.get()
         if batch is not None and risk == "L3":
             raise ActionRejected("Run this high-risk action individually.", code="batch_high_risk")
+        if self.scopes.enabled:
+            category = {"destructive_delete": "file_write", "shell": "command"}.get(scope, "click")
+            self._authorize_scope(category, action, target, details, risk="L3")
+            return
         if self.approval_settings.scope_only:
             self.require_running()
             if risk == "L3":
@@ -461,8 +470,11 @@ class Desktop:
         try:
             if self.private_worker_window is not None and self.private_worker_window(window["pid"]):
                 return None
-            return self.observer.application_identity(window, fingerprint=fingerprint)
-        except OSError:
+            identity = self.observer.application_identity(window, fingerprint=fingerprint)
+            if identity and self.full_access and fingerprint and self.scopes.enabled:
+                return process_file_identity(identity[0])
+            return identity
+        except (OSError, ValueError):
             return None
 
     def _app_remembered(self, application: tuple[str, str]) -> bool:
@@ -775,17 +787,9 @@ class Desktop:
         included = "、".join(label for action, label in AUTHORIZATION_ACTIONS.items()
                              if action in policy.bundled_actions)
         decision = "once"
-        step = current_step.get()
-        approval = step.approval if step else None
-        if approval and (policy.permission_mode == "full" or background or self.approval_settings.scope_only):
-            step.approval = approval = None
-        if approval:
-            approval.bind(application, policy, revision)
-            if not approval.allows():
-                self.approve("长期授权文本悬浮栏", window["title"] or window["process"],
-                             f"{application[0]} · 允许今后观察此应用的前台窗口并点击普通控件。"
-                             "敏感操作仍需确认。可在悬浮栏设置中关闭长期授权。", "L2")
-                decision = "bar"
+        scoped = self.scopes.enabled
+        if scoped:
+            self._observe_scope(application, session, window, background)
         elif full_task is None and (not full_task_already_approved or not app_approved) and not (auto_select or same_task_window):
             if policy.permission_mode == "full":
                 included = "所有可配置操作，按应用授权。识别到删除用户数据时逐次确认"
@@ -803,10 +807,8 @@ class Desktop:
         self.require_running()
         if revision != self.application_revision or self._window_app(selected) != application:
             raise ActionRejected("The local application approval changed. Select the window again.")
-        if decision == "bar":
-            if self.authorizations.policy() != policy:
-                raise ActionRejected("The authorization policy changed.", code="approval_unavailable")
-            approval.remember()
+        if scoped != self.scopes.enabled or self.authorizations.policy() != policy:
+            raise ActionRejected("The authorization policy changed.", code="approval_unavailable")
         if decision == "remember":
             self._remember_app(application, revision)
         if topology is not None and topology != self._display_topology():
@@ -824,6 +826,7 @@ class Desktop:
         grant = self.authorizations.issue(selected, self.transport, session, policy, background=background,
                                           application=application, owner_agent_id=caller_id,
                                           lease_mode=lease_mode, **binding)
+        grant.scoped = scoped
         task = self.authorizations.valid_session(session, self.transport)
         if len(task.application_approvals) < 24:
             task.application_approvals.add(application)
@@ -835,8 +838,8 @@ class Desktop:
             "lease": grant.token, "desktop_session": session, "title": selected["title"], "process": selected["process"],
             "authorization": policy.mode, "expires_in": lifetime,
             "background": grant.background, "lease_mode": grant.lease_mode,
-            "bundled_actions": sorted(grant.bundled_actions),
-            "task_actions": sorted(policy.bundled_actions),
+            "bundled_actions": [] if scoped else sorted(grant.bundled_actions),
+            "task_actions": [] if scoped else sorted(policy.bundled_actions),
             "foreground": is_foreground,
             **({"activation": "focused" if is_foreground else "foreground_activation_failed"} if focus else {}),
         }
@@ -844,12 +847,17 @@ class Desktop:
     def authorize_mcp_action(
         self, desktop_session: str | None, capability: str, action: str, target: str, details: str,
         *, always_confirm: bool = False, scoped_to: tuple[str, ...] | None = None, approval=None,
-        on_task_created=None,
+        on_task_created=None, application=None, boundary="",
     ) -> str:
         """Authorize a shared MCP task scope and apply the configured action policy."""
         if capability not in MCP_ACTIONS:
             raise ActionRejected("The requested MCP authorization category is unsupported.")
         scope = MCP_APPROVAL_SCOPES[capability]
+        if self.scopes.enabled:
+            self.require_running()
+            self.require_scope(scope)
+            return self._mcp_scope(desktop_session, capability, action, target, details, on_task_created,
+                                   application, boundary, always_confirm)
         if scoped_to is not None and not always_confirm:
             details += "。同一任务下完全相同的参数可在五分钟内复用本次批准"
         self.require_running()
@@ -950,6 +958,7 @@ class Desktop:
                 if grant.desktop_session == desktop_session
             }
         revoked = self.authorizations.end(desktop_session, self.transport)
+        self.scopes.end_session(desktop_session)
         with self.authorizations.lock:
             active_leases = set(self.authorizations.grants.keys())
         stale_leases = [k for k in list(self.uia_delta_cache._leases) if k not in active_leases]
@@ -984,6 +993,10 @@ class Desktop:
                     self.authorizations.grants.pop(lease, None)
                 self.uia_delta_cache.clear_lease(lease)
             raise ActionRejected("The local application or its approval changed. Select the window again.")
+        if self.scopes.enabled:
+            self._observe_scope(grant.application, grant.desktop_session, current, grant.background)
+        elif grant.scoped:
+            raise ActionRejected("Approval settings changed. Select the window again.", code="approval_unavailable")
         if self.control_target is not None:
             self.control_target(grant.window["process"])
         return grant
@@ -993,13 +1006,25 @@ class Desktop:
         self, lease: str, capability: str, window: dict, action: str, details: str,
         *, high_risk_scope: str | None = None,
     ) -> None:
+        if self.scopes.enabled:
+            if high_risk_scope:
+                self.require_scope(high_risk_scope)
+            grant = self._grant(lease)
+            high = high_risk_scope or capability in {"drag", "other_keys"} or window["process"].casefold() in {
+                "systemsettings.exe", "regedit.exe", "control.exe", "mmc.exe", "powershell.exe", "pwsh.exe",
+                "windowsterminal.exe", "cmd.exe", "conhost.exe", "wscript.exe", "wt.exe",
+            }
+            if capability in {"click", "background_invoke"}:
+                high = high or requires_confirmation(details) or details == "未命名控件"
+            risk = "L3" if high else "L2"
+            self._authorize_scope(WINDOW_CATEGORIES[capability], action, window["title"] or window["process"],
+                                  details, session=grant.desktop_session, application=grant.application, risk=risk,
+                                  boundary="background" if grant.background else "foreground")
+            return
         if high_risk_scope is not None:
             self.approve("确认敏感操作", window["title"] or window["process"], f"{action} · {details}", risk="L3",
                          scope=high_risk_scope)
         elif capability not in self._grant(lease).bundled_actions:
-            step = current_step.get()
-            if capability == "click" and step and step.by_ref and step.approval and step.approval.allows():
-                return
             self.approve(action, window["title"] or window["process"], details)
 
     def _background_window(self, lease: str, expected_title: str | None = None) -> dict:
@@ -1047,7 +1072,7 @@ class Desktop:
                 "expand_collapse": "后台展开控件" if args.get("state") == "expanded" else "后台折叠控件",
             }[kind]
             high_risk_scope = control_approval_scope(name, control.get("automation_id"))
-            if high_risk_scope == "sensitive_actions" and not self.approval_settings.scope_only:
+            if high_risk_scope == "sensitive_actions" and not self.approval_settings.scope_only and not self.scopes.enabled:
                 high_risk_scope = None
             self._approve_window_action(lease, "background_invoke", window, action, name,
                                         high_risk_scope=high_risk_scope)
@@ -1602,6 +1627,9 @@ class Desktop:
     def focus_element(self, lease: str, runtime_id: list[int]) -> dict:
         window = self.current(lease)
         self._require_foreground_input_lock(lease, window=window)
+        if self.scopes.enabled and not any(g["scope"]["action"] == "click" for g in self._request.receipts):
+            self._approve_window_action(lease, "click", window, "聚焦输入控件", "切换键盘焦点")
+            self._same_target(lease, window)
         if not self.observer.focus_element(window["hwnd"], runtime_id):
             raise ActionRejected(
                 "Windows could not verify keyboard focus on that control.", code="focus_unverified", outcome_unknown=True,
@@ -1927,7 +1955,7 @@ class Desktop:
                 self.require_scope(covering_scope)
             high_risk_scope = high_risk_scope or covering_scope
         safe_tab = live["native"] and live["control_type"] == "TabItem" and window["process"].casefold() == "notepad.exe"
-        if high_risk_scope or not (safe_tab and self._auto_app(window, grant.application)):
+        if self.scopes.enabled or high_risk_scope or not (safe_tab and self._auto_app(window, grant.application)):
             self._approve_window_action(lease, "click", window, "点击 UI 控件", label, high_risk_scope=high_risk_scope)
         check()
         if point is None:
@@ -2098,6 +2126,9 @@ class Desktop:
         if sensitive_control:
             high_risk_scope = control_approval_scope(sensitive_control.get("name"), sensitive_control.get("automation_id"))
             details += f" · {sensitive_control.get('name') or sensitive_control.get('automation_id')}"
+        if self.scopes.enabled and not any(item.get("control_type") in {"Button", "TabItem", "MenuItem", "CheckBox"}
+                                           and item.get("name") for item in target_path or ()):
+            high_risk_scope = high_risk_scope or "sensitive_actions"
         saved = self._approve_pointer(
             lease, window, observation, [(x, y)], "click", "按屏幕坐标点击", details,
             high_risk_scope=high_risk_scope,
@@ -2325,7 +2356,7 @@ class Desktop:
             high_risk_scope = control_approval_scope(
                 sensitive_control.get("name"), sensitive_control.get("automation_id"),
             )
-            if high_risk_scope == "sensitive_actions" and not self.approval_settings.scope_only:
+            if high_risk_scope == "sensitive_actions" and not self.approval_settings.scope_only and not self.scopes.enabled:
                 high_risk_scope = None
 
         buttons = {"left": "左键", "middle": "中键", "right": "右键"}
@@ -2441,7 +2472,7 @@ class Desktop:
             high_risk_scope = control_approval_scope(
                 sensitive_control.get("name"), sensitive_control.get("automation_id"),
             )
-            if high_risk_scope == "sensitive_actions" and not self.approval_settings.scope_only:
+            if high_risk_scope == "sensitive_actions" and not self.approval_settings.scope_only and not self.scopes.enabled:
                 high_risk_scope = None
 
         buttons = {"left": "左键", "middle": "中键", "right": "右键"}
@@ -3059,7 +3090,7 @@ class Desktop:
         session = self.authorize_mcp_action(
             desktop_session, "app_launch", "打开应用", installed.name,
             f"{installed.path} · 启动已核验的图形程序",
-            always_confirm=not remembered, approval=None if remembered else approve,
+            always_confirm=not remembered, approval=None if remembered else approve, application=application,
         )
         self.require_running()
         if self.application_revision != revision:

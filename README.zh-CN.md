@@ -23,6 +23,8 @@ Python 包已改为 `open_computeruse`。旧名 `gemini_computer_use` 会转发�
 
 Windows v3.4.0 的[本地 Agent 连接](docs/local-agents-v3.4.0.md)新增 15 个可写目标，其中 Qoder 国内版为实验性支持。
 
+本地开发预览（未发布）：[3.5 文本悬浮栏、可选长期授权与验收说明](docs/skydive-v3.5-preview.md)。
+
 ## 📦 下载 / Downloads
 
 每个 Release 提供 9 个独立的 Windows x64 语言包，包内含本地化 `README.md` / `QuickStart.txt` 与 `package-locale.json`。`Open Computer Use.exe` 运行时可在 9 种语言间随时切换（保存在 `%LOCALAPPDATA%\OpenComputerUse\ui-preferences.json`），热更新按当前语言自动匹配对应包（回退 `en-US`），并以 `SHA256SUMS.txt` 校验完整性。

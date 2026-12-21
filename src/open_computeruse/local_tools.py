@@ -178,6 +178,7 @@ class WorkspaceFiles:
             self.desktop.authorize_mcp_action(
                 grant.desktop_session, "workspace_read", "读取资源管理器目录", mount, "读取已授权挂载内的活动目录和选中文件名",
                 scoped_to=("mount", mount, "explorer_context"),
+                boundary=str(self._root(mount).root) if self.desktop.scopes.enabled is True else "",
             )
             self.desktop._same_target(lease, window)
             result = read_explorer(window)
@@ -215,11 +216,12 @@ class WorkspaceFiles:
 
     def list(self, mount: str | None = None, desktop_session: str | None = None) -> dict:
         self.desktop.require_scope("filesystem")
-        if mount is not None:
+        if mount is not None or self.desktop.scopes.enabled is True:
             self._root(mount)
             desktop_session = self.desktop.authorize_mcp_action(
-                desktop_session, "workspace_read", "列出工作区文件", mount, "列出已配置目录中的文件名",
+                desktop_session, "workspace_read", "列出工作区文件", mount or "V2 文件区", "列出已配置目录中的文件名",
                 scoped_to=("mount", mount, "list"),
+                boundary=str(self._root(mount).root) if self.desktop.scopes.enabled is True else "",
             )
         root = self._root(mount)
         names = []
@@ -240,6 +242,7 @@ class WorkspaceFiles:
         desktop_session = self.desktop.authorize_mcp_action(
             desktop_session, "workspace_read", "读取文件", mount or "V2 文件区", name,
             scoped_to=("mount", mount, "read", name) if mount is not None else None,
+            boundary=str(self._root(mount).root) if self.desktop.scopes.enabled is True else "",
         )
         path = self._path(name, self._root(mount))
         with path.open("rb") as source:
@@ -260,6 +263,7 @@ class WorkspaceFiles:
             desktop_session, "workspace_create", "创建文本文件", mount or "V2 文件区",
             f"{name} · {len(text)} 字符 · 不覆盖",
             scoped_to=(mount or "", name, sha256(encoded).hexdigest()) if self.scoped_approval or mount else None,
+            boundary=str(self._root(mount).root) if self.desktop.scopes.enabled is True else "",
         )
         path = self._path(name, self._root(mount, write=True))
         try:
@@ -289,6 +293,10 @@ class WorkspaceFiles:
             raise ActionRejected("Workspace text cannot contain NUL characters.")
         data = text.encode("utf-8")
         scope = checked_scope()
+        if self.desktop.scopes.enabled is True:
+            self.desktop._authorize_scope("file_write", "写入工作区文件", name, mode, session=desktop_session,
+                                          boundary=str(scope.root))
+            checked_scope()
         with _pin_directory(scope.root):
             try:
                 path = self._path(name, scope)
@@ -340,6 +348,7 @@ class WorkspaceFiles:
         desktop_session = self.desktop.authorize_mcp_action(
             desktop_session, "workspace_move", "移动文件", mount or "V2 文件区", f"{name} → {destination} · 不覆盖",
             scoped_to=("mount", mount, "move", name, destination) if mount is not None else None,
+            boundary=str(self._root(mount).root) if self.desktop.scopes.enabled is True else "",
         )
         root = self._root(mount, write=True)
         try:
@@ -404,7 +413,10 @@ def powershell(desktop: Desktop, operation: str, enabled: bool, desktop_session:
         if desktop_session is None:
             raise ActionRejected("A current approved task with PowerShell diagnostics permission is required.")
         task = desktop.authorizations.valid_session(desktop_session, desktop.transport)
-        if desktop.approval_settings.scope_only is not True and "powershell_diagnostics" not in task.bundled_actions:
+        if desktop.scopes.enabled is True:
+            desktop._authorize_scope("observe", "读取进程或服务状态", operation, str(pid or service),
+                                     session=desktop_session, risk="L1", boundary="Win32")
+        elif desktop.approval_settings.scope_only is not True and "powershell_diagnostics" not in task.bundled_actions:
             raise ActionRejected("This task does not include PowerShell diagnostics permission.")
         try:
             value = process_name(pid) if valid_process else service_state(service)

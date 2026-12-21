@@ -19,13 +19,8 @@ namespace OpenComputerUseDesktop
         public string Model { get; set; }
         public string Key { get; set; }
         public bool Pixels { get; set; }
-        public string Remember { get; set; }
+        public string PlannerId { get; set; }
         internal bool IsAgent { get { return Provider == 5; } }
-
-        internal static void Revoke()
-        {
-            File.Delete(Path.Combine(AppPaths.GetUserDataDir(), "text-bar-approvals.dpapi"));
-        }
 
         private static string FileName
         {
@@ -58,6 +53,7 @@ namespace OpenComputerUseDesktop
         internal void Save()
         {
             if (!Valid()) throw new InvalidDataException();
+            if (String.IsNullOrEmpty(PlannerId)) PlannerId = Guid.NewGuid().ToString("N");
             var plain = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(this));
             try
             {
@@ -72,7 +68,7 @@ namespace OpenComputerUseDesktop
             finally { Array.Clear(plain, 0, plain.Length); }
         }
 
-        internal static void Clear() { Revoke(); File.Delete(FileName); }
+        internal static void Clear() { File.Delete(FileName); }
     }
 
     internal sealed class TextPlanner

@@ -232,6 +232,12 @@ def pin_launch_executable(path: Path):
         close(handle)
 
 
+def process_file_identity(path: str) -> tuple[str, str]:
+    """Fingerprint an OS-resolved running image, including console workers."""
+    real = Path(path).resolve(strict=True)
+    return str(real), _digest(real, _executable_stamp(real))
+
+
 def observed_executable_identity(path: str, *, fingerprint: bool = True) -> tuple[str, str]:
     real = _local_executable(path, observed=True)
     stamp = _executable_stamp(real)

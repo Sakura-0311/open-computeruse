@@ -52,13 +52,18 @@ namespace OpenComputerUseDesktop
             return Run(new { approval_mode = scopeOnly ? "scope_only" : "interactive", approval_scopes = scopes });
         }
 
-        private Dictionary<string, object> Run(object selection)
+        internal Dictionary<string, object> Grants(string operation, string id)
+        {
+            return Run(new { operation = operation, id = id }, true);
+        }
+
+        private Dictionary<string, object> Run(object selection, bool grants = false)
         {
             var script = Path.Combine(root, "desktop", "approval_settings.py");
             var start = new ProcessStartInfo
             {
                 FileName = Path.Combine(root, ".venv", "Scripts", "python.exe"),
-                Arguments = "-I -B -X utf8 \"" + script + "\" " + (selection == null ? "read" : "write"),
+                Arguments = "-I -B -X utf8 \"" + script + "\" " + (grants ? "grants" : selection == null ? "read" : "write"),
                 WorkingDirectory = root,
                 CreateNoWindow = true,
                 UseShellExecute = false,
@@ -67,7 +72,7 @@ namespace OpenComputerUseDesktop
                 RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8,
             };
-            var serializer = new JavaScriptSerializer { MaxJsonLength = 4096, RecursionLimit = 5 };
+            var serializer = new JavaScriptSerializer { MaxJsonLength = 4194304, RecursionLimit = 8 };
             using (var process = Process.Start(start))
             {
                 if (process == null)

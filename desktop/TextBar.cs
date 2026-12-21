@@ -33,7 +33,7 @@ namespace OpenComputerUseDesktop
         private readonly TextBox model = new TextBox { MaxLength = 120 };
         private readonly PasswordBox password = new PasswordBox { MaxLength = 1024 };
         private readonly CheckBox pixels = new CheckBox { Content = T("pixels") };
-        private readonly CheckBox remember = new CheckBox { Content = T("remember"), Margin = new Thickness(0, 7, 0, 0) };
+        internal string RuntimeRoot { get; set; }
         private readonly System.Windows.Threading.DispatcherTimer inbox = new System.Windows.Threading.DispatcherTimer();
         private readonly TextBlock modelLabel = Label(T("model"));
         private bool checking;
@@ -181,7 +181,6 @@ namespace OpenComputerUseDesktop
                 endpoint.IsEnabled = password.IsEnabled = !local;
                 modelLabel.Text = T(local ? "code" : "model");
                 model.Clear();
-                remember.IsChecked = false;
                 pixels.IsChecked = false;
                 endpoint.Text = new[] { "", "https://api.openai.com/v1/chat/completions",
                     "https://api.deepseek.com/chat/completions",
@@ -201,7 +200,11 @@ namespace OpenComputerUseDesktop
             config.Children.Add(model);
             Field("API key · DPAPI", password);
             config.Children.Add(pixels);
-            config.Children.Add(remember);
+            var grants = Button("remember");
+            grants.HorizontalAlignment = HorizontalAlignment.Left;
+            grants.Margin = new Thickness(0, 7, 0, 0);
+            grants.Click += delegate { new GrantsWindow(this, RuntimeRoot).ShowDialog(); };
+            config.Children.Add(grants);
             destination.Margin = new Thickness(0, 10, 0, 12);
             config.Children.Add(destination);
             var save = Button("save");
@@ -215,10 +218,8 @@ namespace OpenComputerUseDesktop
                 try {
                     bool same = next.Provider == saved.Provider && next.Endpoint == saved.Endpoint
                         && next.Model == saved.Model && next.Pixels == saved.Pixels && next.Key == saved.Key;
-                    if (remember.IsChecked == true)
-                        next.Remember = same && saved.Remember != null ? saved.Remember : Guid.NewGuid().ToString("N");
+                    if (same) next.PlannerId = saved.PlannerId;
                     if (!next.Valid()) { state.Text = T("invalid"); return; }
-                    if (saved.Remember != next.Remember) PlannerSettings.Revoke();
                     next.Save();
                     saved = next;
                     ShowMain();
@@ -250,7 +251,6 @@ namespace OpenComputerUseDesktop
             password.Clear();
             model.Text = saved.Model ?? "";
             pixels.IsChecked = saved.Pixels;
-            remember.IsChecked = !String.IsNullOrEmpty(saved.Remember);
             Disclosure();
             Place(new WindowInteropHelper(this).Handle);
         }
@@ -385,7 +385,7 @@ namespace OpenComputerUseDesktop
                 session = new TextPlanner(port, bearer);
                 polling = Poll(session, token);
                 state.Text = T("observing");
-                var fields = new Json { { "hwnd", handle }, { "pixels", saved.Pixels }, { "remember", saved.Remember } };
+                var fields = new Json { { "hwnd", handle }, { "pixels", saved.Pixels }, { "planner_id", saved.PlannerId } };
                 if (saved.IsAgent) {
                     fields["code"] = saved.Model;
                     fields["instruction"] = instruction.Text.Trim();

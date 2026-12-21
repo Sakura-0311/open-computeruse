@@ -345,6 +345,9 @@ namespace OpenComputerUseDesktop
             store = new AuthorizationPreferencesStore(root);
             buttonStyle = (Style)owner.FindResource("PlainButton");
             var page = new StackPanel { Margin = new Thickness(23, 19, 23, 18) };
+            var grants = Action(I18n.T("bar.remember"), Paint.Brush("#E0F2A3"), Ink, new Thickness(0, 0, 0, 12));
+            grants.Click += delegate { new GrantsWindow(this, root).ShowDialog(); };
+            page.Children.Add(grants);
             page.Children.Add(Text(I18n.T("auth_dlg.validity_heading"), 18, Ink, new Thickness(0, 0, 0, 12), true));
 
             session = Option(I18n.T("auth_dlg.session"), I18n.T("auth_dlg.session_help"));

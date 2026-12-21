@@ -56,6 +56,7 @@ from .endpoint import (
 from .image_encoding import DEFAULT_IMAGE_QUALITY, ScreenshotFormat
 from .input_devices import ActionRejected
 from .local_tools import PS_READ_OPERATIONS, powershell
+from .pending_approval import PendingApprovals
 from .oauth import OAuthEndpoints, OAuthServer, resolve_public_mcp_url
 from .playbooks import PlaybookError, compile_steps_with_param_map, promote_trace_icons, render_playbook_steps
 from .screen_marks import annotate_capture, count_effective_controls, ocr_marks, uia_marks
@@ -1088,11 +1089,28 @@ def _build_mcp_server(
             f"{task_guidance}Use the task token and the window's own lease for subsequent tools. "
             f"{desktop_guidance} Call end_desktop_session when finished."
         )
+    pending = PendingApprovals()
+
+    async def local_approval(ctx, call_next):
+        if ctx.method != "tools/call":
+            return await call_next(ctx)
+        headers = getattr(ctx.request, "headers", {}) or {}
+        owner = (_CLIENT_SCOPE.get(), _OAUTH_CLIENT_ID.get(), headers.get("mcp-session-id"))
+        params = ctx.params or {}
+        arguments = params.get("arguments") or {}
+        if params.get("name") == "get_status" and isinstance(arguments, dict) and "approval_id" in arguments:
+            return pending.poll(arguments["approval_id"], owner)
+        if controls.desktop.scopes.enabled is True:
+            return await pending.run(ctx, call_next, owner)
+        return await call_next(ctx)
+
+    instructions += (" If a tool returns pending, wait for local approval by polling get_status with approval_id."
+                     " The original call continues. Never submit the operation twice.")
     mcp = MCPServer(
         name=SERVER_NAME,
         title=SERVER_NAME,
         version=VERSION,
-        middleware=[_bind_authenticated_client, _record_connector_tool, google_compatibility],
+        middleware=[_bind_authenticated_client, _record_connector_tool, google_compatibility, local_approval],
         instructions=instructions,
     )
     readonly = ToolAnnotations(readOnlyHint=True)
@@ -1193,7 +1211,9 @@ def _build_mcp_server(
         return await desktop_call(ctx, name, risk, function, lease, *args)
 
     @register(annotations=readonly)
-    async def get_status() -> dict[str, Any]:
+    async def get_status(approval_id: str | None = None) -> dict[str, Any]:
+        if approval_id is not None:
+            raise ToolError("Use get_status directly to collect an approval result.")
         activity = controls.activity()
         interactive = controls.observer.is_interactive()
         available = interactive and activity not in {"emergency", "paused", "pausing"}
@@ -2795,6 +2815,12 @@ def _build_mcp_server(
         )
         return res
 
+    async def approve_external(ctx, name, target, details):
+        if controls.desktop.scopes.enabled is True:
+            def check():
+                controls.desktop._authorize_scope("command", name, target, details, risk="L3")
+            await desktop_call(ctx, name, "L3", check)
+
     @register()
     async def hub_dispatch(
         ctx: Context,
@@ -2818,6 +2844,7 @@ def _build_mcp_server(
             if action == "spawn":
                 if not adapter or not prompt:
                     raise ToolError("adapter and prompt are required for hub_dispatch spawn.")
+                await approve_external(ctx, "hub_dispatch", adapter, prompt)
                 res = controls.dispatcher.spawn(
                     adapter=adapter,
                     prompt=prompt,
@@ -2877,6 +2904,7 @@ def _build_mcp_server(
             if action == "enqueue":
                 if not prompt:
                     raise ToolError("prompt is required for gemini_subagent enqueue.")
+                await approve_external(ctx, "gemini_subagent", backend or "Gemini", prompt)
                 res = await asyncio.to_thread(
                     mgr.enqueue,
                     prompt=prompt,
@@ -2898,6 +2926,7 @@ def _build_mcp_server(
             elif action == "rollback":
                 if not run_id:
                     raise ToolError("run_id is required for gemini_subagent rollback.")
+                await approve_external(ctx, "gemini_subagent", "rollback", run_id)
                 res = await asyncio.to_thread(mgr.rollback, run_id)
             elif action == "halt":
                 res = await asyncio.to_thread(mgr.halt, account_id, reason or "Manual halt")

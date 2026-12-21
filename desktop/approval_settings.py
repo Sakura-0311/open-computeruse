@@ -111,7 +111,11 @@ def save(path: Path, config: dict) -> dict:
 def main() -> int:
     path = PROJECT / ".state" / "config.toml"
     try:
-        if sys.argv[1:] == ["read"]:
+        if sys.argv[1:] == ["grants"]:
+            from open_computeruse.scope_store import ScopeStore
+            payload = json.load(sys.stdin)
+            selected = ScopeStore().manage(payload.get("operation"), payload.get("id"))
+        elif sys.argv[1:] == ["read"]:
             selected = preference(tomllib.loads((_read(path) or b"").decode("utf-8")))
         elif sys.argv[1:] == ["write"]:
             selected = save(path, json.load(sys.stdin))

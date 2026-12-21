@@ -1,6 +1,7 @@
 """Local policy, execution, auditing and cancellation, independent of MCP transport."""
 
 import asyncio
+from contextvars import copy_context
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -43,7 +44,8 @@ from .local_tools import WorkspaceFiles
 from .macos_permissions import MacOSPermissionError
 from .phase_timing import PhaseTiming, current_timing
 from .recovery import recovery_text
-from .risk import is_high_risk_delete_action, is_sensitive_web_action
+from .risk import is_high_risk_delete_action, is_sensitive_web_action, requires_confirmation
+from .application_policy import process_file_identity
 from .state import LocalState
 from .tailscale_funnel import TailscaleFunnelManager
 from .updater import UpdateMonitor
@@ -546,7 +548,7 @@ class Controls:
                 session_key, agent_id,
             )
             executor = self.shell_worker if shell_lane else self.background_worker if background else self.worker
-            operation_future = self.loop.run_in_executor(executor, operation)
+            operation_future = self.loop.run_in_executor(executor, copy_context().run, operation)
             if shell_lane:
                 self._shell_running = True
             elif hwnd is None:
@@ -586,6 +588,7 @@ class Controls:
         result: ToolOutcome = "failed"
         dispatched = False
         client_id = transport.label if isinstance(transport, ClientScope) else None
+        self.desktop.start_request(name)
         self.desktop.transport = transport
         self.desktop.session_key = session_key or "local"
         self.desktop.agent_id = agent_id
@@ -776,7 +779,7 @@ class Controls:
 
         tracking = {"on_task_created": remember_task} if url is not None else {}
         try:
-            if (not self.desktop.approval_settings.scope_only
+            if (not self.desktop.approval_settings.scope_only and self.desktop.scopes.enabled is not True
                     and policy.auto_approves_browser_start(self.browser_hosts)):
                 desktop_session = self.desktop.auto_authorize_mcp_action(desktop_session, "browser_start", **tracking)
                 self.state.audit("auto_approved_browser_start", "L2", "no_prompt", 0, detail=hosts)
@@ -832,6 +835,14 @@ class Controls:
             with suppress(Exception):
                 browser.close()
 
+    def _browser_observation(self, session):
+        if self.desktop.scopes.enabled is not True:
+            return
+        if any(grant["scope"]["boundary"] == "Browser" for grant in self.desktop._request.receipts):
+            return
+        self.desktop._authorize_scope("observe", "观察浏览器", "Browser", "读取页面内容和截图",
+                                      session=session, risk="L1", boundary="Browser")
+
     def scoped_browser(self, lease: str, *, allow_expired_task: bool = False, allow_closed: bool = False) -> IsolatedBrowser:
         self.desktop.require_scope("browser")
         if self._cdp_grant and lease == self._cdp_grant and self._cdp_browser is not None:
@@ -839,6 +850,7 @@ class Controls:
                 raise ActionRejected("There is no active CDP browser session for this authorization.")
             if not allow_expired_task:
                 self.desktop.authorizations.valid_session(self._cdp_session, self.desktop.transport)
+                self._browser_observation(self._cdp_session)
             if not allow_closed and not self._cdp_browser.running:
                 raise BrowserError.disconnected()
             return self._cdp_browser  # type: ignore[return-value]
@@ -849,6 +861,7 @@ class Controls:
             raise ActionRejected("There is no active isolated browser session for this authorization.")
         if not allow_expired_task:
             self.desktop.authorizations.valid_session(self.browser_session, self.desktop.transport)
+            self._browser_observation(self.browser_session)
         if not allow_closed and not browser.running:
             raise BrowserError.disconnected()
         return browser
@@ -1029,6 +1042,12 @@ class Controls:
             except (ActionRejected, DesktopAuthorizationError):
                 return False
 
+        if self.desktop.scopes.enabled is True:
+            image = Path(os.environ["SystemRoot"]) / "System32" / (
+                "cmd.exe" if engine == "cmd" else "WindowsPowerShell/v1.0/powershell.exe")
+            self.desktop._authorize_scope("command", "执行命令", str(folder), command, session=task,
+                                          application=process_file_identity(str(image)), risk="L3")
+            self._check_full_task(task)
         return self.shell.run(task, engine, command, folder, timeout_s, live)
 
     def filesystem(self, task: str, operation: str, path: str, destination: str | None, text: str | None) -> dict:
@@ -1047,6 +1066,17 @@ class Controls:
                                  scope="destructive_delete")
             return time.monotonic() - started < 25
 
+        if self.desktop.scopes.enabled is True and operation != "delete":
+            self._check_full_task(task)
+            targets = [self.full_files._path(path)]
+            if destination:
+                targets.append(self.full_files._path(destination, change_tree=True))
+            boundary = " → ".join(str(next(root for root in self.full_files.roots if item.is_relative_to(root)))
+                                  for item in targets)
+            reading = operation in {"list", "read"}
+            self.desktop._authorize_scope("file_read" if reading else "file_write", operation, path,
+                                          destination or operation, session=task, boundary=boundary,
+                                          risk="L1" if reading else "L2")
         return self.full_files.run(operation, path, destination, text, lambda: self._check_full_task(task), confirm_delete)
 
     def browser_url(self, lease: str, url: str) -> dict[str, Any]:
@@ -1204,7 +1234,7 @@ class Controls:
         if method == "click_role":
             binding = browser.bind_role(*args)
             high_risk_delete = is_high_risk_delete_action(args[0], args[1])
-            sensitive_web_action = is_sensitive_web_action(args[1])
+            sensitive_web_action = requires_confirmation(args[1])
         elif method == "type_label":
             binding = browser.bind_label(args[0])
         elif method in {"click_ref", "type_ref"}:
@@ -1212,7 +1242,7 @@ class Controls:
             binding = browser.bind_ref(snapshot_id, element_ref, "click" if method == "click_ref" else "type")
             name = browser.ref_name(snapshot_id, element_ref)
             high_risk_delete = is_high_risk_delete_action(name, name)
-            sensitive_web_action = is_sensitive_web_action(name)
+            sensitive_web_action = requires_confirmation(name)
         try:
             capability = {
                 "scroll": "browser_scroll",
@@ -1573,6 +1603,10 @@ class Controls:
                     key = step.get("key")
                     if not key:
                         raise BrowserError("press requires key.", code="browser_batch_invalid")
+                    if self.desktop.scopes.enabled is True:
+                        self.desktop._authorize_scope("input", "网页按键", "Browser", str(key),
+                                                      session=session_id, risk="L3")
+                        self.scoped_browser(lease)
                     if hasattr(browser, "press_key"):
                         browser.press_key(key)
                     elif hasattr(browser, "_active_page"):

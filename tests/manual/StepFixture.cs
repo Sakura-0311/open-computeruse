@@ -64,6 +64,8 @@ class StepFixture : Form
                 }
                 if (command == "focus") other.Focus();
                 if (command == "resize") Width += 10;
+                if (command == "sensitive") other.Text = "Send";
+                if (command == "normal") other.Text = "Other";
                 if (command == "away") {
                     using (var pop = new Form { Text = "Second test window", Width = 300, Height = 160 }) {
                         var dismiss = new Timer { Interval = 320 };

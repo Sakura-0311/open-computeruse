@@ -24,6 +24,8 @@ Python now uses `open_computeruse`. The old import `gemini_computer_use` forward
 
 Windows v3.4.0 adds [local agent connections](docs/local-agents-v3.4.0.md) for 15 more clients and editions. Qoder CN support is experimental.
 
+Local development preview (not published): [3.5 text bar, optional saved grants and validation notes](docs/skydive-v3.5-preview.md).
+
 Each release ships 9 separate Windows x64 language packages, each containing a localized `README.md` / `QuickStart.txt` and `package-locale.json`. `Open Computer Use.exe` can switch between the 9 languages at runtime at any time (saved in `%LOCALAPPDATA%\OpenComputerUse\ui-preferences.json`); hot updates automatically match the package for the current language (falling back to `en-US`) and verify integrity against `SHA256SUMS.txt`.
 
 | Language | Locale | Windows x64 | Guide |

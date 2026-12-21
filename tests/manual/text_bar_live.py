@@ -37,11 +37,14 @@ def until(predicate, timeout=8):
 
 
 @contextmanager
-def fixture(folder):
+def fixture(folder, *, reuse=False):
     csc = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     exe = folder / "StepFixture.exe"
-    subprocess.run([str(csc), "/nologo", "/codepage:65001", "/target:winexe", "/platform:x64", f"/out:{exe}",
-                    str(Path(__file__).with_name("StepFixture.cs"))], check=True)
+    if not reuse:
+        subprocess.run([str(csc), "/nologo", "/codepage:65001", "/target:winexe", "/platform:x64", f"/out:{exe}",
+                        str(Path(__file__).with_name("StepFixture.cs"))], check=True)
+    for marker in ("hwnd", "command"):
+        (folder / marker).unlink(missing_ok=True)
     process = subprocess.Popen([str(exe), str(folder)])
     try:
         until(lambda: (folder / "hwnd").is_file() and (folder / "hwnd").stat().st_size)

@@ -30,6 +30,11 @@ _DELETE_CONTEXT_ZH = re.compile(
     r"(移除|清除|清空).{0,12}(文件|文件夹|源文件|项目|记录|文档|邮件|消息|账户|账号|联系人|照片|图片|数据|历史|缓存|对话|聊天|版本|内容)",
 )
 _DELETE_LABELS_ZH = {"移除", "清除", "清空"}
+# Match explicit deletion labels in the supported interface languages.
+_DELETE_LOCALIZED = re.compile(
+    r"\b(?:löschen|entfernen|supprimer|effacer|elimina|eliminare|cancella|удалить|стереть)\b"
+    r"|刪除|清空資源回收筒|削除|삭제|휴지통 비우기"
+)
 _ACTION_CONTROLS = {"Button", "SplitButton", "MenuItem", "Hyperlink", "CheckBox", "RadioButton"}
 _SENSITIVE_WEB_ACTION = re.compile(
     r"\b(?:checkout|check out|pay now|place order|confirm payment|"
@@ -39,7 +44,15 @@ _SENSITIVE_WEB_ACTION = re.compile(
 )
 _SEND_ACTION = re.compile(
     r"^(?:send|post|publish|reply|submit)(?:\b|$)|\b(?:send|post)\s*(?:button|message|email|mail)\b"
-    r"|^(?:发送|傳送|传送|发布|发表|回复|寄出)"
+    r"|\b(?:send|publish|submit|share|forward|upload|execute|run command|system settings|apply changes)\b"
+    r"|发送|發送|傳送|传送|发布|發布|发表|發表|回复|回覆|寄出|送信|提交|アップロード|"
+    r"上传|上傳|转发|轉發|分享|系统设置|系統設定|修改设置|變更設定|应用更改|套用變更|执行命令|執行命令"
+    r"|\b(?:senden|veröffentlichen|hochladen|envoyer|publier|téléverser|invia|inviare|pubblica|pubblicare|"
+    r"carica|caricare|отправить|опубликовать|загрузить)\b"
+    r"|\b(?:ausführen|systemeinstellungen|änderungen übernehmen|exécuter|paramètres système|"
+    r"appliquer les modifications|esegui|impostazioni di sistema|applica modifiche|выполнить|"
+    r"системные настройки|применить изменения)\b"
+    r"|設定を変更|コマンドを実行|보내기|전송|게시|업로드|설정 변경|명령 실행"
 )
 
 
@@ -62,7 +75,7 @@ def is_high_risk_delete_action(*values: object) -> bool:
         return True
     return bool(
         _DELETE_VERB.search(text) or _REMOVE_DATA.search(text) or _CLEAR_DATA.search(text)
-        or _TRASH_ACTIONS_EN.search(text) or _DELETE_CONTEXT_ZH.search(text)
+        or _TRASH_ACTIONS_EN.search(text) or _DELETE_CONTEXT_ZH.search(text) or _DELETE_LOCALIZED.search(text)
     )
 
 

@@ -152,6 +152,7 @@ class WindowGrant:
     semantic_observation: dict | None = field(default=None, repr=False)
     uia_snapshot: tuple | None = field(default=None, repr=False)
     display_topology: tuple | None = field(default=None, repr=False)
+    scoped: bool = False
 
 
 @dataclass

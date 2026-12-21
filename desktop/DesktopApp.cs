@@ -476,7 +476,7 @@ namespace OpenComputerUseDesktop
             Find<Button>("DoubaoCopyButton").Click += delegate { CopyDoubaoConnection(); };
             Find<Button>("TextBarButton").Click += delegate {
                 if (textBar == null) {
-                    textBar = new TextBar();
+                    textBar = new TextBar { RuntimeRoot = runtime.Root };
                     textBar.Closed += delegate { textBar = null; };
                     textBar.Show();
                 }

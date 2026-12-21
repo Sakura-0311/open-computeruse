@@ -9,7 +9,6 @@ import threading
 import time
 
 from .agent_planning import LocalPlanners
-from .bar_approval import BarApproval
 from .core import ExecutionError, prepare_desktop_screenshot
 from .desktop import ActionRejected, focus_identity, window_identity
 from .foreground_guard import ForegroundGuard, current_step
@@ -65,8 +64,8 @@ class Step:
         self.receipt = {}
         self.planner = self.candidate = self.view = self.response = None
         self.collected = False
-        self.approval = None
-        self.by_ref = False
+        self.planner_id = "local"
+        self.observation_grant = None
 
     def dialog(self, hwnd):
         if self.monitor:
@@ -109,7 +108,7 @@ class Step:
     def validate(self):
         self.check()
         self.desktop._same_target(self.lease, self.window)
-        if self.approval and not self.approval.allows():
+        if self.observation_grant and not self.desktop.scopes.valid(self.observation_grant):
             raise ActionRejected("The saved approval was revoked.", code="approval_unavailable")
         if not self.dispatched and self.focus() != self.focused:
             self.cancel("stale")
@@ -180,7 +179,6 @@ class Step:
         kind, target = parse_candidate(candidate, self.refs, self.pixels)
         self.validate()
         if kind == "element":
-            self.by_ref = True
             self.desktop.click_element(self.lease, None, None, observation=self.snapshot, element_ref=target)
         else:
             point = self.desktop._normalized_point(self.rect, *target[:2])
@@ -286,11 +284,11 @@ class TextSteps:
             if type(body.get("hwnd")) is not int or type(body.get("pixels")) is not bool:
                 return {"state": "invalid"}
             step = Step(self.controls, body["pixels"])
-            generation = body.get("remember")
-            if generation and not self.controls.desktop.approval_settings.scope_only:
+            generation = body.get("planner_id")
+            if generation:
                 if not isinstance(generation, str) or not re.fullmatch("[a-f0-9]{32}", generation):
                     return {"state": "invalid"}
-                step.approval = BarApproval(generation)
+                step.planner_id = generation
             if "code" in body:
                 connection = self.planners.lookup(body["code"])
                 if not connection or not connection.bind(step, body.get("instruction")):

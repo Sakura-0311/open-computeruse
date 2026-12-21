@@ -14,6 +14,7 @@ from typing import Literal
 
 from . import BRAND_NAME, SERVER_NAME
 from .foreground_guard import current_step
+from .pending_approval import notify_pending
 
 
 STOP_HOTKEY_LABEL = "Ctrl+Alt+F11"
@@ -66,9 +67,25 @@ def confirm_application(
     return "deny"
 
 
+_DURATIONS = ("once", "session", "7d", "30d", "forever")
+_DURATION_LABELS = ("仅本次", "本次会话", "7 天", "30 天", "永久")
+_FIRST_DURATION = 110
+
+
+def confirm_scope(action, target, details, risk, cancelled, reusable):
+    if notify := notify_pending.get():
+        notify()
+    result = _request_approval(action, target, details, risk, 25, cancelled, durations=reusable)
+    if not reusable and result == _APPROVE:
+        return "once"
+    index = result - _FIRST_DURATION
+    return _DURATIONS[index] if reusable and 0 <= index < len(_DURATIONS) else "deny"
+
+
 def _request_approval(
     action: str, target: str, details: str, risk: str, timeout_seconds: int,
     cancelled: Callable[[], bool] | None, *, application: bool = False, allow_remember: bool = False,
+    durations: bool = False,
 ) -> int:
     if os.name != "nt" or type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 60:
         return _CANCEL
@@ -81,7 +98,8 @@ def _request_approval(
             f"影响及参数　{_display_value(details, 2048)}",
         ))
         deadline = time.monotonic() + timeout_seconds
-        result = _show_confirmation(summary, deadline, cancelled, application=application, allow_remember=allow_remember)
+        result = _show_confirmation(summary, deadline, cancelled, application=application,
+                                    allow_remember=allow_remember, **({"durations": True} if durations else {}))
         if time.monotonic() < deadline and (cancelled is None or not cancelled()):
             return result
     except Exception:
@@ -110,11 +128,19 @@ def _control_template(style: int, bounds: tuple[int, int, int, int], control_id:
     )
 
 
-def _dialog_template(summary: str, *, application: bool = False, allow_remember: bool = False) -> bytes:
+def _dialog_template(summary: str, *, application: bool = False, allow_remember: bool = False, durations=False) -> bytes:
     # DLGTEMPLATE uses a variable UTF-16 header and DWORD-aligned controls.
     # Put Cancel first among the tab stops so Enter initially denies the request.
     approve_text = "本次允许" if application else "批准此次操作"
-    if allow_remember:
+    if durations:
+        buttons = (
+            _control_template(_WS_TABSTOP | 1, (155, 194, 65, 18), _CANCEL, 0x0080, "拒绝"),
+            _control_template(_WS_TABSTOP, (225, 194, 68, 18), _APPROVE, 0x0080, "批准所选范围"),
+            *(_control_template(9 | (_WS_TABSTOP | 0x20000 if index == 0 else 0),
+                                (10 + index * 57, 167, 56, 16), _FIRST_DURATION + index, 0x0080, label)
+              for index, label in enumerate(_DURATION_LABELS)),
+        )
+    elif allow_remember:
         buttons = (
             _control_template(_WS_TABSTOP | 0x00000001, (75, 167, 65, 18), _CANCEL, 0x0080, "拒绝"),
             _control_template(_WS_TABSTOP, (145, 167, 63, 18), _APPROVE, 0x0080, approve_text),
@@ -135,7 +161,7 @@ def _dialog_template(summary: str, *, application: bool = False, allow_remember:
     )
     # Expose the owned modal as a taskbar window so it can be located separately.
     extended_style = _WS_EX_TOPMOST | _WS_EX_APPWINDOW
-    dialog = bytearray(struct.pack("<IIHhhhh", 0x80C808C0, extended_style, len(controls), 0, 0, 303, 195))
+    dialog = bytearray(struct.pack("<IIHhhhh", 0x80C808C0, extended_style, len(controls), 0, 0, 303, 222 if durations else 195))
     dialog.extend(b"\0\0\0\0")  # No menu, default dialog class.
     dialog.extend((_DIALOG_TITLE + "\0").encode("utf-16-le"))
     dialog.extend(struct.pack("<H", 10))
@@ -148,7 +174,7 @@ def _dialog_template(summary: str, *, application: bool = False, allow_remember:
 
 def _show_confirmation(
     summary: str, deadline: float, cancelled: Callable[[], bool] | None, *,
-    application: bool = False, allow_remember: bool = False,
+    application: bool = False, allow_remember: bool = False, durations=False,
 ) -> int:
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     dialog_proc_type = ctypes.WINFUNCTYPE(
@@ -168,6 +194,8 @@ def _show_confirmation(
     user32.GetDlgItem.restype = wintypes.HWND
     user32.EndDialog.argtypes = (wintypes.HWND, ctypes.c_ssize_t)
     user32.EndDialog.restype = wintypes.BOOL
+    user32.CheckRadioButton.argtypes = (wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int)
+    user32.IsDlgButtonChecked.argtypes = (wintypes.HWND, ctypes.c_int)
     owner = user32.GetForegroundWindow()
     if not owner:
         return _CANCEL
@@ -191,8 +219,14 @@ def _show_confirmation(
         if closing:
             return 0
         try:
-            if message == _WM_INITDIALOG and step is not None:
-                step.dialog(hwnd)
+            if message == _WM_INITDIALOG:
+                if step is not None:
+                    step.dialog(hwnd)
+                if durations and not user32.CheckRadioButton(
+                    hwnd, _FIRST_DURATION, _FIRST_DURATION + 4, _FIRST_DURATION + _DURATIONS.index("30d")
+                ):
+                    finish(hwnd, _CANCEL)
+                    return 1
             if cancelled is not None and cancelled():
                 finish(hwnd, _CANCEL)
                 return 1
@@ -223,6 +257,9 @@ def _show_confirmation(
                     if not button or lparam != button:
                         return 0
                     approved = user32.GetForegroundWindow() == hwnd and time.monotonic() < deadline
+                    if durations:
+                        control_id = next((index for index in range(_FIRST_DURATION, _FIRST_DURATION + 5)
+                                           if user32.IsDlgButtonChecked(hwnd, index) == 1), _CANCEL)
                     finish(hwnd, control_id if approved else _CANCEL)
                     return 1
             return 0
@@ -230,7 +267,7 @@ def _show_confirmation(
             finish(hwnd, _CANCEL)
             return 1
 
-    template = ctypes.create_string_buffer(_dialog_template(summary, application=application, allow_remember=allow_remember))
+    template = ctypes.create_string_buffer(_dialog_template(summary, application=application, allow_remember=allow_remember, durations=durations))
     # A modal owner makes Windows restore the original application naturally on
     # dismissal. The caller retains responsibility for revalidating its target.
     try:
