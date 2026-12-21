@@ -32,7 +32,7 @@ class BackendControlUiTests(unittest.TestCase):
             self.assertTrue(expected <= data.keys(), p.name)
             self.assertIn("CDP", data["ego.warning"])
             self.assertIn("OCU", data["ego.warning"])
-            self.assertIn("ocu://ego-probe", data["ego.help"])
+            self.assertEqual(data["ego.help"].count("ocu://ego-probe"), 1)
             self.assertNotIn("ocu://ego-manual-read/", data["ego.help"])
         src = (DESKTOP / "EgoBackendSettings.cs").read_text(encoding="utf-8")
         self.assertIn("MessageBoxResult.No", src)
@@ -44,3 +44,17 @@ class BackendControlUiTests(unittest.TestCase):
         self.assertIn('? "deny" : "local"', plugin)
         self.assertIn('Tabs(full, "auto", value, browser)', plugin)
         self.assertIn('MessageBoxResult.No', plugin)
+
+    def test_optional_site_button_labels(self):
+        actual = {"en-US": ("en", "Allow this site"), "zh-CN": ("zh_CN", "允许此网站"),
+                  "zh-TW": ("zh_TW", "允許此網站"), "ja-JP": ("ja", "このサイトを許可"),
+                  "ko-KR": ("ko", "이 사이트 허용"), "fr-FR": ("fr", "Autoriser ce site"),
+                  "de-DE": ("de", "Diese Website erlauben"), "it-IT": ("it", "Consenti questo sito"),
+                  "ru-RU": ("ru", "Разрешить этот сайт")}
+        for locale, (extension_locale, expected) in actual.items():
+            desktop = json.loads((DESKTOP / "locales" / (locale + ".json")).read_text(encoding="utf-8"))
+            self.assertIn(expected, desktop["tabs.optional_site"])
+            extension = json.loads((ROOT / "extension" / "_locales" / extension_locale / "messages.json").read_text(encoding="utf-8"))
+            # UI-only branch can precede the extension commit. In merged candidate check exact message.
+            if "allowSite" in extension:
+                self.assertEqual(extension["allowSite"]["message"], expected)

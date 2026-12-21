@@ -776,7 +776,7 @@
   "tabs.full_off": "Erweiterung bei Vollzugriff deaktiviert",
   "tabs.host_ready": "Native Host bereit. Installieren oder laden Sie die mitgelieferte Erweiterung im gewählten Browser; Kopplung erst nach Verbindungsaufbau.",
   "ego.title": "Backend des isolierten Browsers",
-  "ego.help": "Standardmäßig integrierter Browser. EgoLite ist optional und experimentell; OCU bietet derzeit nur eingeschränkten Lesezugriff, keine beliebige Webseitensteuerung. Keine Browserdaten werden importiert. Nur die feste synthetische Offline-QA-Seite ocu://ego-probe unterstützt Lese-Snapshots; allgemeine URL-Navigation und Schreibvorgänge werden nicht unterstützt. Nur die feste synthetische Offline-QA-Seite ocu://ego-probe unterstützt Lese-Snapshots; allgemeine URL-Navigation, Web-Metadaten und Schreibvorgänge werden nicht unterstützt.",
+  "ego.help": "Standardmäßig integrierter Browser. EgoLite ist optional und experimentell. Nur die feste synthetische Offline-QA-Seite ocu://ego-probe unterstützt Lese-Snapshots; allgemeine URL-Navigation, Web-Metadaten und Schreibvorgänge werden nicht unterstützt. Keine Browserdaten werden importiert.",
   "ego.builtin": "Integrierter Browser",
   "ego.external": "EgoLite (experimentell)",
   "ego.install": "Offizielle Installationsseite",
@@ -799,7 +799,7 @@
   "tabs.wait_settings": "Warten Sie auf die Aktualisierung der Browsereinstellungen, bevor Sie den Modus wechseln.",
   "ego.mode_scope": "Diese Einstellung gilt für den aktuellen Konsolenmodus. Deaktivieren ändert den anderen Modus nicht. Nur Laufzeit 0.6.5.39 unterstützt; Signaturprüfung vor Nutzung.",
   "tabs.profile_restored": "Profil des aktuellen Modus wiederhergestellt; Neustart nur zum Aktualisieren des Katalogs. Hauptschalter widerruft sofort sämtlichen Erweiterungszugriff.",
-  "tabs.optional_site": "Eine Bridge-Verbindung bedeutet keine Browser-Webseitenberechtigung. Öffnen Sie auf einer bereits in OCU freigegebenen Seite das Popup der installierten Erweiterung und wählen Sie ausdrücklich Diese Seite erlauben.",
+  "tabs.optional_site": "Eine Bridge-Verbindung bedeutet keine Browser-Webseitenberechtigung. Öffnen Sie auf einer bereits in OCU freigegebenen Seite das Popup der installierten Erweiterung und wählen Sie ausdrücklich Diese Website erlauben.",
   "tabs.os_boundary": "OCU kontrolliert nur den eigenen Autorisierungspfad. Uneingeschränkter lokaler Shell-/OS-Zugriff kann diese Kontrollen umgehen.",
   "tabs.mode_config_invalid": "Konfiguration des aktuellen Modus ungültig. Website-/Profiländerungen gesperrt; Ausschalten des Hauptschalters widerruft dennoch sofort den Erweiterungszugriff."
 }
