@@ -46,9 +46,9 @@ namespace OpenComputerUseDesktop
         private int tunnelRestartGeneration;
         private int tunnelCrashCount;
         private readonly Random tunnelJitter = new Random();
-        private volatile bool portListeningCached;
-        private int portProbeInProgress;
+        private bool? portListeningCached;
         private long lastPortProbeTicks;
+        private readonly LatestReadRefresh<bool?> portProbe;
 
         internal FullAccessController(Dispatcher dispatcher, string root)
         {
@@ -63,6 +63,8 @@ namespace OpenComputerUseDesktop
             ProxyConfigured = false;
             poll = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(900) };
             poll.Tick += Sample;
+            portProbe = new LatestReadRefresh<bool?>(work =>
+                dispatcher.BeginInvoke(DispatcherPriority.Background, work), TimeSpan.FromSeconds(2));
         }
 
         internal FullAccessMode Mode { get; private set; }
@@ -143,44 +145,76 @@ namespace OpenComputerUseDesktop
         {
             get
             {
-                var nowTicks = DateTime.UtcNow.Ticks;
-                var prevTicks = Interlocked.Read(ref lastPortProbeTicks);
-                if (nowTicks - prevTicks > TimeSpan.FromSeconds(2).Ticks)
+                dispatcher.VerifyAccess();
+                if (Stopwatch.GetTimestamp() - lastPortProbeTicks > 2 * Stopwatch.Frequency)
                     RefreshPortListeningAsync();
-                return portListeningCached;
+                return PortStatusKnown && portListeningCached == true;
             }
+        }
+
+        internal bool PortStatusKnown
+        {
+            get { return portListeningCached.HasValue &&
+                Stopwatch.GetTimestamp() - portProbe.LastObservation <= 2 * Stopwatch.Frequency; }
+        }
+
+        internal void InvalidatePortObservation()
+        {
+            dispatcher.VerifyAccess();
+            portProbe.Invalidate();
+            lastPortProbeTicks = 0;
+            portListeningCached = null;
         }
 
         private void RefreshPortListeningAsync()
         {
-            if (disposed || endpoint == null)
+            dispatcher.VerifyAccess();
+            if (disposed || endpoint == null || (stopRequested && current != null) || Mode == FullAccessMode.Stopping)
                 return;
-            if (Interlocked.CompareExchange(ref portProbeInProgress, 1, 0) != 0)
-                return;
-            Interlocked.Exchange(ref lastPortProbeTicks, DateTime.UtcNow.Ticks);
-            Task.Run(delegate
+            bool stale = portListeningCached.HasValue && !PortStatusKnown;
+            if (stale) portListeningCached = null;
+            lastPortProbeTicks = Stopwatch.GetTimestamp();
+            var owner = current;
+            var expectedMode = Mode;
+            portProbe.Refresh(ProbePortListening,
+                result => ApplyPortObservation(owner, expectedMode, result),
+                () => ApplyPortObservation(owner, expectedMode, null));
+            if (stale) NotifyChanged();
+        }
+
+        private void ApplyPortObservation(Process owner, FullAccessMode expectedMode, bool? listening)
+        {
+            dispatcher.VerifyAccess();
+            if (!AcceptPortObservation(current, owner, Mode, expectedMode, disposed, stopRequested)) return;
+            if (owner != null)
             {
-                var listening = false;
-                try
-                {
-                    listening = PortInUse();
-                }
-                finally
-                {
-                    Interlocked.Exchange(ref portProbeInProgress, 0);
-                }
-                var previous = portListeningCached;
-                portListeningCached = listening;
-                if (previous != listening && !disposed &&
-                    !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
-                {
-                    dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(delegate
-                    {
-                        if (!disposed)
-                            NotifyChanged();
-                    }));
-                }
-            });
+                bool exited;
+                try { exited = owner.HasExited; }
+                catch (InvalidOperationException) { exited = true; }
+                if (exited) { Sample(); return; }
+            }
+            bool? previous = portListeningCached;
+            portListeningCached = listening;
+            // This is the original local-listener launch signal, not proof of
+            // authentication, ownership of the listener, or public readiness.
+            // Existing backend/auth and supervisor gates remain unchanged.
+            if (owner != null && listening == true)
+            {
+                everListened = true;
+                if (!tunnelSupervisorAttempted && !tunnelRestartPending)
+                    StartTunnelSupervisor();
+                if (Mode != FullAccessMode.Running && !stopRequested)
+                    SetState(FullAccessMode.Running, "");
+            }
+            if (previous != listening) NotifyChanged();
+        }
+
+        internal static bool AcceptPortObservation(object currentOwner, object observedOwner,
+            FullAccessMode mode, FullAccessMode observedMode, bool closed, bool stopping)
+        {
+            return !closed && !(stopping && currentOwner != null) &&
+                ReferenceEquals(currentOwner, observedOwner) && mode == observedMode &&
+                mode != FullAccessMode.Stopping;
         }
 
         private static bool Elevated()
@@ -211,6 +245,7 @@ namespace OpenComputerUseDesktop
             if (disposed || current != null)
                 return;
 
+            InvalidatePortObservation();
             if (!CanStart)
             {
                 SetState(FullAccessMode.Faulted, RuntimeController.HasPendingRecovery(root) ? "update-recovery" : "missing-config");
@@ -312,6 +347,7 @@ namespace OpenComputerUseDesktop
             {
                 var code = SafeExitCode();
                 current = null;
+                InvalidatePortObservation();
                 poll.Stop();
                 if (exitCleanupPending)
                     return;
@@ -324,7 +360,6 @@ namespace OpenComputerUseDesktop
                 TunnelPhase = "";
                 TunnelReason = "";
                 TunnelReconnectAttempt = 0;
-                portListeningCached = false;
                 SetState(FullAccessMode.Stopping, "");
                 Task.Run((Action)delegate
                 {
@@ -338,19 +373,7 @@ namespace OpenComputerUseDesktop
                 return;
             }
 
-            if (PortInUse())
-            {
-                everListened = true;
-                portListeningCached = true;
-                if (!tunnelSupervisorAttempted && !tunnelRestartPending)
-                    StartTunnelSupervisor();
-                if (Mode != FullAccessMode.Running && !stopRequested)
-                    SetState(FullAccessMode.Running, "");
-            }
-            else
-            {
-                portListeningCached = false;
-            }
+            RefreshPortListeningAsync();
         }
 
         private int SafeExitCode()
@@ -361,21 +384,30 @@ namespace OpenComputerUseDesktop
 
         private bool PortInUse()
         {
+            return ProbePortListening() == true;
+        }
+
+        private bool? ProbePortListening()
+        {
             if (endpoint == null)
-                return false;
+                return null;
             try
             {
                 using (var client = new TcpClient())
                 {
                     var connect = client.ConnectAsync(endpoint.BindHost, endpoint.BindPort);
                     if (!connect.Wait(ProbeTimeoutMilliseconds))
-                        return false;
+                        return null;
                     return client.Connected;
                 }
             }
-            catch (AggregateException) { return false; }
-            catch (SocketException) { return false; }
-            catch (ObjectDisposedException) { return false; }
+            catch (AggregateException error)
+            {
+                var socket = error.GetBaseException() as SocketException;
+                return socket != null && socket.SocketErrorCode == SocketError.ConnectionRefused ? (bool?)false : null;
+            }
+            catch (SocketException error) { return error.SocketErrorCode == SocketError.ConnectionRefused ? (bool?)false : null; }
+            catch (ObjectDisposedException) { return null; }
         }
 
         private void StartTunnelSupervisor()
@@ -652,6 +684,7 @@ namespace OpenComputerUseDesktop
         {
             dispatcher.VerifyAccess();
             var process = current;
+            InvalidatePortObservation();
             if (process == null)
             {
                 poll.Stop();
@@ -744,6 +777,7 @@ namespace OpenComputerUseDesktop
             if (disposed)
                 return;
             disposed = true;
+            portProbe.Dispose();
             poll.Stop();
             poll.Tick -= Sample;
             if (current != null && !stopRequested)
