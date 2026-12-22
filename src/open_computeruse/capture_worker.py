@@ -25,6 +25,7 @@ def _load_pil_image():
 
 from .ocr_worker import _read_packet, _watch_parent, _write_packet
 from .worker_job import WorkerJob, start_python_worker
+from .phase_timing import (CAPTURE_WORKER_PHASES, capture_phase, capture_profile, current_capture_profile)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ def request_capture(window: dict, *, wgc: bool, client_only: bool = False) -> tu
     return _decode(result.stdout if result.returncode == 0 else b"", window, wgc, client_only)
 
 
-def _decode(data: bytes, window: dict, wgc: bool, client_only: bool) -> tuple[bytes, dict]:
+def _decode(data: bytes, window: dict, wgc: bool, client_only: bool, *, profile=None) -> tuple[bytes, dict]:
     from .windows import WindowsObservationError
 
     try:
@@ -99,7 +100,8 @@ def _decode(data: bytes, window: dict, wgc: bool, client_only: bool) -> tuple[by
             if not isinstance(reply["code"], str) or not isinstance(reply["message"], str):
                 raise ValueError
             raise WindowsObservationError(reply["code"], reply["message"])
-        if set(reply) != {"metadata"} or not isinstance(reply["metadata"], dict) or not png.startswith(_PNG_SIGNATURE):
+        expected_fields = ({"metadata"}, {"metadata", "profile_ns"}) if profile is not None else ({"metadata"},)
+        if set(reply) not in expected_fields or not isinstance(reply["metadata"], dict) or not png.startswith(_PNG_SIGNATURE):
             raise ValueError
         metadata = reply["metadata"]
         client_scope = not wgc or client_only
@@ -112,6 +114,14 @@ def _decode(data: bytes, window: dict, wgc: bool, client_only: bool) -> tuple[by
             or metadata.get("backend") != expected_backend
         ):
             raise ValueError
+        if profile is not None:
+            sample = reply.get("profile_ns")
+            # Discard malformed or missing optional measurements completely.
+            # Successful capture is still independently validated above.
+            if (isinstance(sample, dict) and set(sample) <= CAPTURE_WORKER_PHASES
+                    and all(type(v) is int and 0 <= v <= 60_000_000_000 for v in sample.values())):
+                for phase, ns in sample.items():
+                    profile.record(phase, ns)
         return png, metadata
     except (KeyError, ValueError, TypeError):
         raise WindowsObservationError("capture_failed", "The window capture worker returned invalid data.") from None
@@ -207,13 +217,23 @@ class CaptureWorker:
             try:
                 self._start()
                 process = self._process
-                request = json.dumps({"window": window, "wgc": wgc, "client_only": client_only}).encode("utf-8")
+                profile = current_capture_profile.get()
+                fields = {"window": window, "wgc": wgc, "client_only": client_only}
+                if profile is not None:
+                    fields["profile"] = True
+                request = json.dumps(fields).encode("utf-8")
 
                 def exchange() -> None:
                     nonlocal reply
                     try:
-                        _write_packet(process.stdin, request)
-                        reply = _read_packet(process.stdout, _HEADER_LIMIT + 1 + _PNG_LIMIT)
+                        if profile is None:
+                            _write_packet(process.stdin, request)
+                            reply = _read_packet(process.stdout, _HEADER_LIMIT + 1 + _PNG_LIMIT)
+                        else:
+                            with capture_phase("worker_exchange", profile):
+                                with capture_phase("ipc_request_write", profile):
+                                    _write_packet(process.stdin, request)
+                                reply = _read_packet(_ProfileReplyStream(process.stdout, profile), _HEADER_LIMIT + 1 + _PNG_LIMIT)
                     except (OSError, ValueError):
                         pass
                     finally:
@@ -243,11 +263,26 @@ class CaptureWorker:
             if self._jobs >= _MAX_JOBS:
                 self._dispose()
             try:
-                return _decode(reply, window, wgc, client_only)
+                return _decode(reply, window, wgc, client_only, profile=profile)
             except WindowsObservationError as error:
                 if error.code == "capture_failed":
                     self._dispose()
                 raise
+
+
+class _ProfileReplyStream:
+    """Use existing framed reader unchanged; distinguish wait for length word
+    (worker compute + scheduling) from the subsequent response-body transfer.
+    Both are wall durations, not OS-only CPU time or hardware bus latency.
+    """
+    def __init__(self, stream, profile):
+        self.stream, self.profile, self.first = stream, profile, True
+
+    def read(self, count):
+        phase = "worker_reply_wait" if self.first else "ipc_payload_read"
+        self.first = False
+        with capture_phase(phase, self.profile):
+            return self.stream.read(count)
 
 
 def _client_crop(frame: list[int], client: list[int], frame_size: tuple[int, int]) -> tuple[int, int, int, int] | None:
@@ -274,6 +309,8 @@ def _wgc_frame(
     # Use the HWND entry point only. Keep Windows' capture border setting and
     # exclude secondary windows on Windows versions that expose that option.
     secondary = {"secondary_window": False} if sys.getwindowsversion().build >= 26100 else {}
+    profile = current_capture_profile.get()
+    acquired_start = time.perf_counter_ns() if profile is not None else None
     capture = WindowsCapture(window_hwnd=hwnd, cursor_capture=False, **secondary)
     png = None
     size = original_size = (0, 0)
@@ -283,6 +320,8 @@ def _wgc_frame(
     def on_frame_arrived(frame, control):
         nonlocal png, size, original_size, geometry_unverified
         try:
+            if profile is not None:
+                profile.record("wgc_acquisition", time.perf_counter_ns() - acquired_start)
             width, height = frame.width, frame.height
             if min(width, height) <= 0 or width * height > 40_000_000:
                 return
@@ -292,12 +331,16 @@ def _wgc_frame(
                 geometry_unverified = True
                 return
             Image = _load_pil_image()
-            with Image.frombytes("RGB", frame_size, frame.frame_buffer.tobytes(), "raw", "BGRX") as screenshot:
+            with capture_phase("bgrx_conversion", profile):
+                screenshot = Image.frombytes("RGB", frame_size, frame.frame_buffer.tobytes(), "raw", "BGRX")
+            with screenshot:
                 if crop is None:
-                    png, size, original_size = _encode_wgc_image(screenshot)
+                    png, size, original_size = _encode_wgc_image(screenshot, profile=profile)
                 else:
-                    with screenshot.crop(crop) as client:
-                        png, size, original_size = _encode_wgc_image(client)
+                    with capture_phase("crop", profile):
+                        client = screenshot.crop(crop)
+                    with client:
+                        png, size, original_size = _encode_wgc_image(client, profile=profile)
         finally:
             control.stop()
 
@@ -306,7 +349,8 @@ def _wgc_frame(
         pass
 
     try:
-        capture.start()
+        with capture_phase("wgc_start_to_close", profile):
+            capture.start()
     except Exception as error:
         # windows-capture 2.0.1 exposes these WinRT capability errors as plain
         # Python exceptions. Other failures do not justify switching backends.
@@ -320,14 +364,16 @@ def _wgc_frame(
     return png, size, original_size
 
 
-def _encode_wgc_image(image: Any) -> tuple[bytes | None, tuple[int, int], tuple[int, int]]:
+def _encode_wgc_image(image: Any, *, profile=None) -> tuple[bytes | None, tuple[int, int], tuple[int, int]]:
     Image = _load_pil_image()
     original_size = image.size
     if not image.getbbox():
         return None, image.size, original_size
-    image.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
+    with capture_phase("capture_resize", profile):
+        image.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
     encoded = BytesIO()
-    image.save(encoded, "PNG", compress_level=3)
+    with capture_phase("capture_png_encode", profile):
+        image.save(encoded, "PNG", compress_level=3)
     return encoded.getvalue(), image.size, original_size
 
 
@@ -381,8 +427,16 @@ def _response(payload: bytes) -> bytes:
 
     png = b""
     try:
-        png, metadata = _capture(payload)
-        reply = {"metadata": metadata}
+        requested_profile = (len(payload) <= _INPUT_LIMIT and b'"profile"' in payload
+                             and json.loads(payload).get("profile") is True)
+        if requested_profile:
+            with capture_profile() as profile:
+                with capture_phase("worker_service"):
+                    png, metadata = _capture(payload)
+                reply = {"metadata": metadata, "profile_ns": profile.durations_ns}
+        else:
+            png, metadata = _capture(payload)
+            reply = {"metadata": metadata}
     except WindowsObservationError as error:
         reply = {"code": error.code, "message": str(error)}
     except Exception:

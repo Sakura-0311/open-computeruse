@@ -37,7 +37,7 @@ def _load_pillow():
 from .application_policy import observed_executable_identity
 from .background_worker import BackgroundError, request_background
 from .ocr_worker import OcrWorker, OcrWorkerError
-from .phase_timing import timed
+from .phase_timing import timed, capture_phase
 from .screen_marks import count_effective_controls
 from .tab_leases import BROWSER_IMAGES, BrowserIdentity
 from .worker_job import guard_worker
@@ -1398,13 +1398,17 @@ class WindowsObserver:
             raise WindowsObservationError("capture_size", "The window has an unsupported capture size.")
         Image, ImageGrab = _load_pillow()
         try:
-            with ImageGrab.grab(window=hwnd) as screenshot:
+            with capture_phase("pillow_acquisition"):
+                screenshot = ImageGrab.grab(window=hwnd)
+            with screenshot:
                 original_size = screenshot.size
                 if not screenshot.getbbox():
                     raise WindowsObservationError("capture_blank", "Windows returned a blank target window capture.")
-                screenshot.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
+                with capture_phase("capture_resize"):
+                    screenshot.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
                 encoded = BytesIO()
-                screenshot.save(encoded, format="PNG", compress_level=3)
+                with capture_phase("capture_png_encode"):
+                    screenshot.save(encoded, format="PNG", compress_level=3)
                 size = screenshot.size
         except OSError as error:
             raise WindowsObservationError("capture_failed", "Windows could not capture the target window.") from error

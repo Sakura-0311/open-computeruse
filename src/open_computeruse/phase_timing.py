@@ -1,5 +1,6 @@
 """Numeric phase durations scoped to a single tool dispatch."""
 
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import wraps
@@ -40,3 +41,52 @@ def timed(phase: str):
                 timing.active.remove(phase)
         return measure
     return decorate
+
+
+# Separate opt-in benchmark collector: never included in regular tool audit,
+# response metadata, screenshots, or the existing aggregate capture_ms.
+CAPTURE_WORKER_PHASES = frozenset({"wgc_acquisition", "wgc_start_to_close", "bgrx_conversion", "crop",
+                                  "capture_resize", "capture_png_encode", "pillow_acquisition", "worker_service"})
+CAPTURE_PROFILE_PHASES = CAPTURE_WORKER_PHASES | frozenset({"worker_exchange", "ipc_request_write",
+    "worker_reply_wait", "ipc_payload_read", "transport_resize", "transport_png_encode",
+    "transport_webp_encode", "transport_jpeg_encode"})
+
+
+@dataclass
+class CaptureProfile:
+    durations_ns: dict[str, int] = field(default_factory=dict)
+
+    def record(self, phase, duration):
+        if phase not in CAPTURE_PROFILE_PHASES or type(duration) is not int or not 0 <= duration <= 60_000_000_000:
+            return  # Measurement failure must never affect capture execution.
+        self.durations_ns[phase] = self.durations_ns.get(phase, 0) + duration
+
+    def milliseconds(self):
+        return {phase + "_ms": round(value / 1_000_000, 3) for phase, value in self.durations_ns.items()}
+
+
+current_capture_profile: ContextVar[CaptureProfile | None] = ContextVar("capture_profile", default=None)
+
+
+@contextmanager
+def capture_profile():
+    """Explicit benchmark/profile entry point, scoped to the calling request."""
+    profile = CaptureProfile()
+    token = current_capture_profile.set(profile)
+    try:
+        yield profile
+    finally:
+        current_capture_profile.reset(token)
+
+
+@contextmanager
+def capture_phase(phase, profile=None):
+    profile = current_capture_profile.get() if profile is None else profile
+    if profile is None:
+        yield
+        return
+    started = perf_counter_ns()
+    try:
+        yield
+    finally:
+        profile.record(phase, perf_counter_ns() - started)

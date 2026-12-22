@@ -3,6 +3,8 @@
 from io import BytesIO
 from typing import Any, Literal
 
+from .phase_timing import capture_phase
+
 
 def _load_pil_image():
     try:
@@ -28,7 +30,8 @@ def encode_capture(
         if image_format == "png" and not resize:
             return data, image.size
         if resize:
-            image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+            with capture_phase("transport_resize"):
+                image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
         return _encode_image(image, image_format, quality), image.size
 
 
@@ -45,7 +48,8 @@ def encode_capture_auto(
             return data, source.size, "png"
 
         with source.copy() as image:
-            image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+            with capture_phase("transport_resize"):
+                image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
             size = image.size
             webp = _encode_image(image, "webp", quality)
             png = _encode_image(image, "png", quality)
@@ -67,7 +71,7 @@ def encode_capture_auto(
 
 def _encode_image(image: Any, image_format: ScreenshotFormat, quality: int) -> bytes:
     Image = _load_pil_image()
-    with BytesIO() as output:
+    with capture_phase("transport_" + image_format + "_encode"), BytesIO() as output:
         if image_format == "webp":
             image.save(output, "WEBP", quality=quality, method=2)
         elif image_format == "jpeg":
