@@ -1,4 +1,7 @@
 {
+  "mac.status.shutdown_unknown": "Stopp nicht bestätigt",
+  "mac.status.shutdown_unconfirmed": "Das dauerhafte Beenden wurde nicht bestätigt. Der Dienst läuft möglicherweise noch. Prüfen Sie dies lokal vor dem Neustart.",
+  "mac.status.unknown": "Status unbekannt",
   "mac.status.startup_cancel_unknown": "Abbruch nicht bestätigt",
   "mac.action.cancel_startup": "Start abbrechen",
   "mac.status.startup_cancel_unconfirmed": "Abbruch angefordert. Das Backend läuft möglicherweise noch; der Start ist in dieser Sitzung deaktiviert.",

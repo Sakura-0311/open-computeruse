@@ -417,6 +417,24 @@ class Desktop(ScopedActions):
                 code="scope_not_granted",
             )
 
+    def _discard_observation_cache(self, lease: str) -> None:
+        with self.authorizations.lock:
+            grant = self.authorizations.grants.get(lease)
+            if grant is not None:
+                grant.observation = grant.semantic_observation = grant.uia_snapshot = None
+        self.uia_delta_cache.clear_lease(lease)
+
+    def _guard_mac_observation(self, lease: str, observe, *args, **kwargs):
+        """Never retain earlier observations after native privacy denial."""
+        try:
+            result = observe(*args, **kwargs)
+            if isinstance(result, dict) and result.get("password_protected") is True:
+                raise MacOSPermissionError("sensitive_window", "The macOS observation contains protected content.")
+            return result
+        except MacOSPermissionError:
+            self._discard_observation_cache(lease)
+            raise
+
     def invalidate_observations(self) -> None:
         """Discard screenshots when entering the worker after a local pause."""
         with self.authorizations.lock:
@@ -1269,8 +1287,8 @@ class Desktop(ScopedActions):
         if self.full_access is not None:
             try:
                 self.observer.reject_protected_focus(window["hwnd"])
-            except WindowsObservationError:
-                grant.observation = grant.semantic_observation = grant.uia_snapshot = None
+            except (WindowsObservationError, MacOSPermissionError):
+                self._discard_observation_cache(lease)
                 raise
         return window
 
@@ -1310,15 +1328,18 @@ class Desktop(ScopedActions):
                 result["focus"] = None
                 if focus and not focus.get("password"):
                     result["focus"] = {key: focus[key] for key in ("runtime_id", "name", "control_type") if key in focus}
-                image, _ = self.observer.screenshot(window["hwnd"])
+                image, _ = self._guard_mac_observation(lease, self.observer.screenshot, window["hwnd"])
             elif grant.background:
-                image, _ = self.observer.screenshot_background(window["hwnd"])
+                image, _ = self._guard_mac_observation(lease, self.observer.screenshot_background, window["hwnd"])
             else:
                 return result
             self._grant(lease)
             current = self.observer.window_info(window["hwnd"])
             if current and window_identity(window) == window_identity(current):
                 result["frame"] = hashlib.sha256(image).digest()
+        except MacOSPermissionError:
+            self._discard_observation_cache(lease)
+            return {}
         except (ActionRejected, DesktopAuthorizationError, WindowsObservationError, OSError):
             pass
         return result
@@ -1484,16 +1505,18 @@ class Desktop(ScopedActions):
                 "image_base64": base64.b64encode(encoded).decode("ascii"),
             }
             try:
-                focus = self.observer.focused_element(window["hwnd"], readback=True)
+                focus = self._guard_mac_observation(lease, self.observer.focused_element, window["hwnd"], readback=True)
                 if focus and not focus.get("password"):
                     receipt["focused_element"] = {
                         "name": redact_text(focus.get("name") or "")[:160],
                         "control_type": focus.get("control_type"),
                     }
+            except MacOSPermissionError:
+                raise
             except Exception:
                 pass
             try:
-                state = self.observer.inspect_state(
+                state = self._guard_mac_observation(lease, self.observer.inspect_state,
                     window["hwnd"], max_nodes=32, max_depth=6, include_offscreen=False,
                     cancelled=self.require_running,
                 )
@@ -1505,6 +1528,8 @@ class Desktop(ScopedActions):
                         grant = self.authorizations.grants.get(lease)
                         if grant is not None and isinstance(grant.observation, dict) and grant.observation.get("id") == obs_token:
                             grant.observation["elements"] = tuple(elements)
+            except MacOSPermissionError:
+                raise
             except Exception:
                 pass
             return receipt
@@ -1572,7 +1597,7 @@ class Desktop(ScopedActions):
                 return {"status": "ok", "title": redact_text(window["title"]), "foreground": True,
                         "ocr_words": result["words"], "coordinate_space": result["coordinate_space"]}
             if mode == "uia_only":
-                state = self.observer.inspect_state(
+                state = self._guard_mac_observation(lease, self.observer.inspect_state,
                     window["hwnd"], max_nodes=40, max_depth=6, include_offscreen=False,
                     cancelled=self.require_running,
                 )
@@ -1585,7 +1610,7 @@ class Desktop(ScopedActions):
                 }
             if mode == "uia_delta":
                 try:
-                    state = self.observer.inspect_state(
+                    state = self._guard_mac_observation(lease, self.observer.inspect_state,
                         window["hwnd"], max_nodes=48, max_depth=6, include_offscreen=False,
                         cancelled=self.require_running,
                     )
@@ -1670,12 +1695,12 @@ class Desktop(ScopedActions):
                 raise
             window = self._background_window(lease)
             self._grant(lease).observation = None
-            png, metadata = self.observer.screenshot_background(window["hwnd"])
+            png, metadata = self._guard_mac_observation(lease, self.observer.screenshot_background, window["hwnd"])
             after = self._background_window(lease, window["title"])
             self._same_geometry(window, after)
             return png, {**metadata, "observation": None, "foreground": False, "input_ready": False}
         self._require_trusted_observe_context(lease, window)
-        png, metadata = self.observer.screenshot(window["hwnd"])
+        png, metadata = self._guard_mac_observation(lease, self.observer.screenshot, window["hwnd"])
         after = self.current(lease)
         self._require_trusted_observe_context(lease, after)
         if window["rect"] != after["rect"] or window.get("dpi") != after.get("dpi") or window["title"] != after["title"]:
@@ -1691,7 +1716,7 @@ class Desktop(ScopedActions):
     def inspect(self, lease: str, maximum: int = 100, depth: int = 8, include_offscreen: bool = False) -> dict:
         window = self.current(lease)
         self._require_trusted_observe_context(lease, window)
-        tree = self.observer.inspect_ui(
+        tree = self._guard_mac_observation(lease, self.observer.inspect_ui,
             window["hwnd"], max_nodes=maximum, max_depth=depth,
             include_offscreen=include_offscreen, cancelled=self.require_running,
         )
@@ -1703,7 +1728,7 @@ class Desktop(ScopedActions):
         window = self.current(lease)
         self._require_trusted_observe_context(lease, window)
         options = {} if include_document_text else {"include_document_text": False}
-        result = self.observer.inspect_state(
+        result = self._guard_mac_observation(lease, self.observer.inspect_state,
             window["hwnd"], max_nodes=maximum, max_depth=depth,
             include_offscreen=include_offscreen, cancelled=self.require_running, **options,
         )
@@ -2353,7 +2378,7 @@ class Desktop(ScopedActions):
             lease, capability, window, action, details, high_risk_scope=high_risk_scope, **trust_kwargs,
         )
         self._same_target(lease, window)
-        image, metadata = self.observer.screenshot(window["hwnd"])
+        image, metadata = self._guard_mac_observation(lease, self.observer.screenshot, window["hwnd"])
         if metadata["rect"] != saved["rect"] or [
             point_pixels(image, metadata["rect"], x, y) for x, y in points
         ] != expected:
@@ -2588,7 +2613,7 @@ class Desktop(ScopedActions):
         target_path = self.observer.elements_at_point(window["hwnd"], x, y)
         if _is_password_target(target_path):
             raise ActionRejected("Cannot capture icon anchor from a password field.", code="PASSWORD_FIELD_PROTECTED")
-        image_bytes, metadata = self.observer.screenshot(window["hwnd"])
+        image_bytes, metadata = self._guard_mac_observation(lease, self.observer.screenshot, window["hwnd"])
         self._same_target(lease, window)
         rect = metadata.get("rect") or window.get("rect")
         if not isinstance(rect, (list, tuple)) or len(rect) != 4:
@@ -2633,7 +2658,7 @@ class Desktop(ScopedActions):
         except VisualAnchorError as err:
             raise ActionRejected(str(err), code=err.code) from None
         window = self.current(lease)
-        image_bytes, _ = self.observer.screenshot(window["hwnd"])
+        image_bytes, _ = self._guard_mac_observation(lease, self.observer.screenshot, window["hwnd"])
         try:
             matched = match_icon(
                 image_bytes,
@@ -2676,7 +2701,7 @@ class Desktop(ScopedActions):
         except VisualAnchorError as err:
             raise ActionRejected(str(err), code=err.code) from None
 
-        image_bytes, metadata = self.observer.screenshot(window["hwnd"])
+        image_bytes, metadata = self._guard_mac_observation(lease, self.observer.screenshot, window["hwnd"])
         self._same_target(lease, window)
         try:
             matched = match_icon(

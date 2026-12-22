@@ -85,6 +85,13 @@ struct MenuBarView: View {
                 }
             }
 
+            if launcher.shutdownUnconfirmed {
+                Text(localization.string("mac.status.shutdown_unconfirmed"))
+                    .font(.caption)
+                    .foregroundColor(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if launcher.startupCancellationUnconfirmed {
                 Text(localization.string("mac.status.startup_cancel_unconfirmed"))
                     .font(.caption)
@@ -286,6 +293,14 @@ struct MenuBarView: View {
                 Spacer()
 
                 Button(localization.string("mac.action.quit")) {
+                    if launcher.quitNeedsWarning {
+                        let warning = NSAlert()
+                        warning.alertStyle = .warning
+                        warning.messageText = localization.string("mac.status.shutdown_unconfirmed")
+                        warning.addButton(withTitle: localization.string("mac.action.quit"))
+                        warning.addButton(withTitle: localization.string("bar.pick_cancel"))
+                        guard warning.runModal() == .alertFirstButtonReturn else { return }
+                    }
                     launcher.shutdownSynchronouslyOnExit()
                     NSApplication.shared.terminate(nil)
                 }
@@ -295,7 +310,7 @@ struct MenuBarView: View {
     }
 
     private var statusColor: Color {
-        if launcher.startupCancellationUnconfirmed && !launcher.isRunning { return .yellow }
+        if launcher.shutdownUnconfirmed || (launcher.startupCancellationUnconfirmed && !launcher.isRunning) { return .yellow }
         if launcher.isTransitioning || launcher.isAwaitingBackend {
             return .yellow
         }
@@ -303,6 +318,9 @@ struct MenuBarView: View {
     }
 
     private var statusText: String {
+        if launcher.shutdownUnconfirmed {
+            return localization.string("mac.status.shutdown_unknown")
+        }
         if launcher.startupCancellationUnconfirmed && !launcher.isRunning {
             return localization.string("mac.status.startup_cancel_unknown")
         }
@@ -312,7 +330,8 @@ struct MenuBarView: View {
         if launcher.isRunning, let port = launcher.adminClient.readRuntimeDescriptor()?.port {
             return localization.string("mac.status.running", args: ["\(port)"])
         }
-        return localization.string("mac.status.stopped")
+        // A missing response is not evidence that the service exited.
+        return localization.string("mac.status.unknown")
     }
 
     private func copyToClipboard(_ value: String) {

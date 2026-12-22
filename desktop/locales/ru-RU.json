@@ -1,4 +1,7 @@
 {
+  "mac.status.shutdown_unknown": "Остановка не подтверждена",
+  "mac.status.shutdown_unconfirmed": "Безопасная остановка и сохранение состояния не подтверждены. Сервис может продолжать работать. Проверьте локально перед перезапуском.",
+  "mac.status.unknown": "Состояние неизвестно",
   "mac.status.startup_cancel_unknown": "Отмена не подтверждена",
   "mac.action.cancel_startup": "Отменить запуск",
   "mac.status.startup_cancel_unconfirmed": "Запрошена отмена запуска. Служба может ещё работать; запуск отключён до конца сеанса.",

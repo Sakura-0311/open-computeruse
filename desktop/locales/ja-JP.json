@@ -1,4 +1,7 @@
 {
+  "mac.status.shutdown_unknown": "停止未確認",
+  "mac.status.shutdown_unconfirmed": "安全な停止と状態の永続化は未確認です。バックエンドが動作中の可能性があります。再起動前にローカルで確認してください。",
+  "mac.status.unknown": "状態不明",
   "mac.status.startup_cancel_unknown": "キャンセル未確認",
   "mac.action.cancel_startup": "起動をキャンセル",
   "mac.status.startup_cancel_unconfirmed": "起動のキャンセルを要求しました。バックエンドが動作中の可能性があるため、このセッションでは起動できません。",

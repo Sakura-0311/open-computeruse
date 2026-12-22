@@ -1,4 +1,7 @@
 {
+  "mac.status.shutdown_unknown": "Shutdown unconfirmed",
+  "mac.status.shutdown_unconfirmed": "Durable shutdown has not been verified. The backend may still be running. Check locally before restarting.",
+  "mac.status.unknown": "Status unknown",
   "mac.status.startup_cancel_unknown": "Cancellation unconfirmed",
   "mac.action.cancel_startup": "Cancel startup",
   "mac.status.startup_cancel_unconfirmed": "Startup cancellation requested. A backend may still be running; Start is disabled in this session.",

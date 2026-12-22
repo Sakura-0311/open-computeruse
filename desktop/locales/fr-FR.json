@@ -1,4 +1,7 @@
 {
+  "mac.status.shutdown_unknown": "Arrêt non confirmé",
+  "mac.status.shutdown_unconfirmed": "L’arrêt durable n’est pas vérifié. Le service peut encore fonctionner. Vérifiez localement avant de redémarrer.",
+  "mac.status.unknown": "État inconnu",
   "mac.status.startup_cancel_unknown": "Annulation non confirmée",
   "mac.action.cancel_startup": "Annuler le démarrage",
   "mac.status.startup_cancel_unconfirmed": "Annulation demandée. Le service peut encore être actif ; le démarrage est désactivé pour cette session.",

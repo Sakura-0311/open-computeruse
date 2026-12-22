@@ -819,7 +819,9 @@ class MacOSBackend:
         out_path = Path(tmp_dir) / "window.png"
         try:
             proc = subprocess.run(
-                ["screencapture", "-x", "-o", "-l", str(int(window_id)), str(out_path)],
+                ["/usr/sbin/screencapture", "-x", "-o", "-l", str(int(window_id)), str(out_path)],
+                env={key: os.environ[key] for key in ("HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL")
+                     if key in os.environ},
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,

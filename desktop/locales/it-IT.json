@@ -1,4 +1,7 @@
 {
+  "mac.status.shutdown_unknown": "Arresto non confermato",
+  "mac.status.shutdown_unconfirmed": "L'arresto persistente non è stato verificato. Il servizio potrebbe essere ancora in esecuzione. Verificare in locale prima del riavvio.",
+  "mac.status.unknown": "Stato sconosciuto",
   "mac.status.startup_cancel_unknown": "Annullamento non confermato",
   "mac.action.cancel_startup": "Annulla avvio",
   "mac.status.startup_cancel_unconfirmed": "Annullamento richiesto. Il servizio potrebbe essere ancora attivo; l’avvio è disabilitato per questa sessione.",

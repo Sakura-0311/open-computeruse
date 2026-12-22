@@ -224,7 +224,10 @@ class MacShellPool:
         # Refuse on a platform lacking the required exit-observation primitive.
         if not hasattr(select, "kqueue") or not hasattr(os, "killpg"):
             raise ActionRejected("Shell process monitoring is unavailable.", code="shell_input_invalid")
-        env = os.environ.copy()
+        # The shell retains its existing local-account behavior, but does not
+        # receive arbitrary secrets inherited from the OCU parent.
+        env = {key: os.environ[key] for key in ("HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "TERM")
+               if key in os.environ}
         env.update(LC_ALL="en_US.UTF-8", LANG="en_US.UTF-8", PYTHONUTF8="1")
         started = time.monotonic()
         deadline = started + timeout

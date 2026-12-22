@@ -1,4 +1,7 @@
 {
+  "mac.status.shutdown_unknown": "停止未確認",
+  "mac.status.shutdown_unconfirmed": "尚未驗證服務已安全停止並持久儲存狀態。後端可能仍在執行，請先在本機確認，再重新啟動。",
+  "mac.status.unknown": "狀態未知",
   "mac.status.startup_cancel_unknown": "取消尚未確認",
   "mac.action.cancel_startup": "取消啟動",
   "mac.status.startup_cancel_unconfirmed": "已要求取消啟動，但後端可能仍在執行。本次工作階段已停用啟動。",

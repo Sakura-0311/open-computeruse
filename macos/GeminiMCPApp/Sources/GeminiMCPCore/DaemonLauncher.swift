@@ -275,12 +275,16 @@ public final class DaemonLauncher: ObservableObject {
     public var isAwaitingBackend: Bool { !isRunning && childProcess != nil && !hubVersionMismatch }
     @Published private var launchWasReady = false
     @Published public private(set) var startupCancellationUnconfirmed = false
+    @Published public private(set) var shutdownUnconfirmed = false
+    public var quitNeedsWarning: Bool {
+        shutdownUnconfirmed || startupCancellationUnconfirmed || childProcess != nil
+    }
     public var canCancelStartup: Bool {
         !isTransitioning && !startupCancellationUnconfirmed && isWaitingForFirstBackend && childProcess?.isRunning == true
     }
     private var isWaitingForFirstBackend: Bool { isAwaitingBackend && !launchWasReady }
     public var canRequestStart: Bool {
-        !isRunning && !isTransitioning && childProcess == nil && !hubVersionMismatch && !startupCancellationUnconfirmed
+        !isRunning && !isTransitioning && childProcess == nil && !hubVersionMismatch && !startupCancellationUnconfirmed && !shutdownUnconfirmed
     }
 
     public var isManagedDaemon: Bool {
@@ -402,6 +406,9 @@ public final class DaemonLauncher: ObservableObject {
     }
 
     private func stopManagedDaemon(_ proc: Process, runtime: HubRuntimeDescriptor, keepTunnelConfig: Bool) async {
+        // Neither launcher exit nor a tunnel-stop response proves durable
+        // shutdown. Keep the warning sticky for this app session.
+        shutdownUnconfirmed = true
         _ = try? await adminClient.stopTunnelExtension(keepConfig: keepTunnelConfig, runtime: runtime)
         if childProcess === proc && proc.isRunning {
             requestPrivateStop(proc)
@@ -458,6 +465,9 @@ public final class DaemonLauncher: ObservableObject {
         refreshLocalEnvironment()
         do {
             let st = try await adminClient.fetchStatus()
+            guard st.ok else {
+                throw HubAdminError.invalidResponse
+            }
             guard st.version == expectedVersion && !expectedVersion.isEmpty else {
                 hubVersionMismatch = true
                 isRunning = false

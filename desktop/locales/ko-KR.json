@@ -1,4 +1,7 @@
 {
+  "mac.status.shutdown_unknown": "종료 미확인",
+  "mac.status.shutdown_unconfirmed": "안전한 종료와 상태 저장이 확인되지 않았습니다. 백엔드가 아직 실행 중일 수 있습니다. 재시작 전에 로컬에서 확인하세요.",
+  "mac.status.unknown": "상태 알 수 없음",
   "mac.status.startup_cancel_unknown": "취소 미확인",
   "mac.action.cancel_startup": "시작 취소",
   "mac.status.startup_cancel_unconfirmed": "시작 취소를 요청했습니다. 백엔드가 계속 실행 중일 수 있어 이 세션에서는 시작할 수 없습니다.",
