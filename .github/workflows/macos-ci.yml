@@ -17,6 +17,18 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Check source release version
+        id: meta
+        run: |
+          version="$(uv run --no-project python -c 'import tomllib; from pathlib import Path; print(tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"])')"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag_version="${GITHUB_REF_NAME#v}"
+            tag_version="${tag_version#V}"
+            [[ "$tag_version" == "$version" ]]
+          fi
+          uv run --no-project python scripts/check_release_version.py --version "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Install dependencies (macOS environment)
         run: uv sync --frozen
 
@@ -31,6 +43,14 @@ jobs:
             tests/test_tailscale_funnel_extension.py \
             tests/test_oauth.py \
             tests/test_macos_packaging.py \
+            tests/test_macos_keychain_tokens.py \
+            tests/test_remote_switch_cas.py \
+            tests/test_anti_server_hardening.py \
+            tests/test_remote_epoch_admission.py \
+            tests/test_remote_epoch_scope_commit.py \
+            tests/test_full_access_tokens.py::FullAccessTokenStoreTests::test_recovery_veto_both_scoped_credentials_and_preexisting_principals \
+            tests/test_full_access_tokens.py::FullAccessTokenStoreTests::test_recovery_scoped_http_no_fallback_and_pre_dispatch \
+            tests/test_release_version_check.py \
             -v
 
       - name: Verify --mac-doctor CLI diagnostics
@@ -42,10 +62,11 @@ jobs:
       - name: Build and ad-hoc sign universal arm64+x86_64 launcher
         id: macos-build
         run: |
-          version="$(uv run --no-sync python -c 'import tomllib; from pathlib import Path; print(tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"])')"
+          version="${{ steps.meta.outputs.version }}"
           bash macos/build_app.sh --version "$version" --output-dir dist/macos-ci
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Verify both launcher architectures in macOS archive
         run: |
+          uv run --no-project python scripts/check_release_version.py --version "${{ steps.macos-build.outputs.version }}" --macos-zip "dist/macos-ci/Open-Computer-Use-v${{ steps.macos-build.outputs.version }}-macOS-Beta.zip"
           bash macos/verify_universal.sh --archive "dist/macos-ci/Open-Computer-Use-v${{ steps.macos-build.outputs.version }}-macOS-Beta.zip" "${{ steps.macos-build.outputs.version }}"
