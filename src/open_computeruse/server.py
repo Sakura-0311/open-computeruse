@@ -281,6 +281,7 @@ _CLIENT_SCOPE: ContextVar[ClientScope | None] = ContextVar("client_scope", defau
 _OAUTH_CLIENT_ID: ContextVar[str | None] = ContextVar("oauth_client_id", default=None)
 _COORD_OWNER: ContextVar[str | None] = ContextVar("coord_owner", default=None)
 _COORD_VERIFY: ContextVar = ContextVar("coord_verify", default=None)
+_REMOTE_STOP_RECEIPT: ContextVar[dict | None] = ContextVar("remote_stop_receipt", default=None)
 
 
 async def _bind_authenticated_client(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
@@ -296,17 +297,20 @@ async def _bind_authenticated_client(ctx: ServerRequestContext, call_next: CallN
     saved_oauth = _OAUTH_CLIENT_ID.set(
         oauth_client_id if isinstance(oauth_client_id, str) and oauth_client_id else None
     )
+    stop_marker = {"authorized": False}
+    saved_stop = _REMOTE_STOP_RECEIPT.set(stop_marker)
     try:
         remote_verify = state_map.get(_REMOTE_EPOCH_VERIFY_KEY)
         if callable(remote_verify):
             remote_verify()
         result = await call_next(ctx)
-        if callable(remote_verify):
+        if callable(remote_verify) and not stop_marker["authorized"]:
             # A read result from an obsolete request must not escape. A
             # mutation might already have committed: never invite blind retry.
             remote_verify(after=True)
         return result
     finally:
+        _REMOTE_STOP_RECEIPT.reset(saved_stop)
         _OAUTH_CLIENT_ID.reset(saved_oauth)
         _COORD_VERIFY.reset(saved_verify)
         _COORD_OWNER.reset(saved_owner)
@@ -2982,8 +2986,10 @@ def _build_mcp_server(
 
     @register()
     async def emergency_stop(ctx: Context) -> dict[str, Any]:
+        principal = _CLIENT_SCOPE.get()
+        remote_principal = principal if isinstance(principal, ClientScope) and principal.label.endswith("public_tunnel") else None
         return await _mcp_emergency_stop_receipt(controls, state,
-            lambda: coordination_public_summary(ctx, controls.hub.summary()))
+            lambda: coordination_public_summary(ctx, controls.hub.summary()), remote_principal=remote_principal)
 
     @register()
     async def agent_register(
@@ -4055,18 +4061,32 @@ def create_stdio_server(state: LocalState, controls: Controls) -> MCPServer:
     return mcp
 
 
-async def _mcp_emergency_stop_receipt(controls, state, coordination_summary) -> dict[str, Any]:
-    controls.latch_stop()
+async def _mcp_emergency_stop_receipt(controls, state, coordination_summary, *, remote_principal=None) -> dict[str, Any]:
+    if remote_principal is not None:
+        # Only this admitted request may return its own safe-action receipt
+        # after the stop it initiated revokes remote admission.
+        controls.latch_remote_stop(remote_principal)
+        marker = _REMOTE_STOP_RECEIPT.get()
+        if marker is not None:
+            marker["authorized"] = True
+    else:
+        controls.latch_stop()
     receipt = await asyncio.shield(asyncio.to_thread(controls.stop))
     if receipt.get("in_progress") is True:
-        return {"stopped": receipt["local_stopped"], **receipt, "audit_confirmed": False,
-                "audit_deferred": True, "coordination": None}
+        pending = {"stopped": receipt["local_stopped"], **receipt, "audit_confirmed": False, "audit_deferred": True}
+        if remote_principal is None:
+            pending["coordination"] = None
+        return pending
     try:
         state.audit("emergency_stop", "L0", "success" if receipt["ok"] else "error", 0)
         receipt["audit_confirmed"] = True
     except Exception:
         receipt["audit_confirmed"] = False
         receipt["ok"] = False
+    if remote_principal is not None:
+        # The epoch exception grants only the Stop receipt, not access to
+        # coordination or any other protected state after revocation.
+        return {"stopped": receipt["local_stopped"], **receipt}
     try:
         coordination = coordination_summary()
     except Exception:

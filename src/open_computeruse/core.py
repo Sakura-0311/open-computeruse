@@ -160,6 +160,7 @@ class Controls:
         self.desktop = Desktop(
             self.observer, self.stopped, self.cancelled, state.folder / "desktop-authorization.json",
             paused=self.paused, control_target=self._set_control_target, verify_client=self.verify_client,
+            remote_epoch_commit_guard=self.remote_epoch_commit_guard,
             full_access=full_access, approval_settings=approval_settings,
         )
         self.desktop.hub = self.hub
@@ -403,6 +404,16 @@ class Controls:
             self._close_template_worker()
         except Exception:
             logger.warning("Emergency stop: template worker cleanup did not confirm.")
+
+    def latch_remote_stop(self, principal: ClientScope) -> None:
+        # Credential validation is outside the token-store critical section.
+        self.verify_client(principal)
+        # The control condition is taken before the epoch lock, matching
+        # Controls.run's condition -> client verification order. Only the
+        # immediate in-memory latch lives inside this critical section.
+        with self._control_changed:
+            with self.remote_epoch_commit_guard(principal):
+                self.latch_stop()
 
     def latch_stop(self) -> None:
         """Stop accepting execution immediately; no storage/network work here."""

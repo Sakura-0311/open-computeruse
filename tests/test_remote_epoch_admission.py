@@ -238,3 +238,51 @@ def test_emergency_veto_does_not_wait_on_store_for_remote_epoch(fixture):
         assert not store.validate_remote_epoch(old.remote_epoch)[0]
         assert not store.validate_principal(old,instance=activation.instance)
         assert store.authenticate(f"Bearer {tokens['scoped']}".encode(),"public_tunnel",instance=activation.instance)[0] is None
+
+
+@pytest.mark.parametrize("kind",["scoped","legacy","oauth"])
+def test_real_sdk_remote_emergency_receipt_only_for_current_admission(fixture,kind,tmp_path):
+    from unittest.mock import Mock
+    from starlette.testclient import TestClient
+    from desktop_smoke import FixtureObserver, use_fixture_observer
+    from open_computeruse.state import LocalState
+    from open_computeruse.server import create_app
+    activation,store,_,_,tokens=fixture
+    root=tmp_path/"emergency-control"; root.mkdir()
+    state=LocalState(root,startup_config={"tool_profile":"gemini_v1_full","data_roots":[]})
+    ctl=Controls(state,full_access=activation,coordination_db_path=root/"coord.db")
+    ctl.hotkey_registered=True; use_fixture_observer(ctl,FixtureObserver())
+    ctl.tailscale_funnel.stop=Mock(); ctl.dispatcher.stop_all=Mock(return_value=0)
+    app=create_app(state,ctl,port=48179,hub_local_token="synthetic-admin",full_access_tokens=store,public_url="https://fixture.invalid/mcp",oauth_clients_path=root/"clients.json",oauth_access_tokens_path=root/"oauth.json")
+    if kind=="oauth":
+        oauth=app.oauth
+        oauth._clients["synthetic-client"]=OAuthClient("synthetic-client",("http://127.0.0.1:9999/cb",),"Fixture",issuer=oauth.endpoints.issuer)
+        token=json.loads(oauth._issue_token_pair("synthetic-client",MCP_SCOPE,oauth.endpoints.resource,"fixture-family").body)["access_token"]
+    else:token=tokens[kind]
+    try:
+        with TestClient(app,base_url="http://127.0.0.1:48179",client=("127.0.0.1",43210)) as client:
+            def start():
+                headers={"Authorization":f"Bearer {token}","Accept":"application/json, text/event-stream","X-Forwarded-For":"192.0.2.1"}
+                r=client.post("/mcp",headers=headers,json={"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}})
+                assert r.status_code==200
+                headers["Mcp-Session-Id"]=r.headers["mcp-session-id"];headers["Mcp-Protocol-Version"]="2025-11-25"
+                assert client.post("/mcp",headers=headers,json={"jsonrpc":"2.0","method":"notifications/initialized"}).status_code==202
+                return headers
+            def stop(headers):
+                return client.post("/mcp",headers=headers,json={"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"emergency_stop","arguments":{}}})
+            old=start(); old_principal=app.client_sessions[old["Mcp-Session-Id"]]; toggle(fixture)
+            assert stop(old).status_code==404 and not ctl.stopped.is_set()
+            # Simulates an already admitted request delayed before the latch.
+            with pytest.raises(DesktopAuthorizationError): ctl.latch_remote_stop(old_principal)
+            assert not ctl.stopped.is_set()
+            new=start(); result=stop(new)
+            assert result.status_code==200
+            body=next((x[5:] for x in result.text.splitlines() if x.startswith("data:")),result.text)
+            rpc=json.loads(body)["result"]
+            assert not rpc.get("isError")
+            receipt=rpc.get("structuredContent") or json.loads(rpc["content"][0]["text"])
+            assert receipt["stopped"] and receipt["local_stopped"] and receipt["durable_confirmed"]
+            assert receipt["durable_outcomes"]["remote_close"]=="confirmed"
+            assert "coordination" not in receipt and not store.is_remote_allowed()[0]
+            assert stop(new).status_code==403
+    finally:ctl.shutdown()

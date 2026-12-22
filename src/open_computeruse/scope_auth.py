@@ -165,13 +165,18 @@ class ScopedActions:
             session = self._scope_session_key(session)
             operation = getattr(self._request, "operation", category)
             group = self._console_source(boundary) if console_eligible else None
+            kwargs = {}
+            principal = self.transport
+            if isinstance(principal, ClientScope) and principal.label.endswith("public_tunnel"):
+                guard = getattr(self, "remote_epoch_commit_guard", None)
+                if guard is None:
+                    raise ActionRejected("Remote approval admission cannot be verified.", code="approval_unavailable")
+                kwargs["commit_guard"] = lambda: guard(principal)
             if group is not None:
-                kwargs = {"console_source": group}
+                kwargs["console_source"] = group
                 if console_action is not None:
                     kwargs["console_action"] = console_action
-                grant = self.scopes.resolve(scope, session, prompt, self.require_running, operation, **kwargs)
-            else:
-                grant = self.scopes.resolve(scope, session, prompt, self.require_running, operation)
+            grant = self.scopes.resolve(scope, session, prompt, self.require_running, operation, **kwargs)
         except (OSError, ValueError) as exc:
             raise ActionRejected("Local approval denied, expired or unavailable.", code="approval_unavailable") from exc
         if hasattr(self._request, "receipts"):

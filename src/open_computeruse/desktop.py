@@ -196,7 +196,7 @@ _ROI_REPAINT_POLL_SECONDS = 0.02
 
 class Desktop(ScopedActions):
     def __init__(self, observer: WindowsObserver, stopped, cancelled, policy_path: Path, *, paused=None,
-                 control_target=None, verify_client=None, full_access: FullAccess | None = None,
+                 control_target=None, verify_client=None, remote_epoch_commit_guard=None, full_access: FullAccess | None = None,
                  approval_settings: ApprovalSettings = ApprovalSettings()):
         # Console grants persist per mode, not per full-access instance. The
         # ordinary state override applies only to the safe-mode authorization
@@ -208,6 +208,7 @@ class Desktop(ScopedActions):
         self.cancelled = cancelled
         self.control_target = control_target
         self.verify_client = verify_client
+        self.remote_epoch_commit_guard = remote_epoch_commit_guard
         self.full_access = full_access
         self.approval_settings = approval_settings
         self.authorizations = WindowGrants(policy_path, startup_policy=AuthorizationPolicy(

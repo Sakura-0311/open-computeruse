@@ -1,6 +1,6 @@
 """Windows approval records shared by the console and OCU workers."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
@@ -205,8 +205,9 @@ class ScopeStore:
                 self._save(state)
             return state
 
-    def resolve(self, scope, session, prompt, check, operation, *, console_source=None, console_action=None):
-        """Never hold the storage lock while a human is deciding."""
+    def resolve(self, scope, session, prompt, check, operation, *, console_source=None, console_action=None, commit_guard=None):
+        """Scope transaction -> optional remote epoch lock; never hold either during a human prompt."""
+        guard = commit_guard or nullcontext
         with self._transaction() as state:
             if not state["enabled"]:
                 raise PermissionError("Scoped approvals disabled")
@@ -222,7 +223,8 @@ class ScopeStore:
                                  created=rule["created"], expires=rule["expires"], console_revision=console_revision,
                                  console_source=console_source, console_action=action,
                                  console_max_risk=rule["max_risk"], console_duration=rule["duration"])
-                    return self._allow(state, grant, operation, now)
+                    with guard():
+                        return self._allow(state, grant, operation, now)
             reusable = self._may_reuse(scope, state)
             if reusable:
                 now = time.time()
@@ -230,11 +232,13 @@ class ScopeStore:
                     if (grant["scope"] == asdict(scope) and grant["duration"] in DAYS
                             and (grant["expires"] is None or grant["expires"] > now)):
                         check()
-                        return self._allow(state, grant, operation, now)
+                        with guard():
+                            return self._allow(state, grant, operation, now)
                 cached = self.sessions.get((session, scope))
                 if cached and cached["revision"] == revision:
                     check()
-                    return self._allow(state, cached, operation, now)
+                    with guard():
+                        return self._allow(state, cached, operation, now)
         duration = prompt(scope)
         check()
         if duration not in {"once", "session", *DAYS} or (duration != "once" and not reusable):
@@ -245,30 +249,40 @@ class ScopeStore:
             # The transaction itself might have waited after the prompt check.
             # Do not persist a decision belonging to a revoked admission.
             check()
-            now = time.time()
-            days = DAYS.get(duration)
-            grant = dict(id=secrets.token_hex(16), scope=asdict(scope), duration=duration,
-                         created=now, expires=now + 86400 * days if days else None)
-            if duration in DAYS:
-                state["grants"] = [g for g in state["grants"] if g["scope"] != grant["scope"]]
-                state["grants"].append(grant)
-            elif duration == "session" and session:
-                if len(self.sessions) >= 1024:
-                    self.sessions.pop(next(iter(self.sessions)))
-                self.sessions[session, scope] = grant
-            return self._allow(state, grant, operation, now)
+            with guard():
+                now = time.time()
+                days = DAYS.get(duration)
+                grant = dict(id=secrets.token_hex(16), scope=asdict(scope), duration=duration,
+                             created=now, expires=now + 86400 * days if days else None)
+                if duration in DAYS:
+                    state["grants"] = [g for g in state["grants"] if g["scope"] != grant["scope"]]
+                    state["grants"].append(grant)
+                result = self._allow(state, grant, operation, now)
+                if duration == "session" and session:
+                    if len(self.sessions) >= 1024:
+                        self.sessions.pop(next(iter(self.sessions)))
+                    self.sessions[session, scope] = grant
+                return result
 
     def _allow(self, state, grant, operation, now):
         grant.update(last_used=now, revision=state["revision"])
-        if grant["duration"] in DAYS:
-            self._save(state)
         record = dict(time=_timestamp(now), grant_id=grant["id"], duration=grant["duration"],
                       operation=operation, **grant["scope"])
         if grant["duration"] == "console_pregrant":
             record.update({key: grant[key] for key in ("console_revision", "console_source", "console_action",
                                                        "console_max_risk", "console_duration", "expires")})
+        # Audit the decision before creating a persistent authorization. If
+        # audit fails, no new grant is saved; if the atomic replacement fails,
+        # this record is only an attempted decision, not a successful commit.
+        if grant["duration"] in DAYS:
+            record["persistence"] = "attempted"
         with self.audit.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+            if grant["duration"] in DAYS:
+                stream.flush()
+                os.fsync(stream.fileno())
+        if grant["duration"] in DAYS:
+            self._save(state)
         return grant
 
     @staticmethod
