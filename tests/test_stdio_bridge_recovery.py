@@ -7,7 +7,7 @@ import io
 import json
 from typing import Any
 
-from open_computeruse.stdio_bridge import StdioHttpBridge
+from open_computeruse.stdio_bridge import StdioHttpBridge, _PreSendConnectionRefused
 
 
 def _runtime(token: str = "old-token", port: int = 8001) -> dict[str, Any]:
@@ -31,7 +31,7 @@ class FakeHub:
         self.script = list(script)
         self.calls: list[tuple[dict[str, Any], dict[str, str]]] = []
 
-    def __call__(self, body: bytes, headers: dict[str, str], on_sse: Any):
+    def __call__(self, body: bytes, headers: dict[str, str], on_sse: Any, route: Any):
         payload = json.loads(body.decode())
         self.calls.append((payload, dict(headers)))
         action = self.script.pop(0)
@@ -77,7 +77,7 @@ def test_second_initialize_drops_stale_session_id() -> None:
 
 
 def test_connection_refused_recovers_and_retries_once() -> None:
-    hub = FakeHub([ConnectionRefusedError(10061, "refused"), _ok(1, "session-new")])
+    hub = FakeHub([_PreSendConnectionRefused(10061, "refused"), _ok(1, "session-new")])
     recover_calls: list[int] = []
 
     def recover() -> dict[str, Any]:
@@ -106,7 +106,7 @@ def test_tool_call_after_hub_restart_replays_handshake() -> None:
     hub = FakeHub(
         [
             _ok(1, "session-1"),  # initial initialize
-            ConnectionRefusedError(10061, "refused"),  # hub killed mid-session
+            _PreSendConnectionRefused(10061, "refused"),  # hub killed mid-session
             _ok(1, "session-2"),  # replayed initialize (suppressed)
             (202, {}, b""),  # replayed notifications/initialized
             _ok(2),  # retried tool call
@@ -158,7 +158,7 @@ def test_session_not_found_recovers_without_restart() -> None:
 
 def test_recovery_is_bounded() -> None:
     hub = FakeHub(
-        [ConnectionRefusedError(10061, "refused"), ConnectionRefusedError(10061, "refused")]
+        [_PreSendConnectionRefused(10061, "refused"), _PreSendConnectionRefused(10061, "refused")]
     )
     recover_calls: list[int] = []
 
@@ -171,3 +171,62 @@ def test_recovery_is_bounded() -> None:
     assert recover_calls == [1]
     assert len(hub.calls) == 2
     assert out.getvalue().count(b'"error"') == 1
+
+
+def test_concurrent_rejected_calls_share_one_recovery_and_old_reply_cannot_replace_session():
+    import threading
+    barrier = threading.Barrier(2)
+    calls = []
+    recovered = []
+    release_old = threading.Event()
+    old_started = threading.Event()
+    def post(body, headers, on_sse, route):
+        msg = json.loads(body)
+        calls.append((msg, dict(headers), route))
+        sid = headers.get("Mcp-Session-Id")
+        if msg["method"] == "initialize":
+            return _ok(msg["id"], "new" if recovered else "old")
+        if msg["method"] == "notifications/initialized":
+            return 202, {}, b""
+        if msg["id"] == 4:
+            old_started.set()
+            assert release_old.wait(5)
+            return _ok(4, "old")
+        if sid == "old":
+            barrier.wait(5)
+            return 404, {}, b"Session not found"
+        assert sid == "new" and route[1] == 8002
+        return _ok(msg["id"])
+    def recover():
+        recovered.append(1)
+        return _runtime("new-token", 8002)
+    async def main():
+        bridge, out = _bridge(post, recover)
+        bridge._write_lock = asyncio.Lock()
+        await bridge._forward_message(_init(1))
+        old = asyncio.create_task(bridge._forward_message({"id":4,"method":"tools/call"}))
+        assert await asyncio.to_thread(old_started.wait, 5)
+        await asyncio.gather(*(bridge._forward_message({"id":i,"method":"tools/call"}) for i in (2,3)))
+        release_old.set()
+        await old
+        assert recovered == [1]
+        assert bridge.mcp_session_id == "new"
+        assert sorted(json.loads(line)["id"] for line in out.getvalue().splitlines()) == [1,2,3,4]
+    asyncio.run(main())
+
+
+def test_unknown_post_send_failure_is_not_replayed():
+    hub = FakeHub([_ok(1, "old"), ConnectionRefusedError("unknown after send")])
+    bridge, out = _bridge(hub, recover=lambda: (_ for _ in ()).throw(AssertionError("must not recover")))
+    _run(bridge, [_init(1), {"id":2,"method":"tools/call"}])
+    assert len(hub.calls) == 2
+    assert b'"error"' in out.getvalue()
+
+
+def test_failed_replayed_handshake_does_not_retry_tool():
+    hub = FakeHub([_ok(1, "old"), (401, {}, b"unauthorized"), (500, {}, b"failed")])
+    bridge, out = _bridge(hub, recover=lambda: _runtime("new-token"))
+    _run(bridge, [_init(1), {"id":2,"method":"tools/call"}, {"id":3,"method":"tools/call"}])
+    assert len(hub.calls) == 3
+    assert bridge.mcp_session_id is None
+    assert out.getvalue().count(b'"error"') == 2

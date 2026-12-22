@@ -12,6 +12,10 @@ from urllib.parse import urlparse
 import uuid
 
 
+class _PreSendConnectionRefused(ConnectionRefusedError):
+    """Only a refused TCP connect guarantees no request bytes reached the hub."""
+
+
 class StdioHttpBridge:
     """Forwards JSON-RPC newline frames over stdio to a shared local MCP HTTP endpoint."""
 
@@ -33,6 +37,10 @@ class StdioHttpBridge:
         self.protocol_version: str | None = None
         self._write_lock: asyncio.Lock | None = None
         self._pending: set[asyncio.Task[None]] = set()
+        self._session_lock = asyncio.Lock()
+        self._generation = 0
+        self._recovery_failed = False
+        self._recovered_from: int | None = None
         # Called when the hub looks dead or its token rotated: re-read the
         # runtime descriptor and restart the hub if needed (ensure_hub_daemon).
         self._recover_runtime = recover_runtime
@@ -80,10 +88,16 @@ class StdioHttpBridge:
         body_bytes: bytes,
         headers: dict[str, str],
         on_sse_payload: Any,
+        route: tuple[str, int, str],
     ) -> tuple[int, dict[str, str], bytes]:
-        conn = http.client.HTTPConnection(self.host, self.port, timeout=self.request_timeout_s)
+        host, port, path = route
+        conn = http.client.HTTPConnection(host, port, timeout=self.request_timeout_s)
         try:
-            conn.request("POST", self.path, body=body_bytes, headers=headers)
+            try:
+                conn.connect()
+            except ConnectionRefusedError as exc:
+                raise _PreSendConnectionRefused(str(exc)) from exc
+            conn.request("POST", path, body=body_bytes, headers=headers)
             resp = conn.getresponse()
             resp_headers = {k.lower(): v for k, v in resp.getheaders()}
             content_type = resp_headers.get("content-type", "").lower()
@@ -122,43 +136,64 @@ class StdioHttpBridge:
         finally:
             conn.close()
 
-    async def _recover_hub(self, method: str) -> bool:
-        """Re-read hub runtime / restart hub once, then replay the handshake.
-
-        Returns True when a retry is worth attempting. Bounded by the caller:
-        at most one recovery per forwarded message.
-        """
+    async def _recover_hub(self, method: str, generation: int, lock_held: bool) -> bool:
+        """Recover once per failed generation; other rejected calls join it."""
+        if not lock_held:
+            async with self._session_lock:
+                return await self._recover_hub(method, generation, True)
+        if generation != self._generation:
+            return self._recovered_from == generation and not self._recovery_failed
+        # Invalidate the old generation even if recovery fails. Late replies
+        # must never overwrite the replacement session or protocol version.
+        self._generation += 1
+        self._recovered_from = generation
+        self._recovery_failed = True
+        self.mcp_session_id = None
         if self._recover_runtime is not None:
             try:
                 info = await asyncio.to_thread(self._recover_runtime)
+                if not info:
+                    return False
+                self._apply_runtime(info)
             except Exception:
                 return False
-            if not info:
+        if method != "initialize":
+            if self._last_initialize is None:
                 return False
-            try:
-                self._apply_runtime(info)
-            except (KeyError, TypeError, ValueError):
+            if not await self._forward_locked(self._last_initialize, _suppress_response=True, _allow_recovery=False, _lock_held=True):
+                self.mcp_session_id = None
                 return False
-        # Whatever session we held belonged to the old hub (or expired).
-        self.mcp_session_id = None
-        if method != "initialize" and self._last_initialize is not None:
-            await self._forward_message(
-                self._last_initialize, _suppress_response=True, _allow_recovery=False
-            )
-            await self._forward_message(
-                {"jsonrpc": "2.0", "method": "notifications/initialized"},
-                _suppress_response=True,
-                _allow_recovery=False,
-            )
+            if method != "notifications/initialized" and not await self._forward_locked({"jsonrpc": "2.0", "method": "notifications/initialized"},
+                                              _suppress_response=True, _allow_recovery=False, _lock_held=True):
+                self.mcp_session_id = None
+                return False
+        self._recovery_failed = False
         return True
 
-    async def _forward_message(
+    async def _forward_message(self, payload: dict[str, Any], **kwargs: Any) -> bool:
+        # Initialization has exclusive session ownership. Ordinary requests remain
+        # concurrent, including cancellation notifications and SSE responses.
+        if payload.get("method") in {"initialize", "notifications/initialized"}:
+            async with self._session_lock:
+                if payload.get("method") == "initialize":
+                    self._generation += 1
+                    self._recovered_from = None
+                    self._recovery_failed = False
+                ok = await self._forward_locked(payload, **kwargs, _lock_held=True)
+                if not ok:
+                    self._recovery_failed = True
+                    self.mcp_session_id = None
+                return ok
+        return await self._forward_locked(payload, **kwargs)
+
+    async def _forward_locked(
         self,
         payload: dict[str, Any],
         *,
         _suppress_response: bool = False,
         _allow_recovery: bool = True,
-    ) -> None:
+        _lock_held: bool = False,
+    ) -> bool:
         loop = asyncio.get_running_loop()
         req_id = payload.get("id")
         is_request = "id" in payload and payload.get("id") is not None
@@ -177,18 +212,31 @@ class StdioHttpBridge:
         body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
         for attempt in range(2):
-            headers = self._base_headers()
+            if _lock_held:
+                generation, route, headers = self._generation, (self.host, self.port, self.path), self._base_headers()
+            else:
+                async with self._session_lock:
+                    if self._recovery_failed:
+                        if is_request and not _suppress_response:
+                            await self._emit_json({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "Hub session recovery failed; initialize again"}})
+                        return False
+                    generation, route, headers = self._generation, (self.host, self.port, self.path), self._base_headers()
             headers["Content-Type"] = "application/json"
             sse_queue: asyncio.Queue[str | None] = asyncio.Queue()
 
             def on_sse_payload(raw_data: str) -> None:
                 loop.call_soon_threadsafe(sse_queue.put_nowait, raw_data)
 
+            sse_seen = False
+            initialize_ok = False
+
             async def drain_sse() -> None:
+                nonlocal sse_seen, initialize_ok
                 while True:
                     item = await sse_queue.get()
                     if item is None:
                         break
+                    sse_seen = True
                     stripped = item.strip()
                     if not stripped:
                         continue
@@ -196,10 +244,11 @@ class StdioHttpBridge:
                         parsed = json.loads(stripped)
                     except ValueError:
                         continue
-                    if method == "initialize" and isinstance(parsed, dict):
+                    if method == "initialize" and generation == self._generation and isinstance(parsed, dict):
                         result = parsed.get("result") or {}
                         if isinstance(result, dict) and isinstance(result.get("protocolVersion"), str):
                             self.protocol_version = result["protocolVersion"]
+                            initialize_ok = "error" not in parsed and parsed.get("id") == req_id
                     if not _suppress_response:
                         await self._emit_json(parsed)
 
@@ -210,6 +259,7 @@ class StdioHttpBridge:
                     body_bytes,
                     headers,
                     on_sse_payload,
+                    route,
                 )
             except Exception as exc:
                 await sse_queue.put(None)
@@ -220,8 +270,9 @@ class StdioHttpBridge:
                 if (
                     attempt == 0
                     and _allow_recovery
-                    and isinstance(exc, ConnectionRefusedError)
-                    and await self._recover_hub(method)
+                    and not sse_seen
+                    and isinstance(exc, _PreSendConnectionRefused)
+                    and await self._recover_hub(method, generation, _lock_held)
                 ):
                     continue
                 if is_request and not _suppress_response:
@@ -230,13 +281,13 @@ class StdioHttpBridge:
                         "id": req_id,
                         "error": {"code": -32000, "message": f"Hub daemon bridge error: {exc}"},
                     })
-                return
+                return False
 
             await sse_queue.put(None)
             await drain_task
 
             session_id = resp_headers.get("mcp-session-id")
-            if session_id:
+            if session_id and method == "initialize" and generation == self._generation and status == 200:
                 self.mcp_session_id = session_id
 
             # 401: hub restarted and rotated its local_token; this bridge
@@ -244,15 +295,15 @@ class StdioHttpBridge:
             # idle-expired. Both were rejected before execution, so recover
             # (re-read runtime, replay handshake) and retry exactly once.
             session_gone = status == 404 and b"Session not found" in raw_body
-            if attempt == 0 and _allow_recovery and (status == 401 or session_gone):
-                if await self._recover_hub(method):
+            if attempt == 0 and _allow_recovery and not sse_seen and (status == 401 or session_gone):
+                if await self._recover_hub(method, generation, _lock_held):
                     continue
 
             content_type = resp_headers.get("content-type", "").lower()
             if status == 200 and "text/event-stream" in content_type:
-                return
+                return method != "initialize" or (initialize_ok and bool(self.mcp_session_id))
             if status in (202, 204):
-                return
+                return method != "initialize"
             if status == 200 and raw_body:
                 try:
                     parsed = json.loads(raw_body.decode("utf-8"))
@@ -263,14 +314,15 @@ class StdioHttpBridge:
                             "id": req_id,
                             "error": {"code": -32000, "message": f"Invalid JSON from hub daemon: {exc}"},
                         })
-                    return
-                if method == "initialize" and isinstance(parsed, dict):
+                    return False
+                if method == "initialize" and generation == self._generation and isinstance(parsed, dict):
                     result = parsed.get("result") or {}
                     if isinstance(result, dict) and isinstance(result.get("protocolVersion"), str):
                         self.protocol_version = result["protocolVersion"]
+                        initialize_ok = "error" not in parsed and parsed.get("id") == req_id
                 if not _suppress_response:
                     await self._emit_json(parsed)
-                return
+                return (method != "initialize" or (initialize_ok and bool(self.mcp_session_id))) and not (isinstance(parsed, dict) and "error" in parsed)
 
             if is_request and not _suppress_response:
                 detail = raw_body.decode("utf-8", errors="replace").strip() if raw_body else f"HTTP {status}"
@@ -279,7 +331,8 @@ class StdioHttpBridge:
                     "id": req_id,
                     "error": {"code": -32000, "message": f"Hub daemon returned HTTP {status}: {detail}"},
                 })
-            return
+            return False
+        return False
 
     async def run(self) -> int:
         self._write_lock = asyncio.Lock()
