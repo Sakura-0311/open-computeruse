@@ -91,14 +91,14 @@ def test_persistence_failure_audit_is_not_success(fixture):
         src.resolve(scope,"s",lambda _:"30d",check,"fixture",commit_guard=guard)
     assert state["grants"]==[]
     record=json.loads(src.audit.read_text(encoding="utf-8"))
-    assert record["persistence"]=="attempted" and "success" not in record
+    assert record["persistence"]=="attempted" and record["phase"]=="decision_before_commit" and "success" not in record
 
 
 def test_scope_action_guard_captures_original_principal(tmp_path):
     from unittest.mock import Mock
     from open_computeruse.scope_auth import ScopedActions
     action=ScopedActions(); original=ClientScope("full-access-public_tunnel","synthetic","fixture","G1")
-    action.transport=original; action.require_running=Mock(); action.scopes=Mock(); action.scopes.resolve.return_value={"fixture":True}
+    action._request=threading.local(); action.start_request("fixture"); action.transport=original; action.require_running=Mock(); action.scopes=Mock(); action.scopes.resolve.return_value={"fixture":True}
     action.remote_epoch_commit_guard=Mock(); action._console_source=Mock(return_value=None)
     result=action._authorize_scope("observe","Fixture","Fixture","Synthetic",session="task",application=(str(tmp_path/"fixture.exe"),"a"*64),risk="L1")
     assert result=={"fixture":True}

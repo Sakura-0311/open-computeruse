@@ -267,7 +267,7 @@ class ScopeStore:
     def _allow(self, state, grant, operation, now):
         grant.update(last_used=now, revision=state["revision"])
         record = dict(time=_timestamp(now), grant_id=grant["id"], duration=grant["duration"],
-                      operation=operation, **grant["scope"])
+                      phase="decision_before_commit", operation=operation, **grant["scope"])
         if grant["duration"] == "console_pregrant":
             record.update({key: grant[key] for key in ("console_revision", "console_source", "console_action",
                                                        "console_max_risk", "console_duration", "expires")})
