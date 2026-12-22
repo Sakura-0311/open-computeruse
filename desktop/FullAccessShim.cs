@@ -25,6 +25,8 @@ namespace OpenComputerUseDesktop
         private const uint OpenExisting = 3;
         private const uint StartfUseStdHandles = 0x00000100;
         private const uint Infinite = 0xFFFFFFFF;
+        private const uint WaitObject0 = 0;
+        private const int ShutdownUnconfirmedExit = 26;
         private const uint CtrlCEvent = 0;
         private const uint ControlCExit = 0xC000013A;
 
@@ -166,9 +168,10 @@ namespace OpenComputerUseDesktop
                     IntPtr.Zero, null, ref startup, out created))
                 return 5;
 
-            WaitForSingleObject(created.process, Infinite);
-            uint code;
-            var known = GetExitCodeProcess(created.process, out code);
+            var waitResult = WaitForSingleObject(created.process, Infinite);
+            uint code = 0;
+            // A successful query alone cannot establish shutdown if the wait failed.
+            var known = waitResult == WaitObject0 && GetExitCodeProcess(created.process, out code);
             CloseHandle(created.thread);
             CloseHandle(created.process);
             try
@@ -194,7 +197,7 @@ namespace OpenComputerUseDesktop
                 CloseHandle(output);
             }
 
-            return known ? unchecked((int)code) : 0;
+            return known ? unchecked((int)code) : ShutdownUnconfirmedExit;
         }
     }
 }
