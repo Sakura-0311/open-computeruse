@@ -36,7 +36,7 @@ namespace OpenComputerUseDesktop
         private static readonly HashSet<string> Reasons = new HashSet<string>(StringComparer.Ordinal)
         {
             "missing-config", "missing-root", "missing-env", "missing-public", "update-recovery",
-            "port-busy", "start-failed", "backend-exited", "emergency-hotkey-unavailable",
+            "port-busy", "start-failed", "backend-exited", "emergency-hotkey-unavailable", "emergency-restart-blocked",
             "ssh-failed", "gateway-check", "already-running", "backend-timeout",
             "job-failed", "shutdown-timeout", "tunnel-blocked", "remote-port-busy",
             "reclaiming", "dns-failed", "connect-timeout", "tls-failed", "node-refused", "proxy-blocked",
@@ -670,7 +670,9 @@ namespace OpenComputerUseDesktop
                 // the same structured reason. No watchdog restart on a hotkey conflict.
                 if (exitCode == 23) run.FailureReason = "emergency-hotkey-unavailable";
                 if (exitCode == 24) run.FailureReason = "update-recovery";
-                if (exitCode == 25 || exitCode == 26 || run.EmergencyObserved)
+                if (exitCode == 25 || exitCode == 26 || run.EmergencyObserved || run.ForcedStop ||
+                    run.FailureReason == "emergency-restart-blocked" ||
+                    (run.StopRequested && (exitCode != 0 || (!run.LocalOnly && !run.ReportedStopped))))
                 {
                     restartBlocked = true;
                     restartPending = false;
@@ -686,8 +688,6 @@ namespace OpenComputerUseDesktop
                 {
                     if (restartBlocked)
                         SetState(LauncherMode.Faulted, false, "emergency-restart-blocked");
-                    else if (run.ForcedStop && !run.ReportedStopped)
-                        SetState(LauncherMode.Faulted, false, "shutdown-timeout");
                     else if (run.StopRequested || (run.ReportedStopped && exitCode == 0))
                     {
                         ReconnectAttempt = 0;

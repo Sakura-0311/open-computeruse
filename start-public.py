@@ -325,9 +325,9 @@ def wait_for_backend(backend: subprocess.Popen | None, stop: threading.Event) ->
         stop.wait(0.2)
 
 
-def stop_process(process: subprocess.Popen, *, graceful: bool = False, pipe_control: bool = False) -> None:
+def stop_process(process: subprocess.Popen, *, graceful: bool = False, pipe_control: bool = False) -> bool:
     if process.poll() is not None:
-        return
+        return True
     if graceful:
         if pipe_control and process.stdin is not None:
             with suppress(OSError):
@@ -337,18 +337,31 @@ def stop_process(process: subprocess.Popen, *, graceful: bool = False, pipe_cont
                 process.send_signal(signal.CTRL_BREAK_EVENT)
         with suppress(subprocess.TimeoutExpired):
             process.wait(timeout=8)
-            return
+            return True
     with suppress(OSError):
         process.terminate()
     with suppress(subprocess.TimeoutExpired):
         process.wait(timeout=3)
-        return
+        return not graceful
     if process.poll() is None:
         _log_tunnel("Previous process did not exit after terminate; forcing kill.")
         with suppress(OSError):
             process.kill()
         with suppress(subprocess.TimeoutExpired):
             process.wait(timeout=2)
+    return not graceful and process.poll() is not None
+
+
+def finish_backend_shutdown(backend: subprocess.Popen, *, gui: bool, stop_requested: bool) -> None:
+    # Forced retirement cannot attest to durable emergency-stop completion.
+    # Likewise, an explicit unsafe exit must not be hidden by the supervisor.
+    graceful = stop_process(backend, graceful=True, pipe_control=gui)
+    code = backend.poll()
+    if not graceful or code is None or code in {25, 26} or (stop_requested and code != 0):
+        raise LauncherError(
+            "Backend shutdown could not be confirmed. Verify emergency shutdown and credential storage before restarting.",
+            "emergency-restart-blocked",
+        )
 
 
 def start_backend(gui: bool = False) -> subprocess.Popen:
@@ -1043,7 +1056,7 @@ def main() -> int:
                     if stop.is_set():
                         report(args.gui, "stopping")
                     if backend is not None:
-                        stop_process(backend, graceful=True, pipe_control=args.gui)
+                        finish_backend_shutdown(backend, gui=args.gui, stop_requested=stop.is_set())
             break
         except LauncherError as error:
             if error.reason != "already-running" or not args.gui or not backend_is_ready():
@@ -1100,4 +1113,4 @@ if __name__ == "__main__":
             report(True, "error", getattr(error, "reason", "start-failed"))
         else:
             print(f"V2 public launcher: {error}", file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(26 if getattr(error, "reason", "") == "emergency-restart-blocked" else 1)
