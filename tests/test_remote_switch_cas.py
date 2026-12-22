@@ -128,6 +128,33 @@ s.set_remote_switch(False)
             self.assertTrue(json.loads(store.meta_path.read_text(encoding="utf-8"))["credential_recovery_required"])
             with self.assertRaises(TokenStorageError): store.ensure_tokens()
 
+    def test_recovery_veto_persists_before_repaired_secret_and_failed_second_write(self):
+        from unittest.mock import patch
+        for op in ("rotate", "revoke"):
+            with self.subTest(op=op), tempfile.TemporaryDirectory() as directory:
+                store = FullAccessTokenStore(Path(directory), use_os_keychain=False)
+                store.set_remote_switch(False)  # valid genuinely unissued pair
+                store.secrets_path.unlink()
+                actual_write = store._write_meta
+                calls = [0]
+                def write(meta):
+                    calls[0] += 1
+                    if calls[0] == 2: raise OSError("fixture second metadata write failure")
+                    actual_write(meta)
+                with patch.object(store, "_write_meta", side_effect=write):
+                    with self.assertRaises(OSError): getattr(store, op)("both")
+                self.assertEqual(calls[0], 2)
+                rebuilt = FullAccessTokenStore(Path(directory), use_os_keychain=False)
+                self.assertTrue(rebuilt.status()["credential_recovery_required"])
+                self.assertFalse(rebuilt.status()["remote_enabled"])
+                with self.assertRaises(TokenStorageError): rebuilt.ensure_tokens()
+            with self.subTest(op=op, failure="first"), tempfile.TemporaryDirectory() as directory:
+                store = FullAccessTokenStore(Path(directory), use_os_keychain=False)
+                store.set_remote_switch(False); store.secrets_path.unlink()
+                with patch.object(store, "_write_meta", side_effect=OSError("fixture first write failure")):
+                    with self.assertRaises(OSError): getattr(store, op)("both")
+                self.assertFalse(store.secrets_path.exists())
+
     def test_initial_store_identity_is_distinct(self):
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
             left = FullAccessTokenStore(Path(a), use_os_keychain=False)

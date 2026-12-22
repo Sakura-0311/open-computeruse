@@ -147,6 +147,11 @@ class PortProbeTests(unittest.TestCase):
         self.assertLess(closing.index("WaitForExitAsync"), closing.index("if (closeApproved ||"))
         self.assertIn("explicitExitRequested = false", closing)
         self.assertIn("closeApproved = false", closing)
+        self.assertIn("egoMutationPending != 0 || egoDisableFailed", app)
+        self.assertNotIn("DisposeTrayIcon", app.split("private void RequestExplicitExit",1)[1].split("internal void HandleSessionEnding",1)[0])
+        ego = (ROOT / "desktop/EgoBackendSettings.cs").read_text(encoding="utf-8-sig")
+        self.assertIn("Interlocked.Read(ref egoMutationEpoch) != modalIntent", ego)
+        self.assertIn("egoFailedDisablePath", ego)
         self.assertIn("ReferenceEquals(currentOwner, observedOwner)", apply)
 
     @unittest.skipUnless(os.name == "nt" and CSC.exists(), "Windows WPF dispatcher")

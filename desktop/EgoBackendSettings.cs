@@ -168,6 +168,7 @@ namespace OpenComputerUseDesktop
         private long egoMutationEpoch;
         private int egoMutationPending;
         private bool egoDisableFailed;
+        private string egoFailedDisablePath;
         private bool egoExitWaiting;
         private LatestReadRefresh<EgoDisplaySnapshot> egoStatusRefresh;
         private sealed class EgoDisplaySnapshot
@@ -272,10 +273,12 @@ namespace OpenComputerUseDesktop
             { RenderUnknownEgo(); return; }
             egoStatusKnown = false;
             var installed = snapshot.Detection == "available";
+            if (egoDisableFailed && !snapshot.Active && String.Equals(egoFailedDisablePath, snapshot.Path, StringComparison.OrdinalIgnoreCase))
+            { egoDisableFailed = false; egoFailedDisablePath = null; UpdateModeControls(); RefreshUpdateButton(); }
             egoControlsUpdating = true;
             try
             {
-                Find<ComboBoxItem>("EgoExternalOption").IsEnabled = installed;
+                Find<ComboBoxItem>("EgoExternalOption").IsEnabled = installed && !egoDisableFailed && !updateInProgress && !egoExitWaiting && !explicitExitRequested;
                 Find<ComboBox>("EgoBackend").IsEnabled = !String.IsNullOrWhiteSpace(snapshot.Path);
                 Find<ComboBox>("EgoBackend").SelectedIndex = snapshot.Active ? 1 : 0;
                 Find<TextBlock>("EgoStatus").Text = I18n.T(snapshot.Active ?
@@ -294,9 +297,10 @@ namespace OpenComputerUseDesktop
             var root = runtime.Root; var full = FullAccess;
             var path = EgoBackendPreference.ResolvePath(root, full);
             var generation = egoStatusRefresh.Generation;
+            var modalIntent = Interlocked.Read(ref egoMutationEpoch);
             var preferenceGeneration = egoPreferenceGeneration;
             var enable = Find<ComboBox>("EgoBackend").SelectedIndex == 1;
-            if (enable && (egoExitWaiting || explicitExitRequested || closeApproved || !egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency))
+            if (enable && (egoDisableFailed || updateInProgress || egoExitWaiting || explicitExitRequested || closeApproved || !egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency))
             {
                 egoFeedbackKey = "settings.reconfirm";
                 Find<TextBlock>("EgoFeedback").Text = I18n.T(egoFeedbackKey);
@@ -313,7 +317,8 @@ namespace OpenComputerUseDesktop
                 if (closing || FullAccess != full || !String.Equals(runtime.Root, root, StringComparison.Ordinal) ||
                     !String.Equals(EgoBackendPreference.ResolvePath(root, full), path, StringComparison.Ordinal))
                     return;
-                if (enable && (egoStatusRefresh.Generation != generation || !egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency ||
+                if (enable && (egoDisableFailed || updateInProgress || egoExitWaiting || explicitExitRequested || closeApproved ||
+                    Interlocked.Read(ref egoMutationEpoch) != modalIntent || egoStatusRefresh.Generation != generation || !egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency ||
                     !String.Equals(preferenceGeneration, egoPreferenceGeneration, StringComparison.Ordinal)))
                 {
                     egoFeedbackKey = "settings.reconfirm";
@@ -325,7 +330,7 @@ namespace OpenComputerUseDesktop
                 var confirmedObservation = egoLastApplied;
                 var intent = Interlocked.Increment(ref egoMutationEpoch);
                 egoMutationPending++;
-                RenderUnknownEgo();
+                RenderUnknownEgo(); UpdateModeControls(); RefreshUpdateButton();
                 Task.Run(() =>
                 {
                     string result;
@@ -336,15 +341,20 @@ namespace OpenComputerUseDesktop
                         EgoBackendPreference.SaveWithGuard(path, enable, confirmed, preferenceGeneration,
                             () => Interlocked.Read(ref egoMutationEpoch) == intent &&
                                 Stopwatch.GetTimestamp() - confirmedObservation <= 5 * Stopwatch.Frequency);
-                        result = EgoBackendPreference.Enabled(path) == enable ? (enable ? "ego.enabled_feedback" : "ego.disabled_feedback") : "ego.failed";
+                        result = EgoBackendPreference.Enabled(path, true) == enable ? (enable ? "ego.enabled_feedback" : "ego.disabled_feedback") : "ego.failed";
                     }
                     catch (EgoBackendPreference.PreferenceConflictException) { result = "settings.reconfirm"; }
                     catch (Exception) { result = "ego.failed"; }
                     try { window.Dispatcher.BeginInvoke(new Action(() =>
                     {
                         egoMutationPending--;
-                        if (!enable) egoDisableFailed = result != "ego.disabled_feedback";
-                        else if (result == "ego.enabled_feedback" && Interlocked.Read(ref egoMutationEpoch) == intent) egoDisableFailed = false;
+                        if (!enable)
+                        {
+                            if (result != "ego.disabled_feedback") { egoDisableFailed = true; egoFailedDisablePath = path; }
+                            else if (String.Equals(egoFailedDisablePath, path, StringComparison.OrdinalIgnoreCase))
+                            { egoDisableFailed = false; egoFailedDisablePath = null; }
+                        }
+                        if (!closing) { UpdateModeControls(); RefreshUpdateButton(); }
                         if (closing || FullAccess != full || !String.Equals(runtime.Root, root, StringComparison.Ordinal)) return;
                         if (Interlocked.Read(ref egoMutationEpoch) == intent)
                         {

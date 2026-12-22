@@ -699,7 +699,7 @@ class FullAccessTokenStore:
                 raise TokenStorageError()
             expiry = meta.get("remote_expires_at")
             if expiry is not None and (type(expiry) not in (int, float) or not math.isfinite(expiry)
-                    or not 0 <= expiry <= 253402300799):
+                    or not 0 <= expiry <= 253402300799 or expiry - self._clock() > MAX_AUTO_CLOSE_HOURS * 3600 + 60):
                 raise TokenStorageError()
             if meta["remote_enabled"] and not (hours == 0 and meta.get("remote_auto_close_mode") == "permanent"
                     and meta.get("remote_permanent_confirmed") is True and expiry is None
@@ -717,6 +717,10 @@ class FullAccessTokenStore:
                     value = entry.get(field)
                     if field not in entry or value is not None and (type(value) not in (int, float) or not math.isfinite(value)):
                         raise TokenStorageError()
+                last_used = entry.get("last_used_at")
+                if last_used is not None and (type(last_used) not in (int, float) or not math.isfinite(last_used)
+                        or not -62135596800 <= last_used <= 253402300799):
+                    raise TokenStorageError()
                 issued = entry["created_at"] is not None or entry["rotated_at"] is not None
                 if (token is not None and (not issued or entry["revoked_at"] is not None)
                         or token is None and issued and entry["revoked_at"] is None):
@@ -787,6 +791,18 @@ class FullAccessTokenStore:
             self.reload()
             return self._tokens.get(scope)
 
+    def _persist_recovery_veto_before_secret_write(self):
+        if self._native_storage or self._meta.get("credential_recovery_required", False) is False:
+            return
+        self._meta["credential_recovery_required"] = True
+        self._meta["remote_enabled"] = False
+        self._meta["remote_expires_at"] = None
+        self._meta["remote_permanent_confirmed"] = False
+        self._meta["remote_generation"] = secrets.token_hex(16)
+        # Durable veto precedes the first secret repair. If this write fails,
+        # no credential mutation takes place. Caller already holds disk lock.
+        self._write_meta(self._meta)
+
     def rotate(self, scope: str) -> dict[str, Any]:
         targets = VALID_TOKEN_SCOPES if scope == "both" else (scope,)
         for t in targets:
@@ -798,6 +814,7 @@ class FullAccessTokenStore:
             if self._native_storage:
                 self._keychain_transaction("rotate", tuple(targets), now)
                 return self.status(now=now)
+            self._persist_recovery_veto_before_secret_write()
             for t in targets:
                 tok = _issue_raw_token(t)  # type: ignore[arg-type]
                 self._tokens[t] = tok
@@ -824,6 +841,7 @@ class FullAccessTokenStore:
             if self._native_storage:
                 self._keychain_transaction("revoke", tuple(targets), now)
                 return self.status(now=now)
+            self._persist_recovery_veto_before_secret_write()
             for t in targets:
                 self._tokens[t] = None
                 smeta = self._meta["scopes"][t]
@@ -1042,8 +1060,10 @@ class FullAccessTokenStore:
                     "last_source": sm.get("last_source") or "",
                     "last_tool": sm.get("last_tool") or "",
                 }
+            recovery = self._meta.get("credential_recovery_required", False) is not False
             return {
-                "remote_enabled": bool(self._meta.get("remote_enabled", False)),
+                "credential_recovery_required": recovery,
+                "remote_enabled": not recovery and bool(self._meta.get("remote_enabled", False)),
                 "remote_allowed": remote_allowed,
                 "remote_reason": remote_reason,
                 "remote_enabled_at": self._meta.get("remote_enabled_at"),
@@ -1056,7 +1076,7 @@ class FullAccessTokenStore:
                 "remote_auto_closed_at": self._meta.get("remote_auto_closed_at"),
                 "scopes": scopes_out,
                 "legacy_onetime_supported": True,
-                "token_storage_error": self._keychain_error if self._native_storage else None,
+                "token_storage_error": self._keychain_error if self._native_storage else "token_storage_unavailable" if recovery else None,
                 "token_rotation_required": [scope for scope in VALID_TOKEN_SCOPES if self._native_storage and (
                     self._binding is None or self._pending is None
                     or self._binding["scopes"][scope]["state"] == "rotation_required"

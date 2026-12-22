@@ -267,6 +267,7 @@ namespace OpenComputerUseDesktop
         private bool tokenStatusMode;
         private string tokenRemoteGeneration;
         private bool tokenRemoteAllowed;
+        private bool tokenRecoveryRequired;
         private readonly DispatcherTimer oauthCountdownTimer;
         private readonly TextBlock tailscaleTitle;
         private readonly TextBlock tailscaleStatus;
@@ -1018,7 +1019,7 @@ namespace OpenComputerUseDesktop
         {
             if (target == mode || closing)
                 return;
-            if (tabBusy || egoMutationPending != 0)
+            if (tabBusy || egoMutationPending != 0 || egoDisableFailed || updateInProgress)
             {
                 Find<TextBlock>("ModeStatus").Text = I18n.T("tabs.wait_settings");
                 Find<TextBlock>("ModeStatus").Foreground = AmberInk;
@@ -1951,7 +1952,7 @@ namespace OpenComputerUseDesktop
         {
             var running = AnythingRunning;
             var portChecking = FullAccess && fullAccess.PortStatusApplicable && !fullAccess.PortStatusKnown && !fullAccess.IsRunning;
-            var locked = running || closing || portChecking;
+            var locked = running || closing || portChecking || egoMutationPending != 0 || egoDisableFailed || updateInProgress;
             safeModeButton.IsEnabled = !locked;
             fullModeButton.IsEnabled = !locked;
             var tip = locked ? I18n.T("mode.tip_locked") : I18n.T("mode.tip_ready");
@@ -2385,7 +2386,7 @@ namespace OpenComputerUseDesktop
                 updateButton.IsEnabled = false;
                 return;
             }
-            updateButton.IsEnabled = !closing;
+            updateButton.IsEnabled = !closing && egoMutationPending == 0 && !egoDisableFailed;
             if (snap.UpdateAvailable && !string.IsNullOrEmpty(snap.LatestVersion))
             {
                 updateLabel.Text = I18n.F("update.available_label", snap.LatestVersion);
@@ -2404,9 +2405,11 @@ namespace OpenComputerUseDesktop
 
         private async void HandleUpdateClick(object sender, RoutedEventArgs e)
         {
-            if (updateInProgress || closing)
+            if (updateInProgress || closing || egoMutationPending != 0 || egoDisableFailed)
                 return;
             updateInProgress = true;
+            UpdateModeControls();
+            Find<ComboBoxItem>("EgoExternalOption").IsEnabled = false;
             bool handedToWorker = false;
             try
             {
@@ -2425,6 +2428,8 @@ namespace OpenComputerUseDesktop
                 if (!handedToWorker)
                 {
                     updateInProgress = false;
+                    UpdateModeControls();
+                    RefreshEgoBackend(true);
                     RefreshUpdateButton();
                 }
             }
@@ -2432,6 +2437,8 @@ namespace OpenComputerUseDesktop
 
         private string GetUpdateBlockReason(bool requireClosedSidekick)
         {
+            if (egoDisableFailed) return I18n.T("ego.failed");
+            if (egoMutationPending != 0) return I18n.T("state.checking");
             bool safeActive = runtime.Mode != LauncherMode.Idle && runtime.Mode != LauncherMode.Faulted;
             string reason;
             if (!UpdateManager.CanTriggerUpdate(runtime.Activity, safeActive, out reason)) return reason;
@@ -2531,7 +2538,6 @@ namespace OpenComputerUseDesktop
                 {
                     workerStarted();
                     explicitExitRequested = true;
-                    DisposeTrayIcon();
                     closeApproved = true;
                     window.Close();
                 },
@@ -2713,7 +2719,6 @@ namespace OpenComputerUseDesktop
         private void RequestExplicitExit()
         {
             explicitExitRequested = true;
-            DisposeTrayIcon();
             window.ShowInTaskbar = true;
             window.Close();
         }
@@ -2768,12 +2773,20 @@ namespace OpenComputerUseDesktop
                     // completes; an acknowledged close never silently drops it.
                     if (!await EgoBackendPreference.WaitForExitAsync(() => egoMutationPending, () => egoDisableFailed))
                     {
-                        explicitExitRequested = false;
-                        closeApproved = false;
                         window.Show();
-                        MessageBox.Show(window, I18n.T("ego.failed"), I18n.T("ego.external"), MessageBoxButton.OK, MessageBoxImage.Warning);
-                        RefreshEgoBackend(true);
-                        return;
+                        // Only an explicit acknowledgement may abandon an
+                        // unconfirmed disable; default is cancel exit and retry.
+                        var answer = MessageBox.Show(window, I18n.T("ego.exit_disable_failed"), I18n.T("ego.external"),
+                            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+                        if (answer != MessageBoxResult.Yes)
+                        {
+                            explicitExitRequested = false;
+                            closeApproved = false;
+                            RefreshEgoBackend(true);
+                            return;
+                        }
+                        egoDisableFailed = false;
+                        egoFailedDisablePath = null;
                     }
                     window.Dispatcher.BeginInvoke(new Action(window.Close));
                 }
@@ -4532,7 +4545,7 @@ namespace OpenComputerUseDesktop
                 remoteAccessSwitchToggle.IsChecked = null;
                 remoteAccessSwitchToggle.IsEnabled = false;
                 remoteAccessHoursCombo.IsEnabled = false;
-                remoteAccessStatusText.Text = I18n.T("tokens.status_unknown");
+                remoteAccessStatusText.Text = I18n.T(tokenRecoveryRequired ? "tokens.storage_recovery_required" : "tokens.status_unknown");
                 remoteAccessStatusText.Foreground = SemanticFg(SemanticTone.Warn);
                 ApplySemanticPill(localTokenBadge, null, localTokenBadgeText, I18n.T("tokens.status_unknown"), SemanticTone.Warn);
                 ApplySemanticPill(tunnelTokenBadge, null, tunnelTokenBadgeText, I18n.T("tokens.status_unknown"), SemanticTone.Warn);
@@ -4544,6 +4557,8 @@ namespace OpenComputerUseDesktop
 
         private void ApplyTokensSnapshot(FullAccessTokensSnapshot snap, long observed)
         {
+            if (snap != null && snap.CredentialRecoveryRequired)
+            { tokenRecoveryRequired = true; RenderUnknownTokens(); return; }
             if (snap == null || Stopwatch.GetTimestamp() - observed > 5 * Stopwatch.Frequency) { RenderUnknownTokens(); return; }
             tokenStatusKnown = false;
             suppressRemoteSwitchEvents = true;
@@ -4585,6 +4600,7 @@ namespace OpenComputerUseDesktop
                 }
                 RenderScopedTokenRow(snap.LocalHttp, localTokenBadge, localTokenBadgeText, localTokenPreview, localTokenAudit);
                 RenderScopedTokenRow(snap.PublicTunnel, tunnelTokenBadge, tunnelTokenBadgeText, tunnelTokenPreview, tunnelTokenAudit);
+                tokenRecoveryRequired = false;
                 tokenRemoteGeneration = snap.RemoteGeneration;
                 tokenRemoteAllowed = snap.RemoteAllowed;
                 tokenStatusLastApplied = observed; tokenStatusKnown = true;

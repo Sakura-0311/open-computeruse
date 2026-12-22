@@ -106,6 +106,9 @@ using System;
 using System.IO;
 using System.Security.Cryptography;
 using System.Diagnostics;
+using System.Reflection;
+using System.Collections.Generic;
+using System.Web.Script.Serialization;
 using System.Text;
 using OpenComputerUseDesktop;
 namespace OpenComputerUseDesktop {
@@ -115,7 +118,10 @@ namespace OpenComputerUseDesktop {
 }
 class Fixture {
     static void MustFail() {
-        try { FullAccessTokenClient.EnsureAndLoadStatus(false); }
+        try {
+            var snapshot=FullAccessTokenClient.EnsureAndLoadStatus(false);
+            if(snapshot.CredentialRecoveryRequired && !snapshot.RemoteEnabled && !snapshot.RemoteAllowed) return;
+        }
         catch (Exception) { return; }
         throw new Exception("invalid snapshot accepted");
     }
@@ -184,6 +190,30 @@ class Fixture {
         try { FullAccessTokenClient.EnsureAndLoadStatus(true); } catch(InvalidDataException) { blocked=true; }
         if (!blocked || FullAccessTokenClient.GetActiveToken("local_http") != null || FullAccessTokenClient.GetActiveToken("public_tunnel") != null)
             throw new Exception("missing-history close recreated revoked tokens");
+        string interrupted = Path.Combine(dir,"interrupted-revoke"); Directory.CreateDirectory(interrupted);
+        Environment.SetEnvironmentVariable("OCU_TEST_STATE", interrupted);
+        FullAccessTokenClient.SetRemoteSwitchCas(false,8,false,null,false);
+        string interruptedMeta=Path.Combine(interrupted,"full-access-tokens-meta.json");
+        File.Delete(Path.Combine(interrupted,"full-access-tokens.dpapi"));
+        var serializer=new JavaScriptSerializer();
+        var damaged=serializer.Deserialize<Dictionary<string,object>>(File.ReadAllText(interruptedMeta));
+        var client=typeof(FullAccessTokenClient);
+        var flags=BindingFlags.Static|BindingFlags.NonPublic;
+        using((FileStream)client.GetMethod("AcquireMetaLock",flags).Invoke(null,null)) {
+            client.GetMethod("PreserveRecoveryVeto",flags).Invoke(null,new object[]{damaged,false});
+            client.GetMethod("PersistRecoveryVetoBeforeSecretWrite",flags).Invoke(null,new object[]{damaged});
+            client.GetMethod("WriteSecretsOffline",flags).Invoke(null,new object[]{new Dictionary<string,string>{{"local_http",null},{"public_tunnel",null}}});
+            // Simulate process interruption before final scope metadata write.
+        }
+        var persisted=serializer.Deserialize<Dictionary<string,object>>(File.ReadAllText(interruptedMeta));
+        if (!Equals(persisted["credential_recovery_required"],true) || !Equals(persisted["remote_enabled"],false)) throw new Exception("veto was not persisted before secret repair");
+        persisted["remote_enabled"]=true;
+        File.WriteAllText(interruptedMeta,serializer.Serialize(persisted));
+        var recoveryStatus=FullAccessTokenClient.EnsureAndLoadStatus(false);
+        if (!recoveryStatus.CredentialRecoveryRequired || recoveryStatus.RemoteEnabled || recoveryStatus.RemoteAllowed) throw new Exception("recovery status displayed enabled");
+        MustFail(); blocked=false;
+        try { FullAccessTokenClient.EnsureAndLoadStatus(true); } catch(InvalidDataException) { blocked=true; }
+        if (!blocked) throw new Exception("interrupted revoke reissued credentials");
         Console.WriteLine("PASS strict synthetic token snapshots and offline cross-process CAS");
     }
 }
@@ -214,6 +244,8 @@ class Fixture {
             self.assertTrue(data["tokens.status_unknown"])
             self.assertTrue(data["ego.status_unknown"])
             self.assertTrue(data["settings.reconfirm"])
+            self.assertTrue(data["ego.exit_disable_failed"])
+            self.assertTrue(data["tokens.storage_recovery_required"])
 
 
 if __name__ == "__main__":

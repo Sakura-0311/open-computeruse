@@ -26,6 +26,7 @@ namespace OpenComputerUseDesktop
         public int RemoteRemainingSeconds;
         public bool RemotePermanent;
         public string RemoteGeneration;
+        public bool CredentialRecoveryRequired;
         public ScopedTokenInfo LocalHttp = new ScopedTokenInfo();
         public ScopedTokenInfo PublicTunnel = new ScopedTokenInfo();
     }
@@ -224,8 +225,13 @@ namespace OpenComputerUseDesktop
                 // Only completely absent storage represents first issue. A corrupt
                 // or partially present pair cannot silently resurrect a revoked token.
                 bool firstIssue = ensure && IsMissing(SecretsPath()) && IsMissing(MetaPath());
-                var secrets = ReadSecretsOffline(strict: !firstIssue);
                 var meta = ReadMetaOffline(strict: !firstIssue);
+                object recovery;
+                // A read may show the explicit durable veto without exposing
+                // any credential or trusting the damaged pair. Ensure still fails.
+                if (!ensure && meta.TryGetValue("credential_recovery_required", out recovery) && !Equals(recovery, false))
+                    return ParseSnapshot(meta, null);
+                var secrets = ReadSecretsOffline(strict: !firstIssue);
                 if (!firstIssue) ValidateReadSnapshot(meta, secrets);
                 // A refresh after an uncertain request is read-only, including token creation.
                 if (!ensure) return ParseSnapshot(meta, secrets);
@@ -293,6 +299,18 @@ namespace OpenComputerUseDesktop
             catch (Exception) { meta["credential_recovery_required"] = true; }
         }
 
+        private static void PersistRecoveryVetoBeforeSecretWrite(Dictionary<string, object> meta)
+        {
+            object recovery;
+            if (!meta.TryGetValue("credential_recovery_required", out recovery) || Equals(recovery, false)) return;
+            meta["credential_recovery_required"] = true;
+            meta["remote_enabled"] = false;
+            meta["remote_expires_at"] = null;
+            meta["remote_permanent_confirmed"] = false;
+            meta["remote_generation"] = Guid.NewGuid().ToString("N");
+            WriteMetaOffline(meta); // under the existing lock; fail before modifying any secret
+        }
+
         internal static FullAccessTokensSnapshot Rotate(string scope)
         {
             var adminResp = TryAdminPost("/_hub/admin/tokens/rotate", "{\"scope\":\"" + scope + "\"}");
@@ -308,6 +326,7 @@ namespace OpenComputerUseDesktop
                 var secrets = ReadSecretsOffline();
                 var meta = ReadMetaOffline();
                 PreserveRecoveryVeto(meta, fresh);
+                PersistRecoveryVetoBeforeSecretWrite(meta);
                 double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 string[] targets = scope == "both" ? new string[] { "local_http", "public_tunnel" } : new string[] { scope };
                 foreach (string t in targets)
@@ -341,6 +360,7 @@ namespace OpenComputerUseDesktop
                 var secrets = ReadSecretsOffline();
                 var meta = ReadMetaOffline();
                 PreserveRecoveryVeto(meta, fresh);
+                PersistRecoveryVetoBeforeSecretWrite(meta);
                 double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 string[] targets = scope == "both" ? new string[] { "local_http", "public_tunnel" } : new string[] { scope };
                 foreach (string t in targets)
@@ -492,6 +512,9 @@ namespace OpenComputerUseDesktop
                 var src = (root.TryGetValue("full_access_tokens", out inner) && inner is Dictionary<string, object>)
                     ? (Dictionary<string, object>)inner
                     : root;
+                object recovery;
+                if (src.TryGetValue("credential_recovery_required", out recovery) && !Equals(recovery, false))
+                    return ParseSnapshot(src, null);
                 ValidateRemoteSnapshot(src);
                 object scopes;
                 if (!src.TryGetValue("scopes", out scopes) || !(scopes is Dictionary<string, object>)) throw new InvalidDataException();
@@ -582,6 +605,12 @@ namespace OpenComputerUseDesktop
         {
             var snap = new FullAccessTokensSnapshot();
             object v;
+            if (meta.TryGetValue("credential_recovery_required", out v) && !Equals(v, false))
+            {
+                snap.CredentialRecoveryRequired = true;
+                snap.RemoteReason = "token_storage_unavailable";
+                return snap;
+            }
             if (meta.TryGetValue("remote_enabled", out v) && v is bool) snap.RemoteEnabled = (bool)v;
             if (meta.TryGetValue("auto_close_hours", out v) && v != null) snap.AutoCloseHours = Convert.ToDouble(v);
             if (meta.TryGetValue("remote_reason", out v) && v is string) snap.RemoteReason = (string)v;
