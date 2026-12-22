@@ -79,6 +79,117 @@ class MacOSTokenStorageTests(unittest.TestCase):
         with self.assertRaises(TokenStorageError):
             c.ensure_tokens()
 
+    def test_recovery_veto_survives_missing_or_damaged_native_metadata(self):
+        original_state = self.state
+        for damage in ("missing", "bad-utf8", "bad-json", "unknown-marker", "bad-schema"):
+            with self.subTest(damage=damage):
+                self.state = original_state / damage
+                a = self.store()
+                tokens = a.ensure_tokens()
+                a.set_remote_switch(True, auto_close_hours=1)
+                principal = {scope: a.authenticate(("Bearer "+token).encode(), scope, instance="fixture")[0]
+                             for scope, token in tokens.items()}
+                raw = json.loads(a.meta_path.read_text(encoding="utf-8"))
+                raw["credential_recovery_required"] = True
+                a.meta_path.write_text(json.dumps(raw), encoding="utf-8")
+                self.assertIsNone(a.get_token("local_http"))
+                if damage == "missing":
+                    a.meta_path.unlink()
+                elif damage == "bad-utf8":
+                    a.meta_path.write_bytes(b"{\xff}")
+                elif damage == "bad-json":
+                    a.meta_path.write_text("{damaged", encoding="utf-8")
+                else:
+                    raw["credential_recovery_required"] = "unknown" if damage == "unknown-marker" else False
+                    if damage == "bad-schema":
+                        raw["schema_version"] = 999
+                    a.meta_path.write_text(json.dumps(raw), encoding="utf-8")
+                b = self.store()
+                for reader in (a, b):
+                    self.assertTrue(reader.status()["credential_recovery_required"])
+                    self.assertFalse(reader.status()["remote_allowed"])
+                    with self.assertRaises(TokenStorageError):
+                        reader.ensure_tokens()
+                    for scope, token in tokens.items():
+                        self.assertIsNone(reader.get_token(scope))
+                        self.assertFalse(reader.validate_principal(principal[scope], instance="fixture"))
+                        self.assertEqual(reader.authenticate(("Bearer "+token).encode(), scope),
+                                         (None, "token_storage_unavailable"))
+                # Exercise explicit close and direct revoke separately.
+                if damage == "missing":
+                    b.revoke("both")
+                else:
+                    b.set_remote_switch(False)
+                    b.revoke("both")
+                c = self.store()
+                self.assertTrue(c.status()["credential_recovery_required"])
+                self.assertFalse(c.status()["remote_allowed"])
+                with self.assertRaises(TokenStorageError):
+                    c.ensure_tokens()
+                self.assertTrue(all(not row["active"] for row in c.status()["scopes"].values()))
+        self.state = original_state
+
+    def test_native_first_binding_locked_absence_and_interrupted_initialization(self):
+        root = self.state
+        self.state = root / "locked"
+        self.fake.read_error = True
+        a = self.store()
+        with self.assertRaises(TokenStorageError):
+            a.ensure_tokens()
+        self.assertFalse(a.meta_path.exists())
+        self.assertFalse(a._binding_path.exists())
+        self.assertFalse(a._pending_path.exists())
+        self.fake.read_error = False
+        self.assertEqual(set(self.store().ensure_tokens()), {"local_http", "public_tunnel"})
+
+        self.state = root / "meta-write"
+        with patch.object(FullAccessTokenStore, "_write_meta", side_effect=OSError("fixture crash")):
+            a = self.store()
+            self.assertFalse(a.meta_path.exists())
+            self.assertFalse(a._binding_path.exists())
+        self.assertEqual(set(self.store().ensure_tokens()), {"local_http", "public_tunnel"})
+
+        real_write = module._keychain_state_write
+        for fail_at in (KEYCHAIN_PENDING_FILENAME, KEYCHAIN_BINDING_FILENAME):
+            self.state = root / fail_at
+            def fail(path, value):
+                if path.name == fail_at:
+                    raise OSError("fixture crash")
+                return real_write(path, value)
+            with patch.object(module, "_keychain_state_write", side_effect=fail):
+                a = self.store()
+            self.assertTrue(a.meta_path.exists())
+            self.assertFalse(a._binding_path.exists())
+            b = self.store()
+            if fail_at == KEYCHAIN_PENDING_FILENAME:
+                self.assertEqual(b.ensure_tokens(), {})
+                self.assertEqual(b.status()["token_rotation_required"], ["local_http", "public_tunnel"])
+            else:
+                with self.assertRaises(TokenStorageError):
+                    b.ensure_tokens()
+        self.state = root / "complete-unissued"
+        a = self.store()
+        self.assertTrue(a.meta_path.exists())
+        self.assertTrue(a._binding_path.exists())
+        self.assertTrue(a._pending_path.exists())
+        self.assertEqual(set(self.store().ensure_tokens()), {"local_http", "public_tunnel"})
+        self.state = root
+
+    def test_native_prior_scoped_item_cannot_become_first_issue_after_files_missing(self):
+        a = self.store()
+        old = a.ensure_tokens()
+        for path in (a.meta_path, a._binding_path, a._pending_path):
+            path.unlink()
+        b = self.store()
+        self.assertTrue(b.status()["credential_recovery_required"])
+        with self.assertRaises(TokenStorageError):
+            b.ensure_tokens()
+        for scope, token in old.items():
+            self.assertIsNone(b.get_token(scope))
+            self.assertEqual(b.authenticate(("Bearer "+token).encode(), scope),
+                             (None, "token_storage_unavailable"))
+        self.assertTrue(self.store().status()["credential_recovery_required"])
+
     def test_fresh_issue_rotate_restart_domain_isolation_and_no_plaintext(self):
         a = self.store()
         first = a.ensure_tokens()

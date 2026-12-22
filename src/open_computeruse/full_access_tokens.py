@@ -424,16 +424,29 @@ class FullAccessTokenStore:
                 pass
             else:
                 raise TokenStorageError()  # lost binding, no automatic resurrection
-            existing = False
-            for path in (self.secrets_path, self.meta_path):
+            # Distinguish a confirmed absence from a locked/unknown Keychain.
+            # Both reads must succeed before creating any first-issue state.
+            def present(path):
                 try:
-                    path.lstat()
-                    existing = True
+                    path.lstat()  # broken/redirected paths are still evidence
+                    return True
                 except FileNotFoundError:
-                    pass
-            existing = (_macos_keychain_read(self._keychain_account) is not None or existing)
-            existing = (_macos_keychain_read(self._legacy_keychain_account) is not None or existing)
+                    return False
+            meta_missing = not present(self.meta_path)
+            existing_file = present(self.secrets_path)
+            scoped_exists = _macos_keychain_read(self._keychain_account) is not None
+            legacy_exists = _macos_keychain_read(self._legacy_keychain_account) is not None
+            existing = not meta_missing or existing_file or scoped_exists or legacy_exists
             state = "rotation_required" if existing else "unissued"
+            if meta_missing:
+                # Publish a safe metadata baseline before any binding exists.
+                # A scoped-account item proves prior scoped state; never treat
+                # its missing history as a clean install. Unbound legacy
+                # credentials remain rotation_required, not auto-issued.
+                self._meta = self._default_meta()
+                if scoped_exists:
+                    self._meta["credential_recovery_required"] = True
+                self._write_meta(self._meta)
             binding = {"schema_version": 1, "account": self._keychain_account,
                        "scopes": {scope: self._new_binding_row(state) for scope in VALID_TOKEN_SCOPES}}
             pending = {"schema_version": 1, "account": self._keychain_account, "scopes": {}}
@@ -463,6 +476,50 @@ class FullAccessTokenStore:
             if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
                 raise TokenStorageError()
         return binding, pending
+
+    def _validate_native_metadata(self) -> None:
+        """Validate display/remote metadata independently of native binding.
+
+        Pending Keychain transactions can legitimately disagree with display
+        history, so this does not compare active state to the native item.
+        Missing, unreadable or malformed metadata must never erase a veto.
+        """
+        meta = _keychain_state_read(self.meta_path)
+        if (not isinstance(meta, dict) or type(meta.get("schema_version")) is not int
+                or meta["schema_version"] != 1
+                or type(meta.get("credential_recovery_required", False)) is not bool
+                or type(meta.get("remote_enabled")) is not bool
+                or not isinstance(meta.get("scopes"), dict)):
+            raise TokenStorageError()
+        hours = meta.get("auto_close_hours")
+        generation = meta.get("remote_generation")
+        expiration = meta.get("remote_expires_at")
+        if (type(hours) not in (int, float) or not math.isfinite(hours)
+                or not 0 <= hours <= MAX_AUTO_CLOSE_HOURS
+                or generation is not None and (not isinstance(generation, str)
+                                                or not re.fullmatch(r"[0-9a-f]{32}", generation))
+                or expiration is not None and (type(expiration) not in (int, float)
+                                               or not math.isfinite(expiration)
+                                               or not 0 <= expiration <= 253402300799)):
+            raise TokenStorageError()
+        if meta["remote_enabled"] and (generation is None or not (
+                hours == 0 and meta.get("remote_auto_close_mode") == "permanent"
+                and meta.get("remote_permanent_confirmed") is True and expiration is None
+                or hours > 0 and meta.get("remote_auto_close_mode") == "timed"
+                and expiration is not None)):
+            raise TokenStorageError()
+        for scope in VALID_TOKEN_SCOPES:
+            row = meta["scopes"].get(scope)
+            if (not isinstance(row, dict) or type(row.get("active")) is not bool
+                    or not isinstance(row.get("preview"), str)):
+                raise TokenStorageError()
+            for field in ("created_at", "rotated_at", "revoked_at", "last_used_at"):
+                stamp = row.get(field)
+                if field not in row or stamp is not None and (
+                        type(stamp) not in (int, float) or not math.isfinite(stamp)):
+                    raise TokenStorageError()
+        if meta.get("credential_recovery_required", False):
+            self._meta["credential_recovery_required"] = True
 
     def _load_keychain_tokens(self) -> None:
         self._tokens = {scope: None for scope in VALID_TOKEN_SCOPES}
@@ -685,10 +742,19 @@ class FullAccessTokenStore:
         with self._locked_store():
             self._meta_stamp = self._file_fingerprint(self.meta_path)
             self._secrets_stamp = self._file_fingerprint(self.secrets_path)
-            self._meta = self._read_meta()
+            try:
+                self._meta = self._read_meta()
+            except OSError:
+                self._meta = self._default_meta()
+                self._meta["credential_recovery_required"] = True
             try:
                 if self._native_storage:
                     self._load_keychain_tokens()
+                    try:
+                        self._validate_native_metadata()
+                    except (OSError, ValueError, TypeError, KeyError, OverflowError, TokenStorageError):
+                        self._meta["credential_recovery_required"] = True
+                        self._keychain_error = "token_storage_unavailable"
                 else:
                     if self._missing_file(self.meta_path) and self._missing_file(self.secrets_path):
                         self._tokens = self._read_secrets()
