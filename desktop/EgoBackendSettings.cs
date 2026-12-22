@@ -95,21 +95,47 @@ namespace OpenComputerUseDesktop
             return "signature_unverified";
         }
 
-        internal static void Save(string path, bool enabled, bool acknowledged)
+        private static FileStream AcquirePreferenceLock(string path)
+        {
+            var stream = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+            try
+            {
+                for (int i = 0; ; i++)
+                {
+                    try { stream.Lock(0, 1); return stream; }
+                    catch (IOException) { if (i >= 100) throw; System.Threading.Thread.Sleep(20); }
+                }
+            }
+            catch { stream.Dispose(); throw; }
+        }
+
+        internal static void Save(string path, bool enabled, bool acknowledged, string expectedGeneration)
         {
             if (String.IsNullOrWhiteSpace(path) || (enabled && !acknowledged)) throw new InvalidOperationException();
             var dir = Path.GetDirectoryName(path);
             Directory.CreateDirectory(dir);
-            var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
+            // All 4.0 preference writers serialize here. An older desktop or
+            // manual file writer does not participate in this transaction.
+            using (AcquirePreferenceLock(path))
             {
-                var json = new JavaScriptSerializer().Serialize(new { schema = 1, enabled = enabled,
-                    risk_acknowledged = enabled && acknowledged, generation = Guid.NewGuid().ToString("D") });
-                File.WriteAllText(tmp, json + "\n", new UTF8Encoding(false));
-                if (File.Exists(path)) File.Replace(tmp, path, null);
-                else File.Move(tmp, path);
+                if (enabled)
+                {
+                    string liveGeneration;
+                    Enabled(path, true, out liveGeneration);
+                    if (!String.Equals(expectedGeneration, liveGeneration, StringComparison.Ordinal))
+                        throw new InvalidOperationException("ego_preference_changed");
+                }
+                var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    var json = new JavaScriptSerializer().Serialize(new { schema = 1, enabled = enabled,
+                        risk_acknowledged = enabled && acknowledged, generation = Guid.NewGuid().ToString("D") });
+                    File.WriteAllText(tmp, json + "\n", new UTF8Encoding(false));
+                    if (File.Exists(path)) File.Replace(tmp, path, null);
+                    else File.Move(tmp, path);
+                }
+                finally { if (File.Exists(tmp)) File.Delete(tmp); }
             }
-            finally { if (File.Exists(tmp)) File.Delete(tmp); }
         }
     }
 
@@ -185,7 +211,7 @@ namespace OpenComputerUseDesktop
             }
             if (!egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency)
                 RenderUnknownEgo();
-            if (!force && sameKey && Stopwatch.GetTimestamp() - egoLastRefresh < 5 * Stopwatch.Frequency) return;
+            if (!force && sameKey && Stopwatch.GetTimestamp() - egoLastRefresh < 2 * Stopwatch.Frequency) return;
             egoLastKey = key;
             egoLastRefresh = Stopwatch.GetTimestamp();
             egoStatusRefresh.Refresh(() =>
@@ -262,18 +288,18 @@ namespace OpenComputerUseDesktop
             try
             {
                 if (closing || FullAccess != full || !String.Equals(runtime.Root, root, StringComparison.Ordinal) ||
-                    egoStatusRefresh.Generation != generation || !String.Equals(EgoBackendPreference.ResolvePath(root, full), path, StringComparison.Ordinal))
+                    (enable && egoStatusRefresh.Generation != generation) || !String.Equals(EgoBackendPreference.ResolvePath(root, full), path, StringComparison.Ordinal))
                     return;
-                if (enable)
+                if (enable && (!egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency ||
+                    !String.Equals(preferenceGeneration, egoPreferenceGeneration, StringComparison.Ordinal) ||
+                    EgoBackendPreference.DetectRuntime() != "available"))
                 {
-                    string liveGeneration;
-                    EgoBackendPreference.Enabled(path, true, out liveGeneration);
-                    if (!egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency ||
-                        !String.Equals(preferenceGeneration, liveGeneration, StringComparison.Ordinal) ||
-                        EgoBackendPreference.DetectRuntime() != "available") return;
+                    egoFeedbackKey = "ego.status_unknown";
+                    feedback.Text = I18n.T(egoFeedbackKey);
+                    return;
                 }
                 if (egoStatusRefresh != null) egoStatusRefresh.Invalidate();
-                EgoBackendPreference.Save(path, enable, confirmed);
+                EgoBackendPreference.Save(path, enable, confirmed, preferenceGeneration);
                 egoFeedbackKey = EgoBackendPreference.Enabled(path) == enable ? (enable ? "ego.enabled_feedback" : "ego.disabled_feedback") : "ego.failed";
                 feedback.Text = I18n.T(egoFeedbackKey);
             }

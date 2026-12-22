@@ -105,6 +105,7 @@ class UiReadRefreshTests(unittest.TestCase):
 using System;
 using System.IO;
 using System.Security.Cryptography;
+using System.Diagnostics;
 using System.Text;
 using OpenComputerUseDesktop;
 namespace OpenComputerUseDesktop {
@@ -118,7 +119,10 @@ class Fixture {
         catch (Exception) { return; }
         throw new Exception("invalid snapshot accepted");
     }
-    static void Main() {
+    static void Main(string[] args) {
+        if (args.Length != 0 && args[0] == "close") {
+            FullAccessTokenClient.SetRemoteSwitchCas(false, 8, false, "ignored", true); return;
+        }
         var dir = AppPaths.GetUserDataDir();
         MustFail();
         var secrets = Path.Combine(dir, "full-access-tokens.dpapi");
@@ -132,7 +136,28 @@ class Fixture {
         File.WriteAllText(meta, prefix + "\"active\":false" + suffix);
         var snap = FullAccessTokenClient.EnsureAndLoadStatus(false);
         if (snap.RemoteEnabled || snap.LocalHttp.Active || snap.PublicTunnel.Active) throw new Exception("wrong valid snapshot");
-        Console.WriteLine("PASS strict synthetic token snapshots");
+        var generation = new String('a', 32);
+        var expiry = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600;
+        string valid = "{\"schema_version\":1,\"remote_enabled\":true,\"auto_close_hours\":8,\"remote_generation\":\"" + generation + "\",\"remote_auto_close_mode\":\"timed\",\"remote_expires_at\":" + expiry + ",\"scopes\":{\"local_http\":{\"active\":false},\"public_tunnel\":{\"active\":false}}}";
+        foreach (var bad in new [] { valid.Replace("timed", "broken"), valid.Replace(expiry.ToString(), "true"),
+            valid.Replace(generation, "invalid"), valid.Replace("\"auto_close_hours\":8", "\"auto_close_hours\":\"8\"") }) {
+            File.WriteAllText(meta,bad); MustFail();
+        }
+        File.WriteAllText(meta, valid);
+        snap = FullAccessTokenClient.EnsureAndLoadStatus(false);
+        if (!snap.RemoteAllowed || snap.RemoteGeneration != generation) throw new Exception("valid timed status failed");
+        using (var child = Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName, "close") { UseShellExecute=false, CreateNoWindow=true })) {
+            if (!child.WaitForExit(5000) || child.ExitCode != 0) throw new Exception("child close failed");
+        }
+        bool conflict = false;
+        try { FullAccessTokenClient.SetRemoteSwitchCas(true, 8, false, generation, true); }
+        catch (InvalidOperationException) { conflict = true; }
+        if (!conflict) throw new Exception("stale enable overwrote cross-process close");
+        snap = FullAccessTokenClient.EnsureAndLoadStatus(false);
+        if (snap.RemoteAllowed) throw new Exception("remote unexpectedly enabled");
+        snap = FullAccessTokenClient.SetRemoteSwitchCas(true, 8, false, snap.RemoteGeneration, false);
+        if (!snap.RemoteAllowed) throw new Exception("fresh enable rejected");
+        Console.WriteLine("PASS strict synthetic token snapshots and offline cross-process CAS");
     }
 }
 """, encoding="utf-8")
@@ -141,7 +166,7 @@ class Fixture {
                 f"/out:{exe}", str(ROOT / "desktop/FullAccessTokenClient.cs"), str(fixture)],
                 capture_output=True, text=True, errors="replace", timeout=30)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            run = subprocess.run([str(exe)], env=dict(os.environ, OCU_TEST_STATE=directory),
+            run = subprocess.run([str(exe)], env=dict(os.environ, OCU_TEST_STATE=directory, GEMINI_MCP_HUB_RUNTIME_PATH=str(folder / "fixture-no-hub.json")),
                 capture_output=True, text=True, errors="replace", timeout=10)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertIn("PASS strict synthetic token snapshots", run.stdout)
@@ -155,7 +180,7 @@ class Fixture {
         self.assertIn("if (!TokenStatusFresh() && !explicitClose)", app)
         self.assertIn("remoteAccessSwitchToggle.IsEnabled = false", app)
         self.assertIn("egoStatusRefresh.Refresh(() =>", ego)
-        self.assertIn("EgoBackendPreference.Save(path, enable, confirmed)", ego)
+        self.assertIn("EgoBackendPreference.Save(path, enable, confirmed, preferenceGeneration)", ego)
         self.assertIn("EgoBackendPreference.DetectRuntime() == \"available\"", ego)
         for locale in (ROOT / "desktop/locales").glob("*.json"):
             data = json.loads(locale.read_text(encoding="utf-8-sig"))
