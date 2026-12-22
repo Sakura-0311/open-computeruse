@@ -1035,19 +1035,11 @@ namespace OpenComputerUseDesktop
                 Find<TextBlock>("ModeStatus").Foreground = AmberInk;
                 return;
             }
-            if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
-            if (egoStatusRefresh != null) egoStatusRefresh.Invalidate();
-            tokenStatusKnown = false;
-            egoStatusKnown = false;
-            RenderUnknownTokens();
-            RenderUnknownEgo();
-            fullAccess.InvalidatePortObservation();
-            mode = target;
             if (modeStore != null)
             {
                 try
                 {
-                    modeStore.Save(mode);
+                    modeStore.Save(target);
                 }
                 catch (Exception error)
                 {
@@ -1058,6 +1050,14 @@ namespace OpenComputerUseDesktop
                     return;
                 }
             }
+            if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
+            if (egoStatusRefresh != null) egoStatusRefresh.Invalidate();
+            tokenStatusKnown = false;
+            egoStatusKnown = false;
+            RenderUnknownTokens();
+            RenderUnknownEgo();
+            fullAccess.InvalidatePortObservation();
+            mode = target;
             ApplyMode(animate: true);
             UpdateView();
             Notify(Find<TextBlock>("ModeStatus"));
@@ -4599,6 +4599,7 @@ namespace OpenComputerUseDesktop
                 // An ambiguous/stale switch cannot mutate either direction; explicit close remains available.
                 RenderUnknownTokens();
                 RefreshFullAccessTokensUi(false);
+                ShowRemoteFeedback(I18n.T("settings.reconfirm"), SemanticTone.Warn);
                 return;
             }
             double hours = SelectedAutoCloseHours();
@@ -4626,7 +4627,7 @@ namespace OpenComputerUseDesktop
                 if (closing || !FullAccess || tokenStatusRefresh.Generation != generation ||
                     (enable && (!TokenStatusFresh() || remoteAllowed != tokenRemoteAllowed || !String.Equals(remoteGeneration, tokenRemoteGeneration, StringComparison.Ordinal))))
                 {
-                    RenderUnknownTokens(); RefreshFullAccessTokensUi(false); ShowRemoteFeedback(I18n.T("tokens.status_unknown"), SemanticTone.Warn); return;
+                    RenderUnknownTokens(); RefreshFullAccessTokensUi(false); ShowRemoteFeedback(I18n.T("settings.reconfirm"), SemanticTone.Warn); return;
                 }
                 if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
                 var observed = Stopwatch.GetTimestamp();
@@ -4634,6 +4635,11 @@ namespace OpenComputerUseDesktop
                 ApplyTokensSnapshot(snap, observed);
                 ShowRemoteFeedback(enable ? (hours == 0 ? I18n.T("tokens.remote_permanent_status") : I18n.F("tokens.remote_enabled_msg", hours.ToString("0.#"))) : I18n.T("tokens.remote_disabled_msg"),
                     enable ? (hours == 0 ? SemanticTone.Warn : SemanticTone.Ok) : SemanticTone.Neutral);
+            }
+            catch (FullAccessTokenClient.RemoteSwitchConflictException)
+            {
+                RenderUnknownTokens(); RefreshFullAccessTokensUi(false);
+                ShowRemoteFeedback(I18n.T("settings.reconfirm"), SemanticTone.Warn);
             }
             catch (Exception)
             {

@@ -88,6 +88,7 @@
   "state.failed": "启动失败",
   "state.running": "运行中",
   "state.disconnected": "未连接",
+  "settings.reconfirm": "设置已变化或确认已过时。请查看当前状态并重新确认。",
   "state.checking": "检查中",
   "state.unconfigured": "未配置",
   "state.waiting_confirm": "等待本机确认",

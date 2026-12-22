@@ -371,7 +371,7 @@ namespace OpenComputerUseDesktop
                     ValidateReadSnapshot(meta, secrets);
                     var current = ParseSnapshot(meta, secrets);
                     if (!String.Equals(current.RemoteGeneration, expectedGeneration, StringComparison.Ordinal) ||
-                        current.RemoteAllowed != expectedAllowed) throw new InvalidOperationException("remote_switch_changed");
+                        current.RemoteAllowed != expectedAllowed) throw new RemoteSwitchConflictException();
                 }
                 double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 meta["auto_close_hours"] = autoCloseHours;
@@ -396,6 +396,8 @@ namespace OpenComputerUseDesktop
                 return ParseSnapshot(meta, secrets);
             }
         }
+
+        internal sealed class RemoteSwitchConflictException : InvalidOperationException { }
 
         private static string TryAdminPost(string path, string jsonBody, bool rejectHttpErrors = false)
         {
@@ -433,6 +435,9 @@ namespace OpenComputerUseDesktop
             {
                 // Only an explicit TCP refusal proves the request did not reach the hub.
                 // Timeouts, responses and possible partial sends must never trigger an offline overwrite.
+                if (String.Equals(path, "/_hub/admin/tokens/remote-switch-cas", StringComparison.Ordinal) &&
+                    ex.Response is HttpWebResponse && ((HttpWebResponse)ex.Response).StatusCode == HttpStatusCode.Conflict)
+                { ex.Response.Dispose(); throw new RemoteSwitchConflictException(); }
                 var socket = ex.InnerException as System.Net.Sockets.SocketException;
                 if (ex.Status == WebExceptionStatus.ConnectFailure && socket != null &&
                     socket.SocketErrorCode == System.Net.Sockets.SocketError.ConnectionRefused) return null;

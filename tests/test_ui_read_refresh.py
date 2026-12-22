@@ -190,6 +190,7 @@ class Fixture {
             data = json.loads(locale.read_text(encoding="utf-8-sig"))
             self.assertTrue(data["tokens.status_unknown"])
             self.assertTrue(data["ego.status_unknown"])
+            self.assertTrue(data["settings.reconfirm"])
 
 
 if __name__ == "__main__":

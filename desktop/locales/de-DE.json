@@ -88,6 +88,7 @@
   "state.failed": "Startfehler",
   "state.running": "Läuft",
   "state.disconnected": "Getrennt",
+  "settings.reconfirm": "Die Einstellungen wurden geändert oder die Bestätigung ist veraltet. Prüfen Sie den aktuellen Status und bestätigen Sie erneut.",
   "state.checking": "Prüft",
   "state.unconfigured": "Nicht konfiguriert",
   "state.waiting_confirm": "Lokale Bestätigung nötig",

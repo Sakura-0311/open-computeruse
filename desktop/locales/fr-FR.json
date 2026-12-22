@@ -88,6 +88,7 @@
   "state.failed": "Échec",
   "state.running": "Actif",
   "state.disconnected": "Déconnecté",
+  "settings.reconfirm": "Les réglages ont changé ou la confirmation a expiré. Vérifiez l’état actuel et confirmez à nouveau.",
   "state.checking": "Vérification",
   "state.unconfigured": "Non configuré",
   "state.waiting_confirm": "Confirmation requise",

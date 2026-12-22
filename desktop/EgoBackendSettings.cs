@@ -109,6 +109,8 @@ namespace OpenComputerUseDesktop
             catch { stream.Dispose(); throw; }
         }
 
+        internal sealed class PreferenceConflictException : InvalidOperationException { }
+
         internal static void Save(string path, bool enabled, bool acknowledged, string expectedGeneration)
         {
             if (String.IsNullOrWhiteSpace(path) || (enabled && !acknowledged)) throw new InvalidOperationException();
@@ -123,7 +125,7 @@ namespace OpenComputerUseDesktop
                     string liveGeneration;
                     Enabled(path, true, out liveGeneration);
                     if (!String.Equals(expectedGeneration, liveGeneration, StringComparison.Ordinal))
-                        throw new InvalidOperationException("ego_preference_changed");
+                        throw new PreferenceConflictException();
                 }
                 var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 try
@@ -277,6 +279,8 @@ namespace OpenComputerUseDesktop
             var enable = Find<ComboBox>("EgoBackend").SelectedIndex == 1;
             if (enable && (!egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency))
             {
+                egoFeedbackKey = "settings.reconfirm";
+                Find<TextBlock>("EgoFeedback").Text = I18n.T(egoFeedbackKey);
                 RefreshEgoBackend(true);
                 return;
             }
@@ -288,19 +292,24 @@ namespace OpenComputerUseDesktop
             try
             {
                 if (closing || FullAccess != full || !String.Equals(runtime.Root, root, StringComparison.Ordinal) ||
-                    (enable && egoStatusRefresh.Generation != generation) || !String.Equals(EgoBackendPreference.ResolvePath(root, full), path, StringComparison.Ordinal))
+                    !String.Equals(EgoBackendPreference.ResolvePath(root, full), path, StringComparison.Ordinal))
                     return;
-                if (enable && (!egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency ||
+                if (enable && (egoStatusRefresh.Generation != generation || !egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency ||
                     !String.Equals(preferenceGeneration, egoPreferenceGeneration, StringComparison.Ordinal) ||
                     EgoBackendPreference.DetectRuntime() != "available"))
                 {
-                    egoFeedbackKey = "ego.status_unknown";
+                    egoFeedbackKey = "settings.reconfirm";
                     feedback.Text = I18n.T(egoFeedbackKey);
                     return;
                 }
                 if (egoStatusRefresh != null) egoStatusRefresh.Invalidate();
                 EgoBackendPreference.Save(path, enable, confirmed, preferenceGeneration);
                 egoFeedbackKey = EgoBackendPreference.Enabled(path) == enable ? (enable ? "ego.enabled_feedback" : "ego.disabled_feedback") : "ego.failed";
+                feedback.Text = I18n.T(egoFeedbackKey);
+            }
+            catch (EgoBackendPreference.PreferenceConflictException)
+            {
+                egoFeedbackKey = "settings.reconfirm";
                 feedback.Text = I18n.T(egoFeedbackKey);
             }
             catch (Exception error)

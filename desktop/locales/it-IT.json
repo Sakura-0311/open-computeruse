@@ -88,6 +88,7 @@
   "state.failed": "Avvio fallito",
   "state.running": "Attivo",
   "state.disconnected": "Disconnesso",
+  "settings.reconfirm": "Le impostazioni sono cambiate o la conferma è scaduta. Controlla lo stato attuale e conferma di nuovo.",
   "state.checking": "Verifica",
   "state.unconfigured": "Non configurato",
   "state.waiting_confirm": "In attesa di conferma",

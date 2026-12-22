@@ -88,6 +88,7 @@
   "state.failed": "Start Failed",
   "state.running": "Running",
   "state.disconnected": "Disconnected",
+  "settings.reconfirm": "The settings changed or the confirmation is out of date. Review the current status and confirm again.",
   "state.checking": "Checking",
   "state.unconfigured": "Not Configured",
   "state.waiting_confirm": "Awaiting Local Confirmation",

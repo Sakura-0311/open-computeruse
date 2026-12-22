@@ -88,6 +88,7 @@
   "state.failed": "Ошибка запуска",
   "state.running": "Работает",
   "state.disconnected": "Нет связи",
+  "settings.reconfirm": "Настройки изменились или подтверждение устарело. Проверьте текущее состояние и подтвердите снова.",
   "state.checking": "Проверка",
   "state.unconfigured": "Не настроено",
   "state.waiting_confirm": "Ожидание подтверждения",
