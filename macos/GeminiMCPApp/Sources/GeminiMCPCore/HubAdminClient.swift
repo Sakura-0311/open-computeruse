@@ -177,14 +177,40 @@ public struct ReleaseLocksResponse: Codable, Equatable, Sendable {
 public struct EmergencyStopResponse: Codable, Equatable, Sendable {
     public let ok: Bool
     public let emergencyStopped: Bool
+    public let localStopped: Bool?
+    public let durableConfirmed: Bool?
+    public let durableOutcomes: [String: String]?
+    public let localStopHandlersCompleted: Bool?
+    public let restartSafe: Bool?
+    public let retryStopBeforeRestart: Bool?
+    public let inProgress: Bool?
+    public let auditConfirmed: Bool?
     public let released: Int
     public let canceled: Int
     public let coordination: HubCoordinationSummary?
     public let tunnelExtension: TunnelExtensionState?
 
+    // Older or incomplete receipts are not proof of durable stop.
+    var confirmsDurableStop: Bool {
+        guard let durableOutcomes, durableOutcomes["oauth_revoke"] != nil,
+              durableOutcomes["remote_close"] != nil,
+              durableOutcomes.values.allSatisfy({ $0 == "confirmed" || $0 == "not_required" }) else { return false }
+        return ok && emergencyStopped && localStopped == true && durableConfirmed == true && localStopHandlersCompleted == true
+            && restartSafe == true && retryStopBeforeRestart == false
+            && inProgress == false && auditConfirmed == true
+    }
+
     enum CodingKeys: String, CodingKey {
         case ok
         case emergencyStopped = "emergency_stopped"
+        case localStopped = "local_stopped"
+        case durableConfirmed = "durable_confirmed"
+        case durableOutcomes = "durable_outcomes"
+        case localStopHandlersCompleted = "local_stop_handlers_completed"
+        case restartSafe = "restart_safe"
+        case retryStopBeforeRestart = "retry_stop_before_restart"
+        case inProgress = "in_progress"
+        case auditConfirmed = "audit_confirmed"
         case released
         case canceled
         case coordination
@@ -281,7 +307,7 @@ public final class HubAdminClient: Sendable {
     }
 
     public func emergencyStop(runtime: HubRuntimeDescriptor? = nil) async throws -> EmergencyStopResponse {
-        try await requestJSON(method: "POST", path: "/_hub/admin/emergency-stop", runtime: runtime)
+        try await requestJSON(method: "POST", path: "/_hub/admin/emergency-stop", runtime: runtime, allowErrorPayload: false)
     }
 
     public func stopTunnelSyncOnShutdown(keepConfig: Bool = true, timeout: TimeInterval = 2.0, runtime pinnedRuntime: HubRuntimeDescriptor? = nil) {
@@ -312,7 +338,7 @@ public final class HubAdminClient: Sendable {
         return request
     }
 
-    private func requestJSON<T: Decodable>(method: String, path: String, runtime pinnedRuntime: HubRuntimeDescriptor? = nil) async throws -> T {
+    private func requestJSON<T: Decodable>(method: String, path: String, runtime pinnedRuntime: HubRuntimeDescriptor? = nil, allowErrorPayload: Bool = true) async throws -> T {
         guard let runtime = pinnedRuntime ?? readRuntimeDescriptor(),
               let request = buildRequest(runtime: runtime, method: method, path: path) else {
             throw HubAdminError.runtimeNotFound
@@ -322,7 +348,7 @@ public final class HubAdminClient: Sendable {
             throw HubAdminError.invalidResponse
         }
         if !(200...299).contains(http.statusCode) {
-            if let decoded = try? JSONDecoder().decode(T.self, from: data),
+            if allowErrorPayload, let decoded = try? JSONDecoder().decode(T.self, from: data),
                http.statusCode == 400 || http.statusCode == 500 {
                 return decoded
             }

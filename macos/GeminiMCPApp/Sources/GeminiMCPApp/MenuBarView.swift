@@ -85,7 +85,7 @@ struct MenuBarView: View {
                 }
             }
 
-            if launcher.shutdownUnconfirmed {
+            if launcher.shutdownUnconfirmed || launcher.emergencyStopPending {
                 Text(localization.string("mac.status.shutdown_unconfirmed"))
                     .font(.caption)
                     .foregroundColor(.orange)
@@ -197,7 +197,7 @@ struct MenuBarView: View {
                     )
                 )
                 .labelsHidden()
-                .disabled(!launcher.isManagedDaemon || launcher.isTransitioning)
+                .disabled(!launcher.isManagedDaemon || launcher.isTransitioning || launcher.emergencyStopPending || (launcher.shutdownUnconfirmed && launcher.tunnelState?.active != true))
             }
 
             if let mcpUrl = launcher.tunnelState?.mcpUrl, !mcpUrl.isEmpty {
@@ -261,7 +261,7 @@ struct MenuBarView: View {
                 Button(localization.string("mac.action.emergency_stop"), role: .destructive) {
                     Task { await launcher.triggerEmergencyStop() }
                 }
-                .disabled(!launcher.isManagedDaemon)
+                .disabled(!launcher.isManagedDaemon || launcher.emergencyStopPending)
             }
             .font(.caption)
         }
@@ -310,7 +310,7 @@ struct MenuBarView: View {
     }
 
     private var statusColor: Color {
-        if launcher.shutdownUnconfirmed || (launcher.startupCancellationUnconfirmed && !launcher.isRunning) { return .yellow }
+        if launcher.shutdownUnconfirmed || launcher.emergencyStopPending || (launcher.startupCancellationUnconfirmed && !launcher.isRunning) { return .yellow }
         if launcher.isTransitioning || launcher.isAwaitingBackend {
             return .yellow
         }
@@ -318,7 +318,7 @@ struct MenuBarView: View {
     }
 
     private var statusText: String {
-        if launcher.shutdownUnconfirmed {
+        if launcher.shutdownUnconfirmed || launcher.emergencyStopPending {
             return localization.string("mac.status.shutdown_unknown")
         }
         if launcher.startupCancellationUnconfirmed && !launcher.isRunning {

@@ -276,15 +276,16 @@ public final class DaemonLauncher: ObservableObject {
     @Published private var launchWasReady = false
     @Published public private(set) var startupCancellationUnconfirmed = false
     @Published public private(set) var shutdownUnconfirmed = false
+    @Published public private(set) var emergencyStopPending = false
     public var quitNeedsWarning: Bool {
-        shutdownUnconfirmed || startupCancellationUnconfirmed || childProcess != nil
+        shutdownUnconfirmed || emergencyStopPending || startupCancellationUnconfirmed || childProcess != nil
     }
     public var canCancelStartup: Bool {
         !isTransitioning && !startupCancellationUnconfirmed && isWaitingForFirstBackend && childProcess?.isRunning == true
     }
     private var isWaitingForFirstBackend: Bool { isAwaitingBackend && !launchWasReady }
     public var canRequestStart: Bool {
-        !isRunning && !isTransitioning && childProcess == nil && !hubVersionMismatch && !startupCancellationUnconfirmed && !shutdownUnconfirmed
+        !isRunning && !isTransitioning && childProcess == nil && !hubVersionMismatch && !startupCancellationUnconfirmed && !shutdownUnconfirmed && !emergencyStopPending
     }
 
     public var isManagedDaemon: Bool {
@@ -340,7 +341,7 @@ public final class DaemonLauncher: ObservableObject {
         isTransitioning = true
         var ownsTransition = true
         defer { if ownsTransition { isTransitioning = false } }
-        if await refreshStatusFromHub() || hubVersionMismatch {
+        if await refreshStatusFromHub() || hubVersionMismatch || shutdownUnconfirmed || emergencyStopPending {
             return
         }
         let env = PathProber.buildMergedEnvironment()
@@ -493,6 +494,7 @@ public final class DaemonLauncher: ObservableObject {
     }
 
     public func toggleTunnelExtension(enable: Bool) async {
+        guard !enable || (!shutdownUnconfirmed && !emergencyStopPending) else { return }
         guard let runtime = managedRuntime() else { return }
         lastError = nil
         do {
@@ -535,10 +537,21 @@ public final class DaemonLauncher: ObservableObject {
     }
 
     public func triggerEmergencyStop() async {
-        guard let runtime = managedRuntime() else { return }
+        guard !emergencyStopPending else { return }
+        // A failed target lookup must not silently acknowledge the stop. The
+        // warning is session-sticky, even if a later status poll succeeds.
+        guard let runtime = managedRuntime() else {
+            shutdownUnconfirmed = true
+            return
+        }
+        emergencyStopPending = true
+        defer { emergencyStopPending = false }
         do {
             let resp = try await adminClient.emergencyStop(runtime: runtime)
-            guard managedRuntime() == runtime else { return }
+            guard managedRuntime() == runtime, resp.confirmsDurableStop else {
+                shutdownUnconfirmed = true
+                return
+            }
             if let tunnel = resp.tunnelExtension {
                 tunnelState = tunnel
             }
@@ -553,6 +566,7 @@ public final class DaemonLauncher: ObservableObject {
                 )
             }
         } catch {
+            shutdownUnconfirmed = true
             lastError = error.localizedDescription
         }
     }
