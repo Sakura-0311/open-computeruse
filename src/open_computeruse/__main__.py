@@ -53,6 +53,7 @@ from .window_security import operator_token_accepted, unelevated_operator
 
 # Fixed, non-secret exit code consumed by tunnel launcher and desktop UI.
 EMERGENCY_HOTKEY_UNAVAILABLE_EXIT = 23
+EMERGENCY_STOP_SHUTDOWN_UNCONFIRMED_EXIT = 26
 
 
 def require_emergency_hotkey(controls: Controls, hotkey, label: str | None = None) -> bool:
@@ -126,6 +127,27 @@ def _confirm_stopped_before_shutdown(controls: Controls, *, timeout: float = 8.0
     return False
 
 
+def _close_full_access_hotkey(controls: Controls, hotkey) -> bool:
+    # First prevent future callback admission and synchronize any admitted Esc.
+    # If thread exit is uncertain, conservatively latch even if the callback
+    # has not yet reached Controls.stop(). Do not infer a successful shutdown.
+    closed = hotkey.close()
+    accepted = hotkey.accepted_stop
+    if accepted or not closed:
+        controls.latch_stop()
+    confirmed = True
+    if controls.stopped.is_set() and (controls.hotkey_registered or accepted or not closed):
+        confirmed = _confirm_stopped_before_shutdown(controls)
+    if not closed:
+        # Durable retry may have let the original callback finish. Recheck
+        # with one more bounded join; never wait indefinitely for an audit.
+        closed = hotkey.close()
+        if not closed:
+            print("Emergency stop hotkey callback did not finish before shutdown.", file=sys.stderr, flush=True)
+            _warn_unconfirmed_emergency_stop()
+    return bool(closed and confirmed)
+
+
 def _finish_launcher_stop(server: uvicorn.Server, controls: Controls) -> None:
     # A lost launcher pipe cannot receive another STOP. Keep the instance
     # latched and retry only its incomplete durable operations. Never voluntarily
@@ -163,6 +185,8 @@ def record_local_emergency_stop(controls: Controls, state: LocalState) -> dict:
     receipt = controls.stop()
     if not receipt["durable_confirmed"]:
         _warn_unconfirmed_emergency_stop()
+    if receipt.get("in_progress") is True:
+        return {**receipt, "audit_confirmed": False, "audit_deferred": True}
     try:
         state.audit("local_hotkey_stop", "L0", "success" if receipt["ok"] else "error", 0)
         receipt["audit_confirmed"] = True
@@ -234,6 +258,7 @@ def serve_full_access(settings_path: Path | None) -> int:
     endpoint = ENDPOINT.loopback
     hub_local_token = secrets.token_urlsafe(32)
     runtime_path = default_hub_runtime_path()
+    shutdown_confirmed = True
     try:
         from .full_access_tokens import FullAccessTokenStore, TokenStorageError
 
@@ -280,12 +305,14 @@ def serve_full_access(settings_path: Path | None) -> int:
             ))
             server.run(sockets=[listener])
     finally:
-        if controls.stopped.is_set() and controls.hotkey_registered:
-            _confirm_stopped_before_shutdown(controls)
-        clear_hub_runtime(runtime_path, pid=os.getpid(), local_token=hub_local_token)
-        hotkey.close()
-        controls.shutdown()
-    return 0
+        try:
+            clear_hub_runtime(runtime_path, pid=os.getpid(), local_token=hub_local_token)
+        finally:
+            # A late Esc during runtime cleanup still has its admission
+            # recorded. Inspect stop state only after admission is closed.
+            shutdown_confirmed = _close_full_access_hotkey(controls, hotkey)
+            controls.shutdown()
+    return 0 if shutdown_confirmed else EMERGENCY_STOP_SHUTDOWN_UNCONFIRMED_EXIT
 
 
 def _env_truthy(name: str) -> bool:

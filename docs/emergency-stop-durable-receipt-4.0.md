@@ -87,3 +87,27 @@ credential issuance before hotkey success, audit failure, concurrent admin
 calls, actual MCP structured response path, bounded blocked-writer shutdown,
 initial OAuth absence versus write/readback disappearance, and no signing
 when an in-memory initial issuance is interrupted before committing.
+
+
+## Shutdown admission and pending fast path (second blind-review follow-up)
+
+The hotkey dispatcher now records accepted callbacks under the same admission
+lock that closes the receiver. Full Access launcher shutdown clears runtime
+publication, closes callback admission, checks whether the message thread
+really exited, and only then evaluates the stop latch. A late Esc during
+runtime cleanup is still honored. If a callback was accepted but suspended
+before its latch, or the bounded join could not establish thread exit, the
+shutdown path conservatively latches and attempts bounded durable confirmation.
+Unconfirmed durable work or an unjoined callback explicitly warns and returns
+exit code 26 on an otherwise normal exit; successful normal shutdown without
+Esc remains 0, and hotkey-registration failure remains 23.
+
+Concurrent pending Stop receipts skip secondary audit and hub reads, report
+audit_confirmed=false/audit_deferred=true, and return HTTP 503 without waiting
+on the primary stop's real LocalState audit lock.
+
+Final follow-up regression (Windows, no service/network/actual credentials):
+28 emergency cases + six prior StartupTests passed (34/34), including
+actual launcher late-Esc during cleanup (success and failed variants),
+pre-latch admitted callback, rejected post-close callback, unjoined hotkey,
+normal shutdown, registration failure and actual audit-lock contention.

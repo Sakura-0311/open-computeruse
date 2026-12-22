@@ -9,10 +9,10 @@ import threading
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from starlette.applications import Starlette
-from open_computeruse import __main__ as launcher
+from open_computeruse import __main__ as launcher, approval
 from open_computeruse.core import Controls
 from open_computeruse.full_access import FullAccess
 from open_computeruse.full_access_tokens import FullAccessTokenStore, TokenStorageError, RemoteSwitchConflict
@@ -363,7 +363,7 @@ class StartupAndLauncherTests(unittest.TestCase):
                     self.assertEqual(set(c._emergency_durable_listeners),{"oauth_revoke","remote_close"})
                     callback()  # deterministic Esc before start() returns to launcher
                     return True
-                return SimpleNamespace(start=start,close=Mock(),label="fixture")
+                return SimpleNamespace(start=start,close=Mock(return_value=True),accepted_stop=True,label="fixture")
             patches={"operator_token_accepted":True,"unelevated_operator":True,"confirm":True,
                      "WindowsObserver":SimpleNamespace(is_interactive=lambda:True,local_control_console=lambda:400),
                      "load_settings":{"data_roots":[]},"get_app_state_dir":root,"default_state_dir":root,
@@ -479,3 +479,165 @@ class PublicReceiptStructureTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["stopped"]);self.assertFalse(result["ok"])
         self.assertFalse(result["restart_safe"]);self.assertFalse(result["audit_confirmed"])
         self.assertIsNone(result["coordination"])
+
+
+    async def test_duplicate_pending_does_not_wait_on_real_state_audit_lock_or_hub(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);state=LocalState(root)
+            store=FullAccessTokenStore(root,use_os_keychain=False,audit_fn=state.audit)
+            store.ensure_tokens();store.set_remote_switch(True,auto_close_hours=1)
+            c=fake_controls(store);c.add_emergency_durable_listener("remote_close",store.emergency_close)
+            entered=threading.Event()
+            def audit(*args,**kwargs):
+                entered.set()
+                return state.audit(*args,**kwargs)
+            store._audit_fn=audit
+            gate=BearerGate(Starlette(),Starlette(),"fixture",["localhost:1234"],[],lambda *_:None,
+                hub_local_token="fixture-admin",admin_emergency_stop_handler=lambda:_admin_emergency_stop_receipt(c,state),
+                admin_emergency_latch_handler=c.latch_stop)
+            scope={"type":"http","method":"POST","path":"/_hub/admin/emergency-stop","client":("127.0.0.1",10),
+                   "headers":[(b"host",b"localhost:1234"),(b"authorization",b"Bearer fixture-admin")]}
+            async def call():
+                sent=[]
+                async def receive():return {"type":"http.disconnect"}
+                async def send(message):sent.append(message)
+                await gate(scope,receive,send)
+                return sent[0]["status"],json.loads(sent[1]["body"])
+            state.audit_lock.acquire()
+            first=asyncio.create_task(call())
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait,2))
+                code,receipt=await asyncio.wait_for(call(),.3)
+                self.assertEqual(code,503);self.assertTrue(receipt["in_progress"])
+                self.assertFalse(receipt["audit_confirmed"]);self.assertTrue(receipt["audit_deferred"])
+                self.assertIsNone(receipt["coordination"])
+                c.hub.summary.assert_not_called()
+                summary=Mock(side_effect=AssertionError("pending must not read hub"))
+                mcp=await asyncio.wait_for(_mcp_emergency_stop_receipt(c,state,summary),.3)
+                self.assertTrue(mcp["in_progress"]);self.assertTrue(mcp["audit_deferred"])
+                summary.assert_not_called()
+            finally:state.audit_lock.release()
+            code,receipt=await first
+            self.assertEqual(code,200);self.assertTrue(receipt["audit_confirmed"]);self.assertTrue(receipt["durable_confirmed"])
+
+
+class HotkeyShutdownBoundaryTests(unittest.TestCase):
+    def test_admission_barrier_accepts_only_before_close_and_records_before_callback(self):
+        entered,release=threading.Event(),threading.Event()
+        calls=[]
+        def callback():
+            entered.set();release.wait(3);calls.append("completed")
+        hotkey=approval.StopHotkey(callback)
+        thread=threading.Thread(target=hotkey._dispatch_stop)
+        hotkey._thread=thread
+        thread.start()
+        try:
+            self.assertTrue(entered.wait(2))
+            self.assertTrue(hotkey.accepted_stop)
+            original_join=thread.join
+            with patch("open_computeruse.approval.ctypes.WinDLL",return_value=Mock()),patch.object(thread,"join",side_effect=lambda timeout:original_join(.01)) as join:
+                self.assertFalse(hotkey.close())
+                join.assert_called_once_with(2)
+                hotkey._dispatch_stop()  # closing admission rejects a late dequeued message
+            self.assertEqual(calls,[])
+        finally:
+            release.set();thread.join()
+        self.assertTrue(hotkey.close())
+        self.assertEqual(calls,["completed"])
+
+    def test_accepted_callback_suspended_before_latch_gets_shutdown_confirmation(self):
+        c=fake_controls();entered,release=threading.Event(),threading.Event()
+        callback_completed=[]
+        def callback():
+            entered.set();release.wait(3);c.stop();callback_completed.append(True)
+        def durable():release.set()
+        c.add_emergency_durable_listener("oauth_revoke",durable)
+        hotkey=approval.StopHotkey(callback);thread=threading.Thread(target=hotkey._dispatch_stop);hotkey._thread=thread
+        c.hotkey_registered=True
+        thread.start()
+        try:
+            self.assertTrue(entered.wait(2));self.assertFalse(c.stopped.is_set());self.assertTrue(hotkey.accepted_stop)
+            original_join=thread.join
+            with patch("open_computeruse.approval.ctypes.WinDLL",return_value=Mock()),patch.object(thread,"join",side_effect=lambda timeout:original_join(.05)):
+                self.assertTrue(launcher._close_full_access_hotkey(c,hotkey))
+        finally:
+            release.set();thread.join()
+        self.assertTrue(c.emergency_stop_receipt()["durable_confirmed"])
+        self.assertEqual(callback_completed,[True]);c.dispatcher.stop_all.assert_called_once()
+
+    def test_unjoined_hotkey_reports_explicit_unconfirmed_failure(self):
+        c=fake_controls();c.hotkey_registered=True
+        hotkey=SimpleNamespace(close=Mock(return_value=False),accepted_stop=False)
+        with patch.object(launcher,"_confirm_stopped_before_shutdown",return_value=False) as confirm,patch.object(launcher.sys,"stderr",io.StringIO()) as err:
+            self.assertFalse(launcher._close_full_access_hotkey(c,hotkey))
+            self.assertIn("did not finish",err.getvalue());self.assertIn("Do not restart",err.getvalue())
+        self.assertTrue(c.stopped.is_set());self.assertEqual(hotkey.close.call_count,2);confirm.assert_called_once_with(c)
+
+    def _serve_fixture(self, late_stop=False, fail=False, registered=True):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            root=Path(directory)
+            state_store=FullAccessTokenStore(root,use_os_keychain=False)
+            state_store.ensure_tokens();state_store.set_remote_switch(True,auto_close_hours=1)
+            c=fake_controls(state_store);c._emergency_expected_durable={"oauth_revoke"};c.shutdown=Mock()
+            oauth=Mock(side_effect=OSError("fixture disk failure") if fail else None)
+            def create(*args,**kwargs):
+                c.add_emergency_durable_listener("oauth_revoke",oauth)
+                c.add_emergency_durable_listener("remote_close",state_store.emergency_close)
+                return object()
+            holder={}
+            def hotkey_factory(callback,**kwargs):
+                h=approval.StopHotkey(callback,**kwargs)
+                h.start=Mock(return_value=registered)
+                holder["hotkey"]=h
+                return h
+            def clear(*args,**kwargs):
+                if late_stop:
+                    holder["hotkey"]._dispatch_stop()
+            patches={"operator_token_accepted":True,"unelevated_operator":True,"confirm":True,
+                     "WindowsObserver":SimpleNamespace(is_interactive=lambda:True,local_control_console=lambda:400),
+                     "load_settings":{"data_roots":[]},"get_app_state_dir":root,"default_state_dir":root,
+                     "default_user_data_dir":root,"make_state_directory":root,"Controls":c,
+                     "apply_tab_settings":None,"default_hub_runtime_path":root/"runtime.json",
+                     "show_full_access_credential":True,"write_hub_runtime":None}
+            for name,value in patches.items():stack.enter_context(patch.object(launcher,name,return_value=value))
+            stack.enter_context(patch.object(launcher.sys.stdin,"isatty",return_value=True))
+            stack.enter_context(patch.object(launcher.sys.stdout,"isatty",return_value=True))
+            stack.enter_context(patch("open_computeruse.full_access_tokens.FullAccessTokenStore",return_value=state_store))
+            stack.enter_context(patch.object(launcher,"create_app",side_effect=create))
+            stack.enter_context(patch.object(launcher,"StopHotkey",side_effect=hotkey_factory))
+            stack.enter_context(patch.object(launcher,"clear_hub_runtime",side_effect=clear))
+            stack.enter_context(patch.object(launcher.uvicorn,"Server"))
+            listen=stack.enter_context(patch.object(launcher,"listen",new_callable=MagicMock))
+            # Fake a bounded timeout only for the intentionally persistent failure.
+            if fail:
+                stack.enter_context(patch.object(launcher,"_confirm_stopped_before_shutdown",side_effect=lambda controls: launcher._warn_unconfirmed_emergency_stop() or False))
+            err=stack.enter_context(patch.object(launcher.sys,"stderr",io.StringIO()))
+            c.hub.db_path=root/"coordination.db"
+            c.warm_capture=Mock();c.warm_ocr=Mock()
+            c.state=SimpleNamespace(audit=Mock())
+            # Runtime info must never inspect actual environment or network in this fixture.
+            stack.enter_context(patch.object(launcher,"build_hub_runtime_info",return_value={}))
+            result=launcher.serve_full_access(None)
+            if not registered:
+                self.assertEqual(result,launcher.EMERGENCY_HOTKEY_UNAVAILABLE_EXIT);listen.assert_not_called()
+            elif late_stop and fail:
+                self.assertEqual(result,launcher.EMERGENCY_STOP_SHUTDOWN_UNCONFIRMED_EXIT)
+                self.assertIn("Do not restart",err.getvalue());self.assertFalse(c.emergency_stop_receipt()["restart_safe"])
+            elif late_stop:
+                self.assertEqual(result,0);self.assertTrue(c.emergency_stop_receipt()["durable_confirmed"])
+                self.assertTrue(holder["hotkey"].accepted_stop);oauth.assert_called_once()
+                self.assertFalse(FullAccessTokenStore(root,use_os_keychain=False).is_remote_allowed()[0])
+            else:
+                self.assertEqual(result,0);self.assertFalse(c.stopped.is_set());oauth.assert_not_called()
+                self.assertTrue(FullAccessTokenStore(root,use_os_keychain=False).is_remote_allowed()[0])
+            c.shutdown.assert_called_once()
+
+    def test_real_launcher_late_esc_in_runtime_cleanup_confirms_instead_of_skipping(self):
+        self._serve_fixture(late_stop=True)
+
+    def test_real_launcher_late_esc_unconfirmed_is_not_success_exit(self):
+        self._serve_fixture(late_stop=True,fail=True)
+
+    def test_real_launcher_normal_exit_no_emergency_and_registration_failure(self):
+        self._serve_fixture()
+        self._serve_fixture(registered=False)

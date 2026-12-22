@@ -141,6 +141,8 @@ class StartupTests(TestCase):
               patch.object(launcher, "create_app"),
               patch.object(launcher, "listen") as listener):
             hotkey.return_value.start.return_value = False
+            hotkey.return_value.close.return_value = True
+            hotkey.return_value.accepted_stop = False
             controls.return_value.stopped.is_set.return_value = False
             self.assertEqual(launcher.serve_full_access(None), launcher.EMERGENCY_HOTKEY_UNAVAILABLE_EXIT)
             controls.return_value.stop.assert_called_once()
@@ -167,6 +169,8 @@ class StartupTests(TestCase):
               patch.object(launcher.uvicorn, "Server") as server,
               patch("builtins.print") as output):
             hotkey.return_value.start.return_value = True
+            hotkey.return_value.close.return_value = True
+            hotkey.return_value.accepted_stop = False
             def sign_after_hotkey():
                 hotkey.return_value.start.assert_called_once()
             token_store.return_value.ensure_tokens.side_effect = sign_after_hotkey
@@ -227,6 +231,8 @@ class StartupTests(TestCase):
               patch.object(launcher.uvicorn, "Server") as server,
               patch("builtins.print") as output):
             hotkey.return_value.start.return_value = True
+            hotkey.return_value.close.return_value = True
+            hotkey.return_value.accepted_stop = False
             def sign_after_hotkey():
                 hotkey.return_value.start.assert_called_once()
             token_store.return_value.ensure_tokens.side_effect = sign_after_hotkey

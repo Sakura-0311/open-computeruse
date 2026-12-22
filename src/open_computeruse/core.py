@@ -377,6 +377,7 @@ class Controls:
                 "local_stop_handlers_completed": self._emergency_cleanup_ok,
                 "durable_confirmed": durable,
                 "durable_outcomes": outcomes,
+                "in_progress": False,
                 "released": self._emergency_released,
                 "canceled": self._emergency_canceled,
                 "restart_safe": durable,
@@ -389,7 +390,8 @@ class Controls:
         # A concurrent caller observes a pending receipt, never waits behind a
         # storage operation and never initiates a duplicate credential mutation.
         if not self._emergency_finish_lock.acquire(blocking=False):
-            return self.emergency_stop_receipt()
+            # Do not let a duplicate wait for secondary coordination/audit reads.
+            return {**self.emergency_stop_receipt(), "in_progress": True, "ok": False}
         try:
             if not self._emergency_cleanup_started:
                 self._emergency_cleanup_started = True

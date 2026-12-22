@@ -4018,6 +4018,9 @@ def create_stdio_server(state: LocalState, controls: Controls) -> MCPServer:
 async def _mcp_emergency_stop_receipt(controls, state, coordination_summary) -> dict[str, Any]:
     controls.latch_stop()
     receipt = await asyncio.shield(asyncio.to_thread(controls.stop))
+    if receipt.get("in_progress") is True:
+        return {"stopped": receipt["local_stopped"], **receipt, "audit_confirmed": False,
+                "audit_deferred": True, "coordination": None}
     try:
         state.audit("emergency_stop", "L0", "success" if receipt["ok"] else "error", 0)
         receipt["audit_confirmed"] = True
@@ -4036,6 +4039,10 @@ def _admin_emergency_stop_receipt(controls, state) -> dict[str, Any]:
     # Controls.stop owns all mutating cleanup; duplicate admin calls cannot
     # repeat process termination or lock deletion while another call runs.
     receipt = controls.stop()
+    if receipt.get("in_progress") is True:
+        return {**receipt, "emergency_stopped": receipt["local_stopped"],
+                "audit_confirmed": False, "audit_deferred": True,
+                "coordination": None, "tunnel_extension": None}
     coord = extension = None
     try:
         coord = controls.hub.summary()

@@ -383,6 +383,8 @@ class StopHotkey:
         self._thread: threading.Thread | None = None
         self._started = threading.Event()
         self._closing = threading.Event()
+        self._admission_lock = threading.Lock()
+        self._accepted_stop = threading.Event()
         self._registered = False
 
     def start(self) -> bool:
@@ -390,26 +392,51 @@ class StopHotkey:
             return False
         if self._thread is None or not self._thread.is_alive():
             self._started.clear()
-            self._closing.clear()
+            with self._admission_lock:
+                self._accepted_stop.clear()
+                self._closing.clear()
             self._thread = threading.Thread(target=self._run, name="gemini-stop-hotkey", daemon=True)
             self._thread.start()
         if not self._started.wait(2):
             self.close()
         return self._registered and not self._closing.is_set()
 
-    def close(self) -> None:
-        self._closing.set()
+    @property
+    def accepted_stop(self) -> bool:
+        return self._accepted_stop.is_set()
+
+    def _dispatch_stop(self) -> None:
+        # Atomically admit or reject a dequeued hotkey relative to close().
+        # Record admission before calling arbitrary code; a suspended callback
+        # cannot hide its accepted stop from the shutdown thread.
+        with self._admission_lock:
+            if self._closing.is_set():
+                return
+            self._accepted_stop.set()
+        try:
+            self._callback()
+        except Exception:
+            _LOGGER.error("Local emergency stop callback failed")
+
+    def close(self) -> bool:
+        """Close admission and report whether the message thread actually exited."""
+        with self._admission_lock:
+            self._closing.set()
         thread = self._thread
         if thread is None or not thread.is_alive():
-            return
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        user32.PostThreadMessageW.argtypes = (
-            wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
-        )
-        user32.PostThreadMessageW.restype = wintypes.BOOL
-        user32.PostThreadMessageW(thread.native_id, _WM_QUIT, 0, 0)
+            return True
+        try:
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.PostThreadMessageW.argtypes = (
+                wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+            )
+            user32.PostThreadMessageW.restype = wintypes.BOOL
+            user32.PostThreadMessageW(thread.native_id, _WM_QUIT, 0, 0)
+        except Exception:
+            _LOGGER.warning("Local emergency hotkey close signal did not confirm")
         if thread is not threading.current_thread():
             thread.join(2)
+        return not thread.is_alive()
 
     def _run(self) -> None:
         try:
@@ -432,11 +459,8 @@ class StopHotkey:
             self._registered = True
             self._started.set()
             while not self._closing.is_set() and user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
-                if message.message == _WM_HOTKEY and message.wParam == _HOTKEY_ID and not self._closing.is_set():
-                    try:
-                        self._callback()
-                    except Exception:
-                        _LOGGER.error("Local emergency stop callback failed")
+                if message.message == _WM_HOTKEY and message.wParam == _HOTKEY_ID:
+                    self._dispatch_stop()
         except Exception:
             _LOGGER.warning("Local Windows stop shortcut could not be registered")
         finally:
