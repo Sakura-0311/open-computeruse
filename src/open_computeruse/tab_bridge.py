@@ -306,6 +306,9 @@ class PrivateTabBridge:
                 raise TabError("tab_lease_busy")
             request = {"lease": lease, "op": op, "args": args, "id": secrets.token_hex(12), "sent": False}
             self.pending = request
+            # Publish readiness to in-process condition waiters. Existing
+            # wire polling still uses message("poll") with all original checks.
+            self.changed.notify_all()
             end = time.monotonic() + 2
             try:
                 while True:
@@ -327,6 +330,7 @@ class PrivateTabBridge:
                     self.changed.wait(min(remaining, .05))
             finally:
                 self.pending = None
+                self.changed.notify_all()
 
     def snapshot(self, lease):
         result = self.rpc(lease, "snapshot")
