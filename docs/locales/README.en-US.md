@@ -56,3 +56,7 @@ If you do not have a custom domain or VPS, use Tailscale Funnel to get a fixed p
 Select the mode and browser, save the sites, register Native Host, load the `extension` folder and restart the service. Wait for a connection before entering a code. Matching read grants are reusable. Every real button click requires confirmation. Bind again after closing the tab.
 
 `tool_profile = "gemini_v1_real_tab"` · `real_tab_allowed_origins = ["https://example.com"]` · Native Host
+
+## Sidekick: native ACP (experimental)
+
+Open the local model connection and choose ACP. OCU looks for eligible local CLI or known Node entrypoints without launching agents. One candidate can fill the path; choose among multiple candidates or browse manually if none is found. Detection is not login, connection, or permission. Explicit confirmation and connection testing are still required.

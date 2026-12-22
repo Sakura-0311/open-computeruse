@@ -52,3 +52,7 @@
 選擇目前模式和瀏覽器，儲存網站清單，註冊 Native Host，載入 `extension` 資料夾並重新啟動服務。未連線時無需輸入配對碼。可沿用既有授權，點擊網頁按鈕仍須逐次確認。關閉分頁後請重新配對。
 
 `tool_profile = "gemini_v1_real_tab"` · `real_tab_allowed_origins = ["https://example.com"]` · Native Host
+
+## 伴行：原生 ACP（實驗性）
+
+開啟本機模型連線並選擇 ACP。OCU 以唯讀方式尋找合規的本機 CLI 或已知 Node 入口，不會啟動 Agent。單一候選可自動填入路徑，多個候選請主動選擇，未找到則手動瀏覽。偵測不代表已登入、已連線或已授權；仍需明確確認及連線測試。

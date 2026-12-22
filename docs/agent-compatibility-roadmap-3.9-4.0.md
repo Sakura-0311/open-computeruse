@@ -35,6 +35,10 @@ ACP is a protocol for agents, not a sandbox or an inference-only endpoint. No fi
 
 The commands above are documentary capability evidence, not commands to execute blindly. A registry initialize test does not prove login, model reply, permission behavior, or complete Sidekick behavior. Vendor versions and native launcher formats are checked individually. Windows shell shims are not executed by the experimental native route. Unsupported installations remain available through the explicit MCP pairing path where the client supports it. No agent is automatically opened or invoked merely because it is detected. MCP sampling is not universally supported and is deprecated in MCP 2026-07-28; never assume generic sampling or background wake-up. See [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk/blob/main/docs/deprecated.md).
 
+### Local ACP discovery
+
+The Windows local model editor offers read-only discovery of exact supported native CLI names on bounded fixed-drive PATH entries and explicitly recognized Node packages/layouts (Gemini CLI, Qwen Code and the upstream Claude ACP adapter). An eligible single candidate can fill its vendor and path. Multiple candidates need explicit selection; missing or unsupported entries remain manually selectable, including custom ACP. Discovery neither executes the detected program nor verifies publisher, sign-in or model functionality. It does not save settings, install software, grant permission or enable a route. The existing explicit test/consent and full executable or dual Node fingerprints remain authoritative. Existing saved paths are not overwritten.
+
 ### 3.9 gate
 
 - Fresh/upgrade defaults, explicit route selection & risk confirmation, independent disconnect/revoke; DPAPI settings; no secrets in UI/logs.

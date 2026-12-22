@@ -52,3 +52,7 @@ Senza dominio o VPS, Tailscale Funnel fornisce un indirizzo HTTPS pubblico fisso
 Scegli modalità e browser, salva i siti, registra Native Host, carica la cartella `extension` e riavvia il servizio. Attendi la connessione prima di inserire il codice. Puoi riutilizzare le autorizzazioni di lettura valide. Conferma ogni clic. Ripeti l’abbinamento dopo la chiusura della scheda.
 
 `tool_profile = "gemini_v1_real_tab"` · `real_tab_allowed_origins = ["https://example.com"]` · Native Host
+
+## Sidekick: ACP nativo (sperimentale)
+
+Apri la connessione al modello locale e scegli ACP. OCU cerca in sola lettura le CLI locali idonee e i punti di ingresso Node noti, senza avviare agenti. Un solo candidato può compilare il percorso; scegli tra più candidati o indica il percorso manualmente. Il rilevamento non equivale ad accesso, connessione o autorizzazione. Conferma esplicita e test di connessione sono ancora necessari.

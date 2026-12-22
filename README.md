@@ -29,6 +29,7 @@ Browser input is origin-bound: fixed node clicks and supported text fields, and 
 Windows v3.4.0 adds [local agent connections](docs/local-agents-v3.4.0.md) for 15 more clients and editions. Qoder CN now uses `~/.qoder-cn/settings.json` directly.
 
 Windows v3.9.0 adds opt-in experimental ACP native and Node entrypoint connections, and revocable one-step MCP pairing. Compatible installed Agents can reuse their supported local login; ACP is not a sandbox and no real vendor support is inferred from protocol fixtures. [Agent compatibility and risks](docs/agent-compatibility-roadmap-3.9-4.0.md).
+The local ACP route can now discover candidate installed CLI/known Node entrypoints and fill a unique path without launching or authorizing an Agent. Multiple or missing candidates remain an explicit choice; detection is not connection verification.
 
 Windows v3.8.0 reorganizes Sidekick into a compact capsule visible in ordinary idle screenshots, with protected task execution, adds a keyless paired Agent connection with explicit API alternatives, opt-in experimental Codex and dsh-Sidekick (DSH Host) native connections, and locked/default choices, and moves detailed controls into nine Settings pages. [3.8.0 Windows guide](docs/sidekick-v3.8.0.md). The previous 3.7.1 browser and custom-domain features remain available.
 

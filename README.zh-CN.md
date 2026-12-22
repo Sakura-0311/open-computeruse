@@ -24,6 +24,7 @@ Python 包已改为 `open_computeruse`。旧名 `gemini_computer_use` 会转发�
 Windows v3.4.0 的[本地 Agent 连接](docs/local-agents-v3.4.0.md)新增 15 个可写目标；Qoder 国内版已核实使用 `~/.qoder-cn/settings.json` 并移除实验性标注。
 
 Windows v3.9.0 新增主动启用的实验性 ACP 通用接入（原生程序或 Node 入口双指纹），加强可撤销的 MCP 单步配对。支持的本机登录可复用；ACP 不是沙箱，合成协议测试不代表真实厂商模型任务已验。[Agent 兼容范围与风险](docs/agent-compatibility-roadmap-3.9-4.0.md)。
+伴行原生 ACP 新增本地入口自动检测与单候选路径带入；多候选主动选择、未找到可手选。检测不启动 Agent、不自动授权，也不代表连接已验证。
 
 Windows v3.8.0 重做伴行胶囊框、支持共享规划模型连接及默认／锁定优先级，并将控制台详细设置归入九个独立菜单页。[3.8.0 Windows 指南](docs/sidekick-v3.8.0.md)。原 3.7.1 浏览器及自有域名功能仍保留。
 
