@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v3.8.0) — 简体中文使用指南
+# Open Computer Use MCP (v3.9.0) — 简体中文使用指南
 
 > 本压缩包默认界面语言为 **简体中文 (`zh-CN`)**（由同目录 `package-locale.json` 指定）。你也可随时在 `Open Computer Use.exe` 顶部语言下拉框中切换其他 8 种语言，设置会持久保存在 `%LOCALAPPDATA%\OpenComputerUse\`。
 
@@ -21,6 +21,8 @@
   }
 }
 ```
+
+本地 stdio 预授权仅适用于使用 `--stdio --no-bridge` 的独立直连；默认共享中心（`--stdio`）仍使用原审批流程。
 
 ## 2. 公网隧道与 OAuth 2.1 配置
 
@@ -53,3 +55,7 @@
 选择当前模式和浏览器，保存网站列表，注册 Native Host，加载 `extension` 文件夹，重启服务。桥未连接时无需输码。已有授权可复用，真实网页按钮每次都需确认。关闭标签页后重新绑定。
 
 `tool_profile = "gemini_v1_real_tab"` · `real_tab_allowed_origins = ["https://example.com"]` · Native Host
+
+## 伴行：原生 ACP（实验性）
+
+打开本地模型连接并选择 ACP。OCU 只读查找合规的本机 CLI 或已知 Node 入口，不启动 Agent。单一候选可自动填路径，多候选请主动选择，未找到则手动浏览。检测到不代表已登录、已连接或已授权；仍需明确确认和连接测试。

@@ -137,7 +137,7 @@ class CodexExperimentalTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path=Path(tmp); exe=path/"Fixture.exe"; code=path/"Fixture.cs"; state=path/"state";state.mkdir()
             code.write_text(HARNESS,encoding="utf-8")
-            cmd=[str(CSC),"/nologo","/target:exe","/platform:x64","/langversion:5","/codepage:65001",f"/out:{exe}",*[f"/reference:{CSC.parent / n}" for n in ("System.Net.Http.dll","System.Security.dll","System.Web.Extensions.dll")],str(code),str(ROOT/"desktop/AppPaths.cs"),str(ROOT/"desktop/TextPlanner.cs"),str(ROOT/"desktop/CandidateUnicode.cs"),str(ROOT/"desktop/DshHostClient.cs")]
+            cmd=[str(CSC),"/nologo","/target:exe","/platform:x64","/langversion:5","/codepage:65001",f"/out:{exe}",*[f"/reference:{CSC.parent / n}" for n in ("System.Net.Http.dll","System.Security.dll","System.Web.Extensions.dll")],str(code),str(ROOT/"desktop/AppPaths.cs"),str(ROOT/"desktop/TextPlanner.cs"),str(ROOT/"desktop/AcpAgentClient.cs"),str(ROOT/"desktop/CandidateUnicode.cs"),str(ROOT/"desktop/DshHostClient.cs")]
             result=subprocess.run(cmd,capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=30)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             env=dict(os.environ,GEMINI_MCP_STATE_DIR=str(state))

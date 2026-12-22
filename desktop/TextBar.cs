@@ -776,7 +776,8 @@ namespace OpenComputerUseDesktop
                 if (provider.SelectedIndex < 0) return;
                 password.Clear();
                 bool local = provider.SelectedIndex == 5;
-                endpoint.IsEnabled = !local; password.IsEnabled = true; model.IsEnabled = !local;
+                bool pinned = provider.SelectedIndex == 0 && plannerEditOriginal != null && (plannerEditOriginal.IsAcp || plannerEditOriginal.IsDsh || plannerEditOriginal.IsNativeCodex);
+                endpoint.IsEnabled = !local && !pinned; password.IsEnabled = !pinned; model.IsEnabled = !local && !pinned; pixels.IsEnabled = !pinned;
                 modelLabel.Text = T("model"); secretLabel.Text = local ? T("code") : I18n.T("model_connection.key");
                 model.Clear();
                 pixels.IsChecked = false;
@@ -814,7 +815,7 @@ namespace OpenComputerUseDesktop
             save.Click += delegate {
                 string failure; var current = PlannerSettings.ResolveEffective(out failure);
                 var previous = PlannerSettings.SameRoute(plannerEditOriginal, current) ? current : null;
-                var next = PlannerSettings.FromEditor(provider.SelectedIndex, endpoint.Text.Trim(), model.Text.Trim(), password.Password.Trim(), pixels.IsChecked == true, previous);
+                var next = provider.SelectedIndex == 0 && previous != null && (previous.IsAcp || previous.IsDsh || previous.IsNativeCodex) ? previous : PlannerSettings.FromEditor(provider.SelectedIndex, endpoint.Text.Trim(), model.Text.Trim(), password.Password.Trim(), pixels.IsChecked == true, previous);
                 try {
                     if (!next.Valid()) { SetStatus("invalid"); return; }
                     next.SaveLocked();
@@ -840,7 +841,7 @@ namespace OpenComputerUseDesktop
 
         private void Disclosure()
         {
-            string target = provider.SelectedIndex == 5 ? T("agent") : endpoint.Text.Trim();
+            string target = provider.SelectedIndex == 5 ? T("agent") : provider.SelectedIndex == 0 && plannerEditOriginal != null && plannerEditOriginal.IsAcp ? plannerEditOriginal.DisplayModel : endpoint.Text.Trim();
             destination.Text = I18n.F(pixels.IsChecked == true ? "bar.shareImage" : "bar.shareText", target);
             if (provider.SelectedIndex == 5) destination.Text += " " + T("agentNotice");
             SetStatus("configure", T(provider.SelectedIndex == 5 ? "agentHint" : "keyHint"));
@@ -857,11 +858,13 @@ namespace OpenComputerUseDesktop
             PlannerSettings edit; try { edit = PlannerSettings.ReadLocked(); } catch { edit = new PlannerSettings(); }
             if (!edit.Valid()) { string reason; edit = PlannerSettings.ResolveEffective(out reason) ?? new PlannerSettings(); }
             plannerEditOriginal = edit;
-            provider.SelectedIndex = edit.IsNativeCodex ? 0 : edit.Provider;
+            provider.ItemsSource = new[] { edit.IsAcp || edit.IsDsh || edit.IsNativeCodex ? edit.DisplayModel : "—", "OpenAI", "DeepSeek", "Alibaba Cloud · 百炼", "OpenAI compatible", T("agent") };
+            provider.SelectedIndex = edit.IsNativeCodex || edit.IsDsh || edit.IsAcp ? 0 : edit.Provider;
             endpoint.Text = edit.Endpoint ?? "";
             password.Clear();
-            model.Text = edit.IsAgent || edit.IsNativeCodex ? "" : edit.Model ?? "";
-            endpoint.IsEnabled = model.IsEnabled = !edit.IsAgent; password.IsEnabled = true;
+            model.Text = edit.IsAgent || edit.IsNativeCodex || edit.IsDsh || edit.IsAcp ? "" : edit.Model ?? "";
+            bool pinnedNative = edit.IsAcp || edit.IsDsh || edit.IsNativeCodex;
+            endpoint.IsEnabled = model.IsEnabled = !edit.IsAgent && !pinnedNative; password.IsEnabled = !pinnedNative; pixels.IsEnabled = !pinnedNative;
             secretLabel.Text = edit.IsAgent ? T("code") : I18n.T("model_connection.key");
             pixels.IsChecked = edit.Pixels;
             subtitleEnabledCheck.IsChecked = subtitleSettings.Enabled;

@@ -206,7 +206,9 @@ class StartupTests(TestCase):
             controls.return_value.stopped.is_set.return_value = False
             self.assertEqual(launcher.serve_full_access(None), 0)
             self.assertIn("非隔离提权 Shell", confirm.call_args.args[2])
-            self.assertIn("每条命令单次风险确认", confirm.call_args.args[2])
+            self.assertIn("默认每条命令单次风险确认", confirm.call_args.args[2])
+            self.assertIn("明确保存并匹配的未过期控制台 L3 Shell 预授权", confirm.call_args.args[2])
+            self.assertIn("非操作系统沙箱", confirm.call_args.args[2])
             self.assertIn("data_roots 不限制 Shell", confirm.call_args.args[2])
             self.assertTrue(any("提权" in str(call) for call in output.call_args_list))
             server.return_value.run.assert_called_once()

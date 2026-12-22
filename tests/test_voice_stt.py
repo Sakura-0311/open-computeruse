@@ -66,6 +66,7 @@ namespace OpenComputerUseDesktop {
         public int Provider; public string Endpoint,Key,PlannerId,ResolvedSource,DshGeneration,DshProvider,DshModel,DshEffort,DshIdentity,DshConsentId;
         internal bool IsDsh {get{return Provider==7;}}
         internal bool IsAgent { get { return Provider==5; } }
+        internal bool IsAcp { get { return Provider==8; } }
         internal bool Valid(){return true;}
         internal static PlannerSettings ResolveEffective(out string error){error="disconnected";return null;}
     }
@@ -162,6 +163,7 @@ class Harness {
         ds.PlannerId="id2";Check(VoiceRoutePlan.Resolve(planned,ds,out err)==null,"provider identity change revokes consent");
         ds.Endpoint="https://api.deepseek.com.evil.invalid/v1/chat/completions";Check(VoiceRoutePlan.Candidate(planned,ds,out err)==null,"spoofed host denied");
         ds.Provider=5;Check(VoiceRoutePlan.Candidate(planned,ds,out err)==null,"Agent text-only no secret reuse");
+        ds.Provider=8;ds.Endpoint="https://api.deepseek.com/v1/chat/completions";Check(VoiceRoutePlan.Candidate(planned,ds,out err)==null,"ACP text-only no secret reuse");
         var oa=new PlannerSettings{Provider=1,Endpoint="https://api.openai.com/v1/chat/completions",Key="synthetic-oa",PlannerId="id3",ResolvedSource="default"};
         offer=VoiceRoutePlan.Candidate(planned,oa,out err);
         Check(offer!=null&&offer.Model=="gpt-transcribe","current documented OpenAI ASR model");

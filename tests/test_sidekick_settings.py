@@ -529,6 +529,7 @@ class SidekickSettingsTests(unittest.TestCase):
                 str(REPO_ROOT / "desktop" / "CapsuleText.cs"),
                 str(REPO_ROOT / "desktop" / "VoiceInput.cs"),
                 str(REPO_ROOT / "desktop" / "TextPlanner.cs"),
+                str(REPO_ROOT / "desktop" / "AcpAgentClient.cs"),
                 str(REPO_ROOT / "desktop" / "CandidateUnicode.cs"),
                 str(REPO_ROOT / "desktop" / "DshHostClient.cs"),
             ]

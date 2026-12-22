@@ -132,7 +132,7 @@ jobs:
           path: dist/*
 
   build-macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     outputs:
       version: ${{ steps.meta.outputs.version }}
     steps:
@@ -288,33 +288,33 @@ jobs:
         shell: bash
         env:
           RELEASE_BODY: |
-            ## What's new in v3.8.0
+            ## What's new in v3.9.0
 
-            - **A compact Sidekick capsule (Windows).** A 478 × 42 DIP dark, draggable top-of-screen capsule brings the current planning model, live status, voice waveform, streaming captions, progress, pause/stop and expandable details/history together. Ordinary idle, input, captions and window selection are capture-visible; credential editing, task execution, Guide and approval surfaces remain protected. Unexpected protection failure hides the capsule or keeps it protected, clears sensitive content and cancels work. Eligible one-time lower-risk approvals can appear inline, while high-risk L3 and reusable approvals retain the formal confirmation dialog.
-            - **Connect your planning model once.** Keyless local Agent pairing is the default route; API-key/custom endpoint routes are explicit alternatives. The new experimental native Codex option is off by default and requires risk confirmation; it uses the pinned Windows x64 Codex 0.163.0 CLI and its existing ChatGPT login (no API key). Codex itself may have tools or MCP servers outside OCU control; only actions executed by OCU are covered by its unchanged authorization gates. The experimental Codex route is text-only; voice uses a separately authorized ASR route or an optional installed local speech model. An optional dsh-Sidekick (DSH Host) plugin, also off by default, is included in the Windows ZIPs for the exact DSH versions 0.1.7-alpha.1 and 0.3.0-rc.3 (the latter verified against synthetic Desktop Host contracts and one live authenticated arithmetic reply (42); full task integration and voice remain unverified for both): use its current model and local SenseVoice without copying provider credentials; it requires explicit installation and enabling in DSH and OCU. Model/provider/effort or Host identity changes require reconnecting. Default/locked routes and DPAPI settings are retained; route changes cancel active tasks.
-            - **Cleaner console, nine settings pages.** Find Connection, Sidekick, Browser Extension, Isolated Browser, Authorization and Tokens, Remote Access, Local Agents, Advanced, and About in the Settings menu beside the language selector. The home screen keeps the essentials and one-release legacy shortcuts; existing settings and permission defaults are unchanged. Persistent local Sidekick trust is opt-in and revocable: ordinary foreground actions in verified selected windows can proceed without repeated approval; sensitive contexts and high-risk actions still require confirmation. Remote permission rules are unchanged.
+            - **Local Agent discovery.** Eligible ACP runtimes can be detected and filled in without starting them. Incompatible launchers remain blocked (including npm OpenCode builds reporting Bun interpreter metadata). The DSH installer now validates current-version asset names for all nine locales.
 
-            - **Remember only the approvals you choose.** Scoped approvals have a direct management page, explicit source, target scope, duration and instant revocation. The optional high-risk exception is off by default, limited to exact verified, no-argument GUI application launches by the authenticated local client; a formal risk confirmation and current client generation are required. Arbitrary commands, remote high-risk operations and destructive/unknown actions remain individually confirmed. Remote access remains off by default; the user may explicitly choose 7 days, 30 days or permanent access with risk confirmation, persisted locally and revocable immediately.
-            - **More reliable stops and confirmations.** Guide confirmation is required for each candidate when enabled; if guidance cannot be shown, no action is dispatched. Stop states distinguish pending, unknown and confirmed retirement. The macOS Beta zsh backend has synthetic cancellation, timeout and bounded-output coverage only. Native per-command L3 confirmation is not implemented on macOS, so normal MCP Shell execution is unavailable there. POSIX process groups are not Windows Job isolation.
+            - **One Sidekick, more Agents (Windows).** An optional experimental ACP connection supports compatible locally installed agents through an explicitly selected native launcher or a pinned Node runtime and JavaScript entrypoint. Vendor presets and a custom ACP route sit alongside the existing Codex, DSH Host, manual MCP pairing and API/custom-endpoint connections. Use an existing supported local login; OCU does not import vendor credentials, auto-install clients, automatically launch detected agents, or silently switch providers.
+            - **Connect or disconnect on your terms.** Every new native route is off by default and needs explicit risk confirmation. OCU pins the selected launch files and cancels superseded work. It does not supply tools, filesystem, terminal, extra MCP servers, or screenshots to ACP. ACP is not a sandbox: a vendor's own tools, config and imported Node modules are outside OCU's approval boundary. OCU's own computer operations still follow the existing authorization gates. Protocol handshake, synthetic process retirement and Node integration are not evidence of a real signed-in model task.
+            - **Stronger MCP pairing.** A generation-bound local code, explicit disconnect, expiry, receipt handling and stale/late-candidate rejection protect the existing one-step workflow. An MCP-capable client can pair using its own models, but the client must call the planner tools; installing MCP alone does not provide automatic wake-up or native inference. When upgrading from 3.8, restart the Agent MCP server/client and call connect_bar again for a fresh code. Nine-language UI and settings preserve the existing local/default/locked-route precedence.
+            - **Authorize directly in the console.** Save an explicit lasting low- or high-risk rule by authenticated source role, operation, risk ceiling and duration (7/30 days or permanent). L3 is off by default and requires inline risk acknowledgment; matching unexpired rules skip repeat pop-ups, missing rules use normal confirmation. Full-access, remote, target and stop gates remain; Shell is not an OS sandbox.
+            - **Safer publication retries.** A transient release-index delay can be retried without rebuilding or replacing frozen assets.
 
-            **Upgrade if you use Sidekick or configure OCU often.** Earlier Windows single-monitor 125% DPI tests covered placement and historical capture exclusion; the current capture-visible idle transition has dedicated fixture coverage. Controlled loopback model routing and nine-language responsive menu navigation were verified. The final Windows product API fixture performed a real click on a synthetic target with the physical pointer unchanged and confirmed stop; full capsule end-to-end interaction was blocked by computer-use permission. Experimental native Codex passed synthetic protocol and process-revocation tests; logged-in real model planning remains to be verified. The DSH Host bridge and OCU connector passed synthetic Host and local transport tests. Installation and protected discovery-file creation were verified on the actual 0.3.0-rc.3 desktop Host; a real authenticated arithmetic reply (42) on 0.3.0-rc.3 was verified; full Sidekick task integration, voice, and actual alpha.1 Host loading remain unverified. Offline Whisper ran on a synthetic WAV, but the strict speech-recognition/voice-to-task acceptance did not pass; native captions, actual microphone, physical mixed-DPI dual monitors and real human takeover remain unverified. macOS remains Beta with a required dual-architecture launcher build (arm64 and x86_64); the physical Mac/TCC acceptance remains pending. The console and Sidekick features are Windows changes. The existing experimental EgoLite option remains off by default and is not a general browser backend; stable Chrome/Edge still require guided manual extension installation and user consent.
+            Upgrade if you use multiple local Agents with Sidekick. Compatibility depends on the actual installed version and ACP/MCP support. The 3.8 experimental Codex and DSH routes remain separate; DSH supports the exact Host versions 0.1.7-alpha.1 and 0.3.0-rc.3 (the latter verified against synthetic Desktop Host contracts and one live authenticated arithmetic reply (42); full task integration and voice remain unverified for both). The 3.8 evidence remains: full Sidekick task integration, voice, and actual alpha.1 Host loading remain unverified. Native Codex real logged-in model planning, microphone/voice-to-task, physical mixed-DPI dual monitors and real human takeover remain unverified. macOS remains Beta (dual-architecture launcher); the new ACP console features are Windows-only. EgoLite remains experimental, default off; stable Chrome/Edge still require user-confirmed extension installation.
 
-            ## 本版更新（v3.8.0）
+            ## 本版更新（v3.9.0）
+            - **本地 Agent 自动发现。** 可检测并填入符合条件的 ACP 运行时，不会自动启动；不兼容的启动器仍受安全限制（包括报告 Bun 解释器元数据的 npm OpenCode）。DSH 安装器修复九语言当前版本下载文件名校验。
 
-            - **伴行小胶囊框（Windows）。** 更小更清晰的 478 × 42 DIP 顶部深色可拖动椭圆框融合规划模型、状态点、语音波形、流式字幕、步数、暂停／停止及展开详情历史。待命、输入、普通字幕及窗口选择可截图；凭据编辑、任务执行、Guide 与审批仍受截图保护。保护异常时隐藏或保持保护、清空敏感内容并停止任务。符合条件的低风险单次批准可在框内确认；高风险 L3 与可复用授权仍走正式确认窗。
-            - **规划连接一次即可。** 默认使用无需 API Key 的本地 Agent 配对，API Key／自定义端点为主动选择的备选。新增实验性 Codex 原生直连，默认关闭，明确风险确认才开启；仅支持固定的 Windows x64 Codex 0.163.0 CLI，复用已登录 ChatGPT 账号。Codex 自有工具或 MCP 可能在 OCU 授权门之外运行；OCU 实际执行的操作仍全走原授权门。实验性 Codex 路线只接收文本；语音可选已授权的 ASR 或已安装的本地转写模型。Windows 语言包还附带默认关闭的 dsh-Sidekick（DSH Host）可选插件，仅适配两个精确版本 0.1.7-alpha.1 与 0.3.0-rc.3（后者已按 Desktop Host 厂商包接口完成合成兼容检查并验证真实登录模型返回算术答案 42，两个版本的完整任务联调与语音仍待验），复用其当前模型与本机 SenseVoice，不复制供应商凭据；须在 DSH 与 OCU 明确安装／启用。Host 身份、模型、供应商或推理参数变化后须重连。保留默认／锁定路线与 DPAPI，路线变化取消当前任务。
-            - **控制台清爽重构，九个独立设置页。** 语言选择旁的设置菜单含连接、伴行模式、浏览器插件、隔离浏览器、授权与令牌、远程访问、本地 Agent、高级设置、关于。主界面只保留主要控制和一版旧入口跳转，不改原有配置或授权默认值。本机伴行信任须主动开启，保留至撤销；经验证选定窗口的普通前台操作不必反复申请，敏感场景及高风险仍须确认，不改变远程权限规则。
+            - **一个伴行，更多 Agent（Windows）。** 新增可选的实验性 ACP 通用接入，支持用户明确选择已安装的原生程序，或双指纹校验的 Node 运行时与 JavaScript 入口。厂商预设、自定义 ACP 与原有 Codex、DSH Host、MCP 手动配对和 API／自定义端点并存。支持的本机登录可复用；不读取供应商凭据、不自动安装、不自动运行检测到的 Agent、不静默切换供应商。
+            - **连接与断开由你决定。** 新原生路线默认关闭，必须主动风险确认。OCU 校验选定启动文件并取消已替换的任务；不向 ACP 提供文件系统、终端、工具、额外 MCP 服务或截图。ACP 不是沙箱，厂商已有工具、配置和 Node 导入模块可能在 OCU 授权门外运行。OCU 自己执行的电脑操作仍走原有授权门。协议握手、合成进程退出和 Node 夹具通过不等于真实登录模型任务已验。
+            - **MCP 配对更可靠。** 本机配对码绑定代次，支持主动断开、过期、回执及迟到/过期候选拒绝。兼容 MCP 的 Agent 可以用自己的模型参与单步规划，但须由客户端主动调用相应工具；单纯装 MCP 不代表可以自动唤醒或原生推理。从 3.8 升级后请重启 Agent 的 MCP 服务或客户端，再调用 connect_bar 获取新配对码。九语言设置保留本机、默认和显式锁定优先级。
+            - **控制台直接长期授权。** 按已认证来源、操作、风险上限与期限（7天／30天／永久）主动保存低危和高危授权。L3 默认关闭，需在控制台明确勾选风险确认；匹配且未过期不重复弹窗，未授权仍走正常确认。保留完全访问、远程、目标与停止门禁；Shell 不是操作系统沙箱。
+            - **发版重试更稳妥。** 索引暂时延迟可重试，不重建或覆盖已冻结资产。
 
-            - **长期授权由你选择。** 按范围授权提供独立管理入口，清楚标明来源、范围和期限，并可即时撤销。高风险的可选长期授权默认关闭，仅限已认证本机客户端启动经精确指纹验证、无参数的已安装图形应用，须正式风险确认且绑定当前客户端代次；任意命令、远程高风险、破坏性或未知操作仍逐次确认。远程总开关默认关闭，用户可风险确认后选择7天、30天或永久，本地持久化并可即时撤销。
-            - **停止与引导反馈更可靠。** 开启 Guide 确认后，每个候选动作都须确认，引导无法显示则不执行；停止明确区分等待、未知与已退役。macOS Beta zsh 后端仅有取消、超时及有界输出的合成验证；尚未实现 macOS 原生逐次 L3 确认，正常 MCP Shell 执行在 macOS 上不可用。POSIX 进程组不等同 Windows Job 隔离。
-
-            **如果经常使用伴行或配置控制台，推荐更新。** 早期 Windows 单屏 125% DPI 实测涵盖位置与旧版截图保护；现行待命可截图切换有专门夹具覆盖。受控本地接口规划及九语言响应式菜单已验证；最终 Windows 产品 API 对合成目标完成一次真实点击、实体鼠标不动、停止已确认；完整胶囊端到端交互被电脑操控权限阻挡。实验性 Codex 通过模拟协议与进程撤销测试，真实账号模型规划仍待验证。DSH Host 插件和 OCU 客户端已通过合成 Host 与本机连接测试；0.3.0-rc.3 桌面版已验证实际安装及本机受保护发现文件生成，0.3.0-rc.3 已验证真实登录模型返回算术答案 42；完整伴行任务联调、语音及 alpha.1 真机加载仍待验证。离线 Whisper 真实运行了合成 WAV，但严格语音识别及语音到任务未通过验收；原生字幕、真人麦克风、混合 DPI 双屏、真人手抢占尚待验证。macOS 仍为 Beta，归档启动器必须验证 arm64 与 x86_64 两个架构，实体 Mac/TCC 验收仍待完成；本版控制台与伴行功能以 Windows 为主。已有 EgoLite 仍是默认关闭的实验探针，不是通用浏览器后端；稳定版 Chrome/Edge 仍需安装引导及用户亲自确认授权。
-
+            经常在不同本地 Agent 之间切换时推荐更新。兼容情况取决于实际安装版本及 ACP/MCP 能力。原 Codex 和 dsh-Sidekick 实验性接入保留独立边界；DSH 仅适配 0.1.7-alpha.1 与 0.3.0-rc.3，后者此前已验证真实登录模型返回算术答案 42，但完整伴行、语音和 alpha.1 真机加载仍待验。原生 Codex 真实模型规划、真人麦克风、语音到任务、混合 DPI 双屏、真人抢占未验。macOS 仍为 Beta（双架构启动器）；本版 ACP 控制台功能仅 Windows。EgoLite 仍为默认关闭的实验性探针，Chrome/Edge 扩展仍需用户确认安装。
             ---
 
-            **Verification scope:** release requires the complete Windows suite locally (including standard-user native shell and private pinned P1 rollback) on the final candidate. Hosted Windows CI runs the reproducible subset; macOS CI runs its platform tests, Swift build and dual-architecture verification. Cloud Linux differential/compile checks are not Windows/macOS runtime acceptance.
+            **Verification scope:** release requires the complete Windows suite locally (including standard-user native shell and private pinned P1 rollback) on the final candidate. Hosted Windows CI runs the reproducible subset; macOS CI runs its platform tests, Swift build and dual-architecture verification. Cloud Linux differential/compile checks are not Windows/macOS runtime acceptance. macOS CI uses Intel runners due to hosted ARM64 capacity; both signed launcher slices are verified, but native Apple Silicon execution and full macOS desktop/approval parity are not established.
 
-            **验收范围：** 正式发版须在最终候选上通过 Windows 本机完整回归（含普通用户原生 Shell 和本地 P1 回滚基线）；云端 Windows 运行可复现子集，macOS 运行平台测试、Swift 构建和双架构验证。Linux 云端差分及交叉编译不等于 Windows/macOS 真机通过。
+            **验收范围：** 正式发版须在最终候选上通过 Windows 本机完整回归（含普通用户原生 Shell 和本地 P1 回滚基线）；云端 Windows 运行可复现子集，macOS 运行平台测试、Swift 构建和双架构验证。Linux 云端差分及交叉编译不等于 Windows/macOS 真机通过。 因 ARM64 云端容量不足，本版 macOS CI 使用 Intel 机器；验证双架构签名启动器，但未验 Apple Silicon 原生运行或完整 macOS 桌面与审批功能。
 
             ### Multi-Language Windows Packages (9 Locales)
 
@@ -353,8 +353,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" |
-            jq --arg tag "$GITHUB_REF_NAME" '[.[][] | select(.tag_name == $tag)] | if length == 1 then .[0] else error("Ambiguous release") end' > "$RUNNER_TEMP/current-release.json"
+          # Newly created drafts can lag in the list endpoint. Retry only an
+          # empty match; duplicates always fail before any mutable operation.
+          for attempt in $(seq 1 18); do
+            gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" |
+              jq --arg tag "$GITHUB_REF_NAME" '[.[][] | select(.tag_name == $tag)]' > "$RUNNER_TEMP/current-matches.json"
+            count="$(jq length "$RUNNER_TEMP/current-matches.json")"
+            if [[ "$count" == 1 ]]; then
+              jq '.[0]' "$RUNNER_TEMP/current-matches.json" > "$RUNNER_TEMP/current-release.json"
+              break
+            fi
+            if [[ "$count" != 0 ]]; then
+              echo "Multiple releases for the same tag; no changes made." >&2
+              exit 1
+            fi
+            sleep 10
+          done
+          [[ "${count:-0}" == 1 ]]
           release_id="$(jq -er '.id | select(type == "number")' "$RUNNER_TEMP/current-release.json")"
           git fetch --no-tags origin "refs/tags/$GITHUB_REF_NAME"
           [[ "$(git rev-parse FETCH_HEAD^{commit})" == "$(git rev-parse HEAD)" ]]
@@ -418,13 +433,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for attempt in 1 2 3 4 5; do
+          for attempt in $(seq 1 18); do
             status="$(python3 scripts/verify_frozen_release.py --version '${{ needs.build-windows-and-wheel.outputs.version }}' --dist dist)"
             if [[ "$status" == identical ]]; then
               echo "PyPI version is public; both frozen distributions match." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
-            sleep 6
+            sleep 10
           done
           exit 1
 

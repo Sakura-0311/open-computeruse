@@ -20,13 +20,16 @@ Python now uses `open_computeruse`. The old import `gemini_computer_use` forward
 
 <!-- mcp-name: io.github.Sakura-0311/open-computeruse -->
 
-**Shell is not an OS sandbox.** Each command requires explicit, one-time local confirmation describing the non-isolated OS identity, same-user data and network access, potential administrator inheritance and the fact that data_roots only restricts filesystem tools. If explicit consent is absent, the command does not execute.
+**Shell is not an OS sandbox.** By default each command requires explicit local confirmation. In the Windows console, users may actively save a scoped long-term permission for an eligible authenticated source, including L3 Shell after inline risk acknowledgment (off by default); matching unexpired permissions avoid duplicate pop-ups and missing permissions still require approval. Shell can access same-user data and networks, may inherit administrator rights, and data_roots only restricts filesystem tools. Full-access activation, remote gating, protected targets, stop and final dispatch checks remain. [Console preauthorization](docs/console-preauthorization-3.9.md).
 
 Browser input is origin-bound: fixed node clicks and supported text fields, and fixed-document scrolling in isolated mode. Raw browser key presses and raw CDP scrolling are unavailable. Cross-origin iframe documents are read-only after per-origin approval. Fixed DOM events are synthetic; websites requiring trusted keyboard/input events must use human takeover. Cross-origin download redirects are refused. Agent-authored JavaScript is not exposed.
 
 ## 📦 Downloads
 
 Windows v3.4.0 adds [local agent connections](docs/local-agents-v3.4.0.md) for 15 more clients and editions. Qoder CN now uses `~/.qoder-cn/settings.json` directly.
+
+Windows v3.9.0 adds opt-in experimental ACP native and Node entrypoint connections, and revocable one-step MCP pairing. Compatible installed Agents can reuse their supported local login; ACP is not a sandbox and no real vendor support is inferred from protocol fixtures. [Agent compatibility and risks](docs/agent-compatibility-roadmap-3.9-4.0.md).
+The local ACP route can now discover candidate installed CLI/known Node entrypoints and fill a unique path without launching or authorizing an Agent. Multiple or missing candidates remain an explicit choice; detection is not connection verification.
 
 Windows v3.8.0 reorganizes Sidekick into a compact capsule visible in ordinary idle screenshots, with protected task execution, adds a keyless paired Agent connection with explicit API alternatives, opt-in experimental Codex and dsh-Sidekick (DSH Host) native connections, and locked/default choices, and moves detailed controls into nine Settings pages. [3.8.0 Windows guide](docs/sidekick-v3.8.0.md). The previous 3.7.1 browser and custom-domain features remain available.
 
@@ -38,17 +41,17 @@ Each release ships 9 separate Windows x64 language packages, each containing a l
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| English | `en-US` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-en-US.zip) | [Guide](docs/locales/README.en-US.md) |
-| 简体中文 | `zh-CN` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-zh-CN.zip) | [Guide](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-zh-TW.zip) | [Guide](docs/locales/README.zh-TW.md) |
-| 日本語 | `ja-JP` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-ja-JP.zip) | [Guide](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-ko-KR.zip) | [Guide](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-fr-FR.zip) | [Guide](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-de-DE.zip) | [Guide](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-it-IT.zip) | [Guide](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-ru-RU.zip) | [Guide](docs/locales/README.ru-RU.md) |
-| Default (Simplified Chinese content, no locale suffix; for older updaters) | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64.zip) | — |
-| macOS Beta | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-macOS-Beta.zip) | — |
+| English | `en-US` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-en-US.zip) | [Guide](docs/locales/README.en-US.md) |
+| 简体中文 | `zh-CN` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-zh-CN.zip) | [Guide](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-zh-TW.zip) | [Guide](docs/locales/README.zh-TW.md) |
+| 日本語 | `ja-JP` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-ja-JP.zip) | [Guide](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-ko-KR.zip) | [Guide](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-fr-FR.zip) | [Guide](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-de-DE.zip) | [Guide](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-it-IT.zip) | [Guide](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-ru-RU.zip) | [Guide](docs/locales/README.ru-RU.md) |
+| Default (Simplified Chinese content, no locale suffix; for older updaters) | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64.zip) | — |
+| macOS Beta | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-macOS-Beta.zip) | — |
 
 **macOS Beta architecture:** the macOS ZIP is gated on a universal Swift launcher containing both Apple Silicon (arm64) and Intel (x86_64) Mach-O slices. It targets macOS 13.0+; if either SDK cross-build fails, release packaging stops rather than publishing a thin binary under the generic name. The Python backend is installed for the local architecture via uv. Architecture/build verification is not physical-Mac testing or a guarantee of feature parity on both architectures.
 
@@ -77,6 +80,8 @@ Each release ships 9 separate Windows x64 language packages, each containing a l
 uvx --from open-computeruse open-computeruse --stdio
 # or after pip install open-computeruse: open-computeruse --stdio
 ```
+
+Local stdio preauthorizations apply only to the direct connection using `--stdio --no-bridge`; the default shared hub (`--stdio`) continues to use normal approval.
 
 Register the command above as a stdio server in the client's MCP configuration. Verify: the client can list tools (e.g. `list_windows`, `screenshot`) and you are done. This route needs no release package, no browser extension, and no public network.
 

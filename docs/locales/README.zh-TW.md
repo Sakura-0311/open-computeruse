@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v3.8.0) — 繁體中文使用指南
+# Open Computer Use MCP (v3.9.0) — 繁體中文使用指南
 
 > 本壓縮檔預設介面語言為 **繁體中文 (`zh-TW`)**（由同目錄 `package-locale.json` 指定）。您亦可隨時在 `Open Computer Use.exe` 頂部語言下拉選單切換至其他語言，偏好會儲存在 `%LOCALAPPDATA%\OpenComputerUse\`。
 
@@ -21,6 +21,8 @@
   }
 }
 ```
+
+本機 stdio 預先授權只適用於使用 `--stdio --no-bridge` 的獨立直連；預設共用中樞（`--stdio`）仍使用原本的審批流程。
 
 ## 2. 公網通道與 OAuth 2.1 設定
 
@@ -50,3 +52,7 @@
 選擇目前模式和瀏覽器，儲存網站清單，註冊 Native Host，載入 `extension` 資料夾並重新啟動服務。未連線時無需輸入配對碼。可沿用既有授權，點擊網頁按鈕仍須逐次確認。關閉分頁後請重新配對。
 
 `tool_profile = "gemini_v1_real_tab"` · `real_tab_allowed_origins = ["https://example.com"]` · Native Host
+
+## 伴行：原生 ACP（實驗性）
+
+開啟本機模型連線並選擇 ACP。OCU 以唯讀方式尋找合規的本機 CLI 或已知 Node 入口，不會啟動 Agent。單一候選可自動填入路徑，多個候選請主動選擇，未找到則手動瀏覽。偵測不代表已登入、已連線或已授權；仍需明確確認及連線測試。

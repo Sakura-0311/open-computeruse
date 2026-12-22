@@ -391,7 +391,7 @@ def run_vision_ocr_self_test() -> dict[str, Any]:
         res = recognize_text_from_image_bytes(buf.getvalue())
         recognized = res.get("text", "")
         return {
-            "ok": "GEMINI" in recognized.upper(),
+            "ok": "OPEN COMPUTER USE" in " ".join(recognized.upper().split()),
             "recognized_preview": recognized.replace("\n", " | ")[:80],
             "line_count": len(res.get("lines", [])),
             "elapsed_ms": res.get("elapsed_ms", round((time.monotonic() - started) * 1000, 2)),

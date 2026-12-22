@@ -13,6 +13,7 @@ import time
 
 from .oauth import _atomic_write_bytes, default_user_data_dir
 from .state import dpapi
+from .console_pregrants import ConsolePregrants, action_for
 
 
 DAYS = {"7d": 7, "30d": 30, "forever": None}
@@ -65,6 +66,7 @@ class ScopeStore:
         self.path = self.folder / "scope-grants.dpapi"
         self.audit = self.folder / "scope-grants.jsonl"
         self.sessions = {}
+        self.console_pregrants = ConsolePregrants(self.folder)
 
     @contextmanager
     def _transaction(self):
@@ -84,7 +86,7 @@ class ScopeStore:
         try:
             encrypted = self.path.read_bytes()
         except FileNotFoundError:
-            return {"enabled": False, "revision": "", "grants": [], "allow_remembered_launch": False, "allow_trusted_sidekick": False}
+            return {"enabled": False, "revision": "", "grants": [], "allow_remembered_launch": False, "allow_trusted_sidekick": False, "console_revoke_pending": False}
         state = json.loads(dpapi(encrypted, protect=False))
         if (not isinstance(state, dict) or type(state.get("enabled")) is not bool
                 or not isinstance(state.get("revision"), str) or not isinstance(state.get("grants"), list)):
@@ -95,6 +97,9 @@ class ScopeStore:
         if type(state.get("allow_trusted_sidekick", False)) is not bool:
             raise ValueError("Invalid trusted local Sidekick consent")
         state.setdefault("allow_trusted_sidekick", False)
+        if type(state.get("console_revoke_pending", False)) is not bool:
+            raise ValueError("Invalid console grant revocation state")
+        state.setdefault("console_revoke_pending", False)
         return state
 
     def _save(self, state):
@@ -150,6 +155,10 @@ class ScopeStore:
                 raise PermissionError("Trusted local Sidekick consent denied")
         with self._transaction() as state:
             if operation in ("enable", "disable"):
+                if operation == "enable" and state["console_revoke_pending"]:
+                    # An interrupted or failed clear must never resurrect grants.
+                    self.console_pregrants.clear()
+                    state["console_revoke_pending"] = False
                 state["enabled"] = operation == "enable"
                 if operation == "disable":
                     state["allow_remembered_launch"] = False
@@ -177,15 +186,43 @@ class ScopeStore:
                 raise ValueError("Unknown grant operation")
             if operation != "list":
                 state["revision"] = secrets.token_hex(16)
+                if operation in {"clear", "disable"}:
+                    # Persist the revocation barrier before touching the separate
+                    # store. A crash or failed clear leaves console grants blocked.
+                    state["console_revoke_pending"] = True
+                    try:
+                        self._save(state)
+                    except (OSError, ValueError):
+                        # Even if the legacy state write failed, revoke the other
+                        # store when possible and report the original failure.
+                        try:
+                            self.console_pregrants.clear()
+                        except (OSError, ValueError):
+                            pass
+                        raise
+                    self.console_pregrants.clear()
+                    state["console_revoke_pending"] = False
                 self._save(state)
             return state
 
-    def resolve(self, scope, session, prompt, check, operation):
+    def resolve(self, scope, session, prompt, check, operation, *, console_source=None, console_action=None):
         """Never hold the storage lock while a human is deciding."""
         with self._transaction() as state:
             if not state["enabled"]:
                 raise PermissionError("Scoped approvals disabled")
             revision = state["revision"]
+            if console_source is not None and not state["console_revoke_pending"]:
+                action = action_for(scope.action, console_action, scope.risk)
+                now = time.time()
+                match = self.console_pregrants.match(action, console_source, scope.risk, now)
+                if match is not None:
+                    console_revision, rule = match
+                    check()
+                    grant = dict(id=rule["id"], scope=asdict(scope), duration="console_pregrant",
+                                 created=rule["created"], expires=rule["expires"], console_revision=console_revision,
+                                 console_source=console_source, console_action=action,
+                                 console_max_risk=rule["max_risk"], console_duration=rule["duration"])
+                    return self._allow(state, grant, operation, now)
             reusable = self._may_reuse(scope, state)
             if reusable:
                 now = time.time()
@@ -222,6 +259,9 @@ class ScopeStore:
             self._save(state)
         record = dict(time=_timestamp(now), grant_id=grant["id"], duration=grant["duration"],
                       operation=operation, **grant["scope"])
+        if grant["duration"] == "console_pregrant":
+            record.update({key: grant[key] for key in ("console_revision", "console_source", "console_action",
+                                                       "console_max_risk", "console_duration", "expires")})
         with self.audit.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(record, ensure_ascii=False) + "\n")
         return grant
@@ -251,6 +291,23 @@ class ScopeStore:
                         and self._trusted_sidekick_scope(Scope(**grant["scope"])))
         if not state["enabled"]:
             return False
+        if grant.get("duration") == "console_pregrant":
+            if state["console_revoke_pending"] or grant.get("revision") != state["revision"]:
+                return False
+            try:
+                scope = Scope(**grant["scope"])
+                action = action_for(scope.action, grant["console_action"], scope.risk)
+                if action is None or action != grant["console_action"]:
+                    return False
+                match = self.console_pregrants.match(action, grant["console_source"], scope.risk, time.time())
+                if match is None:
+                    return False
+                revision, rule = match
+                return (revision == grant["console_revision"] and rule["id"] == grant["id"]
+                        and rule["created"] == grant["created"] and rule["expires"] == grant["expires"]
+                        and rule["max_risk"] == grant["console_max_risk"] and rule["duration"] == grant["console_duration"])
+            except (KeyError, TypeError, ValueError):
+                return False
         # Persistent/session launch receipts lose validity on opt-out.
         saved_scope = grant["scope"]
         if (grant["duration"] != "once" and saved_scope.get("risk") == "L3"

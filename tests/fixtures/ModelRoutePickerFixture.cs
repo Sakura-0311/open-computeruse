@@ -46,7 +46,7 @@ namespace OpenComputerUseDesktop
                 var prefix = locale["model_connection.api_fallback"] + " · ";
                 var names = new [] { locale["model_connection.paired_agent"], prefix + "OpenAI",
                     prefix + "DeepSeek", prefix + "Alibaba Cloud", prefix + locale["model_connection.custom"],
-                    locale["model_connection.codex_route"], locale["dsh.route"] };
+                    locale["model_connection.codex_route"], locale["dsh.route"], locale["model_connection.acp_route"] };
                 foreach (var width in new[] { 560.0, 360.0 })
                 {
                     var picker = new ModelRoutePicker { ItemsSource = names, SelectedIndex = 0 };
@@ -59,7 +59,7 @@ namespace OpenComputerUseDesktop
                     var selection = (ISelectionProvider)peer.GetPattern(PatternInterface.Selection);
                     Assert(selection != null && !selection.CanSelectMultiple, "single selection accessible");
                     var entries = peer.GetChildren();
-                    Assert(entries.Count == 7, "seven accessible cards");
+                    Assert(entries.Count == 8, "eight accessible cards");
                     var first = (ListBoxItem)picker.ItemContainerGenerator.ContainerFromIndex(0);
                     var second = (ListBoxItem)picker.ItemContainerGenerator.ContainerFromIndex(1);
                     var xy1 = first.TranslatePoint(new Point(),picker);
@@ -104,8 +104,8 @@ namespace OpenComputerUseDesktop
                         Assert(picker.SelectedIndex == n && select.IsSelected, "same route index via selection peer");
                         Assert(((UIElement)item.Template.FindName("Dot", item)).Visibility == Visibility.Visible, "selected indicator is not color-only");
                     }
-                    Assert(callbacks == 6, "one callback per changed draft route");
-                    Assert(selection.GetSelection().Length == 1, "single selection after DSH");
+                    Assert(callbacks == 7, "one callback per changed draft route");
+                    Assert(selection.GetSelection().Length == 1, "single selection after ACP");
                 }
             }
             Console.WriteLine("PASS: " + count + " assertions across nine locales and two widths");

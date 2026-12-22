@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v3.8.0) — Schnellstartanleitung
+# Open Computer Use MCP (v3.9.0) — Schnellstartanleitung
 
 > Standardsprache dieses Pakets: **Deutsch (`de-DE`)** über `package-locale.json`. Sie können die Sprache jederzeit oben rechts in `Open Computer Use.exe` wechseln; Ihre Auswahl wird unter `%LOCALAPPDATA%\OpenComputerUse\` gespeichert.
 
@@ -21,6 +21,8 @@
   }
 }
 ```
+
+Lokale stdio-Vorabgenehmigungen gelten nur für die direkte Verbindung mit `--stdio --no-bridge`; der standardmäßige gemeinsame Hub (`--stdio`) verwendet weiterhin die normale Genehmigung.
 
 ## 2. Tunnel & OAuth 2.1
 
@@ -50,3 +52,7 @@ Ohne eigene Domain oder VPS erhalten Sie über Tailscale Funnel eine feste öffe
 Modus und Browser auswählen, Websites speichern, Native Host registrieren, Ordner `extension` laden und Dienst neu starten. Den Code erst nach der Verbindung eingeben. Passende Leserechte bleiben gültig. Jeden Klick einzeln bestätigen. Nach dem Schließen des Tabs erneut koppeln.
 
 `tool_profile = "gemini_v1_real_tab"` · `real_tab_allowed_origins = ["https://example.com"]` · Native Host
+
+## Sidekick: natives ACP (experimentell)
+
+Öffnen Sie die lokale Modellverbindung und wählen Sie ACP. OCU sucht schreibgeschützt nach geeigneten lokalen CLIs oder bekannten Node-Einstiegspunkten, ohne Agenten zu starten. Bei einem Treffer kann der Pfad ausgefüllt werden; wählen Sie bei mehreren Treffern selbst oder geben Sie den Pfad manuell an. Erkennung bedeutet weder Anmeldung noch Verbindung oder Berechtigung. Explizite Bestätigung und Verbindungstest sind weiterhin erforderlich.

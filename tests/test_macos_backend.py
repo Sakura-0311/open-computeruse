@@ -25,6 +25,7 @@ from open_computeruse.macos_backend import (
     pixel_to_logical_point,
     prune_ax_tree,
     recognize_text_from_image_bytes,
+    run_vision_ocr_self_test,
     rect_logical_to_pixels,
     sanitize_ax_node,
     vision_bbox_to_pixel_rect,
@@ -248,6 +249,8 @@ def test_mac_doctor_report_and_cli_exit_zero(capsys: pytest.CaptureFixture[str],
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Real Apple Vision / TCC checks require macOS")
 def test_macos_live_vision_ocr_and_permissions_non_crashing() -> None:
+    doctor_ocr = run_vision_ocr_self_test()
+    assert doctor_ocr["ok"], doctor_ocr
     status = check_macos_permissions()
     assert isinstance(status, TccPermissionStatus)
 
@@ -348,5 +351,5 @@ def test_macos_phase3_swiftpm_bundle_and_workflows_layout() -> None:
 
     release_wf = yaml.safe_load((repo_root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
     assert "build-macos" in release_wf["jobs"]
-    assert release_wf["jobs"]["build-macos"]["runs-on"] == "macos-latest"
+    assert release_wf["jobs"]["build-macos"]["runs-on"] == macos_ci["jobs"]["macos-verify"]["runs-on"] == "macos-15-intel"
     assert "build-macos" in release_wf["jobs"]["publish-github-release"]["needs"]

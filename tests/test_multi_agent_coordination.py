@@ -11,6 +11,8 @@ import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from fixture_cleanup import RetiringTemporaryDirectory
+from open_computeruse.worker_job import WorkerJob
 import threading
 import time
 import unittest
@@ -342,7 +344,7 @@ class MultiAgentCoordinationTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows-only path/COM/job-object semantics")
     def test_dual_stdio_subprocesses_share_single_hub_daemon(self):
-        with TemporaryDirectory() as tmp:
+        with RetiringTemporaryDirectory() as tmp:
             root = Path(tmp)
             runtime_path = root / "hub-runtime.json"
             state_dir = root / "state"
@@ -360,15 +362,51 @@ class MultiAgentCoordinationTests(unittest.TestCase):
             }
             env.pop("GEMINI_MCP_NO_HUB_BRIDGE", None)
 
+            job = WorkerJob()
+
             def launch_stdio():
-                return subprocess.Popen(
-                    [sys.executable, "-m", "open_computeruse", "--stdio"],
+                # A Windows venv redirector can spawn its real interpreter
+                # before we assign the launcher to a Job. The owned stdout
+                # pipe identifies that interpreter; it waits for a start byte
+                # before importing OCU or launching the shared daemon.
+                bootstrap = ("import os,runpy,sys; print(os.getpid(),flush=True); "
+                             "assert sys.stdin.buffer.read(1)==b'!'; "
+                             "runpy.run_module('open_computeruse',run_name='__main__')")
+                proc = subprocess.Popen(
+                    [sys.executable, "-c", bootstrap, "--stdio"],
                     cwd=str(root),
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     env=env,
                 )
+                try:
+                    job.add_handle(int(proc._handle))  # owned, exact launcher handle
+                    actual_pid = int(proc.stdout.readline().strip())
+                    if not job.contains(actual_pid):
+                        job.add_process(actual_pid)
+                    self.assertTrue(job.contains(actual_pid))
+                    proc.stdin.write(b"!")
+                    proc.stdin.flush()
+                    return proc
+                except BaseException:
+                    proc.kill()
+                    proc.wait(timeout=10)
+                    for stream in (proc.stdin, proc.stdout, proc.stderr):
+                        stream.close()
+                    raise
+
+            def close_stdio(proc):
+                if proc is None:
+                    return
+                try:
+                    if proc.stdin and not proc.stdin.closed:
+                        proc.stdin.close()
+                    proc.wait(timeout=10)
+                finally:
+                    for stream in (proc.stdin, proc.stdout, proc.stderr):
+                        if stream and not stream.closed:
+                            stream.close()
 
             def rpc(proc: subprocess.Popen, req_id: int, method: str, params: dict | None = None, *, notice: bool = False):
                 assert proc.stdin is not None and proc.stdout is not None
@@ -405,20 +443,22 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                 self.assertFalse(resp["result"].get("isError", False), f"{name} returned error: {resp}")
                 return json.loads(resp["result"]["content"][0]["text"])
 
-            daemon_pid: int | None = None
-            p1 = launch_stdio()
+            p1 = p2 = None
             try:
+                p1 = launch_stdio()
                 init_proc(p1, "codex-stdio")
                 self.assertTrue(runtime_path.is_file())
                 runtime_data = json.loads(runtime_path.read_text(encoding="utf-8"))
                 daemon_pid = int(runtime_data["pid"])
                 self.assertNotEqual(daemon_pid, p1.pid)
+                self.assertTrue(job.contains(daemon_pid), "fixture daemon must belong to the isolated Job")
 
                 p2 = launch_stdio()
                 try:
                     init_proc(p2, "claude-stdio")
                     runtime_data_2 = json.loads(runtime_path.read_text(encoding="utf-8"))
                     self.assertEqual(int(runtime_data_2["pid"]), daemon_pid)
+                    self.assertTrue(job.contains(daemon_pid))
 
                     call_tool(p1, 2, "agent_register", {"action": "register", "agent_id": "codex", "client_type": "codex"})
                     call_tool(p2, 2, "agent_register", {"action": "register", "agent_id": "claude", "client_type": "claude"})
@@ -442,21 +482,20 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                     self.assertEqual(inbox["messages"][0]["from_agent"], "codex")
                     self.assertEqual(inbox["messages"][0]["body"], "Ready for review")
                 finally:
-                    if p2.stdin and not p2.stdin.closed:
-                        p2.stdin.close()
-                    p2.wait(timeout=10)
+                    close_stdio(p2)
             finally:
-                if p1.stdin and not p1.stdin.closed:
-                    p1.stdin.close()
-                p1.wait(timeout=10)
-                if daemon_pid:
-                    import ctypes
-
-                    handle = ctypes.windll.kernel32.OpenProcess(0x00100000, False, daemon_pid)
-                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(daemon_pid)], capture_output=True)
-                    if handle:
-                        ctypes.windll.kernel32.WaitForSingleObject(handle, 5000)
-                        ctypes.windll.kernel32.CloseHandle(handle)
+                try:
+                    close_stdio(p1)
+                finally:
+                    # The detached daemon is intended to outlive a bridge in
+                    # production. For this fixture it must retire, including
+                    # all descendants, before deleting state or releasing the
+                    # port. Never kill a PID recovered from a file.
+                    try:
+                        job.terminate()
+                        self.assertTrue(job.wait_for_exit(10), "fixture Job failed to retire")
+                    finally:
+                        job.stop()
                 runtime_path.unlink(missing_ok=True)
 
     def test_oauth_client_switch_connections_no_self_lock_and_cross_client_mutex(self):

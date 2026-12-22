@@ -5,7 +5,7 @@ import ast
 import re
 import os
 import subprocess
-import tempfile
+from fixture_cleanup import RetiringTemporaryDirectory
 import pytest
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -16,7 +16,7 @@ def test_local_target_policy_fixture():
     csc=framework/"csc.exe"
     if os.name!="nt" or not csc.is_file():
         pytest.skip("Windows C# compiler unavailable")
-    with tempfile.TemporaryDirectory() as tmp:
+    with RetiringTemporaryDirectory() as tmp:
         exe=Path(tmp)/"auto-target.exe"
         references=[framework/"WPF"/x for x in ("WindowsBase.dll","PresentationCore.dll","PresentationFramework.dll")]
         run=subprocess.run([str(csc),"/nologo","/target:exe","/langversion:5","/codepage:65001",

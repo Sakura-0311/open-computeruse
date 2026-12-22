@@ -5,7 +5,7 @@
   },
   "install": {
     "title": "Installa Open Computer Use",
-    "download": "Scaricare Sakura-0311/open-computeruse v3.8.0 ufficiale ({asset})? Download gratuito; costi del modello/sistema separati. Destinazione: {target}. Non disponibile prima della pubblicazione. Installazioni e permessi esistenti invariati. Puoi annullare ora o dopo la verifica; durante il download non c'è un pulsante di annullamento.",
+    "download": "Scaricare Sakura-0311/open-computeruse v3.9.0 ufficiale ({asset})? Download gratuito; costi del modello/sistema separati. Destinazione: {target}. Non disponibile prima della pubblicazione. Installazioni e permessi esistenti invariati. Puoi annullare ora o dopo la verifica; durante il download non c'è un pulsante di annullamento.",
     "launch": "Checksum e versione verificati. Aprire la console ufficiale da {target}? La configurazione iniziale avviene in OCU. Nessuna elevazione o accesso completo automatico.",
     "already_installed": "Installazione o cartella di destinazione già presente. Nessuna modifica.",
     "launch_failed": "Installazione verificata salvata in {target}, ma la console non si è aperta. Apri manualmente Open Computer Use.exe; non verrà sovrascritto.",
@@ -18,6 +18,6 @@
     "size_limit": "Limite di dimensione superato.",
     "checksum_invalid": "Checksum o file di controllo non valido.",
     "unsafe_zip": "Archivio non sicuro rifiutato.",
-    "version_invalid": "La versione dell’eseguibile non è 3.8.0."
+    "version_invalid": "La versione dell’eseguibile non è 3.9.0."
   }
 }

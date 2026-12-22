@@ -559,6 +559,8 @@ class Step:
         now = time.monotonic()
         if self.controls.stopped.is_set() or self.controls.paused.is_set() or self.controls.cancelled.is_set():
             self.cancel("stopped")
+        elif self.planner is not None and self.planner.valid_for(self) is False:
+            self.cancel("disconnected")
         elif now - self.heartbeat > 4:
             self.cancel("disconnected")
         elif (self.takeover_pause or self._guide_pending is not None) and self.monitor and self.monitor.interrupted.is_set():
@@ -1011,7 +1013,7 @@ class TextSteps:
         task, op = body.get("task"), body.get("op")
         if not isinstance(op, str):
             return {"state": "invalid"}
-        if op in {"connect", "inbox", "decline", "request", "collect", "propose", "receipt"}:
+        if op in {"connect", "inbox", "decline", "request", "collect", "propose", "receipt", "revoke", "disconnect"}:
             return self.planners.handle(op, body)
         if op == "peek":
             return await self._peek(body)
