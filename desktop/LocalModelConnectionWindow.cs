@@ -40,7 +40,9 @@ namespace OpenComputerUseDesktop
         private string acpDraftExecutable, acpDraftNode;
         private bool acpDraftLocked, acpDraftAutoFilled;
         private Task<List<AcpDiscovery.Candidate>> acpDiscoveryWorker;
-        private readonly Func<string, List<AcpDiscovery.Candidate>> findAcp;
+        private CancellationTokenSource acpDiscoveryCancellation;
+        private readonly Func<string, CancellationToken, List<AcpDiscovery.Candidate>> findAcp;
+        private readonly Func<CancellationToken, List<AcpDiscovery.Candidate>> findAllAcp;
         private bool setupAvailable;
         private CheckBox nativeConsent;
         private bool loadingConsent;
@@ -52,9 +54,16 @@ namespace OpenComputerUseDesktop
         private readonly ModelProbeRevision modelProbe = new ModelProbeRevision();
         private static string T(string key) { return I18n.T("model_connection." + key); }
         internal static readonly string[] DefaultEndpoints = new[] { "", "https://api.openai.com/v1/chat/completions", "https://api.deepseek.com/chat/completions", "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions", "" };
-        internal LocalModelConnectionWindow(Window owner, IEnumerable<AgentPlannerCapability> agents = null, string runtimeRoot = null, Func<string, List<AcpDiscovery.Candidate>> discoverAcp = null)
+        internal LocalModelConnectionWindow(Window owner, IEnumerable<AgentPlannerCapability> agents = null, string runtimeRoot = null, Func<string, CancellationToken, List<AcpDiscovery.Candidate>> discoverAcp = null, Func<CancellationToken, List<AcpDiscovery.Candidate>> discoverAllAcp = null)
         {
-            findAcp = discoverAcp ?? new Func<string, List<AcpDiscovery.Candidate>>(AcpDiscovery.Find);
+            findAcp = discoverAcp ?? (discoverAllAcp == null
+                ? new Func<string, CancellationToken, List<AcpDiscovery.Candidate>>(AcpDiscovery.Find)
+                : new Func<string, CancellationToken, List<AcpDiscovery.Candidate>>((kind, token) => discoverAllAcp(token).FindAll(candidate => candidate.Kind == kind)));
+            // An injected per-vendor discovery must never fall through to
+            // real filesystem discovery during a synthetic all-vendor test.
+            findAllAcp = discoverAllAcp ?? (discoverAcp == null
+                ? new Func<CancellationToken, List<AcpDiscovery.Candidate>>(AcpDiscovery.FindAll)
+                : new Func<CancellationToken, List<AcpDiscovery.Candidate>>(token => { var rows = new List<AcpDiscovery.Candidate>(); foreach (string kind in acpKinds) if (kind != "custom") { token.ThrowIfCancellationRequested(); rows.AddRange(findAcp(kind, token)); } token.ThrowIfCancellationRequested(); return rows; }));
             Owner = owner; Title = T("title"); ShowInTaskbar = false; WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Width = Math.Min(600, SystemParameters.WorkArea.Width - 24); MaxHeight = SystemParameters.WorkArea.Height - 24; SizeToContent = SizeToContent.Height;
             Background = Paint.Brush("#F3F1E8"); Foreground = Paint.Brush("#1E322B");
@@ -408,8 +417,17 @@ namespace OpenComputerUseDesktop
         }
         private void CancelAcpDiscovery()
         {
-            ++acpDiscoveryRevision; acpCandidates.Items.Clear(); acpDiscoveryStatus.Text = "";
+            ++acpDiscoveryRevision;
+            var cancellation = acpDiscoveryCancellation; acpDiscoveryCancellation = null;
+            if (cancellation != null) CancelScanToken(cancellation);
+            acpCandidates.Items.Clear(); acpDiscoveryStatus.Text = "";
             UpdateAcpDiscoveryControls();
+        }
+        private static void CancelScanToken(CancellationTokenSource cancellation)
+        {
+            // The background completion owns disposal. A simultaneous
+            // completion may have disposed the token immediately before cancel.
+            lock (cancellation) { try { cancellation.Cancel(); } catch (ObjectDisposedException) { } }
         }
         private void AcpPathEdited()
         {
@@ -443,7 +461,7 @@ namespace OpenComputerUseDesktop
             CancelAcpDiscovery(); int revision = acpDiscoveryRevision;
             int selected = acpKind.SelectedIndex;
             if (selected >= 0 && acpKinds[selected] == "custom") { acpDiscoveryStatus.Text = T("acp_discover_none"); return; }
-            var kinds = selected >= 0 ? new[] { acpKinds[selected] } : Array.FindAll(acpKinds, kind => kind != "custom");
+            string requestedKind = selected >= 0 ? acpKinds[selected] : null;
             acpDiscoveryStatus.Text = T("acp_discover_scanning");
             try
             {
@@ -456,25 +474,24 @@ namespace OpenComputerUseDesktop
                     { if (CanPublishAcp(revision)) acpDiscoveryStatus.Text = T("acp_discover_failed"); return; }
                 }
                 if (!CanPublishAcp(revision)) return;
-                var worker = Task.Run(() =>
-                {
-                    var found = new List<AcpDiscovery.Candidate>();
-                    foreach (string kind in kinds) found.AddRange(findAcp(kind));
-                    return found;
-                });
+                var cancellation = new CancellationTokenSource(); acpDiscoveryCancellation = cancellation;
+                var token = cancellation.Token;
+                var worker = Task.Run(() => requestedKind == null ? findAllAcp(token) : findAcp(requestedKind, token), token);
                 acpDiscoveryWorker = worker;
-                // Observe a late fault after a timed-out scan; never surface it on UI.
-                worker.ContinueWith(t => { GC.KeepAlive(t.Exception); }, TaskContinuationOptions.OnlyOnFaulted);
+                // Observe all terminal states even when the UI discarded the
+                // scan. Only completion disposes its token, never a new scan.
+                worker.ContinueWith(t => { GC.KeepAlive(t.Exception); lock (cancellation) { cancellation.Dispose(); } }, TaskScheduler.Default);
                 if (await Task.WhenAny(worker, Task.Delay(5000)) != worker)
-                { if (CanPublishAcp(revision)) acpDiscoveryStatus.Text = T("acp_discover_failed"); return; }
+                { CancelScanToken(cancellation); if (CanPublishAcp(revision)) acpDiscoveryStatus.Text = T("acp_discover_failed"); return; }
                 var candidates = await worker;
                 if (!CanPublishAcp(revision)) return;
                 foreach (var candidate in candidates)
                 {
                     int kind = Array.IndexOf(acpKinds, candidate.Kind);
                     if (kind < 0 || candidate.Kind == "custom" || (selected >= 0 && kind != selected)) continue;
+                    string sourceKey = candidate.Source == "path" ? "acp_discover_source_path" : candidate.Source == "known-install" ? "acp_discover_source_known" : candidate.Source == "node-package" ? "acp_discover_source_node" : "acp_discover_source_unknown";
                     acpCandidates.Items.Add(new ListBoxItem { Tag = candidate,
-                        Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Convert.ToString(acpKind.Items[kind]) + " · " + candidate.Source + "\n" + candidate.Executable + (String.IsNullOrEmpty(candidate.NodeExecutable) ? "" : "\nNode: " + candidate.NodeExecutable) } });
+                        Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Convert.ToString(acpKind.Items[kind]) + " · " + T(sourceKey) + "\n" + candidate.Executable + (String.IsNullOrEmpty(candidate.NodeExecutable) ? "" : "\nNode: " + candidate.NodeExecutable) } });
                 }
                 if (AcpHasPath() || acpPathLocked) acpDiscoveryStatus.Text = T("acp_discover_preserve");
                 else if (acpCandidates.Items.Count == 1) ApplyAcpCandidate((AcpDiscovery.Candidate)((ListBoxItem)acpCandidates.Items[0]).Tag, false);

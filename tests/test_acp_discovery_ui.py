@@ -18,7 +18,14 @@ class AcpDiscoveryUiTests(unittest.TestCase):
         self.assertIn("Task.Run", scan)
         self.assertIn("Task.WhenAny(worker, Task.Delay(5000))", scan)
         self.assertIn("CanPublishAcp(revision)", scan)
-        self.assertIn('kind != "custom"', scan)
+        self.assertIn('candidate.Kind == "custom"', scan)
+        self.assertIn("findAllAcp(token) : findAcp(requestedKind, token)", scan)
+        self.assertIn("CancelScanToken(cancellation)", scan)
+        self.assertIn("CancellationTokenSource()", scan)
+        self.assertIn("cancellation.Dispose()", scan)
+        self.assertIn("TaskScheduler.Default", scan)
+        self.assertIn("discoverAcp == null", source)
+        self.assertIn("AcpDiscovery.FindAll", source)
         self.assertIn("acpCandidates.Items.Count == 1", scan)
         self.assertIn("revision == acpDiscoveryRevision", scan)
         for denied in ("SaveAcpLocal", "TestConnection", "Process.Start", "MessageBox.Show"):
@@ -37,7 +44,7 @@ class AcpDiscoveryUiTests(unittest.TestCase):
     def test_discovery_text_in_nine_languages(self):
         source = (ROOT / "desktop/LocalModelConnectionWindow.cs").read_text(encoding="utf-8")
         keys = {"model_connection." + key for key in re.findall(r'T\("(acp_discover[^"]*)"\)', source)}
-        keys.update({"model_connection.acp_discover_none", "model_connection.acp_discover_multiple"})
+        keys.update({"model_connection.acp_discover_none", "model_connection.acp_discover_multiple", *("model_connection.acp_discover_source_" + name for name in ("path", "known", "node", "unknown"))})
         locales = list((ROOT / "desktop/locales").glob("*.json"))
         self.assertEqual(len(locales), 9)
         for file in locales:
