@@ -438,7 +438,7 @@ namespace OpenComputerUseDesktop
         private void RefreshAcpPathStatus()
         {
             if (AcpHasPath() || acpPathLocked) acpDiscoveryStatus.Text = T("acp_discover_preserve");
-            else if (acpCandidates.Items.Count > 0) acpDiscoveryStatus.Text = T(acpCandidates.Items.Count == 1 ? "acp_discover_found" : "acp_discover_multiple");
+            else if (acpCandidates.Items.Count > 0) { int valid = 0; foreach (ListBoxItem row in acpCandidates.Items) if (!((AcpDiscovery.Candidate)row.Tag).Blocked) valid++; acpDiscoveryStatus.Text = T(valid == 0 ? "acp_discover_blocked_only" : valid == 1 ? "acp_discover_found" : "acp_discover_multiple"); }
             else acpDiscoveryStatus.Text = "";
             UpdateAcpDiscoveryControls();
         }
