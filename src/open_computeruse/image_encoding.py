@@ -1,6 +1,8 @@
 """Encode a captured PNG for transport without changing the stored observation."""
 
+from contextlib import nullcontext
 from io import BytesIO
+import os
 from typing import Any, Literal
 
 from .phase_timing import capture_phase
@@ -19,6 +21,10 @@ def _load_pil_image():
 ScreenshotFormat = Literal["png", "webp", "jpeg"]
 DEFAULT_IMAGE_QUALITY = 80
 DEFAULT_IMAGE_MAX_EDGE = 1280
+
+# Experimental, local-only opt-in. Do not change the auto codec selection.
+_LARGE_FRAME_PIXELS = 4_000_000
+_LARGE_FRAME_ENV = "OCU_LARGE_FRAME_THUMBNAIL"
 
 
 def encode_capture(
@@ -47,7 +53,18 @@ def encode_capture_auto(
                 return webp, source.size, "webp"
             return data, source.size, "png"
 
-        with source.copy() as image:
+        inplace = (
+            os.environ.get(_LARGE_FRAME_ENV) == "1"
+            and source.width * source.height >= _LARGE_FRAME_PIXELS
+            and not getattr(source, "is_animated", False)
+        )
+        if inplace:
+            # Match copy()'s decode-before-resize timing boundary, but avoid
+            # keeping a second full raster. thumbnail() retains Pillow defaults.
+            source.load()
+        with (nullcontext(source) if inplace else source.copy()) as image:
+            orig_mode = source.mode
+            orig_transparency = "transparency" in source.info
             with capture_phase("transport_resize"):
                 image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
             size = image.size
@@ -57,13 +74,18 @@ def encode_capture_auto(
         # Antialiasing can make a dense, low-color screenshot less compressible
         # than its capture. Test one indexed PNG candidate that keeps the colors
         # of the nearest-sampled pixels without quantizing arbitrary color images.
-        if min(len(webp), len(png)) > len(data) and source.mode in {"RGB", "L"} and "transparency" not in source.info:
-            with source.resize(size, Image.Resampling.NEAREST) as sampled:
-                if sampled.getcolors(maxcolors=256) is not None:
-                    with sampled.convert("P", palette=Image.Palette.ADAPTIVE, dither=Image.Dither.NONE) as indexed:
-                        compact = _encode_image(indexed, "png", quality)
-                    if len(compact) < len(png):
-                        png = compact
+        if min(len(webp), len(png)) > len(data) and orig_mode in {"RGB", "L"} and not orig_transparency:
+            if inplace:
+                # The original pixel grid is needed for nearest sampling. Reopen
+                # the unchanged bytes only on this uncommon fallback path.
+                source.close()
+            with (Image.open(BytesIO(data), formats=["PNG"]) if inplace else nullcontext(source)) as orig:
+                with orig.resize(size, Image.Resampling.NEAREST) as sampled:
+                    if sampled.getcolors(maxcolors=256) is not None:
+                        with sampled.convert("P", palette=Image.Palette.ADAPTIVE, dither=Image.Dither.NONE) as indexed:
+                            compact = _encode_image(indexed, "png", quality)
+                        if len(compact) < len(png):
+                            png = compact
         if len(webp) < len(png):
             return webp, size, "webp"
         return png, size, "png"

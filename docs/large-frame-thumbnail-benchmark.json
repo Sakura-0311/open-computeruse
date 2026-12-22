@@ -1,0 +1,529 @@
+{
+  "pillow": "13.0.0",
+  "interleaved_reps": 7,
+  "windows_memory_reps_per_arm": 2,
+  "fixtures": [
+    {
+      "shape": [
+        1920,
+        1080
+      ],
+      "kind": "flat",
+      "input_bytes": 8789,
+      "output_bytes": 7363,
+      "format": "png",
+      "sha256": "4764a6dc9c00ca8a84cb7fa024d1b04ee4ddf3407cfdc5a925f50d29e6fe3406",
+      "default_wall_ms": {
+        "p50": 72.835,
+        "p95": 124.54,
+        "samples": [
+          124.54,
+          67.905,
+          106.517,
+          72.835,
+          86.307,
+          68.635,
+          67.772
+        ]
+      },
+      "optin_wall_ms": {
+        "p50": 78.028,
+        "p95": 126.037,
+        "samples": [
+          72.873,
+          60.553,
+          126.037,
+          117.21,
+          73.916,
+          99.942,
+          78.028
+        ]
+      },
+      "default_resize_ms": {
+        "p50": 31.199,
+        "p95": 52.305,
+        "samples": [
+          52.305,
+          25.855,
+          34.655,
+          31.199,
+          33.932,
+          26.65,
+          28.828
+        ]
+      },
+      "optin_resize_ms": {
+        "p50": 32.928,
+        "p95": 59.838,
+        "samples": [
+          32.928,
+          24.936,
+          59.838,
+          41.937,
+          26.878,
+          48.635,
+          25.876
+        ]
+      }
+    },
+    {
+      "shape": [
+        1920,
+        1080
+      ],
+      "kind": "text",
+      "input_bytes": 16558,
+      "output_bytes": 1065,
+      "format": "png",
+      "sha256": "8f962b078447a07be4014837d6fa1e66dd35d5ec5b5cf0f2eda3331ee04d9707",
+      "default_wall_ms": {
+        "p50": 135.752,
+        "p95": 213.139,
+        "samples": [
+          213.139,
+          162.131,
+          138.458,
+          113.569,
+          135.752,
+          121.392,
+          125.167
+        ]
+      },
+      "optin_wall_ms": {
+        "p50": 142.599,
+        "p95": 192.509,
+        "samples": [
+          192.509,
+          188.111,
+          171.501,
+          125.483,
+          131.834,
+          120.681,
+          142.599
+        ]
+      },
+      "default_resize_ms": {
+        "p50": 27.077,
+        "p95": 53.691,
+        "samples": [
+          34.637,
+          53.691,
+          27.077,
+          25.793,
+          26.954,
+          25.429,
+          30.948
+        ]
+      },
+      "optin_resize_ms": {
+        "p50": 28.961,
+        "p95": 43.06,
+        "samples": [
+          40.015,
+          37.294,
+          26.232,
+          25.142,
+          27.681,
+          28.961,
+          43.06
+        ]
+      },
+      "default_windows_memory": [
+        {
+          "wall_ms": 345.43369998573326,
+          "phases": {
+            "transport_resize_ms": 26.13,
+            "transport_webp_encode_ms": 224.731,
+            "transport_png_encode_ms": 18.221
+          },
+          "bytes": 1065,
+          "sha256": "8f962b078447a07be4014837d6fa1e66dd35d5ec5b5cf0f2eda3331ee04d9707",
+          "size": [
+            1280,
+            720
+          ],
+          "format": "png",
+          "pre_peak_mib": 28.734,
+          "post_peak_mib": 51.812
+        },
+        {
+          "wall_ms": 298.5415000002831,
+          "phases": {
+            "transport_resize_ms": 27.827,
+            "transport_webp_encode_ms": 164.737,
+            "transport_png_encode_ms": 14.695
+          },
+          "bytes": 1065,
+          "sha256": "8f962b078447a07be4014837d6fa1e66dd35d5ec5b5cf0f2eda3331ee04d9707",
+          "size": [
+            1280,
+            720
+          ],
+          "format": "png",
+          "pre_peak_mib": 29.137,
+          "post_peak_mib": 52.605
+        }
+      ],
+      "optin_windows_memory": [
+        {
+          "wall_ms": 319.88900000578724,
+          "phases": {
+            "transport_resize_ms": 24.708,
+            "transport_webp_encode_ms": 193.588,
+            "transport_png_encode_ms": 18.922
+          },
+          "bytes": 1065,
+          "sha256": "8f962b078447a07be4014837d6fa1e66dd35d5ec5b5cf0f2eda3331ee04d9707",
+          "size": [
+            1280,
+            720
+          ],
+          "format": "png",
+          "pre_peak_mib": 29.348,
+          "post_peak_mib": 52.434
+        },
+        {
+          "wall_ms": 328.5211000038544,
+          "phases": {
+            "transport_resize_ms": 29.735,
+            "transport_webp_encode_ms": 190.964,
+            "transport_png_encode_ms": 18.197
+          },
+          "bytes": 1065,
+          "sha256": "8f962b078447a07be4014837d6fa1e66dd35d5ec5b5cf0f2eda3331ee04d9707",
+          "size": [
+            1280,
+            720
+          ],
+          "format": "png",
+          "pre_peak_mib": 28.984,
+          "post_peak_mib": 52.668
+        }
+      ]
+    },
+    {
+      "shape": [
+        1920,
+        1080
+      ],
+      "kind": "dense",
+      "input_bytes": 471171,
+      "output_bytes": 513268,
+      "format": "webp",
+      "sha256": "910c47d7cddafc7b0d7e133f71cb43de942741f6cfc567e071e09c598e548f7d",
+      "default_wall_ms": {
+        "p50": 153.581,
+        "p95": 157.835,
+        "samples": [
+          150.064,
+          149.138,
+          157.835,
+          155.502,
+          150.54,
+          157.691,
+          153.581
+        ]
+      },
+      "optin_wall_ms": {
+        "p50": 153.013,
+        "p95": 155.996,
+        "samples": [
+          152.881,
+          153.013,
+          155.229,
+          150.467,
+          148.692,
+          155.267,
+          155.996
+        ]
+      },
+      "default_resize_ms": {
+        "p50": 26.526,
+        "p95": 28.706,
+        "samples": [
+          25.659,
+          26.417,
+          28.706,
+          27.071,
+          26.447,
+          26.526,
+          27.515
+        ]
+      },
+      "optin_resize_ms": {
+        "p50": 26.816,
+        "p95": 27.345,
+        "samples": [
+          27.345,
+          25.21,
+          26.816,
+          27.106,
+          25.488,
+          26.884,
+          26.781
+        ]
+      }
+    },
+    {
+      "shape": [
+        3840,
+        2160
+      ],
+      "kind": "text",
+      "input_bytes": 59060,
+      "output_bytes": 41354,
+      "format": "png",
+      "sha256": "c42b6ff1c38b02c41014165df10101e81446b130f1189f02ce57a33cc6470f66",
+      "default_wall_ms": {
+        "p50": 188.801,
+        "p95": 192.452,
+        "samples": [
+          188.801,
+          189.497,
+          190.484,
+          192.452,
+          188.526,
+          181.754,
+          184.33
+        ]
+      },
+      "optin_wall_ms": {
+        "p50": 172.917,
+        "p95": 180.158,
+        "samples": [
+          173.423,
+          172.351,
+          174.939,
+          170.389,
+          169.347,
+          172.917,
+          180.158
+        ]
+      },
+      "default_resize_ms": {
+        "p50": 71.395,
+        "p95": 75.416,
+        "samples": [
+          69.65,
+          72.599,
+          71.395,
+          71.686,
+          75.416,
+          67.543,
+          69.211
+        ]
+      },
+      "optin_resize_ms": {
+        "p50": 70.332,
+        "p95": 71.515,
+        "samples": [
+          70.743,
+          70.989,
+          69.192,
+          70.332,
+          68.255,
+          69.944,
+          71.515
+        ]
+      }
+    },
+    {
+      "shape": [
+        3840,
+        2160
+      ],
+      "kind": "dense",
+      "input_bytes": 1057260,
+      "output_bytes": 275527,
+      "format": "png",
+      "sha256": "1df03987c7be8178c1147da9a62c05102590c38902ee6badf3f6a83cd4a9ad51",
+      "default_wall_ms": {
+        "p50": 194.583,
+        "p95": 217.122,
+        "samples": [
+          191.807,
+          194.583,
+          189.629,
+          217.122,
+          212.311,
+          189.687,
+          195.96
+        ]
+      },
+      "optin_wall_ms": {
+        "p50": 187.557,
+        "p95": 198.572,
+        "samples": [
+          180.176,
+          175.93,
+          197.601,
+          187.557,
+          191.674,
+          198.572,
+          176.17
+        ]
+      },
+      "default_resize_ms": {
+        "p50": 69.254,
+        "p95": 87.776,
+        "samples": [
+          68.061,
+          67.609,
+          67.77,
+          87.776,
+          74.905,
+          69.254,
+          69.346
+        ]
+      },
+      "optin_resize_ms": {
+        "p50": 72.415,
+        "p95": 78.933,
+        "samples": [
+          67.248,
+          67.856,
+          78.933,
+          73.467,
+          72.415,
+          75.001,
+          67.696
+        ]
+      },
+      "default_windows_memory": [
+        {
+          "wall_ms": 384.9107999994885,
+          "phases": {
+            "transport_resize_ms": 74.154,
+            "transport_webp_encode_ms": 178.911,
+            "transport_png_encode_ms": 18.458
+          },
+          "bytes": 275527,
+          "sha256": "1df03987c7be8178c1147da9a62c05102590c38902ee6badf3f6a83cd4a9ad51",
+          "size": [
+            1280,
+            720
+          ],
+          "format": "png",
+          "pre_peak_mib": 29.406,
+          "post_peak_mib": 105.0
+        },
+        {
+          "wall_ms": 357.7577999967616,
+          "phases": {
+            "transport_resize_ms": 72.41,
+            "transport_webp_encode_ms": 180.445,
+            "transport_png_encode_ms": 17.28
+          },
+          "bytes": 275527,
+          "sha256": "1df03987c7be8178c1147da9a62c05102590c38902ee6badf3f6a83cd4a9ad51",
+          "size": [
+            1280,
+            720
+          ],
+          "format": "png",
+          "pre_peak_mib": 28.703,
+          "post_peak_mib": 105.0
+        }
+      ],
+      "optin_windows_memory": [
+        {
+          "wall_ms": 346.199899999192,
+          "phases": {
+            "transport_resize_ms": 69.562,
+            "transport_webp_encode_ms": 179.063,
+            "transport_png_encode_ms": 16.889
+          },
+          "bytes": 275527,
+          "sha256": "1df03987c7be8178c1147da9a62c05102590c38902ee6badf3f6a83cd4a9ad51",
+          "size": [
+            1280,
+            720
+          ],
+          "format": "png",
+          "pre_peak_mib": 28.996,
+          "post_peak_mib": 73.297
+        },
+        {
+          "wall_ms": 331.69800000905525,
+          "phases": {
+            "transport_resize_ms": 66.88,
+            "transport_webp_encode_ms": 177.455,
+            "transport_png_encode_ms": 17.553
+          },
+          "bytes": 275527,
+          "sha256": "1df03987c7be8178c1147da9a62c05102590c38902ee6badf3f6a83cd4a9ad51",
+          "size": [
+            1280,
+            720
+          ],
+          "format": "png",
+          "pre_peak_mib": 29.145,
+          "post_peak_mib": 73.434
+        }
+      ]
+    },
+    {
+      "shape": [
+        1281,
+        720
+      ],
+      "kind": "flat",
+      "input_bytes": 4453,
+      "output_bytes": 431,
+      "format": "png",
+      "sha256": "9527bf67a22eccdfb8086f6b1295b6ff11c084a5cfc676a6a358c5e6fba85fcf",
+      "default_wall_ms": {
+        "p50": 68.545,
+        "p95": 78.965,
+        "samples": [
+          67.826,
+          69.76,
+          78.965,
+          74.888,
+          67.051,
+          68.545,
+          65.105
+        ]
+      },
+      "optin_wall_ms": {
+        "p50": 65.075,
+        "p95": 73.057,
+        "samples": [
+          65.03,
+          65.075,
+          73.057,
+          64.006,
+          68.338,
+          68.353,
+          64.81
+        ]
+      },
+      "default_resize_ms": {
+        "p50": 15.088,
+        "p95": 16.63,
+        "samples": [
+          15.781,
+          15.088,
+          16.63,
+          13.867,
+          15.186,
+          14.996,
+          14.302
+        ]
+      },
+      "optin_resize_ms": {
+        "p50": 14.518,
+        "p95": 16.326,
+        "samples": [
+          14.046,
+          14.697,
+          15.923,
+          14.305,
+          14.518,
+          16.326,
+          14.443
+        ]
+      }
+    }
+  ]
+}
