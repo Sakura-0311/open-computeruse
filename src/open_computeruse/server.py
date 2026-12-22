@@ -350,7 +350,7 @@ class BearerGate:
                  admin_cancel_dispatches_handler=None, admin_public_url_handler=None,
                  admin_tunnel_extension_handler=None,
                  admin_custom_domain_handler=None,
-                 admin_emergency_stop_handler=None,
+                 admin_emergency_stop_handler=None, admin_emergency_latch_handler=None,
                  admin_swarm_pause_handler=None,
                  admin_tokens_handler=None, text_steps=None,
                  full_access_tokens=None,
@@ -387,6 +387,7 @@ class BearerGate:
         self.admin_tunnel_extension_handler = admin_tunnel_extension_handler
         self.admin_custom_domain_handler = admin_custom_domain_handler
         self.admin_emergency_stop_handler = admin_emergency_stop_handler
+        self.admin_emergency_latch_handler = admin_emergency_latch_handler
         self.admin_swarm_pause_handler = admin_swarm_pause_handler
         self.admin_tokens_handler = admin_tokens_handler
         self.text_steps = text_steps
@@ -804,12 +805,15 @@ class BearerGate:
                 await JSONResponse(payload)(scope, receive, send)
                 return
             if scope["path"] == "/_hub/admin/emergency-stop":
-                payload = (
-                    self.admin_emergency_stop_handler()
-                    if self.admin_emergency_stop_handler
-                    else {"ok": True, "emergency_stopped": True}
-                )
-                await JSONResponse(payload)(scope, receive, send)
+                if self.admin_emergency_stop_handler is None:
+                    await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404)(scope, receive, send)
+                    return
+                if self.admin_emergency_latch_handler is not None:
+                    self.admin_emergency_latch_handler()
+                # A confirmed local stop command is deliberately effective even
+                # if the client disconnects before the durable receipt arrives.
+                payload = await asyncio.shield(asyncio.to_thread(self.admin_emergency_stop_handler))
+                await JSONResponse(payload, status_code=200 if payload.get("ok") is True else 503)(scope, receive, send)
                 return
             if scope["path"] in {"/_hub/admin/swarm/pause", "/_hub/admin/swarm/resume"}:
                 paused = scope["path"].endswith("/pause")
@@ -2938,9 +2942,11 @@ def _build_mcp_server(
 
     @register()
     async def emergency_stop(ctx: Context) -> dict[str, Any]:
-        controls.stop()
-        state.audit("emergency_stop", "L0", "success", 0)
-        return {"stopped": True, "coordination": coordination_public_summary(ctx, controls.hub.summary())}
+        controls.latch_stop()
+        receipt = await asyncio.shield(asyncio.to_thread(controls.stop))
+        state.audit("emergency_stop", "L0", "success" if receipt["ok"] else "error", 0)
+        return {"stopped": receipt["local_stopped"], **receipt,
+                "coordination": coordination_public_summary(ctx, controls.hub.summary())}
 
     @register()
     async def agent_register(
@@ -4130,9 +4136,9 @@ def create_app(
         controls.full_access_oauth = oauth
         # Esc hotkey and the admin endpoint both end in controls.stop();
         # persisted Full Access credentials must not survive either.
-        controls.add_emergency_stop_listener(oauth.revoke_all_sessions)
+        controls.add_emergency_durable_listener("oauth_revoke", oauth.revoke_all_sessions)
         if full_access_tokens is not None:
-            controls.add_emergency_stop_listener(lambda: full_access_tokens.set_remote_switch(False))
+            controls.add_emergency_durable_listener("remote_close", full_access_tokens.emergency_close)
         if not persist_full_tokens:
             # Setting switched off: remove anything stored while it was on.
             oauth.purge_persisted_refresh_tokens()
@@ -4147,6 +4153,7 @@ def create_app(
             "tunnel_extension": controls.tunnel_extension_status(),
             "custom_domain": load_custom_domain_config(),
             "oauth_authorization": oauth.authorization_progress(),
+            "emergency_stop_receipt": controls.emergency_stop_receipt() if controls.stopped.is_set() else None,
         }
         if full_access_tokens is not None:
             try:
@@ -4178,19 +4185,34 @@ def create_app(
         return {"ok": True, "swarm_paused": paused, "coordination": coord}
 
     def admin_emergency_stop() -> dict[str, Any]:
-        prior_locks = int(controls.hub.summary().get("lock_count", 0))
-        controls.stop()
-        after_released = controls.hub.release_all_locks()
-        released = max(prior_locks, after_released)
-        canceled = controls.dispatcher.stop_all(reason="admin_emergency_stop")
-        state.audit("hub_emergency_stop", "L0", "success", 0, detail=f"released={released},canceled={canceled}")
+        # Do not let an ancillary coordination read prevent the durable stop.
+        prior_locks = 0
+        try:
+            prior_locks = int(controls.hub.summary().get("lock_count", 0))
+        except Exception:
+            pass
+        receipt = controls.stop()
+        released = canceled = 0
+        coord = extension = None
+        try:
+            released = max(prior_locks, controls.hub.release_all_locks())
+            canceled = controls.dispatcher.stop_all(reason="admin_emergency_stop")
+            coord = controls.hub.summary()
+            extension = controls.tunnel_extension_status()
+        except Exception:
+            receipt["ok"] = False
+        try:
+            state.audit("hub_emergency_stop", "L0", "success" if receipt["ok"] else "error", 0,
+                        detail=f"released={released},canceled={canceled}")
+        except Exception:
+            receipt["ok"] = False
         return {
-            "ok": True,
-            "emergency_stopped": True,
+            **receipt,
+            "emergency_stopped": receipt["local_stopped"],
             "released": released,
             "canceled": canceled,
-            "coordination": controls.hub.summary(),
-            "tunnel_extension": controls.tunnel_extension_status(),
+            "coordination": coord,
+            "tunnel_extension": extension,
         }
 
     gate: BearerGate | None = None
@@ -4402,7 +4424,7 @@ def create_app(
         admin_public_url_handler=admin_public_url,
         admin_tunnel_extension_handler=admin_tunnel_extension,
         admin_custom_domain_handler=admin_custom_domain,
-        admin_emergency_stop_handler=admin_emergency_stop,
+        admin_emergency_stop_handler=admin_emergency_stop, admin_emergency_latch_handler=controls.latch_stop,
         admin_swarm_pause_handler=admin_swarm_pause,
         admin_tokens_handler=admin_tokens,
         full_access_tokens=full_access_tokens,

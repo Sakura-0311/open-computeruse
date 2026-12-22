@@ -206,6 +206,7 @@ class FullAccessTokenStore:
         self._keychain_read_ok = False
         self._lock = _process_lock(self.state_dir)
         self._disk_lock_depth = 0
+        self._emergency_closed = threading.Event()
         self._tokens: dict[str, str | None] = {"local_http": None, "public_tunnel": None}
         self._meta: dict[str, Any] = self._default_meta()
         self._last_usage_flush: dict[str, float] = {}
@@ -892,6 +893,8 @@ class FullAccessTokenStore:
             self._refresh_meta()
             if type(enabled) is not bool:
                 raise ValueError("invalid_enabled")
+            if enabled and self._emergency_closed.is_set():
+                raise RemoteSwitchConflict("emergency_stop")
             now = self._clock()
             # New clients opt in using a separate admin action, so an old service
             # cannot silently ignore the precondition. A close never depends on CAS.
@@ -967,9 +970,32 @@ class FullAccessTokenStore:
             self._write_meta(self._meta)
             return self.status(now=now)
 
+    def latch_emergency_close(self) -> None:
+        # Local authorization veto must work even when the disk is unavailable.
+        self._emergency_closed.set()
+
+    def emergency_close(self) -> None:
+        self.latch_emergency_close()
+        with self._locked_store():
+            snapshot = self.set_remote_switch(False)
+            try:
+                persisted = json.loads(self.meta_path.read_text(encoding="utf-8"))
+                if (not isinstance(persisted, dict)
+                        or persisted.get("remote_enabled") is not False
+                        or persisted.get("remote_expires_at") is not None
+                        or persisted.get("remote_permanent_confirmed") is not False
+                        or persisted.get("remote_generation") != snapshot["remote_generation"]):
+                    raise TokenStorageError()
+            except (OSError, ValueError, TypeError, KeyError):
+                raise TokenStorageError() from None
+
     def is_remote_allowed(self, *, now: float | None = None) -> tuple[bool, str]:
+        if self._emergency_closed.is_set():
+            return False, "remote_access_disabled"
         with self._locked_store():
             self._refresh_meta()
+            if self._emergency_closed.is_set():
+                return False, "remote_access_disabled"
             current = self._clock() if now is None else float(now)
             if self._meta.get("credential_recovery_required", False) is not False:
                 return False, "remote_access_disabled"
@@ -1074,6 +1100,8 @@ class FullAccessTokenStore:
         with self._locked_store():
             current = self._clock() if now is None else float(now)
             # Trigger auto-close transition cleanly on status poll too.
+            if self._emergency_closed.is_set():
+                self._refresh_meta()
             remote_allowed, remote_reason = self.is_remote_allowed(now=current)
             expires_at = self._meta.get("remote_expires_at")
             remaining_s = max(0, int(float(expires_at) - current)) if (remote_allowed and expires_at is not None) else 0

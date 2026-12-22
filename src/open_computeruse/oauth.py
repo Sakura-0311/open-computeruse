@@ -393,6 +393,7 @@ class AccessTokenRecord:
     token_endpoint_auth_method: str | None = None
     client_secret_hash: str | None = field(default=None, repr=False)
     is_cimd: bool | None = None
+    emergency_epoch: str | None = None
 
 
 @dataclass(frozen=True)
@@ -412,6 +413,7 @@ class RefreshTokenRecord:
     token_endpoint_auth_method: str | None = None
     client_secret_hash: str | None = field(default=None, repr=False)
     is_cimd: bool | None = None
+    emergency_epoch: str | None = None
 
 
 @dataclass(frozen=True)
@@ -476,6 +478,14 @@ class OAuthServer:
         else:
             self._access_tokens_path = default_oauth_access_tokens_path()
         self._refresh_tokens_path = Path(os.path.abspath(refresh_tokens_path)) if refresh_tokens_path is not None else None
+        self._emergency_veto_path = self._access_tokens_path.with_name(self._access_tokens_path.name + ".full-stop.json")
+        self._emergency_epoch = None
+        self._emergency_epoch_valid = True
+        if self.access_mode == "full" and (self.persist_access_tokens or self.persist_tokens):
+            try:
+                self._emergency_epoch = self._read_emergency_epoch()
+            except (OSError, ValueError, TypeError):
+                self._emergency_epoch_valid = False
         self.cimd_fetcher = cimd_fetcher or default_cimd_fetcher
         self.on_pending_code = on_pending_code
         self._stopped = False
@@ -505,9 +515,24 @@ class OAuthServer:
         if self.persist_tokens:
             self._load_persisted_refresh_tokens()
 
+    def _read_emergency_epoch(self) -> str | None:
+        try:
+            payload = json.loads(read_private_bytes(self._emergency_veto_path).decode("utf-8"))
+        except FileNotFoundError:
+            return None
+        if (not isinstance(payload, dict) or payload.get("schema_version") != 1
+                or not isinstance(payload.get("epoch"), str)
+                or re.fullmatch(r"[0-9a-f]{32}", payload["epoch"]) is None):
+            raise ValueError("invalid_emergency_veto")
+        return payload["epoch"]
+
     def _is_stopped(self) -> bool:
         try:
-            return self._stopped or (self._stop_check is not None and bool(self._stop_check()))
+            if self._stopped or (self._stop_check is not None and bool(self._stop_check())):
+                return True
+            if self.access_mode == "full" and (self.persist_access_tokens or self.persist_tokens):
+                return not self._emergency_epoch_valid or self._read_emergency_epoch() != self._emergency_epoch
+            return False
         except Exception:
             return True
 
@@ -1436,6 +1461,7 @@ class OAuthServer:
                 token_endpoint_auth_method=method,
                 client_secret_hash=secret_hash,
                 is_cimd=is_cimd,
+                emergency_epoch=self._emergency_epoch,
             )
             refresh_ttl = (
                 FULL_REFRESH_TOKEN_TTL_SECONDS
@@ -1454,6 +1480,7 @@ class OAuthServer:
                 token_endpoint_auth_method=method,
                 client_secret_hash=secret_hash,
                 is_cimd=is_cimd,
+                emergency_epoch=self._emergency_epoch,
             )
             for expired_key in [k for k, v in self._access_tokens.items() if v.expires_at <= now]:
                 self._access_tokens.pop(expired_key, None)
@@ -1613,9 +1640,12 @@ class OAuthServer:
             token_endpoint_auth_method=item.get("token_endpoint_auth_method"),
             client_secret_hash=item.get("client_secret_hash"),
             is_cimd=item.get("is_cimd"),
+            emergency_epoch=item.get("emergency_epoch"),
         )
 
     def _save_persisted_access_tokens_locked(self) -> None:
+        if self.access_mode == "full" and self._is_stopped():
+            return
         try:
             now = time.time()
             merged: OrderedDict[str, AccessTokenRecord] = OrderedDict()
@@ -1652,6 +1682,7 @@ class OAuthServer:
                     "token_endpoint_auth_method": rec.token_endpoint_auth_method,
                     "client_secret_hash": rec.client_secret_hash,
                     "is_cimd": rec.is_cimd,
+                    "emergency_epoch": rec.emergency_epoch,
                 }
                 for rec in merged.values()
             ]
@@ -1676,6 +1707,9 @@ class OAuthServer:
                     rec = self._parse_access_token_item(item, now)
                     if rec is None:
                         needs_prune = True
+                        continue
+                    if self.access_mode == "full" and rec.access_mode == "full" and (
+                            not self._emergency_epoch_valid or rec.emergency_epoch != self._emergency_epoch):
                         continue
                     if len(self._access_tokens) >= MAX_ACTIVE_TOKENS and rec.token_hash not in self._access_tokens:
                         self._access_tokens.popitem(last=False)
@@ -1717,15 +1751,62 @@ class OAuthServer:
             self._pending.clear()
             self._codes.clear()
 
-    def revoke_all_sessions(self) -> None:
-        """Drop every access/refresh token and persist the empty state.
+    def _persist_emergency_revocation_locked(self) -> None:
+        # Cross-instance marker is the durable denial boundary. Even if a stale
+        # process subsequently rewrites a cached old token row, a restart cannot
+        # load it under the new epoch. Do not advance a different instance's veto.
+        if not self._emergency_epoch_valid:
+            raise OSError("oauth_emergency_veto_unavailable")
+        with _dcr_store_lock(self._emergency_veto_path):
+            current = self._read_emergency_epoch()
+            if current == self._emergency_epoch:
+                current = secrets.token_hex(16)
+                _write_oauth_private_bytes(self._emergency_veto_path,
+                    json.dumps({"schema_version": 1, "epoch": current}).encode("utf-8"))
+            if current is None or self._read_emergency_epoch() != current:
+                raise OSError("oauth_emergency_veto_unavailable")
 
-        Used by the Full Access emergency stop: persisted credentials must not
-        survive it, or the stop would only pause a session that silently
-        resumes on the next start.
-        """
+            # Cleanup is also checked; a successful veto with failed cleanup
+            # still yields a failed receipt and is safe to retry.
+            failed = False
+            try:
+                raw = read_private_bytes(self._access_tokens_path)
+                doc = json.loads(raw.decode("utf-8"))
+                items = doc["tokens"]
+                if not isinstance(items, list):
+                    raise ValueError("invalid_oauth_access_store")
+                doc["tokens"] = [row for row in items if isinstance(row, dict)
+                    and (row.get("access_mode", "safe") != "full" or row.get("emergency_epoch") == current)]
+                _write_oauth_private_bytes(self._access_tokens_path, json.dumps(doc).encode("utf-8"))
+                if json.loads(read_private_bytes(self._access_tokens_path).decode("utf-8")) != doc:
+                    raise OSError("oauth_access_revoke_unconfirmed")
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError, TypeError, KeyError):
+                failed = True
+            path = self._persist_path()
+            if path is not None:
+                try:
+                    rows = json.loads(dpapi(read_private_bytes(path), protect=False).decode("utf-8"))
+                    if not isinstance(rows, list):
+                        raise ValueError("invalid_oauth_refresh_store")
+                    kept = [row for row in rows if isinstance(row, dict)
+                        and row.get("access_mode") == "full" and row.get("emergency_epoch") == current]
+                    _write_oauth_private_bytes(path, dpapi(json.dumps(kept).encode("utf-8"), protect=True))
+                    if json.loads(dpapi(read_private_bytes(path), protect=False).decode("utf-8")) != kept:
+                        raise OSError("oauth_refresh_revoke_unconfirmed")
+                except FileNotFoundError:
+                    pass
+                except (OSError, ValueError, TypeError, KeyError):
+                    failed = True
+            if failed:
+                raise OSError("oauth_emergency_cleanup_unconfirmed")
+
+    def revoke_all_sessions(self) -> None:
+        """Revoke in memory and confirm durable Full Access revocation, or raise."""
+        # Latch before waiting for a prior OAuth handler's lock.
+        self._stopped = True
         with self._lock:
-            self._stopped = True
             self._pending.clear()
             self._codes.clear()
             for family_id in {rec.family_id for rec in self._access_tokens.values()} | {
@@ -1735,12 +1816,18 @@ class OAuthServer:
             self._access_tokens.clear()
             self._refresh_tokens.clear()
             self._used_refresh_tokens.clear()
-            if self.persist_access_tokens:
-                self._save_persisted_access_tokens_locked()
-            if self.persist_tokens:
-                self._save_persisted_refresh_tokens_locked()
+            if self.access_mode == "full":
+                if self.persist_access_tokens or self.persist_tokens:
+                    self._persist_emergency_revocation_locked()
+            else:
+                if self.persist_access_tokens:
+                    self._save_persisted_access_tokens_locked()
+                if self.persist_tokens:
+                    self._save_persisted_refresh_tokens_locked()
 
     def _save_persisted_refresh_tokens_locked(self) -> None:
+        if self.access_mode == "full" and self._is_stopped():
+            return
         path = self._persist_path()
         if path is None or self.state is None:
             return
@@ -1759,6 +1846,7 @@ class OAuthServer:
                     "token_endpoint_auth_method": rec.token_endpoint_auth_method,
                     "client_secret_hash": rec.client_secret_hash,
                     "is_cimd": rec.is_cimd,
+                    "emergency_epoch": rec.emergency_epoch,
                 }
                 for rec in self._refresh_tokens.values()
                 if rec.expires_at > now
@@ -1779,6 +1867,9 @@ class OAuthServer:
                 # Legacy items predate the field and were safe-mode only.
                 if item.get("access_mode", "safe") != self.access_mode:
                     continue
+                if self.access_mode == "full" and (
+                        not self._emergency_epoch_valid or item.get("emergency_epoch") != self._emergency_epoch):
+                    continue
                 if item.get("expires_at", 0) > now:
                     rec = RefreshTokenRecord(
                         token=item["token"],
@@ -1792,6 +1883,7 @@ class OAuthServer:
                         token_endpoint_auth_method=item.get("token_endpoint_auth_method"),
                         client_secret_hash=item.get("client_secret_hash"),
                         is_cimd=item.get("is_cimd"),
+                        emergency_epoch=item.get("emergency_epoch"),
                     )
                     self._refresh_tokens[rec.token] = rec
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):

@@ -121,6 +121,11 @@ class Controls:
         self._fallback_funnel_owned: bool = False
         self._public_url_listener = None
         self._emergency_stop_listeners: list = [self.gemini_subagents.emergency_stop]
+        self._emergency_durable_listeners: dict = {}
+        self._emergency_durable_results: dict = {}
+        self._emergency_finish_lock = threading.Lock()
+        self._emergency_cleanup_started = False
+        self._emergency_cleanup_ok = False
         self._session_aliases: dict[str, str] = {}
         approval_settings = ApprovalSettings.from_config(state.config)
         self.desktop_backend = create_desktop_backend(tesseract_path=state.optional_path("tesseract_path"))
@@ -306,7 +311,7 @@ class Controls:
             self._control_changed.notify_all()
             return True
 
-    def _confirm_worker_job_cleanup(self) -> None:
+    def _confirm_worker_job_cleanup(self) -> bool:
         """Try to confirm the global worker Job's tree actually cleared before
         closing its handle, instead of only ever sending the kill-on-close signal.
 
@@ -315,6 +320,8 @@ class Controls:
         hint -- but attempting terminate()+wait_for_exit() first lets a stuck
         descendant be identified in the log rather than silently assumed gone.
         """
+        if os.name != "nt":
+            return True  # Windows Job Object is not created on POSIX.
         confirmed = False
         try:
             self._worker_job.terminate()
@@ -325,6 +332,7 @@ class Controls:
             self._worker_job.stop()
         if not confirmed:
             logger.warning("Emergency stop: the worker job tree did not confirm exit before its Job was closed.")
+        return confirmed
 
     def _confirm_idle_worker_cleanup(self) -> None:
         """Best-effort: release the capture/OCR workers' own python-side state
@@ -347,52 +355,98 @@ class Controls:
         except Exception:
             logger.warning("Emergency stop: template worker cleanup did not confirm.")
 
-    def stop(self) -> None:
+    def latch_stop(self) -> None:
+        """Stop accepting execution immediately; no storage/network work here."""
+        self.stopped.set()
+        self.cancelled.global_event.set()
+        if self.full_access_tokens is not None:
+            self.full_access_tokens.latch_emergency_close()
         with self._control_changed:
-            first_stop = not self.stopped.is_set()
-            self.stopped.set()
-            self.cancelled.global_event.set()
-            if first_stop:
-                if self.tab_bridge is not None:
-                    self.tab_bridge.leases.revoke(stop=True)
-                if self.shell is not None:
-                    self.shell.stop()
-                # Emergency stop is a confirmed termination of every desktop grant,
-                # not only under full access: require_running() already rejects any
-                # new action once stopped is set, and this Controls instance never
-                # un-stops, so releasing the dict slots here is pure cleanup -- no
-                # future call in this instance's lifetime can observe or need them.
-                with self.desktop.authorizations.lock:
-                    self.desktop.authorizations.task_grants.clear()
-                    self.desktop.authorizations.grants.clear()
-                self.hub.set_emergency_stopped(True)
-                self._confirm_worker_job_cleanup()
-            loop = self.loop
             self._control_changed.notify_all()
-        if first_stop:
-            # Every emergency-stop path (Esc hotkey, admin endpoint) funnels
-            # through here; listeners revoke persisted credentials so the
-            # stop cannot be undone by simply restarting the backend.
-            for listener in list(self._emergency_stop_listeners):
-                with suppress(Exception):
+
+    def emergency_stop_receipt(self) -> dict:
+        outcomes = {name: (self._emergency_durable_results.get(name, "pending")
+                           if name in self._emergency_durable_listeners else "not_required")
+                    for name in ("oauth_revoke", "remote_close")}
+        durable = all(value in {"confirmed", "not_required"} for value in outcomes.values())
+        return {"local_stopped": self.stopped.is_set(),
+                "local_stop_handlers_completed": self._emergency_cleanup_ok,
+                "durable_confirmed": durable,
+                "durable_outcomes": outcomes,
+                "restart_safe": durable,
+                "retry_stop_before_restart": not durable,
+                "error": None if durable else "emergency_stop_persistence_unconfirmed",
+                "ok": self.stopped.is_set() and self._emergency_cleanup_ok and durable}
+
+    def stop(self) -> dict:
+        self.latch_stop()
+        # A concurrent caller observes a pending receipt, never waits behind a
+        # storage operation and never initiates a duplicate credential mutation.
+        if not self._emergency_finish_lock.acquire(blocking=False):
+            return self.emergency_stop_receipt()
+        try:
+            if not self._emergency_cleanup_started:
+                self._emergency_cleanup_started = True
+                cleanup_ok = True
+                def cleanup(fn):
+                    nonlocal cleanup_ok
+                    try:
+                        if fn() is False:
+                            cleanup_ok = False
+                    except Exception:
+                        cleanup_ok = False
+                        logger.warning("Emergency stop local cleanup did not confirm.")
+                if self.tab_bridge is not None:
+                    cleanup(lambda: self.tab_bridge.leases.revoke(stop=True))
+                if self.shell is not None:
+                    cleanup(self.shell.stop)
+                def clear_grants():
+                    with self.desktop.authorizations.lock:
+                        self.desktop.authorizations.task_grants.clear()
+                        self.desktop.authorizations.grants.clear()
+                cleanup(clear_grants)
+                cleanup(lambda: self.hub.set_emergency_stopped(True))
+                cleanup(self._confirm_worker_job_cleanup)
+                for listener in list(self._emergency_stop_listeners):
+                    cleanup(listener)
+                cleanup(lambda: self.tailscale_funnel.stop(on_public_url=self.set_active_public_url))
+                def cancel_dispatches():
+                    killed = self.dispatcher.stop_all(reason="emergency_stop")
+                    if killed:
+                        with suppress(OSError):
+                            self.state.audit("hub_dispatch_emergency_stop", "L0", "success", 0, detail=f"killed={killed}")
+                cleanup(cancel_dispatches)
+                if self.browser and self.loop:
+                    cleanup(lambda: self.loop.call_soon_threadsafe(self._close_browser_when_idle))
+                cleanup(lambda: self.worker.submit(self._confirm_idle_worker_cleanup))
+                self._emergency_cleanup_ok = cleanup_ok
+            # Always try all required durable operations, even after another
+            # failed. Only failed/pending entries retry on a subsequent Stop.
+            for name, listener in list(self._emergency_durable_listeners.items()):
+                if self._emergency_durable_results.get(name) == "confirmed":
+                    continue
+                self._emergency_durable_results[name] = "pending"
+                try:
                     listener()
-            with suppress(Exception):
-                self.tailscale_funnel.stop(on_public_url=self.set_active_public_url)
-            killed = self.dispatcher.stop_all(reason="emergency_stop")
-            if killed:
-                with suppress(OSError):
-                    self.state.audit("hub_dispatch_emergency_stop", "L0", "success", 0, detail=f"killed={killed}")
-            if self.browser and loop:
-                with suppress(RuntimeError):
-                    loop.call_soon_threadsafe(self._close_browser_when_idle)
-            with suppress(RuntimeError):
-                self.worker.submit(self._confirm_idle_worker_cleanup)
+                except Exception:
+                    self._emergency_durable_results[name] = "failed"
+                    logger.warning("Emergency stop durable operation did not confirm: %s", name)
+                else:
+                    self._emergency_durable_results[name] = "confirmed"
+            return self.emergency_stop_receipt()
+        finally:
+            self._emergency_finish_lock.release()
 
     def set_public_url_listener(self, listener) -> None:
         self._public_url_listener = listener
 
     def add_emergency_stop_listener(self, listener) -> None:
         self._emergency_stop_listeners.append(listener)
+
+    def add_emergency_durable_listener(self, name: str, listener) -> None:
+        if name not in {"oauth_revoke", "remote_close"} or name in self._emergency_durable_listeners:
+            raise ValueError("Invalid emergency durable listener")
+        self._emergency_durable_listeners[name] = listener
 
     def set_active_public_url(self, public_base_url: str | None, *, from_funnel: bool = False) -> dict[str, Any]:
         self._active_public_base_url = public_base_url

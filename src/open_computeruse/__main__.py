@@ -102,8 +102,20 @@ def watch_launcher_input(server: uvicorn.Server, controls: Controls) -> None:
     except (OSError, ValueError):
         pass
     finally:
-        controls.stop()
+        receipt = controls.stop()
+        if not receipt["durable_confirmed"]:
+            print("Emergency stop is active locally, but persistent credentials could not be confirmed revoked. "
+                  "Do not restart until the local operator retries and confirms the stop.", file=sys.stderr, flush=True)
         server.should_exit = True
+
+
+def record_local_emergency_stop(controls: Controls, state: LocalState) -> dict:
+    receipt = controls.stop()
+    state.audit("local_hotkey_stop", "L0", "success" if receipt["ok"] else "error", 0)
+    if not receipt["durable_confirmed"]:
+        print("Emergency stop is active locally, but persistent credentials could not be confirmed revoked. "
+              "Do not restart until the local operator retries and confirms the stop.", file=sys.stderr, flush=True)
+    return receipt
 
 
 def report_control_activity(controls: Controls) -> None:
@@ -161,7 +173,7 @@ def serve_full_access(settings_path: Path | None) -> int:
     state = LocalState(folder, startup_config=settings)
     controls = Controls(state, full_access=activation, enable_update_monitor=True)
     hotkey = StopHotkey(
-        lambda: (controls.stop(), state.audit("local_hotkey_stop", "L0", "success", 0)),
+        lambda: record_local_emergency_stop(controls, state),
         modifiers=0x4000, virtual_key=0x1B, label=FULL_ACCESS_STOP_HOTKEY_LABEL,
     )
     endpoint = ENDPOINT.loopback
@@ -249,9 +261,9 @@ def serve_stdio(*, no_bridge: bool = False, hub_port: int | None = None) -> int:
     controls = Controls(state, enable_update_monitor=True)
     controls.desktop.local_policy_path = policy_path
     hotkey = (
-        MacOSEscapeMonitor(lambda: (controls.stop(), state.audit("local_hotkey_stop", "L0", "success", 0)))
+        MacOSEscapeMonitor(lambda: record_local_emergency_stop(controls, state))
         if is_macos()
-        else StopHotkey(lambda: (controls.stop(), state.audit("local_hotkey_stop", "L0", "success", 0)))
+        else StopHotkey(lambda: record_local_emergency_stop(controls, state))
     )
     try:
         if not require_emergency_hotkey(controls, hotkey):
@@ -489,9 +501,9 @@ def main() -> int:
                 logging.getLogger(__name__).warning("WGC background capture unavailable: %s", wgc_err)
         controls.warm_ocr()
         hotkey = (
-            MacOSEscapeMonitor(lambda: (controls.stop(), state.audit("local_hotkey_stop", "L0", "success", 0)))
+            MacOSEscapeMonitor(lambda: record_local_emergency_stop(controls, state))
             if is_macos()
-            else StopHotkey(lambda: (controls.stop(), state.audit("local_hotkey_stop", "L0", "success", 0)))
+            else StopHotkey(lambda: record_local_emergency_stop(controls, state))
         )
         try:
             if not require_emergency_hotkey(controls, hotkey):
