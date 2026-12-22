@@ -394,6 +394,13 @@ class Desktop(ScopedActions):
             self.always_allow_apps = applications
 
     def _approval_interrupted(self) -> bool:
+        # Polling a local confirmation must not keep an obsolete remote
+        # request alive after the master switch has been closed/reopened.
+        if isinstance(self.transport, ClientScope) and self.transport.remote_epoch is not None and self.verify_client is not None:
+            try:
+                self.verify_client(self.transport)
+            except (DesktopAuthorizationError, OSError):
+                return True
         batch = current_batch.get()
         if step := current_step.get():
             return step.interrupted()

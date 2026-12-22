@@ -488,7 +488,7 @@ namespace OpenComputerUseDesktop {
             token1,token2 = issue("family-1"),issue("family-2")
             record1 = oauth.authenticate_bearer(f"Bearer {token1}".encode())
             local = oauth.full_access_principal(record1,instance=activation.instance,request_scope="local_http")
-            public = oauth.full_access_principal(record1,instance=activation.instance,request_scope="public_tunnel")
+            public = oauth.full_access_principal(record1,instance=activation.instance,request_scope="public_tunnel",remote_epoch=store.admit_remote_epoch()[0])
             other = oauth.full_access_principal(oauth.authenticate_bearer(f"Bearer {token2}".encode()),instance=activation.instance,request_scope="local_http")
             self.assertNotEqual(local,public)
             self.assertNotEqual(local,other)
@@ -497,7 +497,7 @@ namespace OpenComputerUseDesktop {
                 self.assertNotIn(record1.token_hash,repr(item))
                 ctl.verify_client(item)
             ctl.verify_client(activation.principal())
-            ctl.verify_client(activation.public_principal())
+            ctl.verify_client(activation.public_principal(store.admit_remote_epoch()[0]))
             try:
                 with TestClient(app,base_url="http://127.0.0.1:48176",client=("127.0.0.1",43210)) as http:
                     def start(token, public=False):

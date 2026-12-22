@@ -34,7 +34,7 @@ from .endpoint import load_tunnel_extension_config
 from .oauth import default_user_data_dir
 from .tab_leases import TabError
 from .desktop import ActionRejected, Desktop, action_delta
-from .desktop_auth import ClientScope, DesktopAuthorizationError, DesktopTransport
+from .desktop_auth import ClientScope, DesktopAuthorizationError, DesktopTransport, RemoteEpochRevoked
 from .desktop_backend import WindowsBackend, create_desktop_backend
 from .full_access import FullAccess, SHELL_LIMITS, protected_paths
 from .full_access_files import FullAccessFiles, fixed_path
@@ -236,20 +236,37 @@ class Controls:
         return self._worker_job.contains(pid) or bool(self.shell and self.shell.contains(pid))
 
     def verify_client(self, client: ClientScope) -> None:
+        from .full_access_tokens import TokenStorageError
+        try:
+            self._verify_client(client)
+        except TokenStorageError as error:
+            if client.remote_epoch is not None:
+                raise RemoteEpochRevoked("Remote admission cannot be verified.") from error
+            raise DesktopAuthorizationError("Credential storage is unavailable.") from error
+
+    def _verify_client(self, client: ClientScope) -> None:
         if self.full_access is not None:
             if client == self.full_access.principal():
                 return
             if client.instance != self.full_access.instance:
                 raise DesktopAuthorizationError("The client does not belong to the full-access instance.")
             if client.label in {"full-access-oauth-local_http", "full-access-oauth-public_tunnel", "full-access-legacy-public_tunnel"}:
-                if client.label.endswith("public_tunnel") and (self.full_access_tokens is None or not self.full_access_tokens.is_remote_allowed()[0]):
-                    raise DesktopAuthorizationError("Public full-access credentials are not allowed.")
-                if client == self.full_access.public_principal():
+                public = client.label.endswith("public_tunnel")
+                if public and (self.full_access_tokens is None or not self.full_access_tokens.validate_remote_epoch(client.remote_epoch)[0]):
+                    raise RemoteEpochRevoked("Public full-access admission was revoked or expired.")
+                if not public and client.remote_epoch is not None:
+                    raise DesktopAuthorizationError("Invalid local client epoch.")
+                if client == self.full_access.public_principal(client.remote_epoch):
                     return
                 if self.full_access_oauth is not None and self.full_access_oauth.validate_full_access_principal(client, instance=self.full_access.instance):
+                    # Do not nest the OAuth lock with the token-store lock.
+                    if public and not self.full_access_tokens.validate_remote_epoch(client.remote_epoch)[0]:
+                        raise RemoteEpochRevoked("Public full-access admission was revoked or expired.")
                     return
                 raise DesktopAuthorizationError("The full-access OAuth credential was revoked or expired.")
             if self.full_access_tokens is None or not self.full_access_tokens.validate_principal(client, instance=self.full_access.instance):
+                if client.label == "full-access-public_tunnel" and (self.full_access_tokens is None or not self.full_access_tokens.validate_remote_epoch(client.remote_epoch)[0]):
+                    raise RemoteEpochRevoked("Public full-access admission was revoked or expired.")
                 raise DesktopAuthorizationError("The scoped full-access credential was revoked or is not allowed.")
             return
         value = self.state.client_token(client.label)
@@ -734,6 +751,12 @@ class Controls:
             return value
         except (ActionRejected, DesktopAuthorizationError) as error:
             result = "denied"
+            if isinstance(error, RemoteEpochRevoked) and dispatched and risk != "L0":
+                # Function entry is not proof of commit or non-commit. Preserve
+                # uncertainty instead of replaying a possibly delivered action.
+                result = "unknown"
+                self.desktop.invalidate_observations()
+                raise ExecutionError(recovery_text("action_outcome_unknown", "Remote admission was revoked during execution. Verify the result before retrying.", tool=name, outcome_unknown=True)) from None
             if isinstance(error, ActionRejected) and error.code:
                 if error.outcome_unknown:
                     result = "unknown"
@@ -858,7 +881,10 @@ class Controls:
             if self.state.config.get("enable_persistent_browser_profiles") is not True or not isinstance(transport, ClientScope):
                 raise ActionRejected("Persistent browser profiles require local opt-in and an independent MCP credential.")
             base = self.state.folder.absolute() / "browser-profiles"
-            key = sha256("\n".join([transport.label, transport.generation, *sorted(self.browser_hosts)]).encode()).hexdigest()
+            identity = [transport.label, transport.generation]
+            if transport.remote_epoch is not None:
+                identity += ["remote-epoch", transport.remote_epoch]
+            key = sha256("\n".join([*identity, *sorted(self.browser_hosts)]).encode()).hexdigest()
             profile_path = base / key if profile_name is None else base / key / f"named-{profile_name}"
             target = (PromptText("独立 Chromium（保留此工作流的独立登录资料：{name}）", name=profile_name) if profile_name
                       else PromptText("独立 Chromium（保留此客户端的独立登录资料）"))

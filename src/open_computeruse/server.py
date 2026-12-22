@@ -266,6 +266,7 @@ logger = logging.getLogger(__name__)
 _TRACE_METHODS = {b"server/discover", b"tools/list", b"tools/call", b"ping"}
 _TRACE_STATE_KEY = "_gemini_connector_tool"
 _CLIENT_STATE_KEY = "_gemini_authenticated_client"
+_REMOTE_EPOCH_VERIFY_KEY = "_ocu_remote_epoch_verify"
 _OAUTH_CLIENT_ID_KEY = "_gemini_oauth_client_id"
 _COORD_OWNER_KEY = "_gemini_coordination_owner"
 _COORD_VERIFY_KEY = "_gemini_coordination_verify"
@@ -296,7 +297,15 @@ async def _bind_authenticated_client(ctx: ServerRequestContext, call_next: CallN
         oauth_client_id if isinstance(oauth_client_id, str) and oauth_client_id else None
     )
     try:
-        return await call_next(ctx)
+        remote_verify = state_map.get(_REMOTE_EPOCH_VERIFY_KEY)
+        if callable(remote_verify):
+            remote_verify()
+        result = await call_next(ctx)
+        if callable(remote_verify):
+            # A read result from an obsolete request must not escape. A
+            # mutation might already have committed: never invite blind retry.
+            remote_verify(after=True)
+        return result
     finally:
         _OAUTH_CLIENT_ID.reset(saved_oauth)
         _COORD_VERIFY.reset(saved_verify)
@@ -933,6 +942,7 @@ class BearerGate:
             return
 
         matched_token_scope: str | None = None
+        remote_epoch: str | None = None
         if self.full_access is not None:
             client = None
             bearer_valid = False
@@ -940,8 +950,8 @@ class BearerGate:
                 req_scope = self._classify_request_scope(scope, headers)
                 # Remote Access Master Switch blocks public tunnel traffic even when the token matches.
                 if req_scope == "public_tunnel":
-                    remote_ok, remote_reason = await asyncio.to_thread(self.full_access_tokens.is_remote_allowed)
-                    if not remote_ok:
+                    remote_epoch, remote_reason = await asyncio.to_thread(self.full_access_tokens.admit_remote_epoch)
+                    if remote_epoch is None:
                         await JSONResponse(
                             {
                                 "error": remote_reason,
@@ -952,7 +962,7 @@ class BearerGate:
                         return
                 try:
                     scoped_client, denied_reason = await asyncio.to_thread(
-                        self.full_access_tokens.authenticate, presented, req_scope, instance=self.full_access.instance)
+                        self.full_access_tokens.authenticate, presented, req_scope, instance=self.full_access.instance, expected_remote_epoch=remote_epoch)
                 except TokenStorageError:
                     await JSONResponse({"error": "token_storage_unavailable"}, status_code=503)(scope, receive, send)
                     return
@@ -962,7 +972,7 @@ class BearerGate:
                     return
                 # Closure between the first check and scoped authentication must never fall back
                 # to a legacy credential or OAuth bearer token.
-                if req_scope == "public_tunnel" and denied_reason in {"remote_access_disabled", "remote_access_expired"}:
+                if req_scope == "public_tunnel" and denied_reason in {"remote_access_disabled", "remote_access_expired", "remote_access_epoch_changed"}:
                     await JSONResponse({"error": denied_reason}, status_code=403)(scope, receive, send)
                     return
                 if scoped_client is not None:
@@ -973,7 +983,7 @@ class BearerGate:
                 client = self.full_access.authenticate(presented)
                 bearer_valid = client is not None
                 if bearer_valid and self._classify_request_scope(scope, headers) == "public_tunnel":
-                    client = self.full_access.public_principal()
+                    client = self.full_access.public_principal(remote_epoch)
         else:
             client = self._named_client(presented) if self.client_credentials else None
             bearer_valid = client is not None if self.client_credentials else secrets.compare_digest(presented, self.expected)
@@ -1002,8 +1012,13 @@ class BearerGate:
                                 or current.family_id != oauth_record.family_id or current.client_id != oauth_record.client_id):
                             raise ActionRejected("OAuth coordination authorization was revoked or expired.")
                 client = (self.oauth.full_access_principal(oauth_record, instance=self.full_access.instance,
-                            request_scope=self._classify_request_scope(scope, headers))
+                            request_scope=self._classify_request_scope(scope, headers), remote_epoch=remote_epoch)
                           if self.full_access is not None else None)
+        if self.full_access is not None and self._classify_request_scope(scope, headers) == "public_tunnel":
+            allowed, reason = self._remote_epoch_current(remote_epoch)
+            if not allowed:
+                await JSONResponse({"error": reason}, status_code=403)(scope, receive, send)
+                return
         google_client = is_google_client(headers)
         response, rejection = self._gate(scope["path"], headers, bearer_valid)
         if response is None and scope["path"] != "/mcp" and scope["path"] in self.mcp_paths:
@@ -1025,7 +1040,19 @@ class BearerGate:
                              or self.client_sessions.get(sessions[0]) != client):
                 response, rejection = Response(status_code=404), "client_session_unavailable"
             else:
-                scope = {**scope, "state": {**scope.get("state", {}), _CLIENT_STATE_KEY: client}}
+                extra_state = {_CLIENT_STATE_KEY: client}
+                if remote_epoch is not None:
+                    # Bound to this exact request, not a reused SDK session task.
+                    def verify_remote(*, after=False):
+                        try:
+                            allowed, reason = self._remote_epoch_current(remote_epoch)
+                        except TokenStorageError:
+                            allowed, reason = False, "token_storage_unavailable"
+                        if not allowed:
+                            detail = (" An operation may already have taken effect; verify before retrying." if after else "")
+                            raise ToolError(reason + detail)
+                    extra_state[_REMOTE_EPOCH_VERIFY_KEY] = verify_remote
+                scope = {**scope, "state": {**scope.get("state", {}), **extra_state}}
                 send = self._client_session_sender(send, client, scope["method"], sessions[0] if sessions else None)
         app = response if response is not None else self.google_app if google_client else self.app
         connector_status = self.connector_status if google_client and bearer_valid else None
@@ -1040,7 +1067,7 @@ class BearerGate:
                 body_bytes, receive = await self._buffer_request_body(receive)
                 tool_label = self._extract_rpc_tool_name(body_bytes)
             if matched_token_scope == "public_tunnel":
-                allowed, reason = self.full_access_tokens.is_remote_allowed()
+                allowed, reason = self._remote_epoch_current(remote_epoch)
                 if not allowed:
                     await JSONResponse({"error": reason}, status_code=403)(scope, receive, send)
                     return
@@ -1052,7 +1079,7 @@ class BearerGate:
             busy, scope, receive, guard = await self._serialize_duplicate_id(scope, headers, receive)
             if busy is not None:
                 if self.full_access_tokens is not None and self._classify_request_scope(scope, headers) == "public_tunnel":
-                    allowed, reason = self.full_access_tokens.is_remote_allowed()
+                    allowed, reason = (self._remote_epoch_current(remote_epoch) if self.full_access is not None else self.full_access_tokens.is_remote_allowed())
                     if not allowed:
                         await JSONResponse({"error": reason}, status_code=403)(scope, receive, send)
                         return
@@ -1158,6 +1185,11 @@ class BearerGate:
             await lock.acquire()
         return None, scope, receive, (lock, key)
 
+    def _remote_epoch_current(self, epoch: str | None) -> tuple[bool, str]:
+        if self.full_access_tokens is None:
+            return False, "remote_access_disabled"
+        return self.full_access_tokens.validate_remote_epoch(epoch)
+
     def _scoped_client_current(self, client, scope) -> bool:
         if client is None or self.full_access is None or self.full_access_tokens is None:
             return False
@@ -1173,7 +1205,7 @@ class BearerGate:
         # Do not start a new public operation after the master switch has closed.
         # This does not forcibly cancel an operation already handed to the app.
         if rejection is None and self.full_access_tokens is not None and self._classify_request_scope(scope, Headers(scope=scope)) == "public_tunnel":
-            allowed, reason = self.full_access_tokens.is_remote_allowed()
+            allowed, reason = (self._remote_epoch_current(client.remote_epoch if client is not None else None) if self.full_access is not None else self.full_access_tokens.is_remote_allowed())
             if not allowed:
                 await JSONResponse({"error": reason}, status_code=403)(scope, receive, send)
                 return
@@ -1184,14 +1216,17 @@ class BearerGate:
                     return
             elif client.label in {"full-access-oauth-local_http", "full-access-oauth-public_tunnel", "full-access-legacy-public_tunnel"}:
                 request_scope = self._classify_request_scope(scope, Headers(scope=scope))
-                if request_scope == "public_tunnel" and (self.full_access_tokens is None or not self.full_access_tokens.is_remote_allowed()[0]):
+                if request_scope == "public_tunnel" and not self._remote_epoch_current(client.remote_epoch)[0]:
                     await JSONResponse({"error": "remote_access_disabled"}, status_code=403)(scope, receive, send)
                     return
                 if client.label == "full-access-legacy-public_tunnel":
-                    current = request_scope == "public_tunnel" and self.full_access is not None and client == self.full_access.public_principal()
+                    current = request_scope == "public_tunnel" and self.full_access is not None and client == self.full_access.public_principal(client.remote_epoch)
                 else:
                     current = (client.label == f"full-access-oauth-{request_scope}" and self.full_access is not None and self.oauth is not None
                                and self.oauth.validate_full_access_principal(client, instance=self.full_access.instance))
+                if request_scope == "public_tunnel" and not self._remote_epoch_current(client.remote_epoch)[0]:
+                    await JSONResponse({"error": "remote_access_epoch_changed"}, status_code=403)(scope, receive, send)
+                    return
                 if not current:
                     await JSONResponse({"error": "full_access_credential_revoked"}, status_code=401)(scope, receive, send)
                     return
@@ -1586,6 +1621,8 @@ def _build_mcp_server(
         if isinstance(client, ClientScope):
             # Authentication wins over every caller-supplied bridge alias.
             skey = f"client:{client.label}:{client.generation}"
+            if client.remote_epoch is not None:
+                skey += ":" + sha256(client.remote_epoch.encode("ascii")).hexdigest()
         elif owner:
             skey = owner
         elif session and ctx.protocol_version not in MODERN_PROTOCOL_VERSIONS:
@@ -1599,6 +1636,9 @@ def _build_mcp_server(
         return skey
 
     def coordination_key_for(ctx: Context) -> str:
+        principal = _CLIENT_SCOPE.get()
+        if isinstance(principal, ClientScope) and principal.remote_epoch is not None:
+            controls.verify_client(principal)
         key = session_key_for(ctx)
         verifier = _COORD_VERIFY.get()
         if verifier is not None:

@@ -60,10 +60,10 @@ class FullAccess:
     def principal(self) -> ClientScope:
         return ClientScope(CLIENT, sha256(self._credential.encode("ascii")).hexdigest(), self.instance)
 
-    def public_principal(self) -> ClientScope:
+    def public_principal(self, remote_epoch: str | None = None) -> ClientScope:
         # Preserve the legacy activation credential while binding any remote use to the public gate.
         digest = sha256((self.instance + "\0public_tunnel\0" + self._credential).encode("ascii")).hexdigest()
-        return ClientScope("full-access-legacy-public_tunnel", digest, self.instance)
+        return ClientScope("full-access-legacy-public_tunnel", digest, self.instance, remote_epoch)
 
     def authenticate(self, presented: bytes) -> ClientScope | None:
         if secrets.compare_digest(presented, b"Bearer " + self._credential.encode("ascii")):

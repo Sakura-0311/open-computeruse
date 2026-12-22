@@ -59,6 +59,7 @@ class ClientScope:
     label: str
     generation: str = field(repr=False)
     instance: str | None = field(default=None, repr=False)
+    remote_epoch: str | None = field(default=None, repr=False)
 
 
 DesktopTransport = str | CapabilityScope | ClientScope | None
@@ -66,6 +67,10 @@ DesktopTransport = str | CapabilityScope | ClientScope | None
 
 class DesktopAuthorizationError(RuntimeError):
     """A desktop grant is unavailable or invalid."""
+
+
+class RemoteEpochRevoked(DesktopAuthorizationError):
+    """The remote request is no longer admitted in its original generation."""
 
 
 class LeaseExpired(DesktopAuthorizationError):

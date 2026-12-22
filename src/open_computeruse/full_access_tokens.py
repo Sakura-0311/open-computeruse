@@ -1038,11 +1038,37 @@ class FullAccessTokenStore:
                 return False, "remote_access_expired"
             return True, ""
 
+    def admit_remote_epoch(self, *, now: float | None = None) -> tuple[str | None, str]:
+        """Capture the currently allowed generation under the shared store lock."""
+        if self._emergency_closed.is_set():
+            return None, "remote_access_disabled"
+        with self._locked_store():
+            allowed, reason = self.is_remote_allowed(now=now)
+            epoch = self._meta.get("remote_generation")
+            if not allowed or self._emergency_closed.is_set():
+                return None, reason or "remote_access_disabled"
+            if not isinstance(epoch, str) or len(epoch) != 32 or any(c not in "0123456789abcdef" for c in epoch):
+                return None, "remote_access_disabled"
+            return epoch, ""
+
+    def validate_remote_epoch(self, expected: str | None, *, now: float | None = None) -> tuple[bool, str]:
+        # The epoch is sampled from persisted switch state only while its allow
+        # decision is live. An old admitted principal is never rebound.
+        if self._emergency_closed.is_set():
+            return False, "remote_access_disabled"
+        with self._locked_store():
+            current, reason = self.admit_remote_epoch(now=now)
+            if current is None:
+                return False, reason
+            if self._emergency_closed.is_set() or not isinstance(expected, str) or not secrets.compare_digest(current, expected):
+                return False, "remote_access_epoch_changed"
+            return True, ""
+
     @staticmethod
-    def _principal(scope: TokenScope, credential: str, instance: str | None) -> ClientScope:
+    def _principal(scope: TokenScope, credential: str, instance: str | None, remote_epoch: str | None = None) -> ClientScope:
         # Instance and domain are part of the generation as well as explicit identity.
         material = "\0".join((instance or "", scope, credential)).encode("ascii")
-        return ClientScope(f"full-access-{scope}", sha256(material).hexdigest(), instance)
+        return ClientScope(f"full-access-{scope}", sha256(material).hexdigest(), instance, remote_epoch)
 
     def validate_principal(self, principal: ClientScope, *, instance: str) -> bool:
         if principal.instance != instance:
@@ -1052,7 +1078,10 @@ class FullAccessTokenStore:
             return False
         with self._locked_store():
             self._refresh_meta()
-            if scope == "public_tunnel" and not self.is_remote_allowed()[0]:
+            if scope == "public_tunnel":
+                if not self.validate_remote_epoch(principal.remote_epoch)[0]:
+                    return False
+            elif principal.remote_epoch is not None:
                 return False
             token = self._tokens.get(scope)
             return bool(token and secrets.compare_digest(principal.generation, self._principal(scope, token, instance).generation))
@@ -1064,6 +1093,7 @@ class FullAccessTokenStore:
         *,
         now: float | None = None,
         instance: str | None = None,
+        expected_remote_epoch: str | None = None,
     ) -> tuple[ClientScope | None, str | None]:
         """Authenticate Authorization header value strictly within request_scope.
 
@@ -1075,10 +1105,13 @@ class FullAccessTokenStore:
             return None, "invalid_scope"
         with self._locked_store():
             self._refresh_meta()
+            epoch = None
             if request_scope == "public_tunnel":
-                allowed, reason = self.is_remote_allowed(now=now)
-                if not allowed:
+                epoch, reason = self.admit_remote_epoch(now=now)
+                if epoch is None:
                     return None, reason
+                if expected_remote_epoch is not None and epoch != expected_remote_epoch:
+                    return None, "remote_access_epoch_changed"
             expected = self._tokens.get(request_scope)
             if not expected:
                 if self._native_storage and any(presented.startswith(b"Bearer " + prefix.encode("ascii")) for prefix in TOKEN_PREFIX.values()):
@@ -1086,7 +1119,7 @@ class FullAccessTokenStore:
                 return None, None
             expected_bytes = b"Bearer " + expected.encode("ascii")
             if secrets.compare_digest(presented, expected_bytes):
-                return self._principal(request_scope, expected, instance), None
+                return self._principal(request_scope, expected, instance, epoch), None
             if self._native_storage and any(presented.startswith(b"Bearer " + prefix.encode("ascii")) for prefix in TOKEN_PREFIX.values()):
                 return None, "scoped_token_inactive"
             return None, None

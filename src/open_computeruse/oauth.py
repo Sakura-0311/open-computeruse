@@ -602,7 +602,7 @@ class OAuthServer:
             return record
 
     @staticmethod
-    def full_access_principal(record: AccessTokenRecord, *, instance: str, request_scope: str) -> ClientScope:
+    def full_access_principal(record: AccessTokenRecord, *, instance: str, request_scope: str, remote_epoch: str | None = None) -> ClientScope:
         if request_scope not in {"local_http", "public_tunnel"} or record.access_mode != "full":
             raise ValueError("Invalid full-access OAuth principal.")
         # A second digest binds the specific token, family, issuer, audience and source.
@@ -611,7 +611,7 @@ class OAuthServer:
             instance, request_scope, record.token_hash, record.client_id, record.family_id,
             record.issuer, record.audience, record.access_mode,
         ], ensure_ascii=True, separators=(",", ":")).encode("ascii")).hexdigest()
-        return ClientScope(f"full-access-oauth-{request_scope}", generation, instance)
+        return ClientScope(f"full-access-oauth-{request_scope}", generation, instance, remote_epoch if request_scope == "public_tunnel" else None)
 
     def validate_full_access_principal(self, principal: ClientScope, *, instance: str) -> bool:
         if self.access_mode != "full" or principal.instance != instance:

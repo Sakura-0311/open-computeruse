@@ -58,7 +58,10 @@ class ScopedActions:
         if step:
             return "Text bar " + step.planner_id
         if isinstance(self.transport, ClientScope):
-            marker = hashlib.sha256((str(getattr(self.transport, "instance", "")) + ":" + self.transport.generation).encode()).hexdigest()[:24]
+            identity = str(getattr(self.transport, "instance", "")) + ":" + self.transport.generation
+            if self.transport.remote_epoch is not None:
+                identity += ":remote:" + self.transport.remote_epoch
+            marker = hashlib.sha256(identity.encode()).hexdigest()[:24]
             return f"MCP {self.transport.label} {marker}"
         if self.session_key.startswith("oauth:"):
             return "OAuth " + hashlib.sha256(self.session_key.encode()).hexdigest()[:16]
