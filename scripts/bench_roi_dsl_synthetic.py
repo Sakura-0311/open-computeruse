@@ -9,6 +9,7 @@ import argparse
 from copy import deepcopy
 from io import BytesIO
 import json
+import math
 from pathlib import Path
 import platform
 import random
@@ -200,15 +201,21 @@ def validate_dsl():
     return 16
 
 
+def _summarize(values):
+    """Nearest-rank p95/p99 match the controlled HWND harness."""
+    values=sorted(values)
+    if not values:
+        raise ValueError("No timing samples")
+    def nearest_rank(p): return values[math.ceil(p*len(values))-1]
+    return {"median_ms":statistics.median(values),"p95_ms":nearest_rank(.95),"p99_ms":nearest_rank(.99)}
+
+
 def _timings(function, count):
     wall=[]; cpu=[]
     for _ in range(count):
         start=time.perf_counter_ns(); c=time.process_time_ns(); function()
         cpu.append((time.process_time_ns()-c)/1e6); wall.append((time.perf_counter_ns()-start)/1e6)
-    def dist(values):
-        values=sorted(values)
-        return {"median_ms":statistics.median(values),"p95_ms":values[int(.95*(len(values)-1))],"p99_ms":values[int(.99*(len(values)-1))]}
-    return {"wall":dist(wall),"cpu":dist(cpu),"samples":count}
+    return {"wall":_summarize(wall),"cpu":_summarize(cpu),"samples":count}
 
 
 def benchmark(samples):
@@ -225,9 +232,7 @@ def benchmark(samples):
             for key in keys:
                 t=time.perf_counter_ns();c=time.process_time_ns();funcs[key]()
                 paired[key]["cpu"].append((time.process_time_ns()-c)/1e6); paired[key]["wall"].append((time.perf_counter_ns()-t)/1e6)
-        def summarize(v):
-            v=sorted(v); return {"median_ms":statistics.median(v),"p95_ms":v[int(.95*(len(v)-1))],"p99_ms":v[int(.99*(len(v)-1))]}
-        results["roi"][str(size)]={k:{metric:summarize(values) for metric,values in m.items()} for k,m in paired.items()}
+        results["roi"][str(size)]={k:{"samples":samples,**{metric:_summarize(values) for metric,values in m.items()}} for k,m in paired.items()}
     for n in (20,100,500):
         f={"window":{"hwnd":1,"title":"fixture"},"elements":[{"control_type":"Button","runtime_id":[i],"name":f"Node {i} 🪶","rect":[i,2,i+10,10]} for i in range(n)]}
         cache=UIADeltaCache();cache.encode("fixture",f)

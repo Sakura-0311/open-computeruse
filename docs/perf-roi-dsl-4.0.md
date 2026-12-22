@@ -16,7 +16,7 @@ After concurrent release gates are idle, optionally run:
 python scripts/bench_roi_dsl_synthetic.py --benchmark --samples 50
 ```
 
-The benchmark times real `roi_diff.roi_changed`, its frozen b4219b7 oracle, `UIADeltaCache.encode` and `Controls._format_browser_dom_dsl`. Fixture construction is excluded; ROI pairs are warmed and alternated in reproducibly randomized order. It reports median/p95/p99 wall/CPU and runtime versions; UIA delta timing includes two transitions (changed/back), not one. Timings are observations, not a physical capture, COM, remote-browser or whole-product claim. Repeat on an idle machine, record total parent+worker RSS via an external process monitor, pin OS/Python/Pillow/CPU power settings, and compare against b4219b7. Do not run the benchmark during 3.9 release gates. No heavy timing results are claimed in this correctness-only phase.
+The benchmark times real `roi_diff.roi_changed`, its frozen b4219b7 oracle, `UIADeltaCache.encode` and `Controls._format_browser_dom_dsl`. Fixture construction is excluded; ROI pairs are warmed and alternated in reproducibly randomized order. It reports sample count, median, nearest-rank p95/p99 (ceil(p × n), 1-indexed) wall/CPU and runtime versions; UIA delta timing includes two transitions (changed/back), not one. Timings are observations, not a physical capture, COM, remote-browser or whole-product claim. Repeat on an idle machine, record total parent+worker RSS via an external process monitor, pin OS/Python/Pillow/CPU power settings, and compare against b4219b7. Do not run the benchmark during 3.9 release gates. No heavy timing results are claimed in this correctness-only phase.
 
 ## ROI candidate and correctness boundary
 
