@@ -53,6 +53,7 @@ namespace OpenComputerUseDesktop
             public readonly bool LocalOnly;
             public bool StopRequested;
             public bool ReportedStopped;
+            public bool EmergencyObserved;
             public volatile bool ForcedStop;
             public int StopSignalSent;
             public string FailureReason;
@@ -78,6 +79,7 @@ namespace OpenComputerUseDesktop
         private Run current;
         private bool disposed;
         private bool restartPending;
+        private bool restartBlocked;
         private int restartGeneration;
 
         public RuntimeController(Dispatcher dispatcher)
@@ -326,7 +328,7 @@ namespace OpenComputerUseDesktop
         {
             get
             {
-                return HasLocalEnv && (HasSshConfig || IsExtensionModeEnabled() || CustomDomainSettings.IsCustomDomainEnabled());
+                return !restartBlocked && HasLocalEnv && (HasSshConfig || IsExtensionModeEnabled() || CustomDomainSettings.IsCustomDomainEnabled());
             }
         }
 
@@ -334,6 +336,8 @@ namespace OpenComputerUseDesktop
         // what to do next instead of one generic "config not found" message.
         public string MissingReason()
         {
+            if (restartBlocked)
+                return "emergency-restart-blocked";
             if (Root == null)
                 return "missing-root";
             if (RecoveryPending)
@@ -404,6 +408,11 @@ namespace OpenComputerUseDesktop
         {
             if (disposed || current != null)
                 return;
+            if (restartBlocked)
+            {
+                SetState(LauncherMode.Faulted, false, "emergency-restart-blocked");
+                return;
+            }
             if (Root == null)
                 Root = FindRoot();
             if (!localOnly)
@@ -562,6 +571,8 @@ namespace OpenComputerUseDesktop
                 run.ReportedStopped = true;
                 return;
             }
+            if (phase == "control-activity" && reason == "emergency")
+                run.EmergencyObserved = true;
             if (disposed || run.StopRequested)
                 return;
 
@@ -574,7 +585,10 @@ namespace OpenComputerUseDesktop
                         case "active": SetActivity(ControlActivity.Active); break;
                         case "pausing": SetActivity(ControlActivity.Pausing); break;
                         case "paused": SetActivity(ControlActivity.Paused); break;
-                        case "emergency": SetActivity(ControlActivity.Emergency); break;
+                        case "emergency":
+                            run.EmergencyObserved = true;
+                            SetActivity(ControlActivity.Emergency);
+                            break;
                     }
                     break;
                 case "control-target":
@@ -656,6 +670,13 @@ namespace OpenComputerUseDesktop
                 // the same structured reason. No watchdog restart on a hotkey conflict.
                 if (exitCode == 23) run.FailureReason = "emergency-hotkey-unavailable";
                 if (exitCode == 24) run.FailureReason = "update-recovery";
+                if (exitCode == 25 || exitCode == 26 || run.EmergencyObserved)
+                {
+                    restartBlocked = true;
+                    restartPending = false;
+                    restartGeneration++;
+                    run.FailureReason = "emergency-restart-blocked";
+                }
                 current = null;
                 FallbackUrl = null;
                 ObservingExternal = false;
@@ -663,7 +684,9 @@ namespace OpenComputerUseDesktop
                 ControlTarget = "";
                 if (!disposed)
                 {
-                    if (run.ForcedStop && !run.ReportedStopped)
+                    if (restartBlocked)
+                        SetState(LauncherMode.Faulted, false, "emergency-restart-blocked");
+                    else if (run.ForcedStop && !run.ReportedStopped)
                         SetState(LauncherMode.Faulted, false, "shutdown-timeout");
                     else if (run.StopRequested || (run.ReportedStopped && exitCode == 0))
                     {
@@ -689,7 +712,7 @@ namespace OpenComputerUseDesktop
         // would only fight it, so those surface immediately.
         private bool TryScheduleWatchdogRestart(Run run)
         {
-            if (run.FailureReason == "port-busy" || run.FailureReason == "already-running" ||
+            if (restartBlocked || run.EmergencyObserved || run.FailureReason == "port-busy" || run.FailureReason == "already-running" ||
                 run.FailureReason == "emergency-hotkey-unavailable" || run.FailureReason == "update-recovery")
                 return false;
             var now = DateTimeOffset.UtcNow;

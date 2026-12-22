@@ -152,6 +152,7 @@
   "explain.safe_gateway_check": "公開エンドポイントに接続できません。ネットワークやゲートウェイを確認してください。",
   "explain.safe_backend_timeout": "ローカルサービスの起動がタイムアウトしました。{0} を確認してください。",
   "explain.safe_job_failed": "プロセス保護を作成できませんでした。デスクトップから開き直してください。",
+  "explain.emergency_restart_blocked": "安全のため再起動を停止しました。再起動する前に緊急停止と資格情報の保存状態を確認してください。",
   "explain.safe_shutdown_timeout": "終了確認がタイムアウトしました。ウィンドウを閉じて再試行してください。",
   "explain.safe_default": "MCP を起動できませんでした。設定を確認してください。",
   "explain.full_missing_config": "ローカル V2 環境が見つかりません。",

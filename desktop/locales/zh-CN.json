@@ -152,6 +152,7 @@
   "explain.safe_gateway_check": "公网入口暂不可用。请检查网络或远端状态。",
   "explain.safe_backend_timeout": "本机服务启动超时。请检查 {0} 后重试。",
   "explain.safe_job_failed": "Windows 无法建立进程清理保护。请从桌面重新打开。",
+  "explain.emergency_restart_blocked": "为确保安全，已阻止重启。请先确认急停及凭据存储状态，再重新启动。",
   "explain.safe_shutdown_timeout": "关停未在预计时间内确认。请关闭窗口后重试。",
   "explain.safe_default": "MCP 未能启动。请检查本机配置后重试。",
   "explain.full_missing_config": "未找到本机 V2 环境。请在已部署的电脑上运行。",

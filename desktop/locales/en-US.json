@@ -152,6 +152,7 @@
   "explain.safe_gateway_check": "Public endpoint unavailable. Check network or remote gateway status.",
   "explain.safe_backend_timeout": "Local service startup timed out. Check {0} and retry.",
   "explain.safe_job_failed": "Windows could not create process cleanup protection. Reopen from desktop.",
+  "explain.emergency_restart_blocked": "Restart blocked for safety. Verify emergency shutdown and credential storage before restarting.",
   "explain.safe_shutdown_timeout": "Shutdown timed out. Close the window and retry.",
   "explain.safe_default": "MCP failed to start. Check local configuration and retry.",
   "explain.full_missing_config": "Local V2 environment not found. Run on a deployed machine.",

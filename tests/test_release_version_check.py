@@ -36,6 +36,7 @@ class ReleaseVersionTest(unittest.TestCase):
             "dsh_host/ocu-install.psm1": f'UserAgent.ParseAdd(\'OpenComputerUse-DSH-Installer/{EXPECTED}\')',
             "dsh_host/locale/en-US.json": f'v{EXPECTED}',
             "dsh_host/README.md": f'dsh-sidekick@{EXPECTED}',
+            "docs/dsh-host-companion.md": f'dsh-sidekick-{EXPECTED}.tgz',
             "dsh_host/test/installer.fixture.ps1": f'Open-Computer-Use-v{EXPECTED}',
             "README.md": f'/releases/download/v{EXPECTED}/',
             "README.zh-CN.md": f'/Open-Computer-Use-v{EXPECTED}-',

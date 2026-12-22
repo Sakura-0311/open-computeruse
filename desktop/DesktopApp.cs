@@ -2268,6 +2268,7 @@ namespace OpenComputerUseDesktop
                 case "backend-timeout": return I18n.F("explain.safe_backend_timeout", fullAccess.LocalAddress);
                 case "job-failed": return I18n.T("explain.safe_job_failed");
                 case "shutdown-timeout": return I18n.T("explain.safe_shutdown_timeout");
+                case "emergency-restart-blocked": return I18n.T("explain.emergency_restart_blocked");
                 default: return I18n.T("explain.safe_default");
             }
         }
