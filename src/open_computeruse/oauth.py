@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+from concurrent.futures import Future
 from base64 import urlsafe_b64encode
-from collections import OrderedDict
+from collections import OrderedDict, deque
+import asyncio
+import ipaddress
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from hashlib import sha256
-import html
 import json
 import logging
 import os
@@ -16,9 +20,7 @@ import re
 import secrets
 import threading
 import time
-from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-from urllib.request import ProxyHandler, Request, build_opener
 
 from starlette.datastructures import Headers
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -27,6 +29,9 @@ from .state_migration import LEGACY_POLICY_DIR_NAME
 from .endpoint import ENDPOINT
 from .platform_compat import get_app_state_dir
 from .state import LocalState, dpapi
+from .desktop_auth import ClientScope
+from .cimd_transport import CIMD_TIMEOUT_SECONDS, fetch_cimd_document, parse_cimd_url
+from . import oauth_ui
 
 
 MCP_SCOPE = "mcp:tools"
@@ -39,8 +44,27 @@ FULL_REFRESH_TOKEN_TTL_SECONDS = 7 * 24 * 3600
 AUTH_CODE_TTL_SECONDS = 120
 PENDING_AUTH_TTL_SECONDS = 300
 MAX_PENDING_AUTH_ATTEMPTS = 5
+OAUTH_BODY_TIMEOUT_SECONDS = 10
+OAUTH_MAX_BODY_FRAMES = 2048
+# Sliding windows cap accepted requests, not unique attacker-controlled keys.
+# A tunnel may expose only its actual socket peer; therefore peers share a more
+# conservative bucket. Never trust an X-Forwarded-* header for attribution.
+OAUTH_RATE_LIMITS = {
+    "authorize_request": (60, 30, 10),
+    "register_request": (60, 60, 20),
+    "authorize_post": (60, 60, 20),
+    "authorize_client": (300, 12, 3),
+}
+MAX_PENDING_AUTHORIZATIONS = 1
+OAUTH_GUESS_WINDOW_SECONDS = 300
+
+
+class _OAuthBodyDisconnected(Exception):
+    """Client disconnected: stop processing without trying to send a response."""
+
 CIMD_CACHE_TTL_SECONDS = 300
-MAX_CIMD_BYTES = 65536
+MAX_CIMD_CACHE = 256
+_CIMD_LOOKUP_SLOTS = threading.BoundedSemaphore(4)
 MAX_REGISTERED_CLIENTS = 256
 MAX_ACTIVE_TOKENS = 512
 # A client whose rotation response was lost to a network drop retries with the
@@ -54,6 +78,35 @@ _CODE_VERIFIER_RE = re.compile(r"^[A-Za-z0-9\-._~]{43,128}$")
 _TOKEN_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _logger = logging.getLogger(__name__)
+_DCR_STORE_LOCK = threading.Lock()
+
+
+@contextmanager
+def _dcr_store_lock(path: Path):
+    # Serialize the shared DCR registry across processes. A busy lock fails
+    # quickly instead of blocking the ASGI event loop or losing active clients.
+    if not _DCR_STORE_LOCK.acquire(blocking=False):
+        raise OSError("DCR registry busy")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(str(path) + ".lock", "a+b") as stream:
+            stream.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.lockf(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB, 1)
+            try:
+                yield
+            finally:
+                stream.seek(0)
+                if os.name == "nt":
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.lockf(stream.fileno(), fcntl.LOCK_UN, 1)
+    finally:
+        _DCR_STORE_LOCK.release()
 
 
 def _hash_token(token: str) -> str:
@@ -256,40 +309,16 @@ def validate_redirect_uri(uri: str) -> str:
 
 
 def is_cimd_client_id(client_id: str) -> bool:
-    """Return True if client_id is an HTTPS URL eligible for CIMD discovery."""
-    if not isinstance(client_id, str) or not client_id.isascii() or any(ord(c) <= 32 for c in client_id):
+    """Return True for syntactically eligible public HTTPS CIMD URLs."""
+    try:
+        parse_cimd_url(client_id)
+        return True
+    except (ValueError, TypeError):
         return False
-    parsed = urlsplit(client_id)
-    return (
-        parsed.scheme == "https"
-        and bool(parsed.hostname)
-        and parsed.path not in {"", "/"}
-        and not parsed.fragment
-        and parsed.username is None
-        and parsed.password is None
-    )
 
 
 def default_cimd_fetcher(url: str) -> dict:
-    """Fetch and parse a Client ID Metadata Document over HTTPS."""
-    parsed = urlsplit(url)
-    if parsed.scheme != "https":
-        raise ValueError("CIMD client_id must use HTTPS.")
-    request = Request(url, headers={"Accept": "application/json", "User-Agent": "Open-Computer-Use-OAuth/1.0"})
-    opener = build_opener(ProxyHandler({}))
-    try:
-        with opener.open(request, timeout=5) as response:
-            if response.status != 200:
-                raise ValueError(f"CIMD fetch returned HTTP {response.status}.")
-            raw = response.read(MAX_CIMD_BYTES + 1)
-    except (HTTPError, URLError, OSError, TimeoutError) as exc:
-        raise ValueError("Failed to fetch CIMD metadata document.") from exc
-    if len(raw) > MAX_CIMD_BYTES:
-        raise ValueError("CIMD metadata document exceeds size limit.")
-    data = json.loads(raw.decode("utf-8"))
-    if not isinstance(data, dict):
-        raise ValueError("CIMD metadata must be a JSON object.")
-    return data
+    return fetch_cimd_document(url)
 
 
 @dataclass(frozen=True)
@@ -314,9 +343,14 @@ class PendingAuthorization:
     code_challenge: str
     resource: str
     scope: str
-    state: str
-    local_code: str
+    state: str = field(repr=False)
+    local_code: str = field(repr=False)
     expires_at: float
+    issuer: str
+    source: str
+    local_nonce: str = field(repr=False)
+    local_approved: bool = False
+    remote_guard: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
     attempts: int = 0
 
 
@@ -329,6 +363,10 @@ class AuthorizationCode:
     resource: str
     scope: str
     expires_at: float
+    token_endpoint_auth_method: str | None = None
+    client_secret_hash: str | None = field(default=None, repr=False)
+    is_cimd: bool | None = None
+    remote_guard: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -341,6 +379,9 @@ class AccessTokenRecord:
     family_id: str
     expires_at: float
     access_mode: str = "safe"
+    token_endpoint_auth_method: str | None = None
+    client_secret_hash: str | None = field(default=None, repr=False)
+    is_cimd: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -357,6 +398,9 @@ class RefreshTokenRecord:
     # Full Access credentials. Legacy persisted items have no field and are
     # treated as safe-mode only.
     access_mode: str = "safe"
+    token_endpoint_auth_method: str | None = None
+    client_secret_hash: str | None = field(default=None, repr=False)
+    is_cimd: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -406,6 +450,7 @@ class OAuthServer:
         refresh_tokens_path: Path | None = None,
         cimd_fetcher: Callable[[str], dict] | None = None,
         on_pending_code: Callable[[PendingAuthorization], None] | None = None,
+        stop_check: Callable[[], bool] | None = None,
     ) -> None:
         self.endpoints = endpoints
         self.state = state
@@ -422,26 +467,43 @@ class OAuthServer:
         self._refresh_tokens_path = refresh_tokens_path.resolve() if refresh_tokens_path is not None else None
         self.cimd_fetcher = cimd_fetcher or default_cimd_fetcher
         self.on_pending_code = on_pending_code
+        self._stopped = False
+        self._stop_check = stop_check
         self._progress_lock = threading.Lock()
         self._auth_progress: dict | None = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._clients: OrderedDict[str, OAuthClient] = OrderedDict()
         self._cimd_cache: dict[str, tuple[float, OAuthClient]] = {}
         self._pending: dict[str, PendingAuthorization] = {}
+        self._rate_events: dict[str, deque[tuple[float, str]]] = {}
+        self._guess_failures: deque[float] = deque()
         self._codes: dict[str, AuthorizationCode] = {}
         self._access_tokens: OrderedDict[str, AccessTokenRecord] = OrderedDict()
         self._revoked_token_hashes: set[str] = set()
         self._revoked_families: set[str] = set()
         self._refresh_tokens: OrderedDict[str, RefreshTokenRecord] = OrderedDict()
         self._used_refresh_tokens: OrderedDict[str, UsedRefreshToken] = OrderedDict()
-        self._load_persisted_clients()
+        # Startup does not replace a concurrently changing shared registry.
+        try:
+            with _dcr_store_lock(self._clients_path):
+                self._load_persisted_clients()
+        except OSError:
+            _logger.warning("OAuth client registry busy; registrations unavailable until refreshed.")
         if self.persist_access_tokens:
             self._load_persisted_access_tokens()
         if self.persist_tokens:
             self._load_persisted_refresh_tokens()
 
+    def _is_stopped(self) -> bool:
+        try:
+            return self._stopped or (self._stop_check is not None and bool(self._stop_check()))
+        except Exception:
+            return True
+
     def update_endpoints(self, endpoints: OAuthEndpoints) -> OAuthEndpoints:
         with self._lock:
+            if self.endpoints != endpoints:
+                self._pending.clear()
             self.endpoints = endpoints
             return self.endpoints
 
@@ -481,6 +543,8 @@ class OAuthServer:
         token_hash = _hash_token(token)
         now = time.time()
         with self._lock:
+            if self._is_stopped():
+                return None
             record = self._access_tokens.get(token_hash)
             if record is None:
                 return None
@@ -496,9 +560,45 @@ class OAuthServer:
                 record.issuer != self.endpoints.issuer
                 or record.audience != self.endpoints.resource
                 or record.access_mode != self.access_mode
+                or self._record_binding_locked(record, record.issuer) is None
             ):
                 return None
             return record
+
+    @staticmethod
+    def full_access_principal(record: AccessTokenRecord, *, instance: str, request_scope: str) -> ClientScope:
+        if request_scope not in {"local_http", "public_tunnel"} or record.access_mode != "full":
+            raise ValueError("Invalid full-access OAuth principal.")
+        # A second digest binds the specific token, family, issuer, audience and source.
+        # No bearer or bearer hash is placed in the principal or passed to tools.
+        generation = sha256(json.dumps([
+            instance, request_scope, record.token_hash, record.client_id, record.family_id,
+            record.issuer, record.audience, record.access_mode,
+        ], ensure_ascii=True, separators=(",", ":")).encode("ascii")).hexdigest()
+        return ClientScope(f"full-access-oauth-{request_scope}", generation, instance)
+
+    def validate_full_access_principal(self, principal: ClientScope, *, instance: str) -> bool:
+        if self.access_mode != "full" or principal.instance != instance:
+            return False
+        scope = next((s for s in ("local_http", "public_tunnel") if principal.label == f"full-access-oauth-{s}"), None)
+        if scope is None:
+            return False
+        with self._lock:
+            if self._is_stopped():
+                return False
+            now = time.time()
+            # Bounded by MAX_ACTIVE_TOKENS. Never retain a live bearer to revalidate.
+            for record in self._access_tokens.values():
+                if (record.expires_at <= now or record.family_id in self._revoked_families
+                        or record.token_hash in self._revoked_token_hashes
+                        or record.issuer != self.endpoints.issuer or record.audience != self.endpoints.resource
+                        or record.access_mode != self.access_mode
+                        or self._record_binding_locked(record, record.issuer) is None):
+                    continue
+                real = self.full_access_principal(record, instance=instance, request_scope=scope)
+                if secrets.compare_digest(real.generation, principal.generation):
+                    return True
+        return False
 
     def handles_path(self, path: str) -> bool:
         ep = self.endpoints
@@ -509,6 +609,134 @@ class OAuthServer:
             or path in ep.authorize_paths
             or path in ep.token_paths
         )
+
+    @staticmethod
+    def _peer(scope) -> str:
+        try:
+            address = ipaddress.ip_address(scope["client"][0])
+            if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+                address = address.ipv4_mapped
+            return str(address)
+        except (KeyError, IndexError, ValueError, TypeError):
+            return "unknown"
+
+    @classmethod
+    def _request_source(cls, scope) -> str:
+        route = scope.get("_ocu_oauth_route")
+        if route not in {"local_http", "public_tunnel"}:
+            route = "unknown"
+        host = scope.get("_ocu_oauth_host")
+        if not isinstance(host, str): host = "unknown"
+        return f"{route} via actual socket peer {cls._peer(scope)} (Host {host})"
+
+    def _rate_allowed_locked(self, category, key) -> bool:
+        window, overall, per_key = OAUTH_RATE_LIMITS[category]
+        now = time.monotonic()
+        events = self._rate_events.setdefault(category, deque())
+        while events and events[0][0] <= now - window:
+            events.popleft()
+        if len(events) >= overall or sum(item == key for _, item in events) >= per_key:
+            return False
+        events.append((now, key))
+        return True
+
+    def _limiter(self, category, scope) -> bool:
+        with self._lock:
+            return self._rate_allowed_locked(category, self._peer(scope))
+
+    @staticmethod
+    def _limited_response() -> Response:
+        return JSONResponse({"error": "rate_limited", "error_description": "Too many OAuth requests; try again later."},
+                            status_code=429, headers={"Retry-After": "60", "Cache-Control": "no-store"})
+
+    @staticmethod
+    def _guard_allowed(guard) -> bool:
+        if guard is None:
+            return True
+        try:
+            return guard() is True
+        except Exception:
+            return False
+
+    def _consent_error(self, scope, key, status_code=400):
+        # The independent locale renderer owns translation; the fallback permits
+        # source-only testing before that compatible renderer is integrated.
+        resolver = getattr(self, "_page_locale", None)
+        if resolver is None:
+            return self._render_error_page(key, status_code=status_code)
+        return self._render_error_page(key, status_code=status_code, locale=resolver(scope))
+
+    def _consent_retry(self, scope, pending):
+        remaining = MAX_PENDING_AUTH_ATTEMPTS - pending.attempts
+        resolver = getattr(self, "_page_locale", None)
+        if resolver is None:
+            return self._render_consent_page(pending, error_message=f"Code mismatch ({remaining} attempts remaining).", status_code=400)
+        return self._render_consent_page(pending, error_message="code_mismatch", remaining_attempts=remaining,
+                                         status_code=400, locale=resolver(scope))
+
+    def _prune_pending_locked(self):
+        if self._is_stopped():
+            self._pending.clear()
+            return
+        now = time.time()
+        for key, pending in tuple(self._pending.items()):
+            if (pending.expires_at <= now or pending.issuer != self.endpoints.issuer
+                    or pending.resource != self.endpoints.resource or not self._guard_allowed(pending.remote_guard)):
+                self._pending.pop(key, None)
+
+    def _guess_allowed_locked(self) -> bool:
+        now = time.monotonic()
+        while self._guess_failures and self._guess_failures[0] <= now - OAUTH_GUESS_WINDOW_SECONDS:
+            self._guess_failures.popleft()
+        return len(self._guess_failures) < MAX_PENDING_AUTH_ATTEMPTS
+
+    def local_pending(self) -> dict | None:
+        """Only the authenticated, loopback-only admin route may call this."""
+        with self._lock:
+            self._prune_pending_locked()
+            pending = next(iter(self._pending.values()), None)
+            if pending is None:
+                return None
+            return {"req_id": pending.req_id, "nonce": pending.local_nonce,
+                    "client_id": pending.client.client_id, "client_name": pending.client.client_name,
+                    "redirect_uri": pending.redirect_uri, "resource": pending.resource,
+                    "issuer": pending.issuer, "source": pending.source,
+                    "expires_at": pending.expires_at, "approved": pending.local_approved,
+                    "access_mode": self.access_mode}
+
+    def local_decision(self, command: dict) -> dict:
+        """Approve one exact pending request after explicit local operator action.
+
+        The nonce is delivered only by the private admin endpoint, never by the
+        public consent page. The six-digit code is released only here, after a
+        successful local approval. The public POST consumes the pending request.
+        """
+        if not isinstance(command, dict) or set(command) != {"req_id", "nonce", "action"}:
+            return {"ok": False, "error": "invalid_request"}
+        req_id, nonce, action = command["req_id"], command["nonce"], command["action"]
+        if not (isinstance(req_id, str) and req_id.isascii() and len(req_id) == 32
+                and isinstance(nonce, str) and nonce.isascii() and len(nonce) == 43
+                and action in ("approve", "deny")):
+            return {"ok": False, "error": "invalid_request"}
+        with self._lock:
+            self._prune_pending_locked()
+            pending = self._pending.get(req_id)
+            if pending is None or not secrets.compare_digest(nonce, pending.local_nonce):
+                return {"ok": False, "error": "expired_or_mismatched_request"}
+            if action == "deny":
+                self._pending.pop(req_id, None)
+                self._record_auth_progress("denied", client_name=pending.client.client_name)
+                return {"ok": True}
+            if pending.local_approved or not self._guess_allowed_locked():
+                return {"ok": False, "error": "already_approved_or_rate_limited"}
+            pending.local_approved = True
+            return {"ok": True, "local_code": pending.local_code}
+
+    async def _post_response(self, handler, scope, receive):
+        try:
+            return await handler(scope, receive)
+        except _OAuthBodyDisconnected:
+            return None
 
     async def handle_http(self, scope, receive, send) -> bool:
         """Handle an OAuth/metadata HTTP request if path matches; return True if handled."""
@@ -535,52 +763,76 @@ class OAuthServer:
             return True
 
         if path in ep.register_paths:
+            if self._is_stopped():
+                await _oauth_error("access_denied", "OAuth service stopped. Restart locally.", 403)(scope, receive, send)
+                return True
             resp = (
-                await self._handle_register(scope, receive)
-                if method == "POST"
+                await self._post_response(self._handle_register, scope, receive)
+                if method == "POST" and self._limiter("register_request", scope)
+                else self._limited_response() if method == "POST"
                 else Response(status_code=405, headers={"Allow": "POST"})
             )
-            await resp(scope, receive, send)
+            if resp is not None:
+                await resp(scope, receive, send)
             return True
 
         if path in ep.authorize_paths:
+            if self._is_stopped():
+                await self._consent_error(scope, "not_available", 403)(scope, receive, send)
+                return True
             if method == "GET":
-                resp = self._handle_authorize_get(scope)
+                if not self._limiter("authorize_request", scope):
+                    resp = self._consent_error(scope, "rate_limited", 429)
+                else:
+                    with self._lock:
+                        self._prune_pending_locked()
+                        blocked = bool(self._pending) or not self._guess_allowed_locked()
+                    resp = self._consent_error(scope, "rate_limited", 429) if blocked else await self._handle_authorize_get(scope)
             elif method == "POST":
-                resp = await self._handle_authorize_post(scope, receive)
+                resp = (await self._post_response(self._handle_authorize_post, scope, receive)
+                        if self._limiter("authorize_post", scope) else self._consent_error(scope, "rate_limited", 429))
             else:
                 resp = Response(status_code=405, headers={"Allow": "GET, POST"})
-            await resp(scope, receive, send)
+            if resp is not None:
+                await resp(scope, receive, send)
             return True
 
         if path in ep.token_paths:
+            if self._is_stopped():
+                await _oauth_error("access_denied", "OAuth service stopped. Restart locally.", 403)(scope, receive, send)
+                return True
             resp = (
-                await self._handle_token(scope, receive)
+                await self._post_response(self._handle_token, scope, receive)
                 if method == "POST"
                 else Response(status_code=405, headers={"Allow": "POST"})
             )
-            await resp(scope, receive, send)
+            if resp is not None:
+                await resp(scope, receive, send)
             return True
 
         return False
 
     async def _read_body(self, receive, limit: int = 65536) -> bytes:
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            message = await receive()
-            if message["type"] != "http.request":
-                continue
-            body = message.get("body", b"")
-            total += len(body)
-            if total > limit:
-                raise ValueError("Request body too large.")
-            chunks.append(body)
-            if not message.get("more_body", False):
-                break
-        return b"".join(chunks)
+        body = bytearray()
+        try:
+            async with asyncio.timeout(OAUTH_BODY_TIMEOUT_SECONDS):
+                for _ in range(OAUTH_MAX_BODY_FRAMES):
+                    message = await receive()
+                    if message.get("type") == "http.disconnect":
+                        raise _OAuthBodyDisconnected()
+                    if message.get("type") != "http.request":
+                        raise ValueError("Unexpected ASGI message.")
+                    chunk = message.get("body", b"")
+                    if not isinstance(chunk, bytes) or len(body) + len(chunk) > limit:
+                        raise ValueError("Request body too large or invalid.")
+                    body.extend(chunk)
+                    if not message.get("more_body", False):
+                        return bytes(body)
+                raise ValueError("Too many request body fragments.")
+        except TimeoutError:
+            raise ValueError("Request body timed out.") from None
 
-    def _resolve_client(self, client_id: str) -> OAuthClient | None:
+    def _resolve_client(self, client_id: str, *, allow_fetch: bool = False) -> OAuthClient | None:
         if not client_id:
             return None
         with self._lock:
@@ -593,18 +845,23 @@ class OAuthServer:
             cached = self._cimd_cache.get(client_id)
             if cached is not None and cached[0] > time.time():
                 return cached[1]
-        if not is_cimd_client_id(client_id):
+        if not allow_fetch or not is_cimd_client_id(client_id):
             return None
         try:
+            started = time.monotonic()
             doc = self.cimd_fetcher(client_id)
-            if doc.get("client_id") != client_id:
+            if time.monotonic() - started >= CIMD_TIMEOUT_SECONDS:
+                return None
+            if not isinstance(doc, dict) or doc.get("client_id") != client_id:
                 return None
             raw_uris = doc.get("redirect_uris")
-            if not isinstance(raw_uris, list) or not raw_uris:
+            if not isinstance(raw_uris, list) or not raw_uris or len(raw_uris) > 16:
                 return None
             validated_uris = tuple(validate_redirect_uri(u) for u in raw_uris)
             auth_method = doc.get("token_endpoint_auth_method", "none")
-            if auth_method not in {"none", "client_secret_post"}:
+            if auth_method != "none":
+                # CIMD has no credential-registration mechanism here. Do not
+                # treat a claimed confidential client as a public client.
                 return None
             name = doc.get("client_name")
             client_name = name if isinstance(name, str) and name.strip() else client_id
@@ -615,11 +872,50 @@ class OAuthServer:
                 token_endpoint_auth_method=auth_method,
                 is_cimd=True,
             )
-        except (ValueError, TypeError, json.JSONDecodeError):
+        except (ValueError, TypeError, UnicodeError, OSError, json.JSONDecodeError):
             return None
         with self._lock:
-            self._cimd_cache[client_id] = (time.time() + CIMD_CACHE_TTL_SECONDS, client)
+            now = time.time()
+            for key in [k for k, v in self._cimd_cache.items() if v[0] <= now]:
+                self._cimd_cache.pop(key, None)
+            while len(self._cimd_cache) >= MAX_CIMD_CACHE:
+                self._cimd_cache.pop(next(iter(self._cimd_cache)))
+            self._cimd_cache[client_id] = (now + CIMD_CACHE_TTL_SECONDS, client)
         return client
+
+    async def _resolve_client_async(self, client_id: str) -> OAuthClient | None:
+        """Run only uncached CIMD lookups off the ASGI loop; never queue unbounded jobs."""
+        local = self._resolve_client(client_id)
+        if local is not None or not is_cimd_client_id(client_id):
+            return local
+        slots = _CIMD_LOOKUP_SLOTS
+        if not slots.acquire(blocking=False):
+            return None
+        result = Future()
+
+        def lookup():
+            try:
+                if result.set_running_or_notify_cancel():
+                    try:
+                        result.set_result(self._resolve_client(client_id, allow_fetch=True))
+                    except Exception:
+                        result.set_result(None)
+            finally:
+                slots.release()
+
+        # DNS resolution can outlast the caller's deadline on some platforms.
+        # A daemon worker retains the admission slot until it really exits;
+        # no unbounded queue or event-loop stalls even if DNS is stuck.
+        worker = threading.Thread(target=lookup, name="ocu-cimd", daemon=True)
+        try:
+            worker.start()
+        except RuntimeError:
+            slots.release()
+            return None
+        try:
+            return await asyncio.wait_for(asyncio.wrap_future(result), CIMD_TIMEOUT_SECONDS)
+        except (TimeoutError, asyncio.TimeoutError):
+            return None
 
     async def _handle_register(self, scope, receive) -> Response:
         try:
@@ -663,23 +959,31 @@ class OAuthServer:
             secret_hash = sha256(client_secret.encode("ascii")).hexdigest()
 
         issued_at = int(time.time())
-        with self._lock:
-            active_issuer = self.endpoints.issuer
-            client = OAuthClient(
-                client_id=client_id,
-                redirect_uris=redirect_uris,
-                client_name=client_name,
-                token_endpoint_auth_method=auth_method,
-                client_secret_hash=secret_hash,
-                grant_types=tuple(grant_types),
-                response_types=tuple(response_types),
-                client_id_issued_at=issued_at,
-                issuer=active_issuer,
-            )
-            if len(self._clients) >= MAX_REGISTERED_CLIENTS:
-                self._clients.popitem(last=False)
-            self._clients[client_id] = client
-            self._save_persisted_clients_locked()
+        try:
+            with _dcr_store_lock(self._clients_path), self._lock:
+                if self._is_stopped():
+                    return _oauth_error("access_denied", "OAuth service stopped. Restart locally.", 403)
+                self._load_persisted_clients()
+                active_issuer = self.endpoints.issuer
+                client = OAuthClient(
+                    client_id=client_id,
+                    redirect_uris=redirect_uris,
+                    client_name=client_name,
+                    token_endpoint_auth_method=auth_method,
+                    client_secret_hash=secret_hash,
+                    grant_types=tuple(grant_types),
+                    response_types=tuple(response_types),
+                    client_id_issued_at=issued_at,
+                    issuer=active_issuer,
+                )
+                if len(self._clients) >= MAX_REGISTERED_CLIENTS:
+                    return _oauth_error("temporarily_unavailable", "Client registration capacity reached; existing clients are retained.", status_code=429)
+                self._clients[client_id] = client
+                if not self._save_persisted_clients_locked():
+                    self._clients.pop(client_id, None)
+                    return _oauth_error("server_error", "Client registration could not be persisted.", status_code=503)
+        except OSError:
+            return _oauth_error("temporarily_unavailable", "Client registry busy; retry later.", status_code=503)
 
         response_body: dict = {
             "client_id": client_id,
@@ -696,9 +1000,17 @@ class OAuthServer:
             response_body["client_secret_expires_at"] = 0
         return _no_store_json(response_body, status_code=201)
 
-    def _handle_authorize_get(self, scope) -> Response:
-        query = scope.get("query_string", b"").decode("latin-1")
-        params = dict(parse_qsl(query, keep_blank_values=True))
+    async def _handle_authorize_get(self, scope) -> Response:
+        raw_query = scope.get("query_string", b"")
+        try:
+            if len(raw_query) > 16384:
+                raise ValueError("Authorization query too large.")
+            pairs = parse_qsl(raw_query.decode("latin-1"), keep_blank_values=True, max_num_fields=32)
+            params = dict(pairs)
+            if len(params) != len(pairs):
+                raise ValueError("Duplicate authorization parameters.")
+        except ValueError:
+            return self._consent_error(scope, "invalid_request", 400)
         client_id = params.get("client_id", "")
         redirect_uri = params.get("redirect_uri", "")
         state_param = params.get("state", "")
@@ -709,31 +1021,42 @@ class OAuthServer:
         requested_scope = params.get("scope", MCP_SCOPE).strip() or MCP_SCOPE
 
         client = self._resolve_client(client_id)
+        if client is None and is_cimd_client_id(client_id):
+            # Never send network traffic (or redirect an unregistered caller)
+            # for a malformed OAuth request. A registered client's exact
+            # redirect still receives normal RFC error redirects below.
+            try:
+                validate_redirect_uri(redirect_uri)
+                _ = urlsplit(redirect_uri).port
+                redirect_valid = True
+            except (ValueError, TypeError):
+                redirect_valid = False
+            if not redirect_valid:
+                failure = "invalid_redirect_uri"
+            elif response_type != "code":
+                failure = "unsupported_response_type"
+            elif code_challenge_method != "S256" or not re.fullmatch(r"[A-Za-z0-9_-]{43}", code_challenge):
+                failure = "invalid_request"
+            elif resource != self.endpoints.resource:
+                failure = "invalid_target"
+            elif not requested_scope.split() or any(part != MCP_SCOPE for part in requested_scope.split()):
+                failure = "invalid_scope"
+            else:
+                failure = None
+            if failure:
+                self._record_auth_progress("authorize_rejected", detail=failure)
+                return self._consent_error(scope, failure, 400)
+            client = await self._resolve_client_async(client_id)
         if client is None:
             with self._lock:
                 registered_count = len(self._clients)
-            msg = (
-                f"[OAuth] /authorize 校验失败: invalid_client "
-                f"(未找到 client_id={client_id!r}, 当前已注册客户端数={registered_count})"
-            )
-            _logger.warning(msg)
-            print(msg, flush=True)
+            _logger.warning("[OAuth] invalid_client; registered_count=%d", registered_count)
             self._record_auth_progress("authorize_rejected", detail="invalid_client")
-            return self._render_error_page("无效的客户端 (invalid_client)")
+            return self._consent_error(scope, "invalid_client", 400)
         if not redirect_uri or redirect_uri not in client.redirect_uris:
-            diffs = [
-                f"{reg!r}: {_describe_uri_diff(reg, redirect_uri)}"
-                for reg in client.redirect_uris
-            ]
-            msg = (
-                f"[OAuth] /authorize 校验失败: invalid_redirect_uri "
-                f"(client_id={client_id!r}, 收到 redirect_uri={redirect_uri!r}, "
-                f"已注册列表={list(client.redirect_uris)!r}, 逐字比对差异={diffs})"
-            )
-            _logger.warning(msg)
-            print(msg, flush=True)
+            _logger.warning("[OAuth] invalid_redirect_uri")
             self._record_auth_progress("authorize_rejected", detail="invalid_redirect_uri")
-            return self._render_error_page("无效的回调地址 (invalid_redirect_uri)")
+            return self._consent_error(scope, "invalid_redirect_uri", 400)
 
         def error_redirect(code: str, desc: str) -> RedirectResponse:
             target = _append_query_params(redirect_uri, {
@@ -764,40 +1087,32 @@ class OAuthServer:
             state=state_param,
             local_code=f"{secrets.randbelow(1_000_000):06d}",
             expires_at=time.time() + PENDING_AUTH_TTL_SECONDS,
+            issuer=self.endpoints.issuer, source=self._request_source(scope),
+            local_nonce=secrets.token_urlsafe(32), remote_guard=scope.get("_ocu_oauth_remote_guard"),
         )
         with self._lock:
-            now = time.time()
-            for key in [k for k, v in self._pending.items() if v.expires_at <= now]:
-                self._pending.pop(key, None)
+            self._prune_pending_locked()
+            if (self._is_stopped() or pending.resource != self.endpoints.resource or pending.issuer != self.endpoints.issuer
+                    or not self._guard_allowed(pending.remote_guard)):
+                return self._consent_error(scope, "request_changed", 403)
+            if (len(self._pending) >= MAX_PENDING_AUTHORIZATIONS or not self._guess_allowed_locked()
+                    or not self._rate_allowed_locked("authorize_client", client.client_id)):
+                return self._consent_error(scope, "rate_limited", 429)
             self._pending[pending.req_id] = pending
-
-        self._record_auth_progress("consent_pending", client_name=pending.client.client_name,
-                                   expires_at=pending.expires_at)
+            self._record_auth_progress("consent_pending", client_name=pending.client.client_name,
+                                       expires_at=pending.expires_at)
         self._notify_pending_code(pending)
-        return self._render_consent_page(pending)
+        return self._render_consent_page(pending, locale=self._page_locale(scope))
 
     def _notify_pending_code(self, pending: PendingAuthorization) -> None:
         if self.on_pending_code is not None:
             self.on_pending_code(pending)
             return
-        print(
-            f"[OAuth] 授权确认请求: client={pending.client.client_name} | "
-            f"本机 6 位一次性验证码: {pending.local_code} (有效期 {PENDING_AUTH_TTL_SECONDS}s)",
-            flush=True,
-        )
         if self.state is not None:
             try:
-                self.state.folder.mkdir(parents=True, exist_ok=True)
-                payload = {
-                    "req_id": pending.req_id,
-                    "client_id": pending.client.client_id,
-                    "client_name": pending.client.client_name,
-                    "local_code": pending.local_code,
-                    "expires_at": int(pending.expires_at),
-                }
-                (self.state.folder / "oauth-pending.json").write_text(
-                    json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-                )
+                # Previous versions wrote the verification code to this file.
+                # The active request now reaches the UI only via local admin API.
+                (self.state.folder / "oauth-pending.json").unlink(missing_ok=True)
             except OSError:
                 pass
 
@@ -819,6 +1134,10 @@ class OAuthServer:
             "expires_at": int(expires_at) if expires_at is not None else None,
         }
         with self._progress_lock:
+            if (stage == "authorize_rejected" and self._auth_progress is not None
+                    and self._auth_progress.get("stage") in {"consent_pending", "code_rejected"}
+                    and (self._auth_progress.get("expires_at") or 0) > time.time()):
+                return
             self._auth_progress = record
         if self.state is not None:
             try:
@@ -852,17 +1171,17 @@ class OAuthServer:
             raw = await self._read_body(receive, limit=16384)
             form = dict(parse_qsl(raw.decode("utf-8"), keep_blank_values=True))
         except (ValueError, UnicodeDecodeError):
-            return self._render_error_page("无效的表单请求。")
+            return self._consent_error(scope, "invalid_form")
 
         req_id = form.get("req_id", "")
         action = form.get("action", "")
         submitted_code = form.get("local_code", "").strip()
 
         with self._lock:
+            self._prune_pending_locked()
             pending = self._pending.get(req_id)
-            if pending is None or pending.expires_at <= time.time():
-                self._pending.pop(req_id, None)
-                return self._render_error_page("授权请求不存在或已过期，请重新发起连接。")
+            if pending is None or pending.source != self._request_source(scope):
+                return self._consent_error(scope, "expired")
 
             if action == "deny":
                 self._pending.pop(req_id, None)
@@ -877,22 +1196,29 @@ class OAuthServer:
                 return RedirectResponse(target, status_code=302)
 
             if action != "approve":
-                return self._render_error_page("未知操作。")
+                return self._consent_error(scope, "invalid_action")
 
+            if not pending.local_approved:
+                return self._consent_error(scope, "local_approval_required", 403)
+            if not self._guess_allowed_locked():
+                self._pending.pop(req_id, None)
+                return self._consent_error(scope, "rate_limited", 429)
             pending.attempts += 1
-            if not secrets.compare_digest(submitted_code, pending.local_code):
+            if not (submitted_code.isascii() and len(submitted_code) == 6
+                    and secrets.compare_digest(submitted_code, pending.local_code)):
+                self._guess_failures.append(time.monotonic())
                 self._record_auth_progress(
                     "code_rejected", client_name=pending.client.client_name,
-                    detail=f"attempt {pending.attempts} of {MAX_PENDING_AUTH_ATTEMPTS}")
-                if pending.attempts >= MAX_PENDING_AUTH_ATTEMPTS:
+                    detail=f"attempt {pending.attempts} of {MAX_PENDING_AUTH_ATTEMPTS}", expires_at=pending.expires_at)
+                if pending.attempts >= MAX_PENDING_AUTH_ATTEMPTS or not self._guess_allowed_locked():
                     self._pending.pop(req_id, None)
-                    return self._render_error_page("本机验证码错误次数过多，本次授权请求已作废。")
-                return self._render_consent_page(
-                    pending,
-                    error_message=f"本机 6 位验证码不匹配（剩余 {MAX_PENDING_AUTH_ATTEMPTS - pending.attempts} 次机会）。",
-                    status_code=400,
-                )
+                    return self._consent_error(scope, "too_many_attempts")
+                return self._consent_retry(scope, pending)
 
+            if (self._is_stopped() or not self._guard_allowed(pending.remote_guard)
+                    or not self._guard_allowed(scope.get("_ocu_oauth_remote_guard"))):
+                self._pending.pop(req_id, None)
+                return self._consent_error(scope, "request_changed", 403)
             self._pending.pop(req_id, None)
             code_value = secrets.token_urlsafe(32)
             self._codes[code_value] = AuthorizationCode(
@@ -903,6 +1229,10 @@ class OAuthServer:
                 resource=pending.resource,
                 scope=pending.scope,
                 expires_at=time.time() + AUTH_CODE_TTL_SECONDS,
+                token_endpoint_auth_method=pending.client.token_endpoint_auth_method,
+                client_secret_hash=pending.client.client_secret_hash,
+                is_cimd=pending.client.is_cimd,
+                remote_guard=pending.remote_guard,
             )
 
         self._record_auth_progress("code_accepted", client_name=pending.client.client_name)
@@ -930,14 +1260,57 @@ class OAuthServer:
             return self._exchange_refresh_token(form)
         return _oauth_error("unsupported_grant_type", "Supported grant_types: authorization_code, refresh_token.")
 
-    def _verify_client_secret(self, client: OAuthClient | None, form: dict[str, str]) -> bool:
-        if client is None or client.client_secret_hash is None:
-            return True
-        secret = form.get("client_secret", "")
-        if not secret:
+    @staticmethod
+    def _client_binding(client: OAuthClient | None):
+        if client is None:
+            return None
+        method, secret_hash = client.token_endpoint_auth_method, client.client_secret_hash
+        if method == "none" and secret_hash is None:
+            return method, None, client.is_cimd
+        if method == "client_secret_post" and not client.is_cimd and isinstance(secret_hash, str) and _TOKEN_HASH_RE.fullmatch(secret_hash):
+            return method, secret_hash, False
+        return None
+
+    def _registered_binding_locked(self, client_id: str, issuer: str):
+        client = self._clients.get(client_id)
+        if client is None or (client.issuer is not None and client.issuer != issuer):
+            return None
+        return self._client_binding(client)
+
+    def _record_binding_locked(self, record, issuer: str):
+        method, secret_hash, is_cimd = record.token_endpoint_auth_method, record.client_secret_hash, record.is_cimd
+        # Historical records have no pinned metadata. They can only be recovered
+        # through a still present, valid DCR registration; never presume public.
+        if method is None and secret_hash is None and is_cimd is None:
+            return self._registered_binding_locked(record.client_id, issuer)
+        if method == "none" and secret_hash is None and is_cimd is True:
+            # CIMD public clients were verified at authorization time; redemption
+            # uses the pinned record (no network or mutable metadata re-resolution).
+            return (method, None, True) if is_cimd_client_id(record.client_id) else None
+        if is_cimd is not False:
+            return None
+        current = self._registered_binding_locked(record.client_id, issuer)
+        if current is None or current != (method, secret_hash, False):
+            return None
+        return current
+
+    @staticmethod
+    def _verify_client_secret(binding, form: dict[str, str]) -> bool:
+        if binding is None:
             return False
-        presented_hash = sha256(secret.encode("ascii")).hexdigest()
-        return secrets.compare_digest(presented_hash, client.client_secret_hash)
+        method, secret_hash, _ = binding
+        if method == "none":
+            return secret_hash is None
+        if method != "client_secret_post" or secret_hash is None:
+            return False
+        secret = form.get("client_secret", "")
+        if not secret or len(secret) > 1024:
+            return False
+        try:
+            presented_hash = sha256(secret.encode("ascii")).hexdigest()
+        except UnicodeEncodeError:
+            return False
+        return secrets.compare_digest(presented_hash, secret_hash)
 
     def _exchange_authorization_code(self, form: dict[str, str]) -> Response:
         code_value = form.get("code", "")
@@ -952,79 +1325,69 @@ class OAuthServer:
             return _oauth_error("invalid_grant", "Malformed code_verifier.")
 
         with self._lock:
-            record = self._codes.pop(code_value, None)
-        if record is None or record.expires_at <= time.time():
-            return _oauth_error("invalid_grant", "Authorization code is invalid or expired.")
-        if record.client_id != client_id or record.redirect_uri != redirect_uri:
-            return _oauth_error("invalid_grant", "client_id or redirect_uri mismatch.")
-        if resource and resource != record.resource:
-            return _oauth_error("invalid_target", "resource mismatch.")
-
-        client = self._resolve_client(client_id)
-        if not self._verify_client_secret(client, form):
-            return _oauth_error("invalid_client", "Client authentication failed.", status_code=401)
-
-        if not secrets.compare_digest(_s256_challenge(code_verifier), record.code_challenge):
-            return _oauth_error("invalid_grant", "PKCE code_verifier verification failed.")
-
-        self._record_auth_progress("token_exchanged",
-                                   client_name=client.client_name if client is not None else "")
-        family_id = secrets.token_hex(16)
-        return self._issue_token_pair(client_id, record.scope, record.resource, family_id)
+            if self._is_stopped():
+                return _oauth_error("access_denied", "OAuth service stopped. Restart locally.", 403)
+            record = self._codes.get(code_value)
+            if record is None or record.expires_at <= time.time():
+                self._codes.pop(code_value, None)
+                return _oauth_error("invalid_grant", "Authorization code is invalid or expired.")
+            if not self._guard_allowed(record.remote_guard):
+                self._codes.pop(code_value, None)
+                return _oauth_error("invalid_grant", "Remote authorization has changed.")
+            if record.client_id != client_id or record.redirect_uri != redirect_uri:
+                return _oauth_error("invalid_grant", "client_id or redirect_uri mismatch.")
+            if record.resource != self.endpoints.resource or (resource and resource != record.resource):
+                return _oauth_error("invalid_target", "resource mismatch.")
+            binding = self._record_binding_locked(record, self.endpoints.issuer)
+            if not self._verify_client_secret(binding, form):
+                return _oauth_error("invalid_client", "Client authentication failed.", status_code=401)
+            self._codes.pop(code_value, None)
+            if not secrets.compare_digest(_s256_challenge(code_verifier), record.code_challenge):
+                return _oauth_error("invalid_grant", "PKCE code_verifier verification failed.")
+            client = self._clients.get(client_id)
+            self._record_auth_progress("token_exchanged", client_name=client.client_name if client else "")
+            return self._issue_token_pair(client_id, record.scope, record.resource, secrets.token_hex(16), binding=binding)
 
     def _exchange_refresh_token(self, form: dict[str, str]) -> Response:
         refresh_value = form.get("refresh_token", "")
         client_id = form.get("client_id", "")
         resource = form.get("resource", "")
-
         if not refresh_value:
             return _oauth_error("invalid_request", "Missing refresh_token.")
-
-        grace_record: RefreshTokenRecord | None = None
         with self._lock:
+            if self._is_stopped():
+                return _oauth_error("access_denied", "OAuth service stopped. Restart locally.", 403)
             used = self._used_refresh_tokens.get(refresh_value)
-            if used is not None:
-                if (
-                    used.record.family_id not in self._revoked_families
-                    and time.time() - used.used_at <= REFRESH_RETRY_GRACE_SECONDS
-                ):
-                    # The rotation response never reached the client (network
-                    # drop) and it retried with the same token: redeem it again
-                    # in the same family instead of revoking the session.
-                    grace_record = used.record
-                else:
-                    self._revoke_family_locked(used.record.family_id)
-                    if self.persist_access_tokens:
-                        self._save_persisted_access_tokens_locked()
-                    if self.persist_tokens:
-                        self._save_persisted_refresh_tokens_locked()
-                    return _oauth_error("invalid_grant", "Refresh token reuse detected; session revoked.")
-
-            record = self._refresh_tokens.pop(refresh_value, None)
-            if record is not None:
+            record = self._refresh_tokens.get(refresh_value) or (used.record if used else None)
+            if record is None or record.expires_at <= time.time():
+                return _oauth_error("invalid_grant", "Refresh token is invalid or expired.")
+            if record.access_mode != self.access_mode:
+                return _oauth_error("invalid_grant", "Refresh token was issued for a different access mode.")
+            if record.issuer != self.endpoints.issuer or record.audience != self.endpoints.resource:
+                return _oauth_error("invalid_grant", "issuer or audience mismatch.")
+            if client_id and client_id != record.client_id:
+                return _oauth_error("invalid_grant", "client_id mismatch.")
+            if resource and resource != record.audience:
+                return _oauth_error("invalid_target", "resource mismatch.")
+            binding = self._record_binding_locked(record, record.issuer)
+            if not self._verify_client_secret(binding, form):
+                return _oauth_error("invalid_client", "Client authentication failed.", status_code=401)
+            # Check the client secret before consuming/revoking a refresh token,
+            # so an unauthenticated attempt cannot mutate the confidential family.
+            if used is not None and (record.family_id in self._revoked_families or time.time() - used.used_at > REFRESH_RETRY_GRACE_SECONDS):
+                self._revoke_family_locked(record.family_id)
+                if self.persist_access_tokens:
+                    self._save_persisted_access_tokens_locked()
+                if self.persist_tokens:
+                    self._save_persisted_refresh_tokens_locked()
+                return _oauth_error("invalid_grant", "Refresh token reuse detected; session revoked.")
+            if record.family_id in self._revoked_families:
+                return _oauth_error("invalid_grant", "Refresh token family revoked.")
+            if self._refresh_tokens.pop(refresh_value, None) is not None:
                 self._used_refresh_tokens[refresh_value] = UsedRefreshToken(record=record, used_at=time.time())
                 if len(self._used_refresh_tokens) > MAX_ACTIVE_TOKENS:
                     self._used_refresh_tokens.popitem(last=False)
-
-        if record is None:
-            record = grace_record
-
-        if record is None or record.expires_at <= time.time():
-            return _oauth_error("invalid_grant", "Refresh token is invalid or expired.")
-        if record.access_mode != self.access_mode:
-            return _oauth_error("invalid_grant", "Refresh token was issued for a different access mode.")
-        if record.issuer != self.endpoints.issuer:
-            return _oauth_error("invalid_grant", "issuer mismatch.")
-        if client_id and client_id != record.client_id:
-            return _oauth_error("invalid_grant", "client_id mismatch.")
-        if resource and resource != record.audience:
-            return _oauth_error("invalid_target", "resource mismatch.")
-
-        client = self._resolve_client(record.client_id)
-        if not self._verify_client_secret(client, form):
-            return _oauth_error("invalid_client", "Client authentication failed.", status_code=401)
-
-        return self._issue_token_pair(record.client_id, record.scope, record.audience, record.family_id)
+            return self._issue_token_pair(record.client_id, record.scope, record.audience, record.family_id, binding=binding)
 
     def _revoke_family_locked(self, family_id: str) -> None:
         self._revoked_families.add(family_id)
@@ -1034,13 +1397,22 @@ class OAuthServer:
         for tok in [k for k, v in self._refresh_tokens.items() if v.family_id == family_id]:
             self._refresh_tokens.pop(tok, None)
 
-    def _issue_token_pair(self, client_id: str, scope: str, audience: str, family_id: str) -> Response:
+    def _issue_token_pair(self, client_id: str, scope: str, audience: str, family_id: str, *, binding=None) -> Response:
         now = time.time()
         access_token = f"gcu-oa.{secrets.token_urlsafe(32)}"
         access_token_hash = _hash_token(access_token)
         refresh_token = f"gcu-rt.{secrets.token_urlsafe(32)}"
         with self._lock:
+            if self._is_stopped():
+                return _oauth_error("access_denied", "OAuth service stopped. Restart locally.", 403)
             issuer = self.endpoints.issuer
+            if binding is None:
+                binding = self._registered_binding_locked(client_id, issuer)
+            if binding is None or (binding[2] is False and binding != self._registered_binding_locked(client_id, issuer)):
+                return _oauth_error("invalid_client", "Client authentication failed.", status_code=401)
+            if binding[2] is True and (binding != ("none", None, True) or not is_cimd_client_id(client_id)):
+                return _oauth_error("invalid_client", "Client authentication failed.", status_code=401)
+            method, secret_hash, is_cimd = binding
             access_rec = AccessTokenRecord(
                 token_hash=access_token_hash,
                 client_id=client_id,
@@ -1050,6 +1422,9 @@ class OAuthServer:
                 family_id=family_id,
                 expires_at=now + ACCESS_TOKEN_TTL_SECONDS,
                 access_mode=self.access_mode,
+                token_endpoint_auth_method=method,
+                client_secret_hash=secret_hash,
+                is_cimd=is_cimd,
             )
             refresh_ttl = (
                 FULL_REFRESH_TOKEN_TTL_SECONDS
@@ -1065,6 +1440,9 @@ class OAuthServer:
                 family_id=family_id,
                 expires_at=now + refresh_ttl,
                 access_mode=self.access_mode,
+                token_endpoint_auth_method=method,
+                client_secret_hash=secret_hash,
+                is_cimd=is_cimd,
             )
             for expired_key in [k for k, v in self._access_tokens.items() if v.expires_at <= now]:
                 self._access_tokens.pop(expired_key, None)
@@ -1088,7 +1466,7 @@ class OAuthServer:
             "scope": scope,
         })
 
-    def _save_persisted_clients_locked(self) -> None:
+    def _save_persisted_clients_locked(self) -> bool:
         try:
             items = [
                 {
@@ -1108,8 +1486,10 @@ class OAuthServer:
             payload = {"schema_version": 1, "clients": items}
             raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
             _atomic_write_bytes(self._clients_path, raw)
+            return True
         except OSError as exc:
             _logger.warning("[OAuth] 保存 DCR 客户端持久化文件失败 (%s): %s", self._clients_path, exc)
+            return False
 
     def _load_persisted_clients(self) -> None:
         sources: list[Path] = []
@@ -1167,8 +1547,8 @@ class OAuthServer:
                             client_id_issued_at=int(item.get("client_id_issued_at", 0) or 0),
                             issuer=item.get("issuer") if isinstance(item.get("issuer"), str) and item.get("issuer") else None,
                         )
-                        if len(self._clients) >= MAX_REGISTERED_CLIENTS and client_id not in self._clients:
-                            self._clients.popitem(last=False)
+                        if self._client_binding(rec) is None:
+                            continue
                         self._clients[client_id] = rec
                         if src != self._clients_path:
                             migrated = True
@@ -1219,6 +1599,9 @@ class OAuthServer:
             family_id=family_id,
             expires_at=expires_at,
             access_mode=access_mode,
+            token_endpoint_auth_method=item.get("token_endpoint_auth_method"),
+            client_secret_hash=item.get("client_secret_hash"),
+            is_cimd=item.get("is_cimd"),
         )
 
     def _save_persisted_access_tokens_locked(self) -> None:
@@ -1255,6 +1638,9 @@ class OAuthServer:
                     "family_id": rec.family_id,
                     "access_mode": rec.access_mode,
                     "expires_at": rec.expires_at,
+                    "token_endpoint_auth_method": rec.token_endpoint_auth_method,
+                    "client_secret_hash": rec.client_secret_hash,
+                    "is_cimd": rec.is_cimd,
                 }
                 for rec in merged.values()
             ]
@@ -1313,6 +1699,13 @@ class OAuthServer:
         except OSError:
             pass
 
+    def stop_issuance(self) -> None:
+        """Latch this service instance stopped; preserve existing safe-mode persisted grants."""
+        with self._lock:
+            self._stopped = True
+            self._pending.clear()
+            self._codes.clear()
+
     def revoke_all_sessions(self) -> None:
         """Drop every access/refresh token and persist the empty state.
 
@@ -1321,6 +1714,9 @@ class OAuthServer:
         resumes on the next start.
         """
         with self._lock:
+            self._stopped = True
+            self._pending.clear()
+            self._codes.clear()
             for family_id in {rec.family_id for rec in self._access_tokens.values()} | {
                 rec.family_id for rec in self._refresh_tokens.values()
             }:
@@ -1349,6 +1745,9 @@ class OAuthServer:
                     "family_id": rec.family_id,
                     "expires_at": rec.expires_at,
                     "access_mode": rec.access_mode,
+                    "token_endpoint_auth_method": rec.token_endpoint_auth_method,
+                    "client_secret_hash": rec.client_secret_hash,
+                    "is_cimd": rec.is_cimd,
                 }
                 for rec in self._refresh_tokens.values()
                 if rec.expires_at > now
@@ -1379,10 +1778,19 @@ class OAuthServer:
                         family_id=item["family_id"],
                         expires_at=float(item["expires_at"]),
                         access_mode=self.access_mode,
+                        token_endpoint_auth_method=item.get("token_endpoint_auth_method"),
+                        client_secret_hash=item.get("client_secret_hash"),
+                        is_cimd=item.get("is_cimd"),
                     )
                     self._refresh_tokens[rec.token] = rec
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
             pass
+
+    def _page_locale(self, scope=None) -> str:
+        # A local owner preference or installation locale takes precedence over
+        # untrusted browser input. Language affects display only.
+        accept_language = Headers(raw=scope.get("headers", [])).get("accept-language", "") if scope is not None else ""
+        return oauth_ui.select_locale(self._clients_path.parent, Path(__file__).resolve().parents[2], accept_language)
 
     def _render_consent_page(
         self,
@@ -1390,75 +1798,17 @@ class OAuthServer:
         *,
         error_message: str | None = None,
         status_code: int = 200,
+        locale: str | None = None,
+        remaining_attempts: int | None = None,
     ) -> HTMLResponse:
-        err_html = (
-            f'<div class="err">{html.escape(error_message)}</div>'
-            if error_message else ""
-        )
-        mode_label = "完全访问 (Full Access)" if self.access_mode == "full" else "安全日常 (Safe Daily)"
-        body = f"""<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Open Computer Use OAuth 授权确认</title>
-<style>
-  body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:#0f172a; color:#e2e8f0; margin:0; padding:24px; display:flex; justify-content:center; align-items:center; min-height:100vh; }}
-  .card {{ background:#1e293b; border:1px solid #334155; border-radius:12px; max-width:460px; width:100%; padding:24px; box-shadow:0 10px 30px rgba(0,0,0,.4); }}
-  h1 {{ font-size:18px; margin:0 0 12px; color:#f8fafc; }}
-  .badge {{ display:inline-block; font-size:12px; padding:3px 8px; border-radius:999px; background:#334155; color:#93c5fd; margin-bottom:14px; }}
-  .meta {{ background:#0f172a; border-radius:8px; padding:12px; font-size:13px; line-height:1.6; margin-bottom:16px; word-break:break-all; }}
-  .err {{ background:#7f1d1d; color:#fecaca; padding:10px; border-radius:8px; font-size:13px; margin-bottom:14px; }}
-  label {{ display:block; font-size:13px; margin-bottom:6px; color:#cbd5e1; }}
-  input[type=text] {{ width:100%; box-sizing:border-box; padding:10px 12px; border-radius:8px; border:1px solid #475569; background:#0f172a; color:#f8fafc; font-size:18px; letter-spacing:4px; text-align:center; margin-bottom:16px; }}
-  .actions {{ display:flex; gap:10px; }}
-  button {{ flex:1; padding:10px 14px; border:none; border-radius:8px; font-size:14px; font-weight:600; cursor:pointer; }}
-  .approve {{ background:#2563eb; color:#fff; }}
-  .deny {{ background:#334155; color:#e2e8f0; }}
-</style>
-</head>
-<body>
-<div class="card">
-  <h1>Open Computer Use 授权确认</h1>
-  <div class="badge">{html.escape(mode_label)}</div>
-  {err_html}
-  <div class="meta">
-    <div><strong>客户端：</strong>{html.escape(pending.client.client_name)}</div>
-    <div><strong>Client ID：</strong>{html.escape(pending.client.client_id)}</div>
-    <div><strong>目标资源：</strong>{html.escape(pending.resource)}</div>
-    <div><strong>授权范围：</strong>{html.escape(pending.scope)}</div>
-  </div>
-  <form method="post" action="{html.escape(self.endpoints.authorization_endpoint)}">
-    <input type="hidden" name="req_id" value="{html.escape(pending.req_id)}">
-    <label for="local_code">请输入本机控制台显示的 6 位一次性验证码：</label>
-    <input id="local_code" name="local_code" type="text" inputmode="numeric" pattern="[0-9]{{6}}" maxlength="6" autocomplete="one-time-code" placeholder="000000" autofocus>
-    <div class="actions">
-      <button class="deny" type="submit" name="action" value="deny">拒绝</button>
-      <button class="approve" type="submit" name="action" value="approve">批准授权</button>
-    </div>
-  </form>
-</div>
-</body>
-</html>"""
-        return HTMLResponse(
-            body,
-            status_code=status_code,
-            headers={
-                "Cache-Control": "no-store",
-                "Pragma": "no-cache",
-                "X-Frame-Options": "DENY",
-                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https:",
-            },
+        if remaining_attempts is None:
+            remaining_attempts = max(0, MAX_PENDING_AUTH_ATTEMPTS - pending.attempts)
+        return oauth_ui.consent_page(
+            pending, locale=locale or self._page_locale(), access_mode=self.access_mode,
+            issuer=getattr(pending, "issuer", None) or self.endpoints.issuer,
+            authorization_endpoint=self.endpoints.authorization_endpoint,
+            error_message=error_message, remaining_attempts=remaining_attempts, status_code=status_code,
         )
 
-    @staticmethod
-    def _render_error_page(message: str, status_code: int = 400) -> HTMLResponse:
-        body = f"""<!doctype html>
-<html lang="zh-CN">
-<head><meta charset="utf-8"><title>授权失败</title></head>
-<body style="font-family:sans-serif;background:#0f172a;color:#e2e8f0;padding:32px;">
-<div style="max-width:460px;margin:auto;background:#1e293b;padding:24px;border-radius:12px;">
-<h2 style="margin-top:0;">无法完成 OAuth 授权</h2>
-<p>{html.escape(message)}</p>
-</div></body></html>"""
-        return HTMLResponse(body, status_code=status_code, headers={"Cache-Control": "no-store"})
+    def _render_error_page(self, message: str, status_code: int = 400, *, locale: str | None = None) -> HTMLResponse:
+        return oauth_ui.failure_page(message, locale=locale or self._page_locale(), status_code=status_code)

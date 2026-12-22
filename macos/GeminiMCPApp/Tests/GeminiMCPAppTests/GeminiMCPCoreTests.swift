@@ -15,11 +15,46 @@ final class GeminiMCPCoreTests: XCTestCase {
         return URL(fileURLWithPath: "desktop/locales", isDirectory: true)
     }
 
+    func testStartupCancellationTargetsOnlyThePinnedLaunch() {
+        let owned = NSObject()
+        let other = NSObject()
+        XCTAssertEqual(StartupCancellationTarget.choose(owned, current: owned, running: true,
+                                                        waiting: true, managed: false), .stopLauncher)
+        XCTAssertEqual(StartupCancellationTarget.choose(owned, current: owned, running: true,
+                                                        waiting: false, managed: true), .stopManaged)
+        XCTAssertEqual(StartupCancellationTarget.choose(owned, current: owned, running: true,
+                                                        waiting: false, managed: false), .observe)
+        XCTAssertEqual(StartupCancellationTarget.choose(owned, current: owned, running: false,
+                                                        waiting: true, managed: true), .observe)
+        XCTAssertEqual(StartupCancellationTarget.choose(owned, current: other, running: true,
+                                                        waiting: true, managed: true), .observe)
+        XCTAssertEqual(StartupCancellationTarget.choose(owned, current: nil, running: true,
+                                                        waiting: true, managed: false), .observe)
+    }
+
+    func testOnlyApplicationProcessAndDescendantsAreManaged() {
+        let parents = [203: 202, 202: 201, 201: 1, 301: 1, 404: 405, 405: 404]
+        func owns(_ pid: Int?, _ launcher: Int? = 201) -> Bool {
+            HubProcessOwnership.owns(hubPID: pid, launchPID: launcher, parent: { parents[$0] })
+        }
+        XCTAssertTrue(owns(201)) // exec-style launch
+        XCTAssertTrue(owns(203)) // uv/uvx wrapper
+        XCTAssertFalse(owns(301)) // same-version CLI started elsewhere
+        XCTAssertFalse(owns(404)) // corrupt or unstable ancestry cannot authorize
+        XCTAssertFalse(owns(nil))
+        XCTAssertFalse(owns(201, nil))
+        XCTAssertFalse(owns(203, 1))
+    }
+
     func testAllNineLocalesLoadAndFallbackToEnglish() throws {
         let dir = repoLocalesDirectory()
         let store = LocalizationStore(localesDirectory: dir, preferredLocale: "ja-JP")
         XCTAssertEqual(store.loadedLocaleCodes.count, 9)
         XCTAssertEqual(store.currentLocale, "ja-JP")
+        let dictionaries = LocalizationStore.loadDictionaries(from: dir)
+        for locale in LocalizationStore.supportedLocales {
+            XCTAssertFalse(dictionaries[locale.code]?["mac.status.external_read_only"]?.isEmpty ?? true)
+        }
         XCTAssertEqual(store.string("mac.brand_name"), "Open Computer Use")
         XCTAssertTrue(store.string("mac.status.running", args: ["8001"]).contains("8001"))
 
@@ -129,21 +164,61 @@ final class GeminiMCPCoreTests: XCTestCase {
         )
         XCTAssertEqual(foundTS, "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
 
+        let uvxOnly = PathProber.probeUVLaunchers(
+            environment: ["PATH": "/custom/bin"],
+            homeDirectory: "/Users/alice",
+            isExecutable: { $0 == "/custom/bin/uvx" }
+        )
+        XCTAssertTrue(uvxOnly.isAvailable)
+        XCTAssertNil(uvxOnly.uv)
+        XCTAssertEqual(uvxOnly.uvx, "/custom/bin/uvx")
+
+        let uvOnly = PathProber.probeUVLaunchers(
+            environment: ["PATH": ""],
+            homeDirectory: "/Users/alice",
+            isExecutable: { $0 == "/Users/alice/.local/bin/uv" }
+        )
+        XCTAssertTrue(uvOnly.isAvailable)
+        XCTAssertNil(uvOnly.uvx)
+
+        let neither = PathProber.probeUVLaunchers(environment: ["PATH": ""], isExecutable: { _ in false })
+        XCTAssertFalse(neither.isAvailable)
+
         let standalone = PathProber.buildDaemonLaunchPlan(
-            uvPath: "/opt/homebrew/bin/uv",
+            uvPath: uvxOnly.uv,
             projectDir: nil,
-            uvxPath: "/opt/homebrew/bin/uvx",
+            uvxPath: uvxOnly.uvx,
+            expectedVersion: "3.8.0",
             fileExists: { _ in false }
         )
-        XCTAssertEqual(standalone?.executablePath, "/opt/homebrew/bin/uvx")
-        XCTAssertEqual(standalone?.arguments, ["open-computeruse"])
+        XCTAssertEqual(standalone?.executablePath, "/custom/bin/uvx")
+        XCTAssertEqual(standalone?.arguments, ["--from", "open-computeruse==3.8.0", "open-computeruse", "--stop-on-stdin"])
+
+        let local = PathProber.buildDaemonLaunchPlan(
+            uvPath: "/opt/homebrew/bin/uv",
+            projectDir: URL(fileURLWithPath: "/project"),
+            expectedVersion: "3.8.0",
+            projectVersionMatches: { _, _ in true },
+            fileExists: { _ in true }
+        )
+        XCTAssertEqual(local?.arguments, ["--directory", "/project", "run", "python", "-m", "open_computeruse", "--stop-on-stdin"])
+
+        let fallback = PathProber.buildDaemonLaunchPlan(
+            uvPath: "/opt/homebrew/bin/uv",
+            projectDir: nil,
+            expectedVersion: "3.8.0",
+            fileExists: { _ in false }
+        )
+        XCTAssertEqual(fallback?.arguments, ["tool", "run", "--from", "open-computeruse==3.8.0", "open-computeruse", "--stop-on-stdin"])
 
         let doctor = PathProber.buildDoctorLaunchPlan(
-            uvPath: "/opt/homebrew/bin/uv",
+            uvPath: uvxOnly.uv,
             projectDir: nil,
-            uvxPath: "/opt/homebrew/bin/uvx",
+            uvxPath: uvxOnly.uvx,
+            expectedVersion: "3.8.0",
             fileExists: { _ in false }
         )
-        XCTAssertEqual(doctor?.arguments, ["open-computeruse", "--mac-doctor"])
+        XCTAssertEqual(doctor?.executablePath, "/custom/bin/uvx")
+        XCTAssertEqual(doctor?.arguments, ["--from", "open-computeruse==3.8.0", "open-computeruse", "--mac-doctor"])
     }
 }

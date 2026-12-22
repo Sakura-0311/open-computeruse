@@ -272,34 +272,11 @@ def test_macos_zsh_runner_and_controls_dispatch(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
 
+    pool = full_access_shell.MacShellPool((), memory_mib=1024, process_limit=16,
+                                              default_timeout=30, max_timeout=180)
     with pytest.raises(ActionRejected) as denied:
-        full_access_shell.run_macos_zsh("rm -rf /", workspace)
+        pool.run("task", "zsh", "rm -rf /", workspace, None, lambda: True)
     assert denied.value.code == "shell_command_denied"
-
-    mock_proc = MagicMock()
-    mock_proc.returncode = 0
-    mock_proc.communicate.return_value = (b"hello macos\n", b"")
-
-    captured: dict[str, object] = {}
-
-    def fake_popen(cmd, **kwargs):
-        captured["cmd"] = cmd
-        captured["kwargs"] = kwargs
-        return mock_proc
-
-    with (
-        patch.object(platform_compat.sys, "platform", "darwin"),
-        patch.object(full_access_shell.subprocess, "Popen", side_effect=fake_popen),
-    ):
-        result = full_access_shell.run_macos_zsh("echo hello", workspace, timeout_s=10)
-
-    assert result["engine"] == "zsh"
-    assert result["exit_code"] == 0
-    assert result["stdout"] == "hello macos\n"
-    assert captured["cmd"] == ["/bin/zsh", "-lc", "echo hello"]
-    kwargs = captured["kwargs"]
-    assert kwargs["start_new_session"] is True
-    assert kwargs["env"]["LC_ALL"] == "en_US.UTF-8"
 
     # Controls.shell_run rejects engine='zsh' on Windows and requires engine='zsh' on macOS
     state = LocalState(tmp_path / "state")
@@ -316,10 +293,34 @@ def test_macos_zsh_runner_and_controls_dispatch(tmp_path: Path) -> None:
                 controls.shell_run("task", "powershell", "echo hi", str(workspace), 5)
             assert mac_err.value.code == "shell_input_invalid"
 
-            with patch("open_computeruse.core.run_macos_zsh", return_value={"engine": "zsh", "exit_code": 0}) as m:
-                out = controls.shell_run("task", "zsh", "pwd", str(workspace), 12)
-                assert out["engine"] == "zsh"
-                m.assert_called_once()
+            with patch.object(full_access_shell.MacShellPool, "run", return_value={"engine": "zsh", "exit_code": 0}) as m:
+                with pytest.raises(ActionRejected) as denied:
+                    controls.shell_run("task", "zsh", "pwd", str(workspace), 12)
+                assert denied.value.code == "full_access_required"
+                m.assert_not_called()
+                with (patch.object(controls, "full_access", object()),
+                      patch.object(controls, "shell", pool),
+                      patch.object(controls, "_check_full_task") as lease,
+                      patch.object(controls.desktop, "approve", side_effect=ActionRejected("Denied")) as approve):
+                    with pytest.raises(ActionRejected):
+                        controls.shell_run("task", "zsh", "pwd", str(workspace), 12)
+                    m.assert_not_called()
+                    assert approve.call_args.kwargs["risk"] == "L3"
+                    assert approve.call_args.kwargs["require_confirmation"] is True
+                    from open_computeruse.scope_prompt import render
+                    warning = render(approve.call_args.args[2], "en-US")
+                    assert "NON-ISOLATED SHELL" in warning
+                    assert "data_roots limits only the filesystem tool" in warning
+                    approve.side_effect = None
+                    out = controls.shell_run("task", "zsh", "pwd", str(workspace), 12)
+                    assert out["engine"] == "zsh"
+                    m.assert_called_once()
+                    assert lease.call_count == 3
+                    args = m.call_args.args
+                    assert args[:5] == ("task", "zsh", "pwd", workspace, 12)
+                    assert args[5]() is True
+                    lease.side_effect = ActionRejected("Revoked")
+                    assert args[5]() is False
     finally:
         controls.stop()
 

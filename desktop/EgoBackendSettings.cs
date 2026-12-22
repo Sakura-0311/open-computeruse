@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography.X509Certificates;
+using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows;
@@ -15,8 +17,7 @@ namespace OpenComputerUseDesktop
         internal static string ResolvePath(string root, bool full)
         {
             if (full)
-                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "OpenComputerUse-FullAccess", "ego-backend.json");
+                return Path.Combine(AppPaths.GetFullAccessDataDir(), "ego-backend.json");
             var specified = Environment.GetEnvironmentVariable("GEMINI_MCP_STATE_DIR");
             if (String.IsNullOrWhiteSpace(specified) && String.IsNullOrWhiteSpace(root))
                 return null;
@@ -42,7 +43,9 @@ namespace OpenComputerUseDesktop
         }
 
         // Detection is advisory only: the backend independently verifies the executable signature.
-        internal static bool IsInstalled()
+        internal static bool IsInstalled() { return DetectRuntime(false) == "available"; }
+
+        internal static string DetectRuntime(bool checkEmbeddedSigner = true)
         {
             try
             {
@@ -50,20 +53,35 @@ namespace OpenComputerUseDesktop
                 if (String.IsNullOrWhiteSpace(programFiles))
                     programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
                 var app = Path.Combine(programFiles, "Citro Labs", "ego lite", "Application");
-                if (!Directory.Exists(app)) return false;
+                if (!Directory.Exists(app)) return "missing";
                 Version highest = null;
+                string highestExe = null;
                 foreach (var dir in Directory.GetDirectories(app))
                 {
                     Version version;
                     var name = Path.GetFileName(dir);
                     if (name.Split('.').Length != 4 || !Version.TryParse(name, out version)) continue;
                     if (!File.Exists(Path.Combine(dir, "ego-browser.exe"))) continue;
-                    if (highest == null || version.CompareTo(highest) > 0) highest = version;
+                    if (highest == null || version.CompareTo(highest) > 0) { highest = version; highestExe = Path.Combine(dir, "ego-browser.exe"); }
                 }
-                return new Version(0, 6, 5, 39).Equals(highest);
+                if (highest == null) return "missing";
+                if (!new Version(0, 6, 5, 39).Equals(highest)) return "version_unverified";
+                if (checkEmbeddedSigner)
+                {
+                    for (string path = highestExe; !String.IsNullOrEmpty(path); path = Path.GetDirectoryName(path))
+                        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return "signature_unverified";
+                    try
+                    {
+                        using (var cert = new X509Certificate2(X509Certificate.CreateFromSignedFile(highestExe)))
+                            if (!System.Text.RegularExpressions.Regex.IsMatch(cert.Subject, @"^CN=CITRO LABS PTE\. LIMITED(?:,|$)")) return "signature_unverified";
+                    }
+                    catch (CryptographicException) { return "signature_unverified"; }
+                }
+                // Embedded signer is only advisory; execution repeats full Authenticode validation.
+                return "available";
             }
             catch (Exception ex) { if (!ApprovalScopeSettingsStore.IsSettingsError(ex)) throw; }
-            return false;
+            return "signature_unverified";
         }
 
         internal static void Save(string path, bool enabled, bool acknowledged)
@@ -135,7 +153,8 @@ namespace OpenComputerUseDesktop
             if (!samePath) Find<TextBlock>("EgoFeedback").Text = "";
             egoLastPath = path;
             egoLastRefresh = DateTime.UtcNow;
-            var installed = EgoBackendPreference.IsInstalled();
+            var detection = EgoBackendPreference.DetectRuntime();
+            var installed = detection == "available";
             var active = EgoBackendPreference.Enabled(path);
             egoControlsUpdating = true;
             try
@@ -145,7 +164,9 @@ namespace OpenComputerUseDesktop
                 Find<ComboBox>("EgoBackend").SelectedIndex = active ? 1 : 0;
                 Find<TextBlock>("EgoStatus").Text = I18n.T(active ?
                     (installed ? "ego.active" : "ego.unavailable_active") :
-                    (installed ? "ego.available" : "ego.missing"));
+                    (installed ? "ego.available" : "ego." + detection));
+                if (active && detection != "missing" && !installed)
+                    Find<TextBlock>("EgoStatus").Text += " " + I18n.T("ego." + detection);
             }
             finally { egoControlsUpdating = false; }
         }
@@ -155,7 +176,7 @@ namespace OpenComputerUseDesktop
             if (egoControlsUpdating || !egoControlsReady) return;
             var path = EgoBackendPreference.ResolvePath(runtime.Root, FullAccess);
             var enable = Find<ComboBox>("EgoBackend").SelectedIndex == 1;
-            var confirmed = enable && EgoBackendPreference.IsInstalled() &&
+            var confirmed = enable && EgoBackendPreference.DetectRuntime() == "available" &&
                 MessageBox.Show(window, I18n.T("ego.warning"), I18n.T("ego.external"),
                     MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
             if (enable && !confirmed) { RefreshEgoBackend(true); return; }

@@ -28,6 +28,10 @@ def _load_pil_image():
         ) from exc
     return Image
 
+from .scope_prompt import PromptText
+from .semantic_policy import (foreground_hit_signature, semantic_button_allowed, native_context_scopes,
+                              trusted_window_context, trusted_focus_context, trusted_text_focus, trusted_label_context,
+                              trusted_tree_context, trusted_scroll_context)
 from .adapter_registry import load_adapter_selector, requires_ocr
 from .application_policy import (
     eligible_full_access_window, eligible_window, load_registered_apps, pin_launch_executable, process_file_identity,
@@ -43,9 +47,9 @@ from .desktop_auth import (
     AUTHORIZATION_ACTIONS, MCP_ACTIONS, WINDOW_ACTIONS, AuthorizationPolicy, ClientScope, DesktopAuthorizationError,
     DesktopTransport, WindowGrant, WindowGrants, window_identity,
 )
-from .foreground_guard import InputTarget, current_step, input_target, physical_dpi_context
+from .foreground_guard import ForegroundGuard, InputTarget, current_step, input_target, physical_dpi_context
 from .input_devices import (
-    ActionRejected, NUMPAD_KEYS, button_events, drag_events, key_sequence, parse_key, scroll_events, send_input,
+    ActionRejected, NUMPAD_KEYS, PHYSICAL_INPUTS, button_events, drag_events, key_sequence, parse_key, scroll_events, send_input,
     text_events, user32,
 )
 from .installed_apps import resolve_installed_app, validate_installed_app
@@ -359,8 +363,11 @@ class Desktop(ScopedActions):
         batch = current_batch.get()
         if batch is not None:
             batch.check()
-        if self.full_access is not None and self.transport != self.full_access.principal():
-            raise DesktopAuthorizationError("The request must belong to the active full-access instance.")
+        if self.full_access is not None:
+            if not isinstance(self.transport, ClientScope) or self.transport.instance != self.full_access.instance:
+                raise DesktopAuthorizationError("The request must belong to the active full-access instance.")
+            if self.verify_client is None and self.transport != self.full_access.principal():
+                raise DesktopAuthorizationError("The scoped credential cannot be verified.")
         if self.verify_client is not None and isinstance(self.transport, ClientScope):
             self.verify_client(self.transport)
         if self.stopped.is_set():
@@ -413,13 +420,12 @@ class Desktop(ScopedActions):
         if batch is not None and risk == "L3":
             raise ActionRejected("Run this high-risk action individually.", code="batch_high_risk")
         if self.scopes.enabled:
-            category = {"destructive_delete": "file_write", "shell": "command"}.get(scope, "click")
+            category = {"destructive_delete": "file_write", "shell": "command",
+                        "clipboard_read": "clipboard", "clipboard_write": "clipboard", "browser": "input"}.get(scope, "click")
             self._authorize_scope(category, action, target, details, risk="L3")
             return
-        if self.approval_settings.scope_only and not require_confirmation:
+        if self.approval_settings.scope_only and not require_confirmation and risk != "L3":
             self.require_running()
-            if risk == "L3":
-                self.used_high_risk_approval = True
             return
         while not self._approval_lock.acquire(timeout=0.05):
             self.require_running()
@@ -440,10 +446,11 @@ class Desktop(ScopedActions):
     def _approve_application(self, action: str, target: str, details: str, risk: str = "L2", *,
                              scope: str = "window_grants") -> str:
         self.require_scope(scope)
+        if risk == "L3":
+            self.approve(action, target, details, risk="L3", scope=scope, require_confirmation=True)
+            return "once"
         if self.approval_settings.scope_only:
             self.require_running()
-            if risk == "L3":
-                self.used_high_risk_approval = True
             return "once"
         while not self._approval_lock.acquire(timeout=0.05):
             self.require_running()
@@ -621,11 +628,17 @@ class Desktop(ScopedActions):
             windows.append(item)
         return {"windows": windows}
 
-    def select(self, desktop_session: str | None = None, background: bool = False, lease_mode: str = "exclusive") -> dict:
-        return self._authorize(
-            self.observer.foreground_window(), desktop_session, foreground=True, focus=False,
-            background=background, lease_mode=lease_mode,
-        )
+    def select(self, desktop_session: str | None = None, background: bool = False, lease_mode: str = "exclusive", *, expected_window: dict | None = None) -> dict:
+        active = self.observer.foreground_window(require_complete_identity=True) if expected_window is not None else self.observer.foreground_window()
+        if expected_window is not None:
+            if not active or window_identity(active) != window_identity(expected_window) or active.get("title") != expected_window.get("title"):
+                raise ActionRejected("The selected window changed. Select it again.", code="foreground_changed")
+            # Pin the already-validated identity before opening any approval.
+            active = expected_window
+        if expected_window is not None:
+            return self._authorize(active, desktop_session, foreground=True, focus=False, background=background,
+                                   lease_mode=lease_mode, require_complete_identity=True)
+        return self._authorize(active, desktop_session, foreground=True, focus=False, background=background, lease_mode=lease_mode)
 
     def select_window(
         self, reference: str, desktop_session: str | None, focus: bool | None, background: bool = False,
@@ -729,7 +742,7 @@ class Desktop(ScopedActions):
 
     def _authorize(
         self, window: dict | None, desktop_session: str | None, *, foreground: bool, focus: bool, background: bool,
-        lease_mode: str = "exclusive",
+        lease_mode: str = "exclusive", require_complete_identity=False,
     ) -> dict:
         self.require_running()
         self.require_scope("window_grants")
@@ -788,7 +801,27 @@ class Desktop(ScopedActions):
                              if action in policy.bundled_actions)
         decision = "once"
         scoped = self.scopes.enabled
-        if scoped:
+        trust_revision = (self.scopes.trusted_sidekick_revision
+                          if self._local_pinned_sidekick(window, background) else None)
+        trusted_sidekick = (trust_revision is not None and self._trusted_observe_context(window))
+        if trusted_sidekick:
+            current_step.get().observation_grant = self._trusted_sidekick_receipt(
+                application, window, "observe", "L1", background)
+        elif trust_revision is not None:
+            # A local trust preference is not blanket permission to observe
+            # sensitive/unknown context. No remembered application or legacy
+            # full task bundle can bypass this individual observation prompt.
+            self.require_scope("sensitive_actions")
+            if scoped:
+                current_step.get().observation_grant = self._authorize_scope(
+                    "observe", "观察应用窗口", window["title"] or window["process"],
+                    PromptText("读取界面和窗口截图"), session=session, application=application,
+                    risk="L3", boundary="foreground")
+            else:
+                self.approve(PromptText("观察应用窗口"), window["title"] or window["process"],
+                             PromptText("读取界面和窗口截图"), risk="L3",
+                             scope="sensitive_actions", require_confirmation=True)
+        elif scoped:
             self._observe_scope(application, session, window, background)
         elif full_task is None and (not full_task_already_approved or not app_approved) and not (auto_select or same_task_window):
             if policy.permission_mode == "full":
@@ -801,13 +834,14 @@ class Desktop(ScopedActions):
                 self.approve(action, target, details, risk)
             else:
                 decision = self._approve_application(action, target, details, risk)
-        selected = self.observer.foreground_window() if foreground else self.observer.window_info(window["hwnd"])
+        selected = (self.observer.foreground_window(require_complete_identity=True) if require_complete_identity else self.observer.foreground_window()) if foreground else self.observer.window_info(window["hwnd"])
         if not selected or window_identity(selected) != window_identity(window) or selected["title"] != window["title"]:
             raise ActionRejected("The selected window changed during confirmation. Select it again.")
         self.require_running()
         if revision != self.application_revision or self._window_app(selected) != application:
             raise ActionRejected("The local application approval changed. Select the window again.")
-        if scoped != self.scopes.enabled or self.authorizations.policy() != policy:
+        if (scoped != self.scopes.enabled or self.authorizations.policy() != policy
+                or (trust_revision is not None and trust_revision != self.scopes.trusted_sidekick_revision)):
             raise ActionRejected("The authorization policy changed.", code="approval_unavailable")
         if decision == "remember":
             self._remember_app(application, revision)
@@ -827,7 +861,15 @@ class Desktop(ScopedActions):
                                           application=application, owner_agent_id=caller_id,
                                           lease_mode=lease_mode, **binding)
         grant.scoped = scoped
+        grant.trusted_sidekick = trusted_sidekick
+        grant.trusted_sidekick_revision = trust_revision
         task = self.authorizations.valid_session(session, self.transport)
+        if trust_revision is not None:
+            # Trust is not the broad task permission mode, even when the
+            # owner's legacy session policy is full. Keep this exact private
+            # Step on action-specific checked receipts; no bundled grants.
+            grant.bundled_actions = frozenset()
+            task.bundled_actions = frozenset()
         if len(task.application_approvals) < 24:
             task.application_approvals.add(application)
         if focus and full_task is None:
@@ -838,8 +880,8 @@ class Desktop(ScopedActions):
             "lease": grant.token, "desktop_session": session, "title": selected["title"], "process": selected["process"],
             "authorization": policy.mode, "expires_in": lifetime,
             "background": grant.background, "lease_mode": grant.lease_mode,
-            "bundled_actions": [] if scoped else sorted(grant.bundled_actions),
-            "task_actions": [] if scoped else sorted(policy.bundled_actions),
+            "bundled_actions": [] if scoped or trust_revision is not None else sorted(grant.bundled_actions),
+            "task_actions": [] if scoped or trust_revision is not None else sorted(policy.bundled_actions),
             "foreground": is_foreground,
             **({"activation": "focused" if is_foreground else "foreground_activation_failed"} if focus else {}),
         }
@@ -993,23 +1035,97 @@ class Desktop(ScopedActions):
                     self.authorizations.grants.pop(lease, None)
                 self.uia_delta_cache.clear_lease(lease)
             raise ActionRejected("The local application or its approval changed. Select the window again.")
-        if self.scopes.enabled:
+        trust_revision = getattr(grant, "trusted_sidekick_revision", None)
+        if isinstance(trust_revision, str):
+            if (not self._local_pinned_sidekick(current, grant.background)
+                    or trust_revision != self.scopes.trusted_sidekick_revision):
+                raise ActionRejected("Trusted local Sidekick approval was revoked.", code="approval_unavailable")
+        if getattr(grant, "trusted_sidekick", False) is True:
+            step = current_step.get()
+            if (not self._local_pinned_sidekick(current, grant.background)
+                    or not step.observation_grant or not self.scopes.valid(step.observation_grant)):
+                raise ActionRejected("Trusted local Sidekick approval was revoked.", code="approval_unavailable")
+            if not trusted_window_context(current):
+                raise ActionRejected("The context is now sensitive or unknown. Select the window again for individual approval.",
+                                     code="approval_unavailable")
+        else:
+            # An individually authorized sensitive observation covers only that
+            # exact local context; do not re-use it for a different title.
+            if isinstance(trust_revision, str) and current["title"] != grant.window["title"]:
+                raise ActionRejected("The individually approved context changed. Select the window again.",
+                                     code="approval_unavailable")
+        if getattr(grant, "trusted_sidekick", False) is not True and self.scopes.enabled:
             self._observe_scope(grant.application, grant.desktop_session, current, grant.background)
-        elif grant.scoped:
+        elif grant.scoped and getattr(grant, "trusted_sidekick", False) is not True:
             raise ActionRejected("Approval settings changed. Select the window again.", code="approval_unavailable")
         if self.control_target is not None:
             self.control_target(grant.window["process"])
         return grant
 
+    def _trusted_live_focus(self, window):
+        try:
+            return self.observer.focused_element(window["hwnd"])
+        except (WindowsObservationError, OSError, ValueError):
+            return None
+
+    def _trusted_observe_context(self, window):
+        if not trusted_window_context(window) or not trusted_focus_context(window, self._trusted_live_focus(window)):
+            return False
+        try:
+            tree = self.observer.inspect_ui(window["hwnd"], max_nodes=300, max_depth=18,
+                                            include_offscreen=True, cancelled=self.require_running)
+        except (WindowsObservationError, OSError, ValueError):
+            return False
+        return trusted_tree_context(window, tree)
+
+    def _require_trusted_observe_context(self, lease, window, *, returned_tree=None):
+        if current_step.get() is None:
+            return
+        grant = self._grant(lease)
+        if getattr(grant, "trusted_sidekick", False) is True and (
+                not self._trusted_observe_context(window)
+                or (returned_tree is not None and not trusted_tree_context(window, returned_tree, complete=False))):
+            grant.observation = None
+            grant.semantic_observation = None
+            raise ActionRejected("The focused context is sensitive or unknown. Select the window again for individual approval.",
+                                 code="approval_unavailable")
+
+    def _trusted_action_context(self, window, capability, details):
+        if not trusted_window_context(window):
+            return False
+        focus = self._trusted_live_focus(window)
+        if not trusted_focus_context(window, focus):
+            return False
+        if capability in {"notepad_text", "type_text"}:
+            return trusted_text_focus(window, focus)
+        if capability == "navigation_keys":
+            return details in ROUTINE_KEYS
+        if capability == "scroll":
+            return focus.get("control_type") not in {"Slider", "Spinner", "ComboBox"}
+        if capability == "window_state":
+            return details in {"maximize", "minimize", "restore"}
+        # A positive click has a separate fresh ancestry/identity gate.
+        return capability == "click"
+
     @timed("policy_ms")
     def _approve_window_action(
         self, lease: str, capability: str, window: dict, action: str, details: str,
-        *, high_risk_scope: str | None = None,
+        *, high_risk_scope: str | None = None, trusted_click_checked: bool = False, trusted_scroll_checked: bool = False,
     ) -> None:
-        if self.scopes.enabled:
+        grant = self._grant(lease)
+        trusted_sidekick = getattr(grant, "trusted_sidekick", False) is True
+        profile_guarded = isinstance(getattr(grant, "trusted_sidekick_revision", None), str)
+        if profile_guarded and (not trusted_sidekick or not self._trusted_action_context(window, capability, details)):
+            high_risk_scope = high_risk_scope or "sensitive_actions"
+        if trusted_sidekick and capability == "click" and trusted_click_checked is not True:
+            # Trust does not turn an arbitrary caller-supplied label into a safe
+            # button. Only the internal fresh hit-path checks can set this flag.
+            high_risk_scope = high_risk_scope or "sensitive_actions"
+        if trusted_sidekick and capability == "scroll" and trusted_scroll_checked is not True:
+            high_risk_scope = high_risk_scope or "sensitive_actions"
+        if self.scopes.enabled or trusted_sidekick or profile_guarded:
             if high_risk_scope:
                 self.require_scope(high_risk_scope)
-            grant = self._grant(lease)
             high = high_risk_scope or capability in {"drag", "other_keys"} or window["process"].casefold() in {
                 "systemsettings.exe", "regedit.exe", "control.exe", "mmc.exe", "powershell.exe", "pwsh.exe",
                 "windowsterminal.exe", "cmd.exe", "conhost.exe", "wscript.exe", "wt.exe",
@@ -1017,13 +1133,24 @@ class Desktop(ScopedActions):
             if capability in {"click", "background_invoke"}:
                 high = high or requires_confirmation(details) or details == "未命名控件"
             risk = "L3" if high else "L2"
+            if trusted_sidekick and not high:
+                category = WINDOW_CATEGORIES[capability]
+                self._trusted_sidekick_receipt(grant.application, window, category, risk, grant.background)
+                return
+            if not self.scopes.enabled:
+                self.approve(PromptText("确认敏感操作"), window["title"] or window["process"],
+                             PromptText("{action} · {details}", action=action if isinstance(action, PromptText) else PromptText(action),
+                                        details=details), risk="L3",
+                             scope=high_risk_scope or "sensitive_actions", require_confirmation=True)
+                return
             self._authorize_scope(WINDOW_CATEGORIES[capability], action, window["title"] or window["process"],
                                   details, session=grant.desktop_session, application=grant.application, risk=risk,
                                   boundary="background" if grant.background else "foreground")
             return
         if high_risk_scope is not None:
-            self.approve("确认敏感操作", window["title"] or window["process"], f"{action} · {details}", risk="L3",
-                         scope=high_risk_scope)
+            self.approve(PromptText("确认敏感操作"), window["title"] or window["process"],
+                         PromptText("{action} · {details}", action=action if isinstance(action, PromptText) else PromptText(action),
+                                    details=details), risk="L3", scope=high_risk_scope)
         elif capability not in self._grant(lease).bundled_actions:
             self.approve(action, window["title"] or window["process"], details)
 
@@ -1065,15 +1192,13 @@ class Desktop(ScopedActions):
 
         target = {"window": window, "runtime_id": runtime_id, "kind": kind, "service_pid": os.getpid()}
         control = request_background("describe", target, check)
-        name = control.get("name") or control.get("automation_id") or "未命名控件"
+        name = control.get("name") or control.get("automation_id") or PromptText("未命名控件")
         if kind in ("invoke", "toggle", "expand_collapse"):
             action = {
                 "invoke": "后台触发控件", "toggle": "后台切换控件状态",
                 "expand_collapse": "后台展开控件" if args.get("state") == "expanded" else "后台折叠控件",
             }[kind]
             high_risk_scope = control_approval_scope(name, control.get("automation_id"))
-            if high_risk_scope == "sensitive_actions" and not self.approval_settings.scope_only and not self.scopes.enabled:
-                high_risk_scope = None
             self._approve_window_action(lease, "background_invoke", window, action, name,
                                         high_risk_scope=high_risk_scope)
         elif kind == "set_value":
@@ -1082,7 +1207,7 @@ class Desktop(ScopedActions):
                 raise ActionRejected("Background text must be printable and may contain line breaks.")
             args = {"text": text}
             self._approve_window_action(
-                lease, "background_edit", window, "后台替换控件内容", f"{name} · {text or '清空'}",
+                lease, "background_edit", window, "后台替换控件内容", PromptText("{name} · {text}", name=name, text=text or PromptText("清空")),
                 high_risk_scope="destructive_delete" if not text and control.get("has_value", True) else None,
             )
         elif kind == "scroll":
@@ -1530,8 +1655,10 @@ class Desktop(ScopedActions):
             after = self._background_window(lease, window["title"])
             self._same_geometry(window, after)
             return png, {**metadata, "observation": None, "foreground": False, "input_ready": False}
+        self._require_trusted_observe_context(lease, window)
         png, metadata = self.observer.screenshot(window["hwnd"])
         after = self.current(lease)
+        self._require_trusted_observe_context(lease, after)
         if window["rect"] != after["rect"] or window.get("dpi") != after.get("dpi") or window["title"] != after["title"]:
             raise ActionRejected("The window moved during capture. Capture a new observation.", code="stale_observation")
         snapshot = secrets.token_urlsafe(18)
@@ -1544,25 +1671,30 @@ class Desktop(ScopedActions):
 
     def inspect(self, lease: str, maximum: int = 100, depth: int = 8, include_offscreen: bool = False) -> dict:
         window = self.current(lease)
+        self._require_trusted_observe_context(lease, window)
         tree = self.observer.inspect_ui(
             window["hwnd"], max_nodes=maximum, max_depth=depth,
             include_offscreen=include_offscreen, cancelled=self.require_running,
         )
-        self.current(lease)
+        self._require_trusted_observe_context(lease, self.current(lease), returned_tree=tree)
         return tree
 
-    def inspect_state(self, lease: str, maximum: int = 120, depth: int = 12, include_offscreen: bool = False) -> dict:
+    def inspect_state(self, lease: str, maximum: int = 120, depth: int = 12, include_offscreen: bool = False,
+                      *, include_document_text: bool = True) -> dict:
         window = self.current(lease)
+        self._require_trusted_observe_context(lease, window)
+        options = {} if include_document_text else {"include_document_text": False}
         result = self.observer.inspect_state(
             window["hwnd"], max_nodes=maximum, max_depth=depth,
-            include_offscreen=include_offscreen, cancelled=self.require_running,
+            include_offscreen=include_offscreen, cancelled=self.require_running, **options,
         )
-        self._same_target(lease, window)
+        self._require_trusted_observe_context(lease, self._same_target(lease, window), returned_tree=result)
         return {"window": window, **result}
 
     def observe_window(
         self, lease: str, include_screenshot: bool = True, include_text: bool = True, allow_background: bool = False,
         max_depth: int | None = None, include_offscreen: bool = False, max_nodes: int | None = None,
+        *, include_document_text: bool = True,
     ) -> tuple[bytes | None, dict]:
         if not include_screenshot and not include_text:
             raise WindowsObservationError("invalid_observation", "Request a screenshot, accessibility state, or both.")
@@ -1589,8 +1721,9 @@ class Desktop(ScopedActions):
                 self._background_window(lease, state_window["title"])
             return image, {**metadata, **details}
         try:
+            options = {} if include_document_text else {"include_document_text": False}
             state = self.inspect_state(lease, maximum=max_nodes or 120, depth=12 if max_depth is None else max_depth,
-                                       include_offscreen=include_offscreen)
+                                       include_offscreen=include_offscreen, **options)
         except WindowsObservationError as error:
             if not include_screenshot or error.code not in {"uia_timeout", "uia_unavailable"}:
                 raise
@@ -1627,8 +1760,10 @@ class Desktop(ScopedActions):
     def focus_element(self, lease: str, runtime_id: list[int]) -> dict:
         window = self.current(lease)
         self._require_foreground_input_lock(lease, window=window)
-        if self.scopes.enabled and not any(g["scope"]["action"] == "click" for g in self._request.receipts):
-            self._approve_window_action(lease, "click", window, "聚焦输入控件", "切换键盘焦点")
+        profile_guarded = (current_step.get() is not None and
+                           isinstance(getattr(self._grant(lease), "trusted_sidekick_revision", None), str))
+        if profile_guarded or (self.scopes.enabled and not any(g["scope"]["action"] == "click" for g in self._request.receipts)):
+            self._approve_window_action(lease, "click", window, "聚焦输入控件", PromptText("切换键盘焦点"))
             self._same_target(lease, window)
         if not self.observer.focus_element(window["hwnd"], runtime_id):
             raise ActionRejected(
@@ -1932,20 +2067,21 @@ class Desktop(ScopedActions):
             expected.get(key) != live.get(key) for key in ("runtime_id", "name", "automation_id", "control_type")
         ):
             raise ActionRejected("The selected element changed.", code="control_changed")
-        label = live["name"] or live["automation_id"] or "未命名控件"
+        label = live["name"] or live["automation_id"] or PromptText("未命名控件")
         point = None
         hit = None
+        if not live["native"] and observation is not None:
+            return self._click_observed_element(lease, window, runtime_id, observation)
+        left, top, right, bottom = live["rect"]
+        if left >= right or top >= bottom:
+            raise ActionRejected("The selected element has no clickable bounds.", code="control_unavailable")
+        center = ((left + right) // 2, (top + bottom) // 2)
+        self._check_point(window, *center)
+        hit = self.observer.elements_at_point(window["hwnd"], *center)
+        if not any(item["runtime_id"] == runtime_id for item in hit) or any(item.get("password") for item in hit):
+            raise ActionRejected("Another control covers the selected element.", code="point_obscured")
         if not live["native"]:
-            if observation is not None:
-                return self._click_observed_element(lease, window, runtime_id, observation)
-            left, top, right, bottom = live["rect"]
-            if left >= right or top >= bottom:
-                raise ActionRejected("The selected element has no clickable bounds.", code="control_unavailable")
-            point = ((left + right) // 2, (top + bottom) // 2)
-            self._check_point(window, *point)
-            hit = self.observer.elements_at_point(window["hwnd"], *point)
-            if not any(item["runtime_id"] == runtime_id for item in hit) or any(item.get("password") for item in hit):
-                raise ActionRejected("Another control covers the selected element.", code="point_obscured")
+            point = center
         grant.observation = None
         high_risk_scope = control_approval_scope(live["name"], live["automation_id"])
         covering = confirmation_control(hit or [])
@@ -1954,24 +2090,179 @@ class Desktop(ScopedActions):
             if high_risk_scope is not None and covering_scope is not None:
                 self.require_scope(covering_scope)
             high_risk_scope = high_risk_scope or covering_scope
+        if point is None:
+            # Native delivery can act without a real pointer. Treat recognizably
+            # sensitive window/ancestor labels as context for the existing L3
+            # gate, without changing the original physical-candidate policy.
+            context_scopes = native_context_scopes(window, hit)
+            if context_scopes is None:
+                raise ActionRejected("The native control context is ambiguous, sensitive, or incomplete.",
+                                     code="unsupported_control")
+            for context_scope in context_scopes:
+                if high_risk_scope is not None and high_risk_scope != context_scope:
+                    self.require_scope(context_scope)
+                high_risk_scope = high_risk_scope or context_scope
         safe_tab = live["native"] and live["control_type"] == "TabItem" and window["process"].casefold() == "notepad.exe"
-        if self.scopes.enabled or high_risk_scope or not (safe_tab and self._auto_app(window, grant.application)):
+        if getattr(grant, "trusted_sidekick", False) is True:
+            high_risk_scope = self._trusted_pointer_risk(window, hit, high_risk_scope, expected_control=live)
+            # Even the pre-existing safe Notepad tab shortcut must generate a
+            # checked trust receipt. It cannot skip the action audit/revocation.
+            self._approve_window_action(lease, "click", window, "点击 UI 控件", label, high_risk_scope=high_risk_scope,
+                                        trusted_click_checked=high_risk_scope is None)
+        elif self.scopes.enabled or high_risk_scope or not (safe_tab and self._auto_app(window, grant.application)):
             self._approve_window_action(lease, "click", window, "点击 UI 控件", label, high_risk_scope=high_risk_scope)
         check()
         if point is None:
-            def check_delivery():
-                self._same_geometry(window, self.current(lease))
-
+            committed = False
             try:
-                return request_background("foreground_click", {**request, "expected": live}, check_delivery)
-            except BackgroundError as error:
-                raise ActionRejected(str(error), code=error.code, outcome_unknown=error.code == "action_outcome_unknown") from error
+                # Provider preparation is inert. The actual one-shot commit stays
+                # within the foreground guard and the existing lease owner gate.
+                with ForegroundGuard(tuple(window["rect"]), overlay=False, target_hwnd=window["hwnd"]) as guard:
+                    def check_guard():
+                        if guard.interrupted.is_set():
+                            raise ActionRejected("Local foreground input interrupted the action.", code="user_takeover",
+                                                 pause_cause=getattr(getattr(guard, "takeover", None), "reason", None))
+                        if not guard.healthy:
+                            raise ActionRejected("The foreground guard stopped.", code="foreground_guard_unavailable")
+                        if not committed and guard.changed.is_set():
+                            raise ActionRejected("The target changed before delivery.", code="control_changed")
+                        if any(user32.GetAsyncKeyState(key) & 0x8000 for key in PHYSICAL_INPUTS):
+                            raise ActionRejected("Release the keys and mouse buttons before retrying.", code="physical_input_active")
+
+                    def check_delivery():
+                        self.require_running()
+                        check_guard()
+                        if not committed:
+                            self._same_geometry(window, self.current(lease))
+
+                    def commit_delivery(send):
+                        nonlocal committed
+                        self._same_target(lease, window)
+                        self._check_point(window, *center)
+                        if self.observer.elements_at_point(window["hwnd"], *center) != hit:
+                            raise ActionRejected("The control under the pointer changed before delivery.", code="control_changed")
+                        self.require_running()
+                        def deliver():
+                            nonlocal committed
+                            check_guard()
+                            guard.started_input = True
+                            committed = True
+                            send()
+                        if self.hub is None:
+                            deliver()
+                        else:
+                            owner, session = self._caller_identity()
+                            try:
+                                self.hub.deliver_foreground(owner, session, deliver)
+                            except PermissionError as error:
+                                if committed:
+                                    raise
+                                raise ActionRejected("The foreground lock is no longer owned by this session.", code="LOCK_HELD") from error
+                    return request_background("foreground_click", {**request, "expected": live,
+                                              "expected_hit": foreground_hit_signature(hit)}, check_delivery,
+                                              commit=commit_delivery)
+            except Exception as error:
+                if committed or getattr(error, "code", None) == "action_outcome_unknown":
+                    raise ActionRejected("The control may have received the action. Inspect before repeating it.",
+                                         code="action_outcome_unknown", outcome_unknown=True) from error
+                if isinstance(error, BackgroundError):
+                    raise ActionRejected(str(error), code=error.code) from error
+                if isinstance(error, OSError):
+                    raise ActionRejected("The foreground guard could not start.", code="foreground_guard_unavailable") from error
+                raise
         self._mouse(
             lease, window, *point, button_events("left", 1),
             lambda: self.observer.elements_at_point(window["hwnd"], *point) == hit,
             mac_action=("click", "left", 1),
         )
         return {"delivered": True, "method": "physical_click"}
+
+    def invoke_observed_button(self, lease: str, observation: str, element_ref: str) -> dict:
+        """A Sidekick-only, explicit semantic click; never moves the physical pointer."""
+        step = current_step.get()
+        if (step is None or step.lease != lease or step.snapshot != observation
+                or step.target_identity is None or step.monitor is None or step.dispatched):
+            raise ActionRejected("Semantic invocation needs a fresh pinned Sidekick step.", code="stale_observation")
+        step.validate()
+        window = self.current(lease)
+        self._require_foreground_input_lock(lease, window=window)
+        _, saved = self._observation(lease, observation, window)
+        target = saved.get("element_refs", {}).get(element_ref)
+        if (not target or not target.get("enabled") or target.get("offscreen") or not target.get("runtime_id")
+                or not semantic_button_allowed(window, target)):
+            raise ActionRejected("Only named, visible, non-sensitive buttons are supported for semantic invocation.",
+                                 code="semantic_invoke_unsupported")
+        runtime_id = target["runtime_id"]
+        if sum(item.get("runtime_id") == runtime_id for item in saved.get("elements", ())) != 1:
+            raise ActionRejected("The semantic target is not unique.", code="control_changed")
+        rect = target.get("rect")
+        if not isinstance(rect, (list, tuple)) or len(rect) != 4 or rect[2] <= rect[0] or rect[3] <= rect[1]:
+            raise ActionRejected("The button has no verified visible bounds.", code="semantic_invoke_unsupported")
+        center = ((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
+
+        def guard_check():
+            step.check()
+            if step.monitor.interrupted.is_set():
+                raise ActionRejected("Local foreground input interrupted the action.", code="user_takeover",
+                                     outcome_unknown=step.dispatched,
+                                     pause_cause=getattr(getattr(step.monitor, "takeover", None), "reason", None))
+            if not step.monitor.healthy:
+                raise ActionRejected("The foreground guard stopped.", code="foreground_guard_unavailable",
+                                     outcome_unknown=step.dispatched)
+            if any(user32.GetAsyncKeyState(key) & 0x8000 for key in PHYSICAL_INPUTS):
+                raise ActionRejected("Release the keys and mouse buttons.", code="physical_input_active",
+                                     outcome_unknown=step.dispatched)
+
+        def checked_hit():
+            guard_check()
+            step.validate()
+            self._check_point(window, *center)
+            hit = self.observer.elements_at_point(window["hwnd"], *center)
+            matched = [item for item in hit if item.get("runtime_id") == runtime_id]
+            if (len(matched) != 1 or element_identity(matched[0]) != element_identity(target)
+                    or not matched[0].get("enabled") or matched[0].get("offscreen")
+                    or any(item.get("password") for item in hit)):
+                raise ActionRejected("The button changed, is obscured, or is sensitive.", code="control_changed")
+            if not semantic_button_allowed(window, matched[0], hit):
+                raise ActionRejected("The visible button context is not supported for semantic invocation.",
+                                     code="semantic_invoke_unsupported")
+            return hit
+
+        hit = checked_hit()
+        request = {"window": window, "runtime_id": runtime_id, "service_pid": os.getpid()}
+        try:
+            live = request_background("foreground_describe", request, guard_check)
+            if (live.get("native") is not True or live.get("method") != "Invoke"
+                    or live.get("control_type") != "Button"
+                    or any(live.get(key) != target.get(key) for key in
+                           ("runtime_id", "name", "automation_id", "control_type", "rect"))):
+                raise ActionRejected("The selected button does not expose the approved Invoke pattern.",
+                                     code="semantic_invoke_unsupported")
+            self._approve_pointer(
+                lease, window, observation, [center], "click",
+                PromptText("语义触发 UI 按钮（不移动鼠标）"), target["name"], target_path=hit, expected_control=target,
+            )
+            if checked_hit() != hit:
+                raise ActionRejected("The approved button ancestry changed.", code="control_changed")
+            def commit(send):
+                if checked_hit() != hit or step.dispatched:
+                    raise ActionRejected("The approved button changed before dispatch.", code="control_changed")
+                def gated_send():
+                    # Step.commit owns the single foreground lease and delivery watermark.
+                    guard_check()
+                    send()
+                step.commit(gated_send)
+            return request_background("foreground_click",
+                                      {**request, "expected": live, "semantic_only": True,
+                                       "expected_hit": foreground_hit_signature(hit)},
+                                      guard_check, commit=commit)
+        except Exception as error:
+            if step.dispatched or getattr(error, "code", None) == "action_outcome_unknown":
+                raise ActionRejected("The button may have received the action. Inspect before repeating it.",
+                                     code="action_outcome_unknown", outcome_unknown=True) from error
+            if isinstance(error, BackgroundError):
+                raise ActionRejected(str(error), code=error.code) from error
+            raise
 
     def _click_observed_element(self, lease: str, window: dict, runtime_id: list[int], observation: str) -> dict:
         _, saved = self._observation(lease, observation, window)
@@ -1998,7 +2289,7 @@ class Desktop(ScopedActions):
             raise ActionRejected(
                 "The observed control changed or is obscured. Capture a new observe_window result.", code="control_changed",
             )
-        label = target.get("name") or target.get("automation_id") or "未命名控件"
+        label = target.get("name") or target.get("automation_id") or PromptText("未命名控件")
         covering = confirmation_control(hit)
         high_risk_scope = control_approval_scope(target.get("name"), target.get("automation_id"))
         if covering is not None:
@@ -2010,7 +2301,7 @@ class Desktop(ScopedActions):
                 label += f" · {covering.get('name') or covering.get('automation_id')}"
         self._approve_pointer(
             lease, window, observation, [(x, y)], "click", "点击 UI 控件", label,
-            high_risk_scope=high_risk_scope,
+            high_risk_scope=high_risk_scope, target_path=hit, expected_control=target,
         )
 
         def same_point_target() -> bool:
@@ -2030,12 +2321,17 @@ class Desktop(ScopedActions):
         return grant, saved
 
     def _approve_pointer(self, lease: str, window: dict, observation: str, points: list[tuple[int, int]],
-                         capability: str, action: str, details: str, *, high_risk_scope: str | None = None) -> dict:
+                         capability: str, action: str, details: str, *, high_risk_scope: str | None = None,
+                         target_path=None, expected_control=None, trusted_scroll_checked=False) -> dict:
         grant, saved = self._observation(lease, observation, window)
+        trust_kwargs = {"trusted_scroll_checked": True} if trusted_scroll_checked is True else {}
+        if getattr(grant, "trusted_sidekick", False) is True and capability == "click":
+            high_risk_scope = self._trusted_pointer_risk(window, target_path, high_risk_scope, expected_control=expected_control)
+            trust_kwargs["trusted_click_checked"] = high_risk_scope is None
         expected = [point_pixels(saved["image"], saved["rect"], x, y) for x, y in points]
         grant.observation = None
         self._approve_window_action(
-            lease, capability, window, action, details, high_risk_scope=high_risk_scope,
+            lease, capability, window, action, details, high_risk_scope=high_risk_scope, **trust_kwargs,
         )
         self._same_target(lease, window)
         image, metadata = self.observer.screenshot(window["hwnd"])
@@ -2044,6 +2340,61 @@ class Desktop(ScopedActions):
         ] != expected:
             raise ActionRejected("The observed content at the point changed. Capture a new screenshot.", code="stale_observation")
         return saved
+
+    def _trusted_pointer_risk(self, window, target_path, existing, *, expected_control=None):
+        # UIA returns the exact hit first, followed by its ancestors. A safe
+        # ancestor does not prove an unknown child is safe. A named control
+        # alone is not sufficient (e.g. Buy now, OK, Apply, Continue).
+        scopes = native_context_scopes(window, target_path)
+        leaf = None
+        safe = False
+        if (scopes is not None and trusted_window_context(window)
+                and all(trusted_label_context(item["name"], item["automation_id"]) for item in target_path)):
+            if expected_control is None:
+                # Raw physical coordinates still require the actionable leaf
+                # itself to be safe; no inferred parent for a blind click.
+                leaf = target_path[0]
+            elif isinstance(expected_control, dict):
+                candidates = [i for i, item in enumerate(target_path)
+                              if all(item.get(key) == expected_control.get(key)
+                                     for key in ("runtime_id", "name", "automation_id", "control_type", "rect"))]
+                if len(candidates) == 1 and all(
+                    item.get("control_type") in {"Text", "Image"}
+                    and item.get("passive_descendant") is True
+                    and item.get("password") is False and item.get("offscreen") is False
+                    and item.get("focused") is not True
+                    for item in target_path[:candidates[0]]
+                ):
+                    # The explicitly selected safe Button/Notepad tab can
+                    # contain an inert label or icon. Its positive provider
+                    # proof is also bound into the commit ancestry signature.
+                    leaf = target_path[candidates[0]]
+        if isinstance(leaf, dict):
+            runtime_id = leaf.get("runtime_id")
+            identifiable = (isinstance(runtime_id, list) and bool(runtime_id)
+                            and all(type(part) is int and -(2**31) <= part < 2**31 for part in runtime_id)
+                            and sum(item.get("runtime_id") == runtime_id for item in target_path) == 1)
+            if (identifiable and leaf.get("enabled") is True
+                    and leaf.get("offscreen") is False and leaf.get("password") is False):
+                # Reuse the same positive informational-button allowlist as
+                # semantic invocation, plus the established Notepad tab-switch
+                # affordance. Everything else must use individual approval.
+                safe = semantic_button_allowed(window, leaf, target_path) or (
+                    window["process"].casefold() == "notepad.exe"
+                    and leaf.get("control_type") == "TabItem"
+                    and bool(leaf.get("name").strip())
+                    and not any(item.get("password") for item in target_path)
+                    and scopes == []
+                )
+        if scopes is None:
+            scopes = ["sensitive_actions"]
+        elif not scopes and not safe:
+            scopes = ["sensitive_actions"]
+        for scope in scopes:
+            if existing is not None and existing != scope:
+                self.require_scope(scope)
+            existing = existing or scope
+        return existing
 
     @staticmethod
     def _normalized_point(rect: list[int], x: int, y: int) -> tuple[int, int]:
@@ -2121,17 +2472,18 @@ class Desktop(ScopedActions):
         target_path = self.observer.elements_at_point(window["hwnd"], x, y)
         sensitive_control = confirmation_control(target_path)
         buttons = {"left": "左键", "middle": "中键", "right": "右键"}
-        details = f"{buttons[button]} · {count} 次 · 屏幕像素 X={x}，Y={y}"
+        suffix = ""
         high_risk_scope = None
         if sensitive_control:
             high_risk_scope = control_approval_scope(sensitive_control.get("name"), sensitive_control.get("automation_id"))
-            details += f" · {sensitive_control.get('name') or sensitive_control.get('automation_id')}"
+            suffix = f" · {sensitive_control.get('name') or sensitive_control.get('automation_id')}"
         if self.scopes.enabled and not any(item.get("control_type") in {"Button", "TabItem", "MenuItem", "CheckBox"}
                                            and item.get("name") for item in target_path or ()):
             high_risk_scope = high_risk_scope or "sensitive_actions"
+        details = PromptText("{button} · {count} 次 · 屏幕像素 X={x}，Y={y}{suffix}", button=PromptText(buttons[button]), count=count, x=x, y=y, suffix=suffix)
         saved = self._approve_pointer(
             lease, window, observation, [(x, y)], "click", "按屏幕坐标点击", details,
-            high_risk_scope=high_risk_scope,
+            high_risk_scope=high_risk_scope, target_path=target_path,
         )
         expected_path = [focus_identity(item) for item in target_path]
 
@@ -2356,11 +2708,9 @@ class Desktop(ScopedActions):
             high_risk_scope = control_approval_scope(
                 sensitive_control.get("name"), sensitive_control.get("automation_id"),
             )
-            if high_risk_scope == "sensitive_actions" and not self.approval_settings.scope_only and not self.scopes.enabled:
-                high_risk_scope = None
 
         buttons = {"left": "左键", "middle": "中键", "right": "右键"}
-        details = f"{buttons[button]} · {clicks} 次 · 图标锚点={icon_id!r} · X={x}, Y={y}"
+        details = PromptText("{button} · {count} 次 · 图标锚点={anchor!r} · X={x}, Y={y}", button=PromptText(buttons[button]), count=clicks, anchor=icon_id, x=x, y=y)
         self._approve_window_action(
             lease, "click", window, "按视觉图标锚点点击", details, high_risk_scope=high_risk_scope,
         )
@@ -2468,15 +2818,15 @@ class Desktop(ScopedActions):
             r"\bformat\b|格式化", f"{matched_label} {text}", re.IGNORECASE,
         ):
             high_risk_scope = "destructive_delete"
+        elif requires_confirmation(matched_label, text):
+            high_risk_scope = "sensitive_actions"
         elif sensitive_control:
             high_risk_scope = control_approval_scope(
                 sensitive_control.get("name"), sensitive_control.get("automation_id"),
             )
-            if high_risk_scope == "sensitive_actions" and not self.approval_settings.scope_only and not self.scopes.enabled:
-                high_risk_scope = None
 
         buttons = {"left": "左键", "middle": "中键", "right": "右键"}
-        details = f"{buttons[button]} · {clicks} 次 · OCR文本={matched_label!r} · X={x}, Y={y}"
+        details = PromptText("{button} · {count} 次 · OCR文本={anchor!r} · X={x}, Y={y}", button=PromptText(buttons[button]), count=clicks, anchor=matched_label, x=x, y=y)
         self._approve_window_action(
             lease, "click", window, "按本地OCR文本点击", details, high_risk_scope=high_risk_scope,
         )
@@ -2583,7 +2933,7 @@ class Desktop(ScopedActions):
         )
         self._approve_pointer(
             lease, window, observation, [first, last], "drag", "拖拽",
-            f"左键 · ({first[0]}, {first[1]}) → ({last[0]}, {last[1]}) · {len(points)} 个路径点",
+            PromptText("左键 · ({x}, {y}) → ({end_x}, {end_y}) · {count} 个路径点", x=first[0], y=first[1], end_x=last[0], end_y=last[1], count=len(points)),
             high_risk_scope="destructive_delete" if delete_intent else None,
         )
         for (x, y), (end_x, end_y) in zip(points, points[1:]):
@@ -2610,16 +2960,13 @@ class Desktop(ScopedActions):
         window = self.current(lease)
         self._require_foreground_input_lock(lease, window=window)
         events = scroll_events(horizontal, steps)
-        if coord_space == "normalized_1000":
+        normalized = coord_space == "normalized_1000"
+        if normalized:
             if x is None or y is None or observation is None:
                 raise ActionRejected("Normalized scrolling requires coordinates and a fresh observation.")
             x, y = self._normalized_point(self._client_observation_rect(lease, observation, window), x, y)
             self._check_point(window, x, y)
-            self._approve_pointer(lease, window, observation, [(x, y)], "scroll", "滚动窗口",
-                                  f"横向 {horizontal} · 纵向 {steps}")
-            self._mouse(lease, window, x, y, events, mac_action=("scroll", horizontal, steps))
-            return {"delivered": True}
-        if x is None and y is None and observation is None:
+        elif x is None and y is None and observation is None:
             left, top, right, bottom = window["rect"]
             x, y = (left + right) // 2, (top + bottom) // 2
         elif x is None or y is None or observation is None:
@@ -2627,8 +2974,35 @@ class Desktop(ScopedActions):
         else:
             _, saved = self._observation(lease, observation, window)
             point_pixels(saved["image"], saved["rect"], x, y)
-        self._approve_window_action(lease, "scroll", window, "滚动窗口", f"横向 {horizontal} · 纵向 {steps}")
-        self._mouse(lease, window, x, y, events, mac_action=("scroll", horizontal, steps))
+        trusted = getattr(self._grant(lease), "trusted_sidekick", False) is True
+        checked, high, confirm_point = False, None, None
+        if trusted:
+            self._check_point(window, x, y)
+            try:
+                path = self.observer.elements_at_point(window["hwnd"], x, y)
+            except (WindowsObservationError, OSError, ValueError):
+                path = None
+            checked = trusted_scroll_context(window, path)
+            scopes = native_context_scopes(window, path) or []
+            if not checked:
+                high = scopes[0] if scopes else "sensitive_actions"
+                for scope in scopes[1:]:
+                    self.require_scope(scope)
+            if isinstance(path, list) and path:
+                signature = foreground_hit_signature(path)
+                def confirm_point():
+                    latest = self.observer.elements_at_point(window["hwnd"], x, y)
+                    return (isinstance(latest, list) and foreground_hit_signature(latest) == signature
+                            and (not checked or trusted_scroll_context(self._same_target(lease, window), latest)))
+        details = PromptText("横向 {horizontal} · 纵向 {vertical}", horizontal=horizontal, vertical=steps)
+        action = "滚动窗口"
+        if normalized:
+            kwargs = {"high_risk_scope": high, "trusted_scroll_checked": checked} if trusted else {}
+            self._approve_pointer(lease, window, observation, [(x, y)], "scroll", action, details, **kwargs)
+        else:
+            kwargs = {"high_risk_scope": high, "trusted_scroll_checked": checked} if trusted else {}
+            self._approve_window_action(lease, "scroll", window, action, details, **kwargs)
+        self._mouse(lease, window, x, y, events, confirm_point=confirm_point, mac_action=("scroll", horizontal, steps))
         return {"delivered": True}
 
     def _same_geometry(self, before: dict, after: dict) -> None:
@@ -2774,8 +3148,14 @@ class Desktop(ScopedActions):
         def verify_pointer() -> None:
             from .foreground_guard import pointer_at
 
-            if not pointer_at(x, y):
-                raise ActionRejected("The local pointer moved before delivery.", code="user_takeover")
+            matched = pointer_at(x, y)
+            if matched is None:
+                raise ActionRejected("The local pointer position could not be verified.", code="foreground_guard_unavailable")
+            if not matched:
+                # A position mismatch may be programmatic; only a trusted hook
+                # category can prove that a person physically took over.
+                raise ActionRejected("The local pointer moved before delivery.", code="user_takeover",
+                                     pause_cause="pointer_changed")
             self._check_point(window, x, y)
             if confirm_point is not None and not confirm_point():
                 raise ActionRejected("The control under the pointer changed before delivery.", code="control_changed")
@@ -2844,7 +3224,7 @@ class Desktop(ScopedActions):
             self._same_target(lease, window)
             return current
 
-        self._approve_window_action(lease, "click", window, "聚焦输入控件", target.get("name") or "输入控件")
+        self._approve_window_action(lease, "click", window, "聚焦输入控件", target.get("name") or PromptText("输入控件"))
         if focus_identity(self.match(lease, name, automation_id)) != focus_identity(target):
             raise ActionRejected("The approved field changed before focus.", code="control_changed")
         self.focus_element(lease, target["runtime_id"])
@@ -2913,7 +3293,7 @@ class Desktop(ScopedActions):
         if "\n" in value and not (window["process"].casefold() == "notepad.exe" and focus.get("multiline")):
             raise ActionRejected("Multiline paste requires a verified Notepad editor.")
         capability = "notepad_text" if window["process"].casefold() == "notepad.exe" else "type_text"
-        self._approve_window_action(lease, capability, window, "粘贴临时文本", f"{len(value)} 个字符")
+        self._approve_window_action(lease, capability, window, "粘贴临时文本", PromptText("{count} 个字符", count=len(value)))
 
         def read_focus(*, readback=False, delivered=False):
             if delivered:
@@ -3090,8 +3470,9 @@ class Desktop(ScopedActions):
 
         session = self.authorize_mcp_action(
             desktop_session, "app_launch", "打开应用", installed.name,
-            f"{installed.path} · 启动已核验的图形程序",
+            PromptText("{path} · 启动已核验的图形程序", path=installed.path),
             always_confirm=not remembered, approval=None if remembered else approve, application=application,
+            boundary="typed-installed-launch:no-args",
         )
         self.require_running()
         if self.application_revision != revision:

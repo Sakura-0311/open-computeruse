@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -34,8 +35,8 @@ namespace OpenComputerUseDesktop
         private static readonly Regex ControlTargetFormat = new Regex(@"\A[a-z0-9][a-z0-9._ -]{0,59}\.exe\z");
         private static readonly HashSet<string> Reasons = new HashSet<string>(StringComparer.Ordinal)
         {
-            "missing-config", "missing-root", "missing-env", "missing-public",
-            "port-busy", "start-failed", "backend-exited",
+            "missing-config", "missing-root", "missing-env", "missing-public", "update-recovery",
+            "port-busy", "start-failed", "backend-exited", "emergency-hotkey-unavailable",
             "ssh-failed", "gateway-check", "already-running", "backend-timeout",
             "job-failed", "shutdown-timeout", "tunnel-blocked", "remote-port-busy",
             "reclaiming", "dns-failed", "connect-timeout", "tls-failed", "node-refused", "proxy-blocked",
@@ -124,12 +125,168 @@ namespace OpenComputerUseDesktop
             }
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RecoveryFileInfo
+        {
+            public uint Attributes, CreationLow, CreationHigh, AccessLow, AccessHigh, WriteLow, WriteHigh;
+            public uint VolumeSerial, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, out RecoveryFileInfo info);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, StringBuilder path, uint size, uint flags);
+
+        private static bool IsSafeHandoffFile(string path)
+        {
+            if (path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+            for (string current = path; !String.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
+            {
+                var attrs = File.GetAttributes(current);
+                if ((attrs & FileAttributes.ReparsePoint) != 0 ||
+                    ((attrs & FileAttributes.Directory) != 0) != !String.Equals(current, path, StringComparison.Ordinal))
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool IsHandoffHandle(FileStream file, string path)
+        {
+            RecoveryFileInfo info;
+            if (!GetFileInformationByHandle(file.SafeFileHandle, out info) || info.Links != 1 ||
+                (info.Attributes & (uint)(FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                return false;
+            var final = new StringBuilder(32768);
+            uint count = GetFinalPathNameByHandle(file.SafeFileHandle, final, (uint)final.Capacity, 0);
+            if (count == 0 || count >= final.Capacity) return false;
+            string actual = final.ToString();
+            return actual.StartsWith(@"\\?\", StringComparison.Ordinal) &&
+                String.Equals(Path.GetFullPath(actual.Substring(4)), path, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool VerifyUpdateHandoff(string root, string verifiedPath, Func<string> desktopDirectory)
+        {
+            try
+            {
+                root = Path.GetFullPath(root);
+                string installPrefix = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string canonical = Path.Combine(root, AppPaths.CanonicalExeName);
+                verifiedPath = Path.GetFullPath(verifiedPath);
+                if (!IsSafeHandoffFile(verifiedPath)) return false;
+                string json;
+                using (var file = File.Open(verifiedPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    if (!IsHandoffHandle(file, verifiedPath) || file.Length > 8 * 1024 * 1024) return false;
+                    using (var reader = new StreamReader(file, Encoding.UTF8)) json = reader.ReadToEnd();
+                }
+                var rows = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 }.DeserializeObject(json) as object[];
+                if (rows == null || rows.Length == 0) return false;
+                var targets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                string desktopHash = null;
+                foreach (object entry in rows)
+                {
+                    var row = entry as Dictionary<string, object>;
+                    object rawRel, rawHash, attempted, desktop;
+                    if (row == null || !row.TryGetValue("rel", out rawRel) || !(rawRel is string) ||
+                        !row.TryGetValue("newHash", out rawHash) || !(rawHash is string) ||
+                        !Regex.IsMatch((string)rawHash, "^[a-f0-9]{64}$") ||
+                        !row.TryGetValue("attempted", out attempted) || !(attempted is bool) || !(bool)attempted) return false;
+                    string rel = (string)rawRel;
+                    string hash = (string)rawHash;
+                    var pieces = rel.Split('\\', '/');
+                    if (Path.IsPathRooted(rel) || pieces.Any(part => part.Length == 0 ||
+                        part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal) ||
+                        Regex.IsMatch(part, "[:<>\"|?*\\x00-\\x1f]|^(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\.|$)")))
+                        return false;
+                    string target = Path.GetFullPath(Path.Combine(root, rel));
+                    if (!target.StartsWith(installPrefix, StringComparison.OrdinalIgnoreCase)) return false;
+                    if (row.TryGetValue("desktopEntry", out desktop))
+                    {
+                        object existed;
+                        if (desktopHash != null || !(desktop is string) ||
+                            !row.TryGetValue("existed", out existed) || !(existed is bool) || !(bool)existed ||
+                            pieces.Length != 1 || !(String.Equals(rel, AppPaths.CanonicalExeName, StringComparison.OrdinalIgnoreCase) ||
+                            String.Equals(rel, AppPaths.LegacyExeName, StringComparison.OrdinalIgnoreCase)))
+                            return false;
+                        string folder = desktopDirectory();
+                        if (String.IsNullOrWhiteSpace(folder)) return false;
+                        target = Path.GetFullPath(Path.Combine(folder, rel));
+                        if (!String.Equals((string)desktop, target, StringComparison.OrdinalIgnoreCase) ||
+                            target.StartsWith(installPrefix, StringComparison.OrdinalIgnoreCase)) return false;
+                        desktopHash = hash;
+                    }
+                    if (targets.ContainsKey(target) || !IsSafeHandoffFile(target)) return false;
+                    targets.Add(target, hash);
+                }
+                string canonicalHash;
+                if (desktopHash != null && (!targets.TryGetValue(canonical, out canonicalHash) ||
+                    !String.Equals(canonicalHash, desktopHash, StringComparison.Ordinal))) return false;
+                using (var sha = SHA256.Create())
+                {
+                    foreach (var target in targets)
+                    {
+                        using (var file = File.Open(target.Key, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        {
+                            if (!IsHandoffHandle(file, target.Key)) return false;
+                            string hash = BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
+                            if (!String.Equals(hash, target.Value, StringComparison.Ordinal)) return false;
+                        }
+                    }
+                }
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
+
+
+        internal static bool HasPendingRecovery(string root)
+        {
+            if (String.IsNullOrEmpty(root)) return false;
+            var directory = Path.Combine(root, ".state", "update-recovery");
+            for (string path = directory; !String.IsNullOrEmpty(path); path = Path.GetDirectoryName(path))
+            {
+                try { if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return true; }
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+                catch (Exception ex) { if (!ApprovalScopeSettingsStore.IsSettingsError(ex)) throw; return true; }
+            }
+            try { File.GetAttributes(Path.Combine(directory, "journal.json")); return true; }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+            catch (Exception ex) { if (!ApprovalScopeSettingsStore.IsSettingsError(ex)) throw; return true; }
+            var lockPath = Path.Combine(root, ".state", "update-recovery.lock");
+            try
+            {
+                var attrs = File.GetAttributes(lockPath);
+                if ((attrs & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0) return true;
+                using (File.Open(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+                return false;
+            }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
+            catch (Exception ex)
+            {
+                if (!ApprovalScopeSettingsStore.IsSettingsError(ex)) throw;
+                var winError = ex.HResult & 0xffff;
+                if (!(ex is IOException) || (winError != 32 && winError != 33)) return true;
+                // The worker commits all new file hashes before retiring the
+                // pending journal atomically. Only that handoff permits launch.
+                var verifiedPath = Path.Combine(directory, "journal-verified.json");
+                return !VerifyUpdateHandoff(root, verifiedPath, () => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+            }
+        }
+
+        public bool RecoveryPending { get { return HasPendingRecovery(Root); } }
+
         public bool HasLocalEnv
         {
             get
             {
                 McpEndpointSettings endpoint;
-                return Root != null && McpEndpoint.TryLoad(Root, out endpoint) &&
+                return Root != null && !RecoveryPending && McpEndpoint.TryLoad(Root, out endpoint) &&
+                    !File.Exists(Path.Combine(Root, ".state", "install-incomplete")) &&
                     File.Exists(Path.Combine(Root, ".venv", "Scripts", "python.exe")) &&
                     File.Exists(Path.Combine(Root, "src", "open_computeruse", "__main__.py"));
             }
@@ -179,6 +336,8 @@ namespace OpenComputerUseDesktop
         {
             if (Root == null)
                 return "missing-root";
+            if (RecoveryPending)
+                return "update-recovery";
             if (!HasLocalEnv)
                 return "missing-env";
             return "missing-public";
@@ -209,27 +368,10 @@ namespace OpenComputerUseDesktop
             }
         }
 
-        private static bool IsProject(string directory)
-        {
-            return Directory.Exists(directory) &&
-                File.Exists(Path.Combine(directory, "start-public.py")) &&
-                File.Exists(Path.Combine(directory, "src", "open_computeruse", "__main__.py"));
-        }
-
         private static string FindRoot()
         {
-            var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-            var defaultPath = Path.Combine(documents, "ChatGPT", ProjectName);
-            if (documents.Length > 0 && IsProject(defaultPath))
-                return defaultPath;
-
-            var folder = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
-            for (int depth = 0; folder != null && depth < 5; depth++, folder = folder.Parent)
-            {
-                if (IsProject(folder.FullName))
-                    return folder.FullName;
-            }
-            return null;
+            return AppPaths.FindProjectRoot(AppDomain.CurrentDomain.BaseDirectory,
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), ProjectName);
         }
 
         private string StatePath(string name)
@@ -300,6 +442,8 @@ namespace OpenComputerUseDesktop
                 StandardOutputEncoding = Encoding.UTF8
             };
             start.EnvironmentVariables["PYTHONUTF8"] = "1";
+            var browserPath = Path.Combine(Root, ".state", "playwright");
+            if (Directory.Exists(browserPath)) start.EnvironmentVariables["PLAYWRIGHT_BROWSERS_PATH"] = browserPath;
 
             var process = new Process();
             process.StartInfo = start;
@@ -508,6 +652,10 @@ namespace OpenComputerUseDesktop
         {
             if (current == run)
             {
+                // Local-only backend exits directly; public supervisor reports
+                // the same structured reason. No watchdog restart on a hotkey conflict.
+                if (exitCode == 23) run.FailureReason = "emergency-hotkey-unavailable";
+                if (exitCode == 24) run.FailureReason = "update-recovery";
                 current = null;
                 FallbackUrl = null;
                 ObservingExternal = false;
@@ -541,7 +689,8 @@ namespace OpenComputerUseDesktop
         // would only fight it, so those surface immediately.
         private bool TryScheduleWatchdogRestart(Run run)
         {
-            if (run.FailureReason == "port-busy" || run.FailureReason == "already-running")
+            if (run.FailureReason == "port-busy" || run.FailureReason == "already-running" ||
+                run.FailureReason == "emergency-hotkey-unavailable" || run.FailureReason == "update-recovery")
                 return false;
             var now = DateTimeOffset.UtcNow;
             watchdogRestarts.RemoveAll(at => now - at > WatchdogWindow);

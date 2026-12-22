@@ -20,6 +20,9 @@ import stat
 import struct
 import sys
 
+from . import BRAND_NAME
+from .approval_locale import TEXT as _APPROVAL_TEXT
+
 
 _MAX_FILE_BYTES = 384 * 1024 * 1024
 _MAX_SETTINGS_BYTES = 32 * 1024
@@ -327,6 +330,8 @@ def eligible_full_access_window(window: dict) -> bool:
     }:
         return False
     title = _compact(window["title"])
+    if title in {_compact(f"{BRAND_NAME} — {text['title']}") for text in _APPROVAL_TEXT.values()}:
+        return False
     if title in {"geminimcp连接控制台", "geminicomputeruse本机授权", "geminicomputeruse本机凭据",
                  "opencomputeruse连接控制台", "opencomputeruse本机授权", "opencomputeruse本机凭据"}:
         return False

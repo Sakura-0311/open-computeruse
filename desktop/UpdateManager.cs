@@ -36,6 +36,11 @@ namespace OpenComputerUseDesktop
         private const string UserAgent = "Open-Computer-Use-Updater/1.0";
         private const int CheckTimeoutMs = 4000;
         private const int DownloadTimeoutMs = 120000;
+        private const long MetadataLimit = 4L * 1024 * 1024;
+        private const long ChecksumLimit = 65536;
+        private const long ZipLimit = 512L * 1024 * 1024;
+        private const long ExpandedLimit = 1024L * 1024 * 1024;
+        private const int EntryLimit = 10000;
 
         private readonly string rootDir;
         private readonly string userDataDir;
@@ -110,18 +115,45 @@ namespace OpenComputerUseDesktop
             });
         }
 
+        // Unlike the timer, manual checks never substitute stale data for a
+        // failed request. Null means the owner has disabled update checks.
+        internal Task<UpdateStatusSnapshot> CheckManuallyAsync()
+        {
+            return Task.Run(delegate
+            {
+                return IsCheckDisabled() ? null : CheckWithETag();
+            });
+        }
+
+        internal bool HasVerifiedUpdateAssets(UpdateStatusSnapshot snapshot)
+        {
+            if (snapshot == null || !snapshot.UpdateAvailable) return false;
+            try { ValidateSnapshot(snapshot, TrustedRepo()); return true; }
+            catch (InvalidDataException) { return false; }
+        }
+
+        internal static bool SameReleaseAssets(UpdateStatusSnapshot confirmed, UpdateStatusSnapshot latest)
+        {
+            return confirmed != null && latest != null && confirmed.UpdateAvailable && latest.UpdateAvailable &&
+                !string.IsNullOrEmpty(confirmed.LatestVersion) && !string.IsNullOrEmpty(confirmed.ZipName) &&
+                !string.IsNullOrEmpty(confirmed.ZipUrl) && !string.IsNullOrEmpty(confirmed.Sha256Url) &&
+                string.Equals(confirmed.LatestVersion, latest.LatestVersion, StringComparison.Ordinal) &&
+                string.Equals(confirmed.ZipName, latest.ZipName, StringComparison.Ordinal) &&
+                string.Equals(confirmed.ZipUrl, latest.ZipUrl, StringComparison.Ordinal) &&
+                string.Equals(confirmed.Sha256Url, latest.Sha256Url, StringComparison.Ordinal);
+        }
+
         internal UpdateStatusSnapshot CheckWithETag()
         {
             EnsureTls12();
             var cached = LoadCachedSnapshot();
-            string repo = Environment.GetEnvironmentVariable("GEMINI_MCP_GITHUB_REPO");
-            if (string.IsNullOrEmpty(repo))
-                repo = DefaultRepo;
-            string apiUrl = "https://api.github.com/repos/" + repo.Trim() + "/releases/latest";
+            string repo = TrustedRepo();
+            string apiUrl = "https://api.github.com/repos/" + repo + "/releases/latest";
 
             var req = (HttpWebRequest)WebRequest.Create(apiUrl);
             req.Method = "GET";
             req.Accept = "application/vnd.github+json";
+            req.AllowAutoRedirect = false;
             req.UserAgent = UserAgent;
             req.Timeout = CheckTimeoutMs;
             req.ReadWriteTimeout = CheckTimeoutMs;
@@ -133,11 +165,11 @@ namespace OpenComputerUseDesktop
             long nowEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             try
             {
+                using (var deadline = new Timer(_ => { try { req.Abort(); } catch { } }, null, CheckTimeoutMs, Timeout.Infinite))
                 using (var resp = (HttpWebResponse)req.GetResponse())
-                using (var stream = resp.GetResponseStream())
-                using (var reader = new StreamReader(stream, Encoding.UTF8))
                 {
-                    string body = reader.ReadToEnd();
+                    if (resp.StatusCode != HttpStatusCode.OK) throw new InvalidDataException("Unexpected release metadata status");
+                    string body = ReadBoundedText(resp, MetadataLimit, CheckTimeoutMs);
                     string newEtag = resp.Headers["ETag"];
                     var parsed = ParseReleaseResponse(body, string.IsNullOrEmpty(newEtag) ? cached.ETag : newEtag, nowEpoch, activeLocale);
                     SaveCachedSnapshot(parsed);
@@ -183,112 +215,113 @@ namespace OpenComputerUseDesktop
             return IsGitWorkingTree(rootDir);
         }
 
-        internal Task<string> StageAndLaunchUpdateAsync(
-            Func<bool> canProceedIdle,
-            Func<Task> stopServicesAsync,
-            Action exitForRestart)
-        {
-            return StageAndLaunchUpdateAsync(canProceedIdle, stopServicesAsync, exitForRestart, false);
-        }
-
         internal async Task<string> StageAndLaunchUpdateAsync(
-            Func<bool> canProceedIdle,
+            UpdateStatusSnapshot confirmed,
+            Func<Task<bool>> retireSidekickAsync,
+            Func<bool, string> getBlockReason,
             Func<Task> stopServicesAsync,
             Action exitForRestart,
             bool allowGitOverwrite)
         {
-            string reason;
-            if (!canProceedIdle())
-                return I18n.T("update.busy_idle");
-
             if (IsGitWorkingTree(rootDir) && !allowGitOverwrite)
                 return I18n.F("update.git_repo_blocked", rootDir);
 
-            var snapshot = await Task.Run(delegate { return CheckWithETag(); });
-            if (!snapshot.UpdateAvailable || string.IsNullOrEmpty(snapshot.ZipUrl) || string.IsNullOrEmpty(snapshot.Sha256Url))
-                return I18n.F("update.already_latest_short", GetLocalVersion());
+            // Recheck before retiring Sidekick, preparing staging, or downloading
+            // any asset. The confirmation is for these particular official
+            // release assets, not permission to install whatever is latest.
+            UpdateStatusSnapshot snapshot;
+            try { snapshot = await CheckManuallyAsync(); }
+            catch (Exception) { return I18n.T("update.check_failed"); }
+            if (snapshot == null)
+                return I18n.T("update.check_disabled");
+            if (!SameReleaseAssets(confirmed, snapshot) || !HasVerifiedUpdateAssets(snapshot))
+                return I18n.T("update.release_changed");
 
             if (string.IsNullOrEmpty(rootDir) || !Directory.Exists(rootDir))
                 return I18n.T("update.no_install_dir");
 
-            string stagingDir = Path.Combine(Path.GetTempPath(), "gcu-update-" + snapshot.LatestVersion + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-            Directory.CreateDirectory(stagingDir);
-            string payloadDir = null;
+            string exeLocation = Assembly.GetExecutingAssembly().Location;
+            string desktopEntry;
+            if (!TryClassifyRunningEntry(rootDir, exeLocation,
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), out desktopEntry))
+                return I18n.T("update.unsupported_entry");
 
-            try
-            {
-                await Task.Run(delegate
+            string blockReason = getBlockReason(false);
+            if (blockReason != null)
+                return blockReason;
+            if (!await retireSidekickAsync())
+                return I18n.T("capsule.stop_unconfirmed");
+            blockReason = getBlockReason(true);
+            if (blockReason != null)
+                return blockReason;
+
+            string stagingDir = null;
+            ProcessStartInfo worker = null;
+            string error = await UpdateHandoff.RunAsync(
+                async delegate
                 {
-                    EnsureTls12();
-                    string shaText = DownloadString(snapshot.Sha256Url, DownloadTimeoutMs);
-                    string expectedHash = ParseSha256(shaText, snapshot.ZipName);
-                    string zipPath = Path.Combine(stagingDir, snapshot.ZipName);
-                    DownloadFile(snapshot.ZipUrl, zipPath, DownloadTimeoutMs);
+                    ValidateSnapshot(snapshot, TrustedRepo());
+                    stagingDir = Path.Combine(Path.GetTempPath(), "gcu-update-" + snapshot.LatestVersion + "-" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(stagingDir);
+                    string payloadDir = await Task.Run(delegate
+                    {
+                        EnsureTls12();
+                        string repo = TrustedRepo();
+                        ValidateSnapshot(snapshot, repo);
+                        string shaText = DownloadString(snapshot.Sha256Url, DownloadTimeoutMs);
+                        string expectedHash = ParseSha256(shaText, snapshot.ZipName);
+                        ValidateArchiveName(snapshot.ZipName);
+                        if (snapshot.ZipName.IndexOf('/') >= 0) throw new InvalidDataException("Unsafe asset filename");
+                        string zipPath = Path.Combine(stagingDir, snapshot.ZipName);
+                        DownloadFile(snapshot.ZipUrl, zipPath, DownloadTimeoutMs);
 
-                    if (!VerifySha256(zipPath, expectedHash))
-                        throw new InvalidOperationException(I18n.T("update.sha_mismatch"));
+                        if (!VerifySha256(zipPath, expectedHash))
+                            throw new InvalidOperationException(I18n.T("update.sha_mismatch"));
 
-                    string extractRoot = Path.Combine(stagingDir, "extracted");
-                    Directory.CreateDirectory(extractRoot);
-                    ZipFile.ExtractToDirectory(zipPath, extractRoot);
-                    string[] subDirs = Directory.GetDirectories(extractRoot);
-                    string[] subFiles = Directory.GetFiles(extractRoot);
-                    payloadDir = (subDirs.Length == 1 && subFiles.Length == 0) ? subDirs[0] : extractRoot;
-                });
-            }
-            catch (Exception ex)
-            {
-                try { Directory.Delete(stagingDir, true); } catch (Exception) { }
-                return I18n.F("update.prepare_failed", ex.Message);
-            }
+                        string extractRoot = Path.Combine(stagingDir, "extracted");
+                        Directory.CreateDirectory(extractRoot);
+                        ValidateArchive(zipPath);
+                        ExtractBoundedArchive(zipPath, extractRoot);
+                        string[] subDirs = Directory.GetDirectories(extractRoot);
+                        string[] subFiles = Directory.GetFiles(extractRoot);
+                        return (subDirs.Length == 1 && subFiles.Length == 0) ? subDirs[0] : extractRoot;
+                    });
 
-            if (!canProceedIdle())
-            {
-                try { Directory.Delete(stagingDir, true); } catch (Exception) { }
-                return I18n.T("update.task_started_cancel");
-            }
-
-            try
-            {
-                await stopServicesAsync();
-            }
-            catch (Exception ex)
-            {
-                try { Directory.Delete(stagingDir, true); } catch (Exception) { }
-                return I18n.F("update.stop_failed", ex.Message);
-            }
-
-            string exeLocation = Assembly.GetEntryAssembly() != null
-                ? Assembly.GetEntryAssembly().Location
-                : (AppPaths.ResolveDesktopExe(rootDir) ?? Path.Combine(rootDir, AppPaths.CanonicalExeName));
-            string workerScript = BuildWorkerScript(
-                Process.GetCurrentProcess().Id,
-                rootDir,
-                payloadDir,
-                stagingDir,
-                Path.Combine(stagingDir, "backup"),
-                logFilePath,
-                exeLocation);
-
-            string workerPath = Path.Combine(stagingDir, "update-worker.ps1");
-            File.WriteAllText(workerPath, workerScript, new UTF8Encoding(true));
-
-            var psi = new ProcessStartInfo
-            {
-                FileName = "powershell.exe",
-                Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + workerPath + "\"",
-                WorkingDirectory = userDataDir,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            Directory.CreateDirectory(userDataDir);
-            Process.Start(psi);
+                    if (desktopEntry != null && !File.Exists(Path.Combine(payloadDir, AppPaths.CanonicalExeName)))
+                        throw new InvalidDataException(I18n.T("update.unsupported_entry"));
+                    string workerScript = BuildWorkerScript(
+                        Process.GetCurrentProcess().Id, rootDir, payloadDir, stagingDir,
+                        Path.Combine(stagingDir, "backup"), logFilePath, exeLocation, desktopEntry);
+                    string workerPath = Path.Combine(stagingDir, "update-worker.ps1");
+                    File.WriteAllText(workerPath, workerScript, new UTF8Encoding(true));
+                    Directory.CreateDirectory(userDataDir);
+                    worker = new ProcessStartInfo
+                    {
+                        FileName = "powershell.exe",
+                        Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + workerPath + "\"",
+                        WorkingDirectory = userDataDir,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                },
+                delegate { return getBlockReason(true); },
+                stopServicesAsync,
+                delegate
+                {
+                    var process = Process.Start(worker);
+                    if (process == null) return false;
+                    // Once started, the worker owns staging. Handle disposal must
+                    // not report a false launch failure or remove its files.
+                    try { process.Dispose(); } catch (Exception) { }
+                    return true;
+                },
+                delegate { if (stagingDir != null && Directory.Exists(stagingDir)) Directory.Delete(stagingDir, true); });
+            if (error != null)
+                return error;
 
             if (exitForRestart != null)
                 exitForRestart();
-
-            reason = null;
-            return reason;
+            return null;
         }
 
         private UpdateStatusSnapshot ParseReleaseResponse(string jsonBody, string etag, long nowEpoch, string preferredLocale)
@@ -300,12 +333,14 @@ namespace OpenComputerUseDesktop
 
             string tag = root.ContainsKey("tag_name") && root["tag_name"] != null ? root["tag_name"].ToString().Trim() : "";
             string latestVersion = tag.TrimStart('v', 'V');
-            string htmlUrl = root.ContainsKey("html_url") && root["html_url"] != null ? root["html_url"].ToString() : "";
+            if (!Regex.IsMatch(tag, @"^[vV]?\d+\.\d+\.\d+$")) throw new InvalidDataException("Invalid release version");
+            string trustedRepo = TrustedRepo();
+            string htmlUrl = "https://github.com/" + trustedRepo + "/releases/tag/" + tag;
 
             string activeLocale = I18n.NormalizeSupportedLocale(preferredLocale) ?? I18n.CurrentLocale;
             var zipAssets = new List<KeyValuePair<string, string>>();
             string shaUrl = null;
-            bool hasShaSumsTxt = false;
+            var checksums = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
 
             if (root.ContainsKey("assets") && root["assets"] is IEnumerable)
             {
@@ -316,26 +351,22 @@ namespace OpenComputerUseDesktop
                     string name = asset.ContainsKey("name") && asset["name"] != null ? asset["name"].ToString() : "";
                     string dl = asset.ContainsKey("browser_download_url") && asset["browser_download_url"] != null
                         ? asset["browser_download_url"].ToString() : "";
+                    if (!IsReleaseAssetUrl(dl, trustedRepo, tag, name)) continue;
                     string lower = name.ToLowerInvariant();
-                    if (lower.EndsWith(".zip") && !string.IsNullOrEmpty(dl))
+                    if (Regex.IsMatch(lower, @"-win64(?:-[a-z]{2}-[a-z]{2})?\.zip$") && !string.IsNullOrEmpty(dl))
                     {
                         zipAssets.Add(new KeyValuePair<string, string>(name, dl));
                     }
-                    else if (lower == "sha256sums.txt")
-                    {
-                        shaUrl = dl;
-                        hasShaSumsTxt = true;
-                    }
-                    else if ((lower == "sha256sums" || lower.EndsWith(".sha256")) && !hasShaSumsTxt)
-                    {
-                        shaUrl = dl;
-                    }
+                    else if ((lower == "sha256sums.txt" || lower == "sha256sums" || lower.EndsWith(".sha256")) && !string.IsNullOrEmpty(dl))
+                        checksums[lower] = dl;
                 }
             }
 
             string zipUrl = null;
             string zipName = null;
             SelectBestZipAsset(zipAssets, activeLocale, out zipName, out zipUrl);
+            if (!checksums.TryGetValue("sha256sums.txt", out shaUrl) && !checksums.TryGetValue("sha256sums", out shaUrl) && zipName != null)
+                checksums.TryGetValue(zipName + ".sha256", out shaUrl);
 
             string localVer = GetLocalVersion();
             return new UpdateStatusSnapshot
@@ -390,27 +421,43 @@ namespace OpenComputerUseDesktop
             zipUrl = zipAssets[0].Value;
         }
 
+        // A desktop copy can run against an independently updated backend.
+        // Update the actual Windows console version rather than trusting Python metadata.
         private string GetLocalVersion()
         {
-            if (!string.IsNullOrEmpty(rootDir))
+            var version = typeof(UpdateManager).Assembly.GetName().Version;
+            return version == null ? "0.0.0" : version.ToString(3);
+        }
+
+        internal static bool TryClassifyRunningEntry(string root, string exe, string desktop, out string entry)
+        {
+            entry = null;
+            if (String.IsNullOrEmpty(root) || String.IsNullOrEmpty(exe)) return false;
+            try
             {
-                string initPath = Path.Combine(rootDir, "src", "open_computeruse", "__init__.py");
-                if (File.Exists(initPath))
+                string parent = Path.GetDirectoryName(Path.GetFullPath(exe));
+                string install = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
+                if ((parent + Path.DirectorySeparatorChar).StartsWith(install + Path.DirectorySeparatorChar,
+                    StringComparison.OrdinalIgnoreCase)) return true;
+                if (String.IsNullOrWhiteSpace(desktop) || !String.Equals(parent,
+                    Path.GetFullPath(desktop).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                    return false;
+                string leaf = Path.GetFileName(exe);
+                if (!String.Equals(leaf, AppPaths.CanonicalExeName, StringComparison.OrdinalIgnoreCase) &&
+                    !String.Equals(leaf, AppPaths.LegacyExeName, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                string full = Path.GetFullPath(exe);
+                if (full.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+                for (string path = full; !String.IsNullOrEmpty(path); path = Path.GetDirectoryName(path))
                 {
-                    try
-                    {
-                        string content = File.ReadAllText(initPath, Encoding.UTF8);
-                        var m = Regex.Match(content, "VERSION\\s*=\\s*\"([^\"]+)\"");
-                        if (m.Success)
-                            return m.Groups[1].Value.Trim();
-                    }
-                    catch (Exception) { }
+                    var attrs = File.GetAttributes(path);
+                    if ((attrs & FileAttributes.ReparsePoint) != 0 ||
+                        (path == full && (attrs & FileAttributes.Directory) != 0)) return false;
                 }
+                entry = full;
+                return true;
             }
-            var asmVer = Assembly.GetExecutingAssembly().GetName().Version;
-            if (asmVer != null)
-                return asmVer.Major + "." + asmVer.Minor + "." + asmVer.Build;
-            return "3.7.1";
+            catch (Exception) { return false; }
         }
 
         private static bool IsNewerVersion(string remote, string local)
@@ -466,7 +513,7 @@ namespace OpenComputerUseDesktop
                 var dict = serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(stateFilePath, Encoding.UTF8));
                 if (dict == null) return empty;
                 string latest = dict.ContainsKey("latest_version") && dict["latest_version"] != null ? dict["latest_version"].ToString() : null;
-                return new UpdateStatusSnapshot
+                var cached = new UpdateStatusSnapshot
                 {
                     CurrentVersion = localVer,
                     LatestVersion = latest,
@@ -479,6 +526,8 @@ namespace OpenComputerUseDesktop
                     Locale = dict.ContainsKey("locale") && dict["locale"] != null ? dict["locale"].ToString() : null,
                     LastCheckedAt = dict.ContainsKey("last_checked_at") && dict["last_checked_at"] != null ? Convert.ToInt64(dict["last_checked_at"]) : 0
                 };
+                ValidateSnapshot(cached, TrustedRepo());
+                return cached;
             }
             catch (Exception)
             {
@@ -514,35 +563,214 @@ namespace OpenComputerUseDesktop
             catch (Exception) { }
         }
 
+        private static string TrustedRepo()
+        {
+            string repo = Environment.GetEnvironmentVariable("GEMINI_MCP_GITHUB_REPO");
+            if (String.IsNullOrWhiteSpace(repo)) return DefaultRepo;
+            // A local, explicitly configured GitHub repository is the only alternative trust root.
+            repo = repo.Trim();
+            if (!Regex.IsMatch(repo, @"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$") ||
+                repo.EndsWith("/.") || repo.EndsWith("/..")) throw new InvalidDataException("Invalid updater repository");
+            return repo;
+        }
+
+        private static bool SecureUri(Uri uri)
+        {
+            return uri != null && uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttps && uri.Port == 443 &&
+                String.IsNullOrEmpty(uri.UserInfo) && String.IsNullOrEmpty(uri.Fragment);
+        }
+
+        private static bool IsReleaseAssetUrl(string url, string repo, string tag, string name)
+        {
+            Uri uri;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out uri) || !SecureUri(uri) ||
+                !String.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+                !String.IsNullOrEmpty(uri.Query) || !Regex.IsMatch(name ?? "", @"^[A-Za-z0-9_.-]{1,180}$")) return false;
+            string prefix = "/" + repo + "/releases/download/";
+            return uri.AbsolutePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                String.Equals(uri.AbsolutePath.Substring(prefix.Length), tag + "/" + name, StringComparison.Ordinal);
+        }
+
+        private static bool IsReleaseCdn(Uri uri)
+        {
+            return SecureUri(uri) &&
+                (uri.Host == "release-assets.githubusercontent.com" || uri.Host == "objects.githubusercontent.com") &&
+                Regex.IsMatch(uri.AbsolutePath, @"^/github-production-release-asset(?:-[A-Za-z0-9]+)?/[A-Za-z0-9/_.-]+$");
+        }
+
+        private static void ValidateSnapshot(UpdateStatusSnapshot snapshot, string repo)
+        {
+            string version = snapshot.LatestVersion;
+            if (String.IsNullOrEmpty(version) || !Regex.IsMatch(version, @"^\d+\.\d+\.\d+$") ||
+                String.IsNullOrEmpty(snapshot.ZipName) ||
+                !Regex.IsMatch(snapshot.ZipName, @"(?i)-win64(?:-[a-z]{2}-[a-z]{2})?\.zip$"))
+                throw new InvalidDataException("Invalid update metadata");
+            bool valid = false;
+            foreach (string tag in new[] { "v" + version, "V" + version, version })
+            {
+                if (!IsReleaseAssetUrl(snapshot.ZipUrl, repo, tag, snapshot.ZipName)) continue;
+                Uri checksumUri;
+                if (!Uri.TryCreate(snapshot.Sha256Url, UriKind.Absolute, out checksumUri)) continue;
+                string checksum = Path.GetFileName(checksumUri.AbsolutePath);
+                if (Array.Exists(new[] { "SHA256SUMS.txt", "SHA256SUMS", snapshot.ZipName + ".sha256" },
+                    name => String.Equals(checksum, name, StringComparison.OrdinalIgnoreCase)) &&
+                    IsReleaseAssetUrl(snapshot.Sha256Url, repo, tag, checksum))
+                {
+                    snapshot.ReleaseUrl = "https://github.com/" + repo + "/releases/tag/" + tag;
+                    valid = true;
+                }
+            }
+            if (!valid) throw new InvalidDataException("Update assets are outside the trusted release");
+        }
+
+        private static void CopyBounded(Stream source, Stream dest, long limit, long expected, Stopwatch clock, int timeoutMs)
+        {
+            if (expected > limit) throw new InvalidDataException("Update resource exceeds size limit");
+            var buffer = new byte[65536];
+            long copied = 0;
+            for (;;)
+            {
+                if (clock != null && clock.ElapsedMilliseconds >= timeoutMs) throw new TimeoutException("Update deadline exceeded");
+                int n = source.Read(buffer, 0, buffer.Length);
+                if (clock != null && clock.ElapsedMilliseconds >= timeoutMs) throw new TimeoutException("Update deadline exceeded");
+                if (n == 0) break;
+                copied += n;
+                if (copied > limit || (expected >= 0 && copied > expected))
+                    throw new InvalidDataException("Update resource exceeds size limit");
+                dest.Write(buffer, 0, n);
+            }
+            if (expected >= 0 && copied != expected) throw new InvalidDataException("Truncated update resource");
+        }
+
+        private static string ReadBoundedText(HttpWebResponse response, long limit, int timeoutMs)
+        {
+            using (var input = response.GetResponseStream())
+            using (var output = new MemoryStream())
+            {
+                CopyBounded(input, output, limit, response.ContentLength, Stopwatch.StartNew(), timeoutMs);
+                return new UTF8Encoding(false, true).GetString(output.ToArray()).TrimStart('\uFEFF');
+            }
+        }
+
+        private static void DownloadBounded(string url, Stream output, long limit, int timeoutMs)
+        {
+            Uri uri = new Uri(url);
+            var elapsed = Stopwatch.StartNew();
+            // StageAndLaunch validates the first URL against the exact repository, tag and asset.
+            for (int i = 0; i <= 3; i++)
+            {
+                if (!SecureUri(uri) || (i == 0 ? uri.Host != "github.com" : !IsReleaseCdn(uri)))
+                    throw new InvalidDataException("Untrusted update download");
+                int remaining = timeoutMs - (int)elapsed.ElapsedMilliseconds;
+                if (remaining <= 0) throw new TimeoutException("Update deadline exceeded");
+                var request = (HttpWebRequest)WebRequest.Create(uri);
+                request.Method = "GET";
+                request.AllowAutoRedirect = false;
+                request.UserAgent = UserAgent;
+                request.Timeout = remaining;
+                request.ReadWriteTimeout = remaining;
+                using (var deadline = new Timer(_ => { try { request.Abort(); } catch { } }, null, remaining, Timeout.Infinite))
+                using (var response = (HttpWebResponse)request.GetResponse())
+                {
+                    int status = (int)response.StatusCode;
+                    if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
+                    {
+                        Uri next;
+                        if (i == 3 || !Uri.TryCreate(uri, response.Headers["Location"], out next) || !IsReleaseCdn(next))
+                            throw new InvalidDataException("Untrusted update redirect");
+                        uri = next;
+                        continue;
+                    }
+                    if (status != 200) throw new InvalidDataException("Update download failed");
+                    using (var source = response.GetResponseStream())
+                        CopyBounded(source, output, limit, response.ContentLength, elapsed, timeoutMs);
+                    return;
+                }
+            }
+            throw new InvalidDataException("Update redirect limit exceeded");
+        }
+
         private static string DownloadString(string url, int timeoutMs)
         {
-            var req = (HttpWebRequest)WebRequest.Create(url);
-            req.Method = "GET";
-            req.UserAgent = UserAgent;
-            req.Timeout = timeoutMs;
-            req.ReadWriteTimeout = timeoutMs;
-            using (var resp = (HttpWebResponse)req.GetResponse())
-            using (var stream = resp.GetResponseStream())
-            using (var reader = new StreamReader(stream, Encoding.UTF8))
-                return reader.ReadToEnd();
+            using (var output = new MemoryStream())
+            {
+                DownloadBounded(url, output, ChecksumLimit, timeoutMs);
+                return new UTF8Encoding(false, true).GetString(output.ToArray()).TrimStart('\uFEFF');
+            }
         }
 
         private static void DownloadFile(string url, string destPath, int timeoutMs)
         {
-            var req = (HttpWebRequest)WebRequest.Create(url);
-            req.Method = "GET";
-            req.UserAgent = UserAgent;
-            req.Timeout = timeoutMs;
-            req.ReadWriteTimeout = timeoutMs;
-            using (var resp = (HttpWebResponse)req.GetResponse())
-            using (var src = resp.GetResponseStream())
-            using (var dst = File.Create(destPath))
-                src.CopyTo(dst);
+            using (var output = new FileStream(destPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                DownloadBounded(url, output, ZipLimit, timeoutMs);
+        }
+
+        private static string[] ValidateArchiveName(string name)
+        {
+            if (String.IsNullOrEmpty(name) || name.Length > 220 || name.StartsWith("/") || name.Contains("\\")) throw new InvalidDataException("Unsafe archive name");
+            var parts = name.TrimEnd('/').Split('/');
+            foreach (var part in parts)
+                if (String.IsNullOrEmpty(part) || part == "." || part == ".." || part.EndsWith(".") || part.EndsWith(" ") ||
+                    Regex.IsMatch(part, "[<>:\"|?*\\x00-\\x1f]") || Regex.IsMatch(part, @"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", RegexOptions.IgnoreCase))
+                    throw new InvalidDataException("Unsafe archive name");
+            return parts;
+        }
+
+        private static void ValidateArchive(string path)
+        {
+            var entries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var known = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            using (var archive = ZipFile.OpenRead(path))
+            {
+            if (archive.Entries.Count == 0 || archive.Entries.Count > EntryLimit) throw new InvalidDataException("Update archive entry limit exceeded");
+            long total = 0;
+            foreach (var entry in archive.Entries)
+            {
+                if (entry.Length < 0 || entry.Length > ZipLimit || entry.Length > ExpandedLimit - total ||
+                    (entry.Length > 10L * 1024 * 1024 && (entry.CompressedLength <= 0 || entry.Length / (double)entry.CompressedLength > 500)))
+                    throw new InvalidDataException("Update archive size limit exceeded");
+                total += entry.Length;
+                var parts = ValidateArchiveName(entry.FullName);
+                var key = String.Join("/", parts);
+                if (!entries.Add(key)) throw new InvalidDataException("Duplicate archive entry");
+                bool directory = entry.FullName.EndsWith("/");
+                if (directory && entry.Length != 0) throw new InvalidDataException("Invalid directory entry");
+                int mode = (entry.ExternalAttributes >> 16) & 0xf000;
+                if ((mode != 0 && mode != 0x8000 && mode != 0x4000) || (entry.ExternalAttributes & 0x400) != 0 ||
+                    (mode == 0x4000 && !directory) || (mode == 0x8000 && directory)) throw new InvalidDataException("Unsafe archive entry type");
+                for (int i = 1; i <= parts.Length; i++)
+                {
+                    var prefix = String.Join("/", parts, 0, i);
+                    var value = prefix + ((i < parts.Length || directory) ? "/" : "");
+                    string previous;
+                    if (known.TryGetValue(prefix, out previous) && !String.Equals(previous,value,StringComparison.Ordinal)) throw new InvalidDataException("Conflicting archive entries");
+                    known[prefix] = value;
+                }
+            }
+            }
+        }
+
+        private static void ExtractBoundedArchive(string path, string root)
+        {
+            string prefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            using (var archive = ZipFile.OpenRead(path))
+            foreach (var entry in archive.Entries)
+            {
+                string target = Path.GetFullPath(Path.Combine(root, entry.FullName.Replace('/', Path.DirectorySeparatorChar)));
+                if (!target.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Unsafe archive path");
+                if (entry.FullName.EndsWith("/")) { Directory.CreateDirectory(target); continue; }
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                using (var input = entry.Open())
+                using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    CopyBounded(input, output, Math.Min(ZipLimit, entry.Length), entry.Length, null, 0);
+            }
         }
 
         private static string ParseSha256(string text, string targetFileName)
         {
             string bareFallback = null;
+            string match = null;
+            int bareCount = 0;
             bool sawNamedEntry = false;
             string[] lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             foreach (string rawLine in lines)
@@ -555,8 +783,8 @@ namespace OpenComputerUseDesktop
                 {
                     if (string.IsNullOrEmpty(targetFileName))
                         return digest;
-                    if (bareFallback == null)
-                        bareFallback = digest;
+                    bareCount++;
+                    if (bareFallback == null) bareFallback = digest;
                     continue;
                 }
                 sawNamedEntry = true;
@@ -564,9 +792,13 @@ namespace OpenComputerUseDesktop
                 int slash = Math.Max(listed.LastIndexOf('/'), listed.LastIndexOf('\\'));
                 if (slash >= 0) listed = listed.Substring(slash + 1);
                 if (string.Equals(listed, targetFileName, StringComparison.OrdinalIgnoreCase))
-                    return digest;
+                {
+                    if (match != null && match != digest) throw new InvalidDataException(I18n.T("update.sha_missing"));
+                    match = digest;
+                }
             }
-            if (!sawNamedEntry && bareFallback != null)
+            if (match != null) return match;
+            if (!sawNamedEntry && bareCount == 1 && bareFallback != null)
                 return bareFallback;
             throw new InvalidDataException(I18n.T("update.sha_missing"));
         }
@@ -586,9 +818,10 @@ namespace OpenComputerUseDesktop
 
         private static string BuildWorkerScript(
             int targetPid, string installDir, string payloadDir,
-            string stagingDir, string backupDir, string logPath, string restartExe)
+            string stagingDir, string backupDir, string logPath, string restartExe, string desktopEntry)
         {
             var sb = new StringBuilder();
+            sb.AppendLine("param([switch]$RecoverOnly)");
             sb.AppendLine("$ErrorActionPreference = 'Stop'");
             sb.AppendLine("$TargetPid = " + targetPid);
             sb.AppendLine("$InstallDir = '" + installDir.Replace("'", "''") + "'");
@@ -600,80 +833,14 @@ namespace OpenComputerUseDesktop
             sb.AppendLine("$PreservedDirs = @('.git', '.state', '.venv', '.venv-external-attempt', 'dist', 'work')");
             sb.AppendLine("$PreservedFiles = @('policy.json', 'mcp-endpoint.json', 'oauth-clients.json', 'oauth-access-tokens.json', 'tunnel-extension.json', 'custom-domain.json', '.env')");
             sb.AppendLine("$PreservedSuffixes = @('.dpapi', '.log', '.key', '.pem', '.sqlite', '.sqlite3', '.db')");
-            sb.AppendLine("New-Item -ItemType Directory -Force -Path (Split-Path -Parent $LogPath) | Out-Null");
-            sb.AppendLine("function Write-Log([string]$Msg) { Add-Content -LiteralPath $LogPath -Value \"[$((Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK'))] $Msg\" -Encoding UTF8 }");
-            sb.AppendLine("function Test-Preserved([string]$Rel) {");
-            sb.AppendLine("  $n = $Rel.Replace('/', '\\').TrimStart('\\'); $parts = $n.Split('\\')");
-            sb.AppendLine("  if ($parts.Count -gt 0 -and ($PreservedDirs -contains $parts[0])) { return $true }");
-            sb.AppendLine("  $leaf = $parts[$parts.Count - 1]");
-            sb.AppendLine("  if ($PreservedFiles -contains $leaf) { return $true }");
-            sb.AppendLine("  foreach ($s in $PreservedSuffixes) { if ($leaf.EndsWith($s, [StringComparison]::OrdinalIgnoreCase)) { return $true } }");
-            sb.AppendLine("  return $false");
-            sb.AppendLine("}");
-            sb.AppendLine("Write-Log \"Desktop updater started (TargetPid=$TargetPid, InstallDir=$InstallDir)\"");
-            sb.AppendLine("if (Test-Path -LiteralPath (Join-Path $InstallDir '.git')) { Write-Log \"WARN: InstallDir contains .git; proceeding only because user explicitly confirmed overwrite.\" }");
-            sb.AppendLine("$TargetExes = @([IO.Path]::GetFullPath((Join-Path $InstallDir 'Open Computer Use.exe')), [IO.Path]::GetFullPath((Join-Path $InstallDir 'Gemini MCP.exe')))");
-            sb.AppendLine("function Get-InstallExeProcs() {");
-            sb.AppendLine("  try {");
-            sb.AppendLine("    return @(Get-CimInstance Win32_Process -Filter \"Name = 'Open Computer Use.exe' OR Name = 'Gemini MCP.exe'\" -ErrorAction SilentlyContinue | Where-Object {");
-            sb.AppendLine("      $_.ExecutablePath -and ($TargetExes -contains [IO.Path]::GetFullPath($_.ExecutablePath))");
-            sb.AppendLine("    })");
-            sb.AppendLine("  } catch { return @() }");
-            sb.AppendLine("}");
-            sb.AppendLine("function Copy-WithRetry([string]$Src, [string]$Dst, [int]$MaxAttempts = 5, [int]$DelayMs = 200) {");
-            sb.AppendLine("  for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {");
-            sb.AppendLine("    try { Copy-Item -LiteralPath $Src -Destination $Dst -Force; return }");
-            sb.AppendLine("    catch {");
-            sb.AppendLine("      if ($attempt -ge $MaxAttempts) { throw }");
-            sb.AppendLine("      Write-Log \"WARN: Copy retry $attempt/$MaxAttempts for $Dst ($($_.Exception.Message))\"");
-            sb.AppendLine("      Start-Sleep -Milliseconds $DelayMs");
-            sb.AppendLine("    }");
-            sb.AppendLine("  }");
-            sb.AppendLine("}");
-            sb.AppendLine("$deadline = (Get-Date).AddSeconds(30)");
-            sb.AppendLine("while ($true) {");
-            sb.AppendLine("  $mainAlive = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue");
-            sb.AppendLine("  $sameExeProcs = @(Get-InstallExeProcs)");
-            sb.AppendLine("  if (-not $mainAlive -and $sameExeProcs.Count -eq 0) { break }");
-            sb.AppendLine("  if ((Get-Date) -gt $deadline) { Write-Log \"ERROR: Timeout waiting for PID $TargetPid or the console ($($sameExeProcs.Count) running)\"; exit 2 }");
-            sb.AppendLine("  Start-Sleep -Milliseconds 250");
-            sb.AppendLine("}");
-            sb.AppendLine("Start-Sleep -Milliseconds 300");
-            sb.AppendLine("New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null");
-            sb.AppendLine("$copied = New-Object System.Collections.Generic.List[string]");
-            sb.AppendLine("try {");
-            sb.AppendLine("  foreach ($src in (Get-ChildItem -LiteralPath $PayloadDir -Recurse -File)) {");
-            sb.AppendLine("    $rel = $src.FullName.Substring($PayloadDir.Length).TrimStart('\\', '/')");
-            sb.AppendLine("    if (Test-Preserved $rel) { Write-Log \"Skipped preserved: $rel\"; continue }");
-            sb.AppendLine("    $dst = Join-Path $InstallDir $rel");
-            sb.AppendLine("    if (Test-Path -LiteralPath $dst) {");
-            sb.AppendLine("      $bak = Join-Path $BackupDir $rel");
-            sb.AppendLine("      New-Item -ItemType Directory -Force -Path (Split-Path -Parent $bak) | Out-Null");
-            sb.AppendLine("      Copy-Item -LiteralPath $dst -Destination $bak -Force");
-            sb.AppendLine("    }");
-            sb.AppendLine("    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null");
-            sb.AppendLine("    Copy-WithRetry $src.FullName $dst");
-            sb.AppendLine("    $copied.Add($rel)");
-            sb.AppendLine("  }");
-            sb.AppendLine("  Write-Log \"Applied $($copied.Count) files.\"");
-            sb.AppendLine("  $launchExe = $RestartExe");
-            sb.AppendLine("  $newExe = Join-Path $InstallDir 'Open Computer Use.exe'");
-            sb.AppendLine("  $oldExe = Join-Path $InstallDir 'Gemini MCP.exe'");
-            sb.AppendLine("  if (Test-Path -LiteralPath $newExe) { $launchExe = $newExe }");
-            sb.AppendLine("  elseif ((-not $launchExe -or -not (Test-Path -LiteralPath $launchExe)) -and (Test-Path -LiteralPath $oldExe)) { $launchExe = $oldExe }");
-            sb.AppendLine("  if ($launchExe -and (Test-Path -LiteralPath $launchExe)) { Start-Process -FilePath $launchExe -WorkingDirectory $InstallDir | Out-Null }");
-            sb.AppendLine("  Write-Log \"Desktop update finished.\"");
-            sb.AppendLine("} catch {");
-            sb.AppendLine("  Write-Log \"ERROR: $($_.Exception.Message). Rolling back...\"");
-            sb.AppendLine("  foreach ($rel in $copied) {");
-            sb.AppendLine("    $dst = Join-Path $InstallDir $rel; $bak = Join-Path $BackupDir $rel");
-            sb.AppendLine("    try {");
-            sb.AppendLine("      if (Test-Path -LiteralPath $bak) { Copy-WithRetry $bak $dst }");
-            sb.AppendLine("      elseif (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue }");
-            sb.AppendLine("    } catch { Write-Log \"WARN: Rollback error for ${rel}: $($_.Exception.Message)\" }");
-            sb.AppendLine("  }");
-            sb.AppendLine("  exit 1");
-            sb.AppendLine("} finally { Remove-Item -LiteralPath $StagingDir -Recurse -Force -ErrorAction SilentlyContinue }");
+            sb.AppendLine("$DesktopEntry = '" + (desktopEntry ?? "").Replace("'", "''") + "'");
+            sb.AppendLine("$RestartArgs = @()");
+            sb.AppendLine("$TimeoutSec = 30");
+            using (var stream = typeof(UpdateManager).Assembly.GetManifestResourceStream("OpenComputerUseDesktop.update-worker.ps1"))
+            {
+                if (stream == null) throw new InvalidOperationException("Missing update worker resource");
+                using (var reader = new StreamReader(stream, Encoding.UTF8)) sb.Append(reader.ReadToEnd());
+            }
             return sb.ToString();
         }
 

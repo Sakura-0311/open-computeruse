@@ -51,10 +51,6 @@ _DEFAULT_ARGS_TEMPLATE = {
     "gemini": ["-p", "{prompt}"],
 }
 
-_SENSITIVE_ENV_KEYS = frozenset({
-    "GEMINI_MCP_LOCAL_TOKEN",
-    "GEMINI_MCP_TOKEN",
-})
 
 
 def default_dispatch_logs_dir(base_dir: Path | None = None) -> Path:
@@ -97,8 +93,35 @@ class _ActiveRun:
     started_at: float
     timeout_s: int
     log_file: Any
+    log_reader: threading.Thread
     cancel_reason: str | None = None
     done_event: threading.Event = field(default_factory=threading.Event)
+
+
+def _capture_redacted_output(pipe, destination):
+    """Collect bounded output in memory; never write raw child output to disk."""
+    from .subtitle_filter import sanitize_subtitle
+    data = bytearray()
+    overflow = False
+    try:
+        with pipe, destination:
+            while True:
+                chunk = pipe.read(65536)
+                if not chunk:
+                    break
+                if overflow or len(data) + len(chunk) > 4 * 1024 * 1024:
+                    overflow = True
+                    data.clear()
+                else:
+                    data.extend(chunk)
+            if overflow:
+                result = "[output exceeded private capture limit; omitted]"
+            else:
+                result = sanitize_subtitle(data.decode("utf-8", errors="replace"), max_chars=0)
+            destination.write(result.encode("utf-8"))
+            destination.flush()
+    finally:
+        data.clear()
 
 
 class CliDispatcher:
@@ -231,6 +254,8 @@ class CliDispatcher:
         cwd: str | None = None,
         timeout_s: int = DEFAULT_DISPATCH_TIMEOUT_SECONDS,
         worker_agent_id: str | None = None,
+        owner=None,
+        approve_request=None,
     ) -> dict[str, Any]:
         clean_adapter = (adapter or "").strip().lower()
         if clean_adapter not in STANDARD_ADAPTERS:
@@ -323,7 +348,22 @@ class CliDispatcher:
         assigned_worker_id = (worker_agent_id or f"{clean_adapter}-{run_id}").strip()
         log_path = (self.logs_dir / f"{run_id}.log").resolve()
 
-        env = {k: v for k, v in os.environ.items() if k not in _SENSITIVE_ENV_KEYS}
+        if approve_request is not None:
+            approve_request({"adapter": clean_adapter, "prompt": clean_prompt, "cwd": str(resolved_cwd),
+                             "task_id": task_id, "worker_agent_id": assigned_worker_id,
+                             "caller_agent_id": caller_agent_id, "timeout_s": budget,
+                             "argv": argv})
+            if self.hub._emergency_stopped or self.hub.is_swarm_paused():
+                raise ValueError("Dispatch canceled before start.")
+            if task_id:
+                ready, _, current_task = self.hub.check_task_ready(task_id)
+                if not ready or current_task != task:
+                    raise ValueError("Task changed during approval; retry.")
+            if not resolved_cwd.is_dir() or resolved_cwd.resolve(strict=True) != resolved_cwd:
+                raise ValueError("Dispatch directory changed during approval.")
+
+        from .private_files import filtered_child_env
+        env = filtered_child_env()
         env["GEMINI_MCP_AGENT_ID"] = assigned_worker_id
         env["GEMINI_MCP_TASK_ID"] = task_id or ""
         env["GEMINI_MCP_WORKTREE"] = bound_worktree or ""
@@ -339,7 +379,7 @@ class CliDispatcher:
                 cwd=str(resolved_cwd),
                 env=env,
                 stdin=subprocess.DEVNULL,
-                stdout=log_file,
+                stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 shell=False,
                 **subprocess_creation_kwargs(),
@@ -355,6 +395,8 @@ class CliDispatcher:
             job.stop()
             raise
 
+        log_reader = threading.Thread(target=_capture_redacted_output, args=(proc.stdout, log_file), daemon=True)
+        log_reader.start()
         started_at = time.time()
         self.hub.record_dispatch_run(
             run_id=run_id,
@@ -366,9 +408,10 @@ class CliDispatcher:
             cwd=str(resolved_cwd),
             log_path=str(log_path),
             started_at=started_at,
+            owner=owner,
         )
         if task_id:
-            self.hub.update_task(task_id=task_id, agent_id=assigned_worker_id, status="in_progress")
+            self.hub.update_task(task_id=task_id, agent_id=caller_agent_id, status="in_progress", assigned_to=assigned_worker_id)
 
         active = _ActiveRun(
             run_id=run_id,
@@ -383,6 +426,7 @@ class CliDispatcher:
             started_at=started_at,
             timeout_s=budget,
             log_file=log_file,
+            log_reader=log_reader,
         )
         with self._lock:
             self._active_runs[run_id] = active
@@ -448,17 +492,11 @@ class CliDispatcher:
                 exit_code = active.proc.returncode
         finally:
             try:
-                active.log_file.flush()
-            except Exception:
-                pass
-            try:
-                active.log_file.close()
-            except Exception:
-                pass
-            try:
                 active.job.stop()
             except Exception:
                 pass
+            # The reader owns the stream and persists only redacted output.
+            active.log_reader.join(timeout=5)
 
             changed_files: list[str] = []
             if active.worktree_path:
@@ -490,7 +528,7 @@ class CliDispatcher:
                         if task_obj and task_obj.get("status") in {"claimed", "in_progress"}:
                             self.hub.update_task(
                                 task_id=active.task_id,
-                                agent_id=active.worker_agent_id,
+                                agent_id=active.created_by,
                                 status="failed",
                                 last_error=summary,
                             )
@@ -530,6 +568,18 @@ class CliDispatcher:
             with self._lock:
                 self._active_runs.pop(active.run_id, None)
 
+    @staticmethod
+    def _safe_log_bytes(path: Path) -> bytes:
+        # Redact legacy logs before slicing, so offsets cannot reveal partial tokens.
+        from .subtitle_filter import sanitize_subtitle
+        with open(path, "rb") as source:
+            stored = source.read(4 * 1024 * 1024 + 1)
+        if len(stored) > 4 * 1024 * 1024:
+            safe = b"[output exceeded private capture limit; omitted]"
+        else:
+            safe = sanitize_subtitle(stored.decode("utf-8", errors="replace"), max_chars=0).encode("utf-8")
+        return safe
+
     def read_logs(self, *, run_id: str, offset: int = 0, max_bytes: int = 16384) -> dict[str, Any]:
         run = self.hub.get_dispatch_run(run_id)
         if run is None:
@@ -553,9 +603,8 @@ class CliDispatcher:
                 "eof": run["status"] != "running",
                 "content": "",
             }
-        with open(path, "rb") as source:
-            source.seek(start)
-            raw = source.read(cap + 1)
+        safe = self._safe_log_bytes(path)
+        raw = safe[start:start + cap + 1]
         has_more = len(raw) > cap
         chunk = raw[:cap] if has_more else raw
         if has_more and chunk:
@@ -595,18 +644,14 @@ class CliDispatcher:
         path = Path(run["log_path"])
         if path.is_file():
             try:
-                size = path.stat().st_size
-                with open(path, "rb") as src:
-                    if size > 1024:
-                        src.seek(size - 1024)
-                    tail = src.read(1024).decode("utf-8", errors="replace")
+                tail = self._safe_log_bytes(path)[-1024:].decode("utf-8", errors="replace")
             except OSError:
                 tail = ""
         run["log_tail"] = tail
         return {"ok": True, "run": run}
 
-    def list_runs(self, *, status: str | None = None, task_id: str | None = None, limit: int = 50) -> dict[str, Any]:
-        runs = self.hub.list_dispatch_runs(status=status, task_id=task_id, limit=limit)
+    def list_runs(self, *, status: str | None = None, task_id: str | None = None, limit: int = 50, owner=None) -> dict[str, Any]:
+        runs = self.hub.list_dispatch_runs(status=status, task_id=task_id, limit=limit, owner=owner)
         return {"ok": True, "runs": runs, "count": len(runs)}
 
     def cancel_run(self, *, run_id: str, reason: str = "canceled") -> dict[str, Any]:

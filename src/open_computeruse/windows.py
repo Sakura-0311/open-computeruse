@@ -180,6 +180,7 @@ if os.name == "nt":
     _client_rect = _winapi(_user, "GetClientRect", _bool, _hwnd, _rect_pointer)
     _map_window_points = _winapi(_user, "MapWindowPoints", _int, _hwnd, _hwnd, ctypes.POINTER(_point), wintypes.UINT)
     _window_title = _winapi(_user, "GetWindowTextW", _int, _hwnd, wintypes.LPWSTR, _int)
+    _window_title_length = _winapi(_user, "GetWindowTextLengthW", _int, _hwnd)
     _window_class = _winapi(_user, "GetClassNameW", _int, _hwnd, wintypes.LPWSTR, _int)
     _window_style = _winapi(
         _user, "GetWindowLongPtrW" if ctypes.sizeof(ctypes.c_void_p) == 8 else "GetWindowLongW",
@@ -213,7 +214,7 @@ else:
     _object_info = _session_info = _free_wts = _foreground = _console_window = None
     _set_foreground = _show_window = _enum_windows = _is_window = _visible = _minimized = None
     _dwm_attribute = _window_rect = _client_rect = _map_window_points = None
-    _window_title = _window_class = _window_style = _window_owner = _owned_by = None
+    _window_title = _window_title_length = _window_class = _window_style = _window_owner = _owned_by = None
     _display_affinity = _window_from_point = _ancestor = _window_dpi = _thread_dpi = _process_dpi = None
     _monitor_list = _monitor_info = _monitor_dpi = _open_process = _process_image = None
     _process_times = _close_handle = None
@@ -299,7 +300,26 @@ def companion_process_identity(pid: int) -> BrowserIdentity | None:
     return BrowserIdentity(family, ntpath.normcase(ntpath.normpath(before)), pid, started)
 
 
-def _read_window(hwnd: int | None, *, include_minimized: bool = False) -> dict | None:
+def _complete_native_labels(hwnd):
+    """Sidekick only: refuse a truncated or unstable bounded UTF-16 title/class."""
+    n = _window_title_length(hwnd)
+    if not 0 < n <= 256:
+        return None
+    a, b, cls = ctypes.create_unicode_buffer(257), ctypes.create_unicode_buffer(257), ctypes.create_unicode_buffer(257)
+    if (_window_title(hwnd, a, len(a)) != n or _window_title_length(hwnd) != n
+            or _window_title(hwnd, b, len(b)) != n or _window_title_length(hwnd) != n):
+        return None
+    class_length = _window_class(hwnd, cls, len(cls))
+    try:
+        if (not a.value.strip() or a.value != b.value or len(a.value.encode("utf-16-le")) // 2 != n
+                or not 0 < class_length <= 127 or len(cls.value.encode("utf-16-le")) // 2 != class_length):
+            return None
+    except UnicodeError:
+        return None
+    return a.value, cls.value
+
+
+def _read_window(hwnd: int | None, *, include_minimized: bool = False, require_complete_identity: bool = False) -> dict | None:
     if not hwnd or not _is_window(hwnd) or not _visible(hwnd):
         return None
     minimized = bool(_minimized(hwnd))
@@ -314,12 +334,22 @@ def _read_window(hwnd: int | None, *, include_minimized: bool = False) -> dict |
         if not thread or not _window_rect(hwnd, ctypes.byref(rect)):
             return None
         dpi = _window_dpi(hwnd)
-    _window_title(hwnd, title, len(title))
-    _window_class(hwnd, class_name, len(class_name))
+    if require_complete_identity:
+        labels = _complete_native_labels(hwnd)
+        if labels is None:
+            return None
+    else:
+        _window_title(hwnd, title, len(title))
+        _window_class(hwnd, class_name, len(class_name))
+        labels = title.value, class_name.value
     process, process_started = _read_process(pid.value)
+    if require_complete_identity:
+        again = _dword()
+        if _window_owner(hwnd, ctypes.byref(again)) != thread or again.value != pid.value or _complete_native_labels(hwnd) != labels:
+            return None
     return {
         "hwnd": hwnd, "pid": pid.value, "thread_id": thread, "process": process,
-        "process_started": process_started, "title": title.value, "class_name": class_name.value,
+        "process_started": process_started, "title": labels[0], "class_name": labels[1],
         "rect": _rect_values(rect), "window_visible_rect": _extended_frame_bounds(hwnd) or _rect_values(rect),
         "dpi": dpi, "minimized": minimized, "owner_hwnd": _owned_by(hwnd, 4),  # GW_OWNER
     }
@@ -429,6 +459,35 @@ def _element_data(element, depth: int, *, offscreen: bool | None = None) -> dict
         "focused": bool(element.CurrentHasKeyboardFocus), "pid": element.CurrentProcessId, "depth": depth,
         "password": protected, "runtime_id": [] if protected else list(element.GetRuntimeId() or ()),
     }
+
+
+def _passive_hit_descendant(element, data, uia) -> bool:
+    """Prove UIA Text/Image hit descendants are not independent action targets."""
+    if (data.get("control_type") not in {"Text", "Image"} or data.get("password")
+            or data.get("offscreen") or data.get("focused")):
+        return False
+    try:
+        if element.CurrentIsKeyboardFocusable or element.CurrentHasKeyboardFocus:
+            return False
+        for pattern in ("Invoke", "Toggle", "ExpandCollapse", "SelectionItem", "Value",
+                        "RangeValue", "Scroll", "Transform", "Dock", "Window"):
+            property_id = getattr(uia, "UIA_Is" + pattern + "PatternAvailablePropertyId", None)
+            if property_id is None or bool(element.GetCurrentPropertyValue(property_id)):
+                return False
+        legacy_id = getattr(uia, "UIA_IsLegacyIAccessiblePatternAvailablePropertyId", None)
+        if legacy_id is None:
+            return False
+        if element.GetCurrentPropertyValue(legacy_id):
+            legacy = element.GetCurrentPattern(uia.UIA_LegacyIAccessiblePatternId)
+            if not legacy:
+                return False
+            accessible = legacy.QueryInterface(uia.IUIAutomationLegacyIAccessiblePattern)
+            action = accessible.CurrentDefaultAction
+            if not isinstance(action, str) or action.strip():
+                return False
+        return True
+    except (COMError, OSError, AttributeError, TypeError, ValueError):
+        return False
 
 
 def _editable(element, data: dict, *, require_focus: bool = True) -> bool:
@@ -642,8 +701,14 @@ class WindowsObserver:
         finally:
             _close_desktop(desktop)
 
-    def foreground_window(self) -> dict | None:
-        return _read_window(_foreground()) if self.is_interactive() else None
+    def foreground_window(self, *, require_complete_identity=False) -> dict | None:
+        if not self.is_interactive():
+            return None
+        hwnd = _foreground()
+        window = _read_window(hwnd, require_complete_identity=True) if require_complete_identity else _read_window(hwnd)
+        if require_complete_identity and (not window or _foreground() != hwnd):
+            return None
+        return window
 
     def list_windows(self) -> list[dict]:
         if not self.is_interactive():
@@ -765,7 +830,10 @@ class WindowsObserver:
                 for depth in range(16):
                     if not element or element.CurrentProcessId != before["pid"]:
                         break
-                    elements.append(_element_data(element, depth))
+                    data = _element_data(element, depth)
+                    if data.get("control_type") in {"Text", "Image"}:
+                        data["passive_descendant"] = _passive_hit_descendant(element, data, uia)
+                    elements.append(data)
                     if automation.CompareElements(element, root):
                         reached_root = True
                         break
@@ -941,15 +1009,19 @@ class WindowsObserver:
     @timed("uia_ms")
     def inspect_state(
         self, hwnd: int, max_nodes: int = 120, max_depth: int = 12, *, include_offscreen: bool = False, cancelled=None,
+        include_document_text: bool = True,
     ) -> dict:
-        return self._request_foreground_read("foreground_state", hwnd, max_nodes, max_depth, include_offscreen, cancelled)
+        operation = "foreground_state" if include_document_text else "foreground_controls"
+        return self._request_foreground_read(operation, hwnd, max_nodes, max_depth, include_offscreen, cancelled)
 
-    def _inspect_state_native(self, hwnd: int, max_nodes: int, max_depth: int, *, include_offscreen: bool = False) -> dict:
+    def _inspect_state_native(self, hwnd: int, max_nodes: int, max_depth: int, *, include_offscreen: bool = False,
+                              include_document_text: bool = True) -> dict:
         _validate_ui_limits(max_nodes, max_depth, include_offscreen)
         before = self._target(hwnd)
         try:
             with _automation() as automation:
-                result = self._inspect_state_ui(automation, before, max_nodes, max_depth, include_offscreen=include_offscreen)
+                result = self._inspect_state_ui(automation, before, max_nodes, max_depth, include_offscreen=include_offscreen,
+                                                include_document_text=include_document_text)
                 del automation
         except (COMError, OSError, ImportError) as error:
             raise WindowsObservationError("uia_unavailable", "Windows UI Automation could not inspect the target window.") from error
@@ -959,16 +1031,19 @@ class WindowsObserver:
 
     def _inspect_state_ui(
         self, automation, window: dict, max_nodes: int, max_depth: int, *, include_offscreen: bool = False,
+        include_document_text: bool = True,
     ) -> dict:
         root = automation.ElementFromHandle(window["hwnd"])
         focused = _scoped_focus(automation, root, window["pid"])
         focus = _focus_metadata(focused, window)
-        documents = []
+        documents = [] if include_document_text else None
         tree, contains_password = self._walk_ui(
             automation, root, window["pid"], max_nodes, max_depth, documents, include_offscreen=include_offscreen,
         )
         text, selected = None, None
-        if focus and not focus["password"] and not contains_password and not tree["truncated"]:
+        # Sidekick plans with controls and scoped focus only. Never call the slow
+        # document TextPattern for that route; retain identical tree/password/focus checks.
+        if include_document_text and focus and not focus["password"] and not contains_password and not tree["truncated"]:
             providers = [focused, *documents]
             for provider in providers:
                 try:

@@ -30,7 +30,8 @@ class PluginPolicy:
 
 def control_path():
     # One policy per Windows user, independent of service-mode instance folders.
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "OpenComputerUse" / "plugin-control.json"
+    from .state_migration import get_cached_user_state_dir
+    return get_cached_user_state_dir().active_dir / "plugin-control.json"
 
 
 def _strict_object(pairs):

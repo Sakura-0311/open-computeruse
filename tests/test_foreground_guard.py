@@ -1,16 +1,16 @@
 from threading import Event
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from open_computeruse.foreground_guard import (
-    InputTarget, Takeover, input_target, physical_dpi_context, pointer_at,
+    ForegroundGuard, InputTarget, Takeover, input_target, physical_dpi_context, pointer_at,
 )
 from open_computeruse.input_devices import (
     ActionRejected, _guarded_batches, _releases_for, drag_events, send_input, text_events,
 )
 
 
-class TestGuard:
+class _FixtureGuard:
     healthy = True
 
     def __init__(self):
@@ -24,6 +24,37 @@ class TestGuard:
 
 
 class ForegroundGuardTests(TestCase):
+    def test_guard_close_is_idempotent_when_thread_never_starts(self):
+        guard = ForegroundGuard.__new__(ForegroundGuard)
+        guard._thread = Mock()
+        guard._thread.start.side_effect = RuntimeError("synthetic start failure")
+        guard._thread.is_alive.return_value = False
+        guard._closing = Event()
+        guard._thread_id = 0
+        with self.assertRaises(OSError):
+            guard.__enter__()
+        self.assertTrue(guard._closing.is_set())
+        self.assertTrue(guard.close())
+        self.assertTrue(guard.close())
+        guard._thread.join.assert_not_called()
+
+    def test_guard_close_retries_while_thread_is_alive(self):
+        guard = ForegroundGuard.__new__(ForegroundGuard)
+        guard._thread = Mock()
+        guard._thread.is_alive.return_value = True
+        guard._closing = Event()
+        guard._thread_id = 123
+        with patch("open_computeruse.foreground_guard._post") as post:
+            self.assertFalse(guard.close())
+            self.assertFalse(guard.close())
+            self.assertEqual(post.call_count, 2)
+            self.assertEqual(guard._thread.join.call_count, 2)
+            guard._thread.is_alive.return_value = False
+            self.assertTrue(guard.close())
+            self.assertTrue(guard.close())
+            self.assertEqual(post.call_count, 2)
+            self.assertEqual(guard._thread.join.call_count, 2)
+
     def test_physical_motion_and_escape_but_not_injected_input(self):
         takeover = Takeover(0, 0)
         takeover.mouse(500, 500, injected=True)
@@ -37,7 +68,7 @@ class ForegroundGuardTests(TestCase):
         self.assertTrue(takeover.interrupted.is_set())
 
     def test_interrupted_drag_releases_button_without_sending_more_motion(self):
-        guard = TestGuard()
+        guard = _FixtureGuard()
         events = drag_events([(i * 10, 30) for i in range(12)], [0, 0, 200, 100])
         recorded = []
 
@@ -68,7 +99,7 @@ class ForegroundGuardTests(TestCase):
 
         token = input_target.set(InputTarget((0, 0, 10, 10), lost_focus, "text"))
         try:
-            with patch("open_computeruse.input_devices.ForegroundGuard", return_value=TestGuard()), \
+            with patch("open_computeruse.input_devices.ForegroundGuard", return_value=_FixtureGuard()), \
                     patch("open_computeruse.input_devices.user32.GetAsyncKeyState", return_value=0), \
                     patch("open_computeruse.input_devices._inject") as inject:
                 with self.assertRaises(ActionRejected) as stopped:

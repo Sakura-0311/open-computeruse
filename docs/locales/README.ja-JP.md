@@ -1,11 +1,11 @@
-# Open Computer Use MCP (v3.7.1) — 日本語クイックスタート
+# Open Computer Use MCP (v3.8.0) — 日本語クイックスタート
 
 > このパッケージの初期表示言語は **日本語 (`ja-JP`)** です（`package-locale.json` で指定）。`Open Computer Use.exe` 右上の言語メニューからいつでも 9 言語を切り替え可能で、設定は `%LOCALAPPDATA%\OpenComputerUse\` に保存されます。
 
 ## 1. クイックスタート（デスクトップコンソール / リモート HTTPS）
 
 1. 本アーカイブを任意の固定フォルダへ展開します。
-2. PowerShell で `install.ps1`（または `uv sync`）を実行し、`.venv` 環境を準備します。
+2. PowerShell で `install.ps1`（または `uv sync --frozen --extra browser --extra ocr --extra capture` + `uv run --no-sync python -m playwright install chromium`）を実行し、`.venv` 環境を準備します。
 3. **`Open Computer Use.exe`** を起動し、**セーフ日常**（既定）または **フルアクセス** を選んで **MCP を開始** をクリックします。
 4. **URL をコピー** から HTTPS MCP エンドポイントを取得し、Gemini MCP コネクタに設定します。
 
@@ -29,7 +29,7 @@
 
 ## 3. セキュリティ保護
 
-- `Esc` キーでいつでも緊急停止できます。パスワード入力保護、削除確認、ウィンドウリース境界および `data_roots` 制限が常時有効です。
+- グローバル緊急停止は安全日常モードでは `Ctrl+Alt+F11`、完全アクセスでは `Esc` です。前景入力中の `Esc` は後続入力を中止しますが、安全日常のグローバル緊急停止とは異なります。 パスワード入力保護、削除確認、ウィンドウリース境界および `data_roots` 制限が常時有効です。
 
 ## 4. トラブルシューティング
 

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import io
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import tarfile
 import tomllib
 from tempfile import TemporaryDirectory
 import unittest
@@ -44,11 +46,17 @@ class I18nAndPackagingTests(unittest.TestCase):
         self.assertIn(f'AssemblyVersion("{version}.0")', assembly)
         self.assertIn(f'AssemblyFileVersion("{version}.0")', assembly)
         updater = (REPO_ROOT / "desktop" / "UpdateManager.cs").read_text(encoding="utf-8")
-        self.assertIn(f'return "{version}";', updater)
+        # The console version must come from its own assembly, not an
+        # independently updated Python backend or a hardcoded fallback.
+        local_version = updater.split("private string GetLocalVersion()", 1)[1].split("internal static bool TryClassifyRunningEntry", 1)[0]
+        self.assertIn("typeof(UpdateManager).Assembly.GetName().Version", local_version)
+        self.assertIn("version.ToString(3)", local_version)
+        self.assertNotIn("File.ReadAllText", local_version)
         probe = (REPO_ROOT / "desktop" / "LocalAgentConnector.cs").read_text(encoding="utf-8")
         self.assertEqual(probe.count(r'\"version\":\"' + version + r'\"'), 2)
         workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
-        self.assertEqual(workflow["jobs"]["publish-pypi"]["needs"], ["publish-github-release"])
+        self.assertEqual(workflow["jobs"]["publish-pypi"]["needs"], ["publish-github-release", "build-windows-and-wheel"])
+        self.assertIn("verify_frozen_release.py", "\n".join(step.get("run", "") for step in workflow["jobs"]["publish-pypi"]["steps"]))
         hosted = next(step for step in workflow["jobs"]["build-windows-and-wheel"]["steps"] if step.get("name") == "Run hosted Windows reproducible tests")
         self.assertIn("--deselect=tests/test_full_access_phase_two.py::NativeShellTests", hosted["run"])
         self.assertIn("--deselect=tests/test_p2_runtime.py::RollbackTests::test_p2_and_pinned_p1_share_a_private_listener_and_state", hosted["run"])
@@ -109,7 +117,7 @@ class I18nAndPackagingTests(unittest.TestCase):
             ["publish-github-release", "publish-pypi"],
         )
 
-        release_body = jobs["publish-github-release"]["steps"][-1]["with"]["body"]
+        release_body = next(step["env"]["RELEASE_BODY"] for step in jobs["publish-github-release"]["steps"] if "RELEASE_BODY" in step.get("env", {}))
         for loc in LOCALES:
             self.assertIn(f"-win64-{loc}.zip", release_body)
 
@@ -156,15 +164,16 @@ if ($resolveCulture.Invoke($null, @([System.Globalization.CultureInfo]::GetCultu
 if ($resolveCulture.Invoke($null, @([System.Globalization.CultureInfo]::GetCultureInfo('fr-CA'))) -ne 'fr-FR') {{
     throw 'fr-CA should fall back to fr-FR'
 }}
+$env:GEMINI_MCP_GITHUB_REPO = 'Sakura-0311/open-computeruse'
 $payloadJson = @'
 {{
   "tag_name": "v1.9.0",
   "html_url": "https://github.com/Sakura-0311/Gemini-computeruse/releases/tag/v1.9.0",
   "assets": [
-    {{"name": "Gemini-Computer-Use-MCP-v1.9.0-win64-en-US.zip", "browser_download_url": "https://example.invalid/en-US.zip"}},
-    {{"name": "Gemini-Computer-Use-MCP-v1.9.0-win64-de-DE.zip", "browser_download_url": "https://example.invalid/de-DE.zip"}},
-    {{"name": "Gemini-Computer-Use-MCP-v1.9.0-win64-zh-CN.zip", "browser_download_url": "https://example.invalid/zh-CN.zip"}},
-    {{"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/SHA256SUMS.txt"}}
+    {{"name": "Gemini-Computer-Use-MCP-v1.9.0-win64-en-US.zip", "browser_download_url": "https://github.com/Sakura-0311/open-computeruse/releases/download/v1.9.0/Gemini-Computer-Use-MCP-v1.9.0-win64-en-US.zip"}},
+    {{"name": "Gemini-Computer-Use-MCP-v1.9.0-win64-de-DE.zip", "browser_download_url": "https://github.com/Sakura-0311/open-computeruse/releases/download/v1.9.0/Gemini-Computer-Use-MCP-v1.9.0-win64-de-DE.zip"}},
+    {{"name": "Gemini-Computer-Use-MCP-v1.9.0-win64-zh-CN.zip", "browser_download_url": "https://github.com/Sakura-0311/open-computeruse/releases/download/v1.9.0/Gemini-Computer-Use-MCP-v1.9.0-win64-zh-CN.zip"}},
+    {{"name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/Sakura-0311/open-computeruse/releases/download/v1.9.0/SHA256SUMS.txt"}}
   ]
 }}
 '@
@@ -197,6 +206,16 @@ Write-Output 'OK'
 
     def test_build_release_zip_per_locale_isolated_output(self):
         script_path = REPO_ROOT / "scripts" / "build_release_zip.ps1"
+        version = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+        plugin = json.loads((REPO_ROOT / "dsh_host" / "package.json").read_text(encoding="utf-8"))
+        self.assertEqual(plugin["version"], version)
+        self.assertEqual(plugin["name"], "dsh-sidekick")
+        self.assertEqual(plugin["homepage"], "https://github.com/Sakura-0311/open-computeruse")
+        self.assertEqual(plugin["license"], "SEE LICENSE IN LICENSE")
+        self.assertEqual(plugin["bin"]["dsh-sidekick-setup"], "./setup.mjs")
+        self.assertEqual(plugin["exports"]["./client"], "./client.js")
+        self.assertFalse(set(plugin.get("scripts", {})) & {"preinstall", "install", "postinstall", "prepare"})
+        tar_name = f"{plugin['name'].lstrip('@').replace('/', '-')}-{version}.tgz"
         with TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "dist"
             proc = subprocess.run(
@@ -208,7 +227,7 @@ Write-Output 'OK'
                     "-File",
                     str(script_path),
                     "-Version",
-                    "9.9.9",
+                    version,
                     "-OutputDir",
                     str(out_dir),
                     "-Locales",
@@ -226,13 +245,13 @@ Write-Output 'OK'
             sums_text = sums_path.read_text(encoding="utf-8")
 
             for loc, expected_marker in (("en-US", "English Quick Start"), ("ru-RU", "Краткое руководство")):
-                zip_name = f"Open-Computer-Use-v9.9.9-win64-{loc}.zip"
+                zip_name = f"Open-Computer-Use-v{version}-win64-{loc}.zip"
                 zip_path = out_dir / zip_name
                 self.assertTrue(zip_path.is_file())
                 digest = sha256(zip_path.read_bytes()).hexdigest().lower()
                 self.assertIn(f"{digest}  {zip_name}", sums_text)
 
-                prefix = f"Open-Computer-Use-v9.9.9-win64-{loc}/"
+                prefix = f"Open-Computer-Use-v{version}-win64-{loc}/"
                 with zipfile.ZipFile(zip_path, "r") as zf:
                     names = set(zf.namelist())
                     self.assertIn(f"{prefix}Open Computer Use.exe", names)
@@ -251,10 +270,39 @@ Write-Output 'OK'
                         for n in names
                     ))
 
+                    nested_path = f"{prefix}dsh_host/{tar_name}"
+                    plugin_bytes = zf.read(nested_path)
+                    self.assertEqual(zf.read(nested_path + ".sha256").decode("utf-8").strip(),
+                                     f"{sha256(plugin_bytes).hexdigest()}  {tar_name}")
+                    with tarfile.open(fileobj=io.BytesIO(plugin_bytes), mode="r:gz") as tf:
+                        tnames = set(tf.getnames())
+                        packaged_plugin = json.load(tf.extractfile("package/package.json"))
+                        self.assertEqual(packaged_plugin["name"], plugin["name"])
+                        self.assertEqual(packaged_plugin["version"], version)
+                        self.assertTrue({"package/client.js", "package/Install-OCU.cmd",
+                                         "package/setup.mjs", "package/install-ocu.ps1",
+                                         "package/ocu-install.psm1"}.issubset(tnames))
+                        self.assertEqual(tf.extractfile("package/LICENSE").read(),
+                                         (REPO_ROOT / "LICENSE").read_bytes())
+                        self.assertFalse(any(re.search(r"(^|/)(?:[.]state|[.]git|node_modules|tests?|fixtures?)(?:/|$)", n)
+                                             for n in tnames))
                     pkg_loc = json.loads(zf.read(f"{prefix}package-locale.json").decode("utf-8"))
                     self.assertEqual(pkg_loc["locale"], loc)
                     self.assertIn(expected_marker, zf.read(f"{prefix}README.md").decode("utf-8"))
                     self.assertIn(expected_marker, zf.read(f"{prefix}QuickStart.txt").decode("utf-8-sig"))
+
+    def test_package_refuses_mismatched_dsh_version(self):
+        with TemporaryDirectory() as tmp:
+            proc = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                 str(REPO_ROOT / "scripts" / "build_release_zip.ps1"),
+                 "-Version", "9.9.9", "-OutputDir", str(Path(tmp) / "dist"), "-Locales", "en-US"],
+                capture_output=True, timeout=120,
+                env={key: value for key, value in os.environ.items() if key != "PSModulePath"},
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn(b"DSH Host package version mismatch", proc.stderr)
+            self.assertFalse(list((Path(tmp) / "dist").glob("*.zip")))
 
 
 if __name__ == "__main__":

@@ -7,6 +7,9 @@ import ctypes as ct
 from ctypes import wintypes as wt
 from dataclasses import dataclass
 import os
+import errno
+import select
+import signal
 try:
     import msvcrt
 except ImportError:
@@ -20,7 +23,7 @@ from threading import Event, Lock, Thread
 import time
 
 from .input_devices import ActionRejected
-from .platform_compat import is_protected_directory, subprocess_creation_kwargs, terminate_process_tree
+from .platform_compat import is_protected_directory
 from .powershell_sandbox import _ProcessInfo, _StartupInfoEx, _check
 from .window_security import operator_token_accepted
 from .windows import _kernel, _winapi
@@ -67,49 +70,264 @@ _DESTRUCTIVE_UNIX = re.compile(
 )
 
 
-def run_macos_zsh(
-    command: str,
-    cwd: Path,
-    *,
-    timeout_s: float = 30.0,
-    protected: tuple[Path, ...] = (),
-) -> dict:
-    """Execute a bounded macOS zsh command under UTF-8 locale with protected path & destructive guards."""
-    if not command.strip() or "\0" in command or len(command) > _PS_SCRIPT_MAX_CHARS:
-        raise ActionRejected("Supply a supported Shell engine and nonempty command.", code="shell_input_invalid")
-    if _DESTRUCTIVE_UNIX.search(command):
-        raise ActionRejected("Destructive shell commands are not permitted.", code="shell_command_denied")
-    resolved_cwd = cwd.resolve()
-    if not resolved_cwd.is_dir() or is_protected_directory(resolved_cwd) or any(
-        resolved_cwd == p or resolved_cwd.is_relative_to(p) for p in protected
-    ):
-        raise ActionRejected("The Shell working directory is protected or unavailable.", code="shell_cwd_denied")
-    env = os.environ.copy()
-    env["LC_ALL"] = "en_US.UTF-8"
-    env["LANG"] = "en_US.UTF-8"
-    env["PYTHONUTF8"] = "1"
-    proc = subprocess.Popen(
-        ["/bin/zsh", "-lc", command],
-        cwd=str(resolved_cwd),
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        shell=False,
-        **subprocess_creation_kwargs(),
-    )
-    try:
-        stdout_bytes, stderr_bytes = proc.communicate(timeout=max(1.0, float(timeout_s)))
-    except subprocess.TimeoutExpired:
-        terminate_process_tree(proc.pid, proc=proc, timeout_s=1.0)
-        raise ActionRejected("The Shell command timed out.", code="shell_timeout")
-    return {
-        "engine": "zsh",
-        "exit_code": int(proc.returncode or 0),
-        "stdout": stdout_bytes[:_OUTPUT_BYTES].decode("utf-8", errors="replace"),
-        "stderr": stderr_bytes[:_OUTPUT_BYTES].decode("utf-8", errors="replace"),
-        "truncated": len(stdout_bytes) > _OUTPUT_BYTES or len(stderr_bytes) > _OUTPUT_BYTES,
-    }
+class _MacOutput:
+    """Read only a fixed-size chunk at a time and retain the same cap as Windows."""
+
+    def __init__(self):
+        self.data = bytearray()
+        self.truncated = False
+
+    def append(self, chunk: bytes) -> None:
+        remaining = _OUTPUT_BYTES - len(self.data)
+        self.data.extend(chunk[:remaining])
+        self.truncated |= len(chunk) > remaining
+
+    def text(self) -> str:
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        return decoder.decode(self.data, final=not self.truncated)
+
+
+class _MacProcessMonitor:
+    """Darwin kqueue observes exit without reaping the group leader.
+
+    Keep the unreaped leader PID pinned until the last group signal is sent.
+    No POSIX signal is sent after wait() frees that PID for reuse.
+    """
+
+    def __init__(self, proc):
+        self.queue = select.kqueue()
+        self.outputs = {}
+        self.exited = False
+        try:
+            for stream in (proc.stdout, proc.stderr):
+                fd = stream.fileno()
+                os.set_blocking(fd, False)
+                self.queue.control([select.kevent(fd, filter=select.KQ_FILTER_READ,
+                                                  flags=select.KQ_EV_ADD)], 0)
+                self.outputs[fd] = _MacOutput()
+            try:
+                self.queue.control([select.kevent(proc.pid, filter=select.KQ_FILTER_PROC,
+                                                  flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                                  fflags=select.KQ_NOTE_EXIT)], 0)
+            except OSError as error:
+                # The freshly spawned, still unreaped child may have exited
+                # before registration. No other PID can have replaced it.
+                if error.errno != errno.ESRCH:
+                    raise
+                self.exited = True
+            self.open_fds = set(self.outputs)
+        except BaseException:
+            self.queue.close()
+            raise
+
+    def poll(self, timeout: float) -> None:
+        for event in self.queue.control(None, 3, max(timeout, 0.0)):
+            if event.flags & select.KQ_EV_ERROR:
+                raise OSError(int(event.data), "Shell process monitoring failed")
+            if event.filter == select.KQ_FILTER_PROC:
+                self.exited = True
+                continue
+            fd = event.ident
+            if fd not in self.open_fds:
+                continue
+            try:
+                chunk = os.read(fd, 16384)
+            except BlockingIOError:
+                continue
+            if chunk:
+                self.outputs[fd].append(chunk)
+            else:
+                self.open_fds.remove(fd)
+                self.queue.control([select.kevent(fd, filter=select.KQ_FILTER_READ,
+                                                  flags=select.KQ_EV_DELETE)], 0)
+
+    def close(self) -> None:
+        self.queue.close()
+
+
+@dataclass
+class _MacRunning:
+    task: str
+    proc: object
+    aborted: Event
+    signal_sent: bool = False
+    signal_failed: bool = False
+
+
+class MacShellPool:
+    """One authorized macOS command, with a revocable, registered session.
+
+    POSIX process groups do not provide the non-breakaway guarantees of the
+    Windows Job API; this manages only the dedicated group OCU launched.
+    """
+
+    def __init__(self, protected: tuple[Path, ...], *, memory_mib: int, process_limit: int,
+                 default_timeout: int, max_timeout: int):
+        self.protected = protected
+        self.default_timeout = default_timeout
+        self.max_timeout = max_timeout
+        self._gate = Lock()
+        self._current: _MacRunning | None = None
+        self._stopped = False
+
+    def _signal(self, active: _MacRunning) -> None:
+        if active.signal_sent:
+            return
+        try:
+            os.killpg(active.proc.pid, signal.SIGKILL)
+            active.signal_sent = True
+            active.signal_failed = False
+        except ProcessLookupError:
+            # No such process group. The leader is still unreaped by us.
+            active.signal_sent = True
+            active.signal_failed = False
+        except OSError:
+            active.signal_failed = True
+
+    def _abort(self, active: _MacRunning) -> None:
+        active.aborted.set()
+        self._signal(active)
+
+    def stop(self) -> None:
+        with self._gate:
+            self._stopped = True
+            if self._current:
+                self._abort(self._current)
+
+    def end_task(self, task: str) -> None:
+        with self._gate:
+            if self._current and self._current.task == task:
+                self._abort(self._current)
+
+    def contains(self, pid: int) -> bool:
+        with self._gate:
+            if self._current is None or self._current.signal_sent:
+                return False
+            try:
+                return os.getpgid(pid) == self._current.proc.pid
+            except OSError:
+                return False
+
+    def run(self, task: str, engine: str, command: str, cwd: Path, timeout_s: int | None, live) -> dict:
+        if engine != "zsh" or not command.strip() or "\0" in command or len(command) > _PS_SCRIPT_MAX_CHARS:
+            raise ActionRejected("Supply a supported Shell engine and nonempty command.", code="shell_input_invalid")
+        if _DESTRUCTIVE_UNIX.search(command):
+            raise ActionRejected("Destructive shell commands are not permitted.", code="shell_command_denied")
+        resolved_cwd = cwd.resolve()
+        if not resolved_cwd.is_dir() or is_protected_directory(resolved_cwd) or any(
+            resolved_cwd == p or resolved_cwd.is_relative_to(p) for p in self.protected
+        ):
+            raise ActionRejected("The Shell working directory is protected or unavailable.", code="shell_cwd_denied")
+        timeout = self.default_timeout if timeout_s is None else timeout_s
+        if not 1 <= timeout <= self.max_timeout:
+            raise ActionRejected("The request exceeds the configured Shell timeout limit.", code="shell_input_invalid")
+        # Refuse on a platform lacking the required exit-observation primitive.
+        if not hasattr(select, "kqueue") or not hasattr(os, "killpg"):
+            raise ActionRejected("Shell process monitoring is unavailable.", code="shell_input_invalid")
+        env = os.environ.copy()
+        env.update(LC_ALL="en_US.UTF-8", LANG="en_US.UTF-8", PYTHONUTF8="1")
+        started = time.monotonic()
+        deadline = started + timeout
+        with self._gate:
+            if self._stopped or not live():
+                raise ActionRejected("The Shell task is no longer active.", code="operation_cancelled")
+            if self._current:
+                raise ActionRejected("A Shell command is already active.", code="operation_busy")
+            proc = subprocess.Popen(
+                ["/bin/zsh", "-lc", command], cwd=str(resolved_cwd), env=env,
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                shell=False, start_new_session=True,
+            )
+            active = self._current = _MacRunning(task, proc, Event())
+        monitor = None
+        status = "completed"
+        error = None
+        try:
+            if active.aborted.is_set() or not live():
+                with self._gate:
+                    self._abort(active)
+            monitor = _MacProcessMonitor(proc)
+            while True:
+                if active.aborted.is_set() or not live():
+                    raise ActionRejected("The Shell command was interrupted after dispatch.",
+                                         code="action_outcome_unknown", outcome_unknown=True)
+                if time.monotonic() >= deadline:
+                    status = "timed_out"
+                    break
+                if monitor.exited:
+                    break
+                monitor.poll(min(0.025, deadline - time.monotonic()))
+        except BaseException as exc:
+            error = exc
+        finally:
+            # Send the final group signal before reaping its leader, under
+            # the same gate as stop/end_task; thereafter stop cannot signal
+            # a reused PID. Include descendants even if the leader exited.
+            with self._gate:
+                self._signal(active)
+                if not active.signal_sent:
+                    self._signal(active)  # one bounded retry before PID release
+                # Stop/end_task may still mark the request aborted while we
+                # drain, but they must never signal this PID after wait().
+                active.signal_sent = True
+            confirmed = False
+            try:
+                proc.wait(timeout=2.0)
+                # The signal alone is not proof that descendants are gone.
+                until = time.monotonic() + 2.0
+                while time.monotonic() < until:
+                    try:
+                        os.killpg(proc.pid, 0)  # observation only, never signal
+                    except ProcessLookupError:
+                        confirmed = not active.signal_failed
+                        break
+                    except OSError:
+                        break
+                    if monitor is not None:
+                        monitor.poll(0.025)
+                    else:
+                        time.sleep(0.025)
+                if monitor is not None:
+                    while monitor.open_fds and time.monotonic() < until:
+                        monitor.poll(0.025)
+                    confirmed &= not monitor.open_fds
+                else:
+                    confirmed = False
+            except Exception:
+                confirmed = False
+            finally:
+                try:
+                    if monitor is not None:
+                        monitor.close()
+                    for stream in (proc.stdout, proc.stderr):
+                        if stream is not None:
+                            stream.close()
+                except Exception:
+                    confirmed = False
+                with self._gate:
+                    if not confirmed:
+                        # Fail closed; prevent dispatch after uncertain cleanup.
+                        self._stopped = True
+                    self._current = None
+            if not confirmed:
+                raise ActionRejected("Shell tree or output cleanup could not be confirmed.",
+                                     code="action_outcome_unknown", outcome_unknown=True)
+        if active.aborted.is_set() or not live():
+            raise ActionRejected("The Shell command was interrupted after dispatch.",
+                                 code="action_outcome_unknown", outcome_unknown=True)
+        if error is not None:
+            if isinstance(error, ActionRejected):
+                raise error
+            raise ActionRejected("Shell monitoring failed after dispatch.",
+                                 code="action_outcome_unknown", outcome_unknown=True) from error
+        if status == "timed_out":
+            raise ActionRejected("The Shell command timed out.", code="shell_timeout", outcome_unknown=True)
+        stdout, stderr = monitor.outputs.values()
+        return {"engine": "zsh", "exit_code": int(proc.returncode or 0),
+                "stdout": stdout.text(), "stderr": stderr.text(),
+                "truncated": stdout.truncated or stderr.truncated}
+
+
 _ENVIRONMENT = {
     "APPDATA", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "HOMEDRIVE", "HOMEPATH",
     "LOCALAPPDATA", "NUMBER_OF_PROCESSORS", "PATH", "PATHEXT", "PROCESSOR_ARCHITECTURE",
@@ -263,14 +481,18 @@ class ShellPool:
             return bool(self._current and self._current.job.contains(pid))
 
     def run(self, task: str, engine: str, command: str, cwd: Path, timeout_s: int | None, live) -> dict:
+        from .state_migration import migration_artifact_path
+        if migration_artifact_path(cwd):
+            raise ActionRejected("The Shell working directory is protected.", code="shell_cwd_denied")
         normalized = command.casefold().replace("/", "\\").replace('"', "").replace("'", "")
         direct_paths = {str(path).casefold() for path in self.protected}
         direct_paths.update(str(path.relative_to(cwd)).casefold() for path in self.protected
                             if path != cwd and path.is_relative_to(cwd))
         if (_DESTRUCTIVE.search(command) or re.search(r"-verb\s+runas\b", normalized)
                 or re.search(r"\\\\\.\\|\\\\\?\\(?:physicaldrive|globalroot|volume\{)|\\device\\harddisk", normalized)
-                or re.search(r"(?<![\w.])(?:\.state|desktop-authorization\.json|plugin-control\.json|credential-[\w-]+\.dpapi)(?![\w.])",
+                or re.search(r"(?<![\w.])(?:\.state|desktop-authorization\.json|plugin-control\.json|dsh-bridge|credential-[\w-]+\.dpapi)(?![\w.])",
                              normalized)
+                or re.search(r"(?:geminicomputerusemcp|geminicomputeruse-fullaccess)\.migration-backup-|opencomputeruse(?:-fullaccess)?\.migrating-", normalized)
                 or any(path in normalized for path in direct_paths)):
             raise ActionRejected("The command explicitly targets a protected system or control-plane operation.",
                                  code="shell_policy_denied")

@@ -300,6 +300,14 @@ namespace OpenComputerUseDesktop
         private readonly Button saveBtn = new Button();
         private readonly Button cancelBtn = new Button();
         private string editingId = "";
+        private bool runEnabled;
+        private readonly List<Button> runButtons = new List<Button>();
+
+        internal void SetRunEnabled(bool enabled)
+        {
+            runEnabled = enabled;
+            foreach (var button in runButtons) button.IsEnabled = enabled;
+        }
 
         internal event Action<TaskTemplate> RunTemplateRequested;
 
@@ -432,6 +440,7 @@ namespace OpenComputerUseDesktop
         internal void RefreshList()
         {
             listPanel.Children.Clear();
+            runButtons.Clear();
             var items = SidekickTemplateStore.LoadAll(I18n.CurrentLocale);
             if (items.Count == 0)
             {
@@ -452,9 +461,10 @@ namespace OpenComputerUseDesktop
                 };
                 var dock = new DockPanel { LastChildFill = true };
                 var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                var runBtn = new Button { Content = T("tpl_run") };
+                var runBtn = new Button { Content = T("tpl_run"), IsEnabled = runEnabled };
+                runButtons.Add(runBtn);
                 StyleBtn(runBtn, true);
-                runBtn.Click += delegate { if (RunTemplateRequested != null) RunTemplateRequested(tpl); };
+                runBtn.Click += delegate { if (runEnabled && RunTemplateRequested != null) RunTemplateRequested(tpl); };
                 var editBtn = new Button { Content = T("tpl_edit") };
                 StyleBtn(editBtn, false);
                 editBtn.Click += delegate { OpenEditor(tpl); };

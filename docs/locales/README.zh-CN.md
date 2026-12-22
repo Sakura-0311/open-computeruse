@@ -1,11 +1,11 @@
-# Open Computer Use MCP (v3.7.1) — 简体中文使用指南
+# Open Computer Use MCP (v3.8.0) — 简体中文使用指南
 
 > 本压缩包默认界面语言为 **简体中文 (`zh-CN`)**（由同目录 `package-locale.json` 指定）。你也可随时在 `Open Computer Use.exe` 顶部语言下拉框中切换其他 8 种语言，设置会持久保存在 `%LOCALAPPDATA%\OpenComputerUse\`。
 
 ## 1. 快速启动（桌面控制台 + 远程 HTTPS 模式）
 
 1. 解压本压缩包到任意固定目录（勿放在桌面临时文件夹，避免误删）。
-2. 右键使用 PowerShell 运行 `install.ps1` 完成 `.venv` 依赖初始化（或运行 `uv sync`）。
+2. 右键使用 PowerShell 运行 `install.ps1` 完成 `.venv` 依赖初始化（或运行 `uv sync --frozen --extra browser --extra ocr --extra capture` + `uv run --no-sync python -m playwright install chromium`）。
 3. 双击启动 **`Open Computer Use.exe`**，在左侧选择运行模式（默认 **安全日常**），点击 **启动 MCP**。
 4. 点击 **复制地址** 获取 HTTPS MCP 地址，粘贴到 Gemini 自定义 MCP 连接器配置。
 
@@ -31,7 +31,7 @@
 
 ## 3. 安全护栏提示
 
-- 按 `Esc` 可触发系统级急停；删除操作、敏感密码框与窗口 Lease 绑定始终受控。
+- 安全日常全局急停使用 `Ctrl+Alt+F11`，完全访问使用 `Esc`；在前台操作期间 `Esc` 可以中止后续输入，但不能替代安全日常全局急停。 删除操作、敏感密码框与窗口 Lease 绑定始终受控。
 - **完全访问模式**（`--access-mode full`）开放完整 `PowerShell` 与窗口控制，文件操作仍严格受 `data_roots` 白名单限制，排查完成后建议切回 **安全日常**。
 
 ## 4. 常见问题排查

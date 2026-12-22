@@ -7,7 +7,7 @@ import secrets
 from tempfile import TemporaryDirectory
 import time
 
-from text_bar_live import enable_per_monitor_dpi, fixture, hub, until
+from text_bar_live import enable_per_monitor_dpi, fixture, hub, until, pin_fixture
 
 
 def run(folder, hwnd, call):
@@ -38,7 +38,7 @@ def run(folder, hwnd, call):
             until(inside, timeout=55)
             time.sleep(.6)
             task = secrets.token_hex(16)
-            result = call("observe", task, hwnd=hwnd, pixels=False)
+            result = call("observe_pinned", task, hwnd=hwnd, pixels=False, target_identity=pin_fixture(hwnd))
             if result["state"] != "planning":
                 print(kind, "not armed", result["state"], flush=True)
                 continue

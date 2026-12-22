@@ -24,7 +24,7 @@ def _rgb(value):
 class ApprovalDialogTheme:
     """Use native controls, system high-contrast mode, and short-lived GDI resources."""
 
-    def __init__(self, hwnd, summary):
+    def __init__(self, hwnd, summary, *, risk=None):
         self.user = c.WinDLL("user32", use_last_error=True)
         self.gdi = c.WinDLL("gdi32", use_last_error=True)
         self.brushes = {}
@@ -52,8 +52,9 @@ class ApprovalDialogTheme:
             g.DeleteObject.argtypes = (w.HANDLE,)
             g.SetTextColor.argtypes = (w.HDC, w.DWORD)
             g.SetBkColor.argtypes = (w.HDC, w.DWORD)
-            risk = next((line.removeprefix("风险级别　") for line in summary.split("\r\n")
-                         if line.startswith("风险级别　")), "")
+            if risk is None:
+                risk = next((line.removeprefix("风险级别　") for line in summary.split("\r\n")
+                             if line.startswith("风险级别　")), "")
             risk_colors = {
                 "L0": ("E8F2EA", "23533D"),
                 "L1": ("E8F2EA", "23533D"),

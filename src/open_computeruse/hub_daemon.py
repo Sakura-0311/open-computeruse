@@ -50,16 +50,8 @@ def write_hub_runtime(
     path = (runtime_path or default_hub_runtime_path()).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(info, ensure_ascii=False, indent=2) + "\n"
-    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}.{threading.get_ident()}")
-    try:
-        tmp.write_text(payload, encoding="utf-8")
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+    from .private_files import write_private_text
+    write_private_text(path, payload)
     return path
 
 

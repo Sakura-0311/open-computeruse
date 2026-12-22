@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import subprocess
 from tempfile import TemporaryDirectory
 import threading
 import time
@@ -17,8 +18,8 @@ import uvicorn
 
 from open_computeruse.core import Controls
 from open_computeruse.full_access import FullAccess
-from open_computeruse.full_access_tokens import FullAccessTokenStore, META_FILENAME, SECRETS_FILENAME
-from open_computeruse.server import create_app
+from open_computeruse.full_access_tokens import FullAccessTokenStore, META_FILENAME, SECRETS_FILENAME, TokenStorageError
+from open_computeruse.server import create_app, BearerGate
 from open_computeruse.state import LocalState
 
 
@@ -102,6 +103,451 @@ class FullAccessTokenStoreTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("full_access_token_revoke", events)
             self.assertIn("full_access_remote_switch", events)
             self.assertIn("full_access_remote_auto_closed", events)
+
+    def test_remote_duration_confirmation_and_external_changes(self):
+        with TemporaryDirectory() as tmp:
+            now = [1_700_000_000.0]
+            store = FullAccessTokenStore(Path(tmp), clock=lambda: now[0], use_os_keychain=False)
+            store.ensure_tokens()
+            second = FullAccessTokenStore(Path(tmp), clock=lambda: now[0], use_os_keychain=False)
+            for hours in (168, 720):
+                snap = second.set_remote_switch(True, auto_close_hours=hours)
+                self.assertEqual(snap["remote_remaining_s"], hours * 3600)
+                self.assertEqual(store.status()["auto_close_hours"], hours)
+            with self.assertRaises(ValueError):
+                second.set_remote_switch(True, auto_close_hours=0)
+            self.assertEqual(store.status()["auto_close_hours"], 720)
+            second.set_remote_switch(True, auto_close_hours=0, confirm_permanent=True)
+            now[0] += 31 * 86400
+            self.assertTrue(store.is_remote_allowed()[0])
+            self.assertEqual(store.status()["auto_close_hours"], 0)
+            self.assertTrue(store.status()["remote_permanent_confirmed"])
+            second.set_remote_switch(False)
+            store.record_usage("local_http", source="local", tool="test", force_flush=True)
+            self.assertFalse(store.is_remote_allowed()[0])
+            self.assertFalse(second.is_remote_allowed()[0])
+            self.assertEqual(store.status()["auto_close_hours"], 0)
+            meta = json.loads(store.meta_path.read_text("utf-8"))
+            meta.update(remote_enabled=True, remote_expires_at=None, remote_permanent_confirmed=False)
+            store.meta_path.write_text(json.dumps(meta), encoding="utf-8")
+            self.assertFalse(store.is_remote_allowed()[0])
+            for invalid in (-1, 721, float("nan"), float("inf"), True):
+                with self.assertRaises(ValueError):
+                    store.set_remote_switch(True, auto_close_hours=invalid)
+
+    @unittest.skipUnless(os.name == "nt", "Windows desktop offline switch")
+    def test_desktop_offline_remote_epoch_changes_and_persists(self):
+        with TemporaryDirectory(prefix="ocu-remote-epoch-") as tmp:
+            root=Path(tmp); state=root/"state"; state.mkdir()
+            # A synthetic AppPaths and a nonexistent runtime metadata file
+            # force the actual C# offline implementation without real state.
+            source=root/"Probe.cs"
+            source.write_text("""
+using System;
+using System.IO;
+namespace OpenComputerUseDesktop {
+ internal static class AppPaths {
+   internal static string GetUserDataDir() { return Environment.GetEnvironmentVariable("OCU_TEST_STATE"); }
+ }
+ public static class Probe {
+   public static void Main(string[] args) {
+      FullAccessTokenClient.SetRemoteSwitch(args[0] == "on", double.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture), args[1]=="0");
+   }
+ }
+}
+""",encoding="utf-8")
+            csc=Path(os.environ["SystemRoot"])/"Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+            if not csc.exists():
+                self.skipTest("Windows C# compiler missing")
+            client=Path(__file__).resolve().parents[1]/"desktop/FullAccessTokenClient.cs"
+            exe=root/"Probe.exe"
+            compile_result=subprocess.run([str(csc),"/nologo","/target:exe","/r:System.Web.Extensions.dll","/r:System.Security.dll",f"/out:{exe}",str(source),str(client)],capture_output=True,timeout=30)
+            self.assertEqual(compile_result.returncode,0,compile_result.stdout+compile_result.stderr)
+            env=dict(os.environ,OCU_TEST_STATE=str(state),GEMINI_MCP_HUB_RUNTIME_PATH=str(root/"nonexistent.json"))
+            epochs=[]
+            for enabled,hours in (("on","168"),("off","168"),("on","720"),("off","720"),("on","0")):
+                result=subprocess.run([str(exe),enabled,hours],env=env,capture_output=True,timeout=20)
+                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+                raw=json.loads((state/META_FILENAME).read_text("utf-8"))
+                epoch=raw["remote_generation"]
+                self.assertRegex(epoch,r"^[0-9a-f]{32}$")
+                self.assertNotIn(epoch,epochs)
+                epochs.append(epoch)
+                self.assertIs(raw["remote_enabled"],enabled=="on")
+                reopened=FullAccessTokenStore(state,use_os_keychain=False)
+                self.assertIs(reopened.is_remote_allowed()[0],enabled=="on")
+                self.assertEqual(reopened.status()["remote_generation"],epoch)
+                self.assertEqual(reopened.status()["auto_close_hours"],float(hours))
+
+    async def test_oauth_public_paths_use_remote_gate_before_handler(self):
+        from types import SimpleNamespace
+        from starlette.applications import Starlette
+        from starlette.responses import Response
+        paths = {"/register", "/authorize", "/token"}
+        class OAuth:
+            endpoints = SimpleNamespace(mcp_paths=frozenset({"/mcp"}), authorize_paths=frozenset({"/authorize"}), origin="https://mcp.example.com", public_mcp_url="https://mcp.example.com/mcp")
+            def handles_path(self, path):
+                return path in paths
+            async def handle_http(self, scope, receive, send):
+                await Response(status_code=204)(scope, receive, send)
+        with TemporaryDirectory() as tmp:
+            now = [1_700_000_000.0]
+            store = FullAccessTokenStore(Path(tmp), clock=lambda: now[0], use_os_keychain=False)
+            gate = BearerGate(Starlette(), Starlette(), "test-token", ["localhost:1234"], [], lambda *_: None, oauth=OAuth(), full_access_tokens=store)
+            async def call(path, host, forwarded=False, peer="127.0.0.1"):
+                sent = []
+                async def send(message): sent.append(message)
+                async def receive(): return {"type": "http.request", "body": b""}
+                headers = [(b"host", host.encode())]
+                if forwarded: headers.append((b"x-forwarded-for", b"203.0.113.9"))
+                await gate._http({"type":"http", "method":"GET", "path":path, "headers":headers, "client":(peer, 123)}, receive, send)
+                return sent[0]["status"]
+            for path in paths:
+                self.assertEqual(await call(path, "mcp.example.com"), 403)
+                self.assertEqual(await call(path, "localhost:1234", True), 403)
+                self.assertEqual(await call(path, "localhost:1234", peer="203.0.113.9"), 403)
+                self.assertEqual(await call(path, "localhost:1234"), 204)
+            store.set_remote_switch(True, auto_close_hours=1)
+            for path in paths:
+                self.assertEqual(await call(path, "mcp.example.com"), 204)
+            now[0] += 3601
+            for path in paths:
+                self.assertEqual(await call(path, "mcp.example.com"), 403)
+                self.assertEqual(await call(path, "localhost:1234"), 204)
+
+    async def test_public_closure_during_auth_body_and_dispatch(self):
+        from types import SimpleNamespace
+        from starlette.applications import Starlette
+        from starlette.responses import Response
+        from unittest.mock import Mock
+        class OAuth:
+            endpoints = SimpleNamespace(mcp_paths=frozenset({"/mcp"}), authorize_paths=frozenset({"/authorize"}), origin="https://mcp.example.com", public_mcp_url="https://mcp.example.com/mcp")
+            issued = 0
+            def handles_path(self, path): return path == "/token"
+            async def handle_http(self, scope, receive, send):
+                await receive()
+                self.issued += 1
+                await Response(status_code=204)(scope, receive, send)
+        with TemporaryDirectory() as tmp:
+            store = FullAccessTokenStore(Path(tmp), use_os_keychain=False)
+            store.ensure_tokens()
+            oauth = OAuth()
+            activation = SimpleNamespace(instance="synthetic-instance", authenticate=Mock(side_effect=AssertionError("legacy fallback used")))
+            gate = BearerGate(Starlette(), Starlette(), "test-token", ["localhost:1234"], [], lambda *_: None, oauth=oauth, full_access=activation, full_access_tokens=store)
+            scope = {"type":"http", "method":"POST", "path":"/mcp", "headers":[(b"host",b"localhost:1234"),(b"x-forwarded-for", b"203.0.113.9")], "client":("127.0.0.1",123)}
+            sent = []
+            async def send(message): sent.append(message)
+            async def receive(): return {"type":"http.request","body":b"{}"}
+            real_auth = store.authenticate
+            def closing_auth(*args, **kwargs):
+                store.set_remote_switch(False)
+                return real_auth(*args, **kwargs)
+            store.set_remote_switch(True, auto_close_hours=1)
+            with patch.object(store, "authenticate", side_effect=closing_auth):
+                await gate._http(scope, receive, send)
+            self.assertEqual(sent[0]["status"], 403)
+            activation.authenticate.assert_not_called()
+            sent.clear()
+            store.set_remote_switch(True, auto_close_hours=1)
+            async def closing_receive():
+                store.set_remote_switch(False)
+                return await receive()
+            await gate._http({**scope,"path":"/token"}, closing_receive, send)
+            self.assertEqual(sent[0]["status"], 403)
+            self.assertEqual(oauth.issued, 0)
+            sent.clear()
+            async def app(*args): raise AssertionError("dispatched after closure")
+            await gate._dispatch(app, None, None, None, scope, receive, send)
+            self.assertEqual(sent[0]["status"], 403)
+            sent.clear()
+            store.set_remote_switch(True, auto_close_hours=1)
+            pub = store.get_token("public_tunnel")
+            async def closing_wait(sc, headers, rx):
+                store.set_remote_switch(False)
+                return None, sc, rx, None
+            with patch.object(gate, "_serialize_duplicate_id", side_effect=closing_wait):
+                await gate._http({**scope,"headers":scope["headers"]+[(b"authorization",f"Bearer {pub}".encode()),(b"accept",b"application/json, text/event-stream")]}, receive, send)
+            self.assertEqual(sent[0]["status"], 403)
+
+    def test_secret_change_without_meta_write_revokes_cached_token(self):
+        with TemporaryDirectory() as tmp:
+            store = FullAccessTokenStore(Path(tmp), use_os_keychain=False)
+            tokens = store.ensure_tokens()
+            auth = f"Bearer {tokens['local_http']}".encode()
+            self.assertIsNotNone(store.authenticate(auth, "local_http")[0])
+            second = FullAccessTokenStore(Path(tmp), use_os_keychain=False)
+            with patch.object(second, "_write_meta", side_effect=OSError("simulated write failure")):
+                with self.assertRaises(OSError):
+                    second.revoke("local_http")
+            self.assertIsNone(store.authenticate(auth, "local_http")[0])
+
+    def test_scoped_token_http_task_lifecycle_and_admin_status(self):
+        from starlette.testclient import TestClient
+        from desktop_smoke import FixtureObserver, use_fixture_observer
+        class DisplayFixture(FixtureObserver):
+            def screen_state(self, *, include_dpi=False):
+                return {"interactive":True, "virtual_rect":[0,0,128,128], "displays":[{"device":"FIXTURE", "rect":[0,0,128,128], "work_rect":[0,0,128,128], "primary":True, "dpi_x":96, "dpi_y":96}]}
+            def reject_protected_focus(self, hwnd): pass
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            state = LocalState(base, startup_config={"tool_profile":"gemini_v1_full", "data_roots":[]})
+            activation = FullAccess.issue()
+            ctl = Controls(state, full_access=activation, coordination_db_path=base/"coord.db")
+            ctl.hotkey_registered = True
+            use_fixture_observer(ctl, DisplayFixture())
+            store = FullAccessTokenStore(base, use_os_keychain=False)
+            tokens = store.ensure_tokens()
+            store.set_remote_switch(True, auto_close_hours=8)
+            app = create_app(state, ctl, port=48176, hub_local_token="synthetic-admin", full_access_tokens=store, public_url="https://example.invalid/mcp", oauth_clients_path=base/"clients.json", oauth_access_tokens_path=base/"oauth.json")
+            try:
+                with TestClient(app, base_url="http://127.0.0.1:48176", client=("127.0.0.1",43210)) as http:
+                    admin = {"Authorization":"Bearer synthetic-admin"}
+                    summary = http.get("/_hub/admin/status", headers=admin)
+                    status = http.get("/_hub/admin/tokens/status", headers=admin)
+                    self.assertEqual(status.status_code, 200)
+                    self.assertEqual(status.json()["full_access_tokens"], summary.json()["full_access_tokens"])
+                    self.assertEqual(http.post("/_hub/admin/tokens/status", headers=admin).status_code, 405)
+                    self.assertEqual(http.get("/_hub/admin/tokens/status").status_code, 401)
+                    self.assertEqual(http.get("/_hub/admin/tokens/status", headers={**admin,"X-Forwarded-For":"192.0.2.1"}).status_code,403)
+                    for action in ("rotate", "revoke"):
+                        with patch.object(store, action, side_effect=TokenStorageError()):
+                            error = http.post("/_hub/admin/tokens/" + action, headers=admin, json={"scope": "local_http"})
+                            self.assertEqual(error.status_code, 503)
+                            self.assertEqual(error.json(), {"ok": False, "error": "token_storage_unavailable"})
+                    for reason, code in (("token_storage_unavailable", 503), ("scoped_token_inactive", 401)):
+                        with patch.object(store, "authenticate", return_value=(None, reason)), patch.object(FullAccess, "authenticate", side_effect=AssertionError("must not fall back")):
+                            error = http.post("/mcp", headers={"Authorization": f"Bearer {tokens['local_http']}", "Accept": "application/json, text/event-stream"}, json={"jsonrpc":"2.0","id":1,"method":"tools/list"})
+                            self.assertEqual(error.status_code, code)
+                            self.assertEqual(error.json()["error"], reason)
+                    with patch.object(store, "is_remote_allowed", side_effect=TokenStorageError()):
+                        error = http.post("/mcp", headers={"Authorization": f"Bearer {tokens['public_tunnel']}", "X-Forwarded-For": "192.0.2.1", "Accept": "application/json, text/event-stream"}, json={"jsonrpc":"2.0","id":1,"method":"tools/list"})
+                        self.assertEqual(error.status_code, 503)
+                        self.assertEqual(error.json()["error"], "token_storage_unavailable")
+                    def start(scope, token):
+                        headers = {"Authorization":f"Bearer {token}","Accept":"application/json, text/event-stream", "X-Gemini-Bridge-Id":"shared-fixture-bridge"}
+                        if scope == "public_tunnel": headers["X-Forwarded-For"] = "192.0.2.1"
+                        response = http.post("/mcp", headers=headers, json={"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}})
+                        self.assertEqual(response.status_code,200)
+                        headers["Mcp-Session-Id"] = response.headers["mcp-session-id"]
+                        headers["Mcp-Protocol-Version"] = "2025-11-25"
+                        self.assertEqual(http.post("/mcp",headers=headers,json={"jsonrpc":"2.0","method":"notifications/initialized"}).status_code,202)
+                        return headers
+                    seq = 2
+                    def tool(headers, name, denied=False, **args):
+                        nonlocal seq
+                        seq += 1
+                        response = http.post("/mcp",headers=headers,json={"jsonrpc":"2.0","id":seq,"method":"tools/call","params":{"name":name,"arguments":args}})
+                        self.assertEqual(response.status_code,200)
+                        text = response.text
+                        if text.startswith(("event:","data:")):
+                            text = next(x[5:] for x in text.splitlines() if x.startswith("data:"))
+                        result = json.loads(text)["result"]
+                        self.assertEqual(bool(result.get("isError")),denied, result)
+                        return result.get("structuredContent",{})
+                    local = start("local_http",tokens["local_http"])
+                    public = start("public_tunnel",tokens["public_tunnel"])
+                    ltask = tool(local,"begin_desktop_session")["desktop_session"]
+                    ptask = tool(public,"begin_desktop_session")["desktop_session"]
+                    self.assertNotEqual(ltask,ptask)
+                    aliases = [ctl._session_aliases[h["Mcp-Session-Id"]] for h in (local,public)]
+                    self.assertNotEqual(*aliases)
+                    self.assertTrue(all(a.startswith("client:full-access-") for a in aliases))
+                    self.assertTrue(all("shared-fixture-bridge" not in a for a in aliases))
+                    for headers, task, other in ((local,ltask,ptask),(public,ptask,ltask)):
+                        tool(headers,"list_windows",denied=True,desktop_session=other)
+                        win = tool(headers,"list_windows",desktop_session=task)["windows"][0]["window"]
+                        lease = tool(headers,"select_window",window=win,desktop_session=task,focus=False)["lease"]
+                        tool(headers,"get_screen_state",lease=lease)
+                        self.assertEqual(tool(headers,"end_desktop_session",desktop_session=task)["revoked_windows"],1)
+                        tool(headers,"get_screen_state",denied=True,lease=lease)
+                    for scope, headers in (("local_http",local),("public_tunnel",public)):
+                        task = tool(headers,"begin_desktop_session")["desktop_session"]
+                        prior = store.authenticate(headers["Authorization"].encode(),scope,instance=activation.instance)[0]
+                        self.assertTrue(store.validate_principal(prior,instance=activation.instance))
+                        self.assertFalse(store.validate_principal(prior,instance=FullAccess.issue().instance))
+                        self.assertEqual(http.post("/_hub/admin/tokens/rotate",headers=admin,json={"scope":scope}).status_code,200)
+                        self.assertFalse(store.validate_principal(prior,instance=activation.instance))
+                        self.assertEqual(http.post("/mcp",headers=headers,json={"jsonrpc":"2.0","id":999,"method":"tools/list"}).status_code,401)
+                        fresh = start(scope,store.get_token(scope))
+                        tool(fresh,"list_windows",denied=True,desktop_session=task)
+                        fresh_alias = ctl._session_aliases[fresh["Mcp-Session-Id"]]
+                        self.assertNotIn(fresh_alias,aliases)
+                        self.assertTrue(fresh_alias.startswith("client:full-access-"))
+                        self.assertEqual(http.post("/_hub/admin/tokens/revoke",headers=admin,json={"scope":scope}).status_code,200)
+                        self.assertEqual(http.post("/mcp",headers=fresh,json={"jsonrpc":"2.0","id":999,"method":"tools/list"}).status_code,401)
+                    legacy = start("local_http",activation.local_credential())
+                    task = tool(legacy,"begin_desktop_session")["desktop_session"]
+                    tool(legacy,"end_desktop_session",desktop_session=task)
+            finally:
+                ctl.shutdown()
+
+    async def test_scoped_token_revoked_while_real_duplicate_lock_waits(self):
+        import asyncio
+        from starlette.applications import Starlette
+        from starlette.responses import Response
+        with TemporaryDirectory() as tmp:
+            store = FullAccessTokenStore(Path(tmp), use_os_keychain=False)
+            active = FullAccess.issue()
+            store.set_remote_switch(True,auto_close_hours=1)
+            gate = BearerGate(Starlette(),Starlette(),"synthetic",["localhost:1234"],[],lambda *_: None,full_access=active,full_access_tokens=store)
+            dispatches = []
+            async def app(scope, receive, send):
+                dispatches.append(scope)
+                await Response(status_code=204)(scope, receive, send)
+            gate.app = gate.google_app = app
+            for domain, operation in (("local_http","rotate"),("local_http","revoke"),("public_tunnel","rotate"),("public_tunnel","revoke")):
+                store.rotate(domain)
+                token = store.get_token(domain)
+                principal = store.authenticate(f"Bearer {token}".encode(),domain,instance=active.instance)[0]
+                sid = "a"*32
+                gate.client_sessions[sid] = principal
+                headers = [(b"host",b"localhost:1234"),(b"authorization",f"Bearer {token}".encode()),(b"accept",b"application/json, text/event-stream"),(b"mcp-session-id",sid.encode())]
+                if domain == "public_tunnel": headers.append((b"x-forwarded-for",b"192.0.2.1"))
+                scope = {"type":"http","method":"POST","path":"/mcp","headers":headers,"client":("127.0.0.1",1234)}
+                lock = asyncio.Lock()
+                await lock.acquire()
+                gate._id_locks[(sid,"23")] = lock
+                sent = []
+                async def send(msg): sent.append(msg)
+                async def receive(): return {"type":"http.request","body":b'{"jsonrpc":"2.0","id":23,"method":"tools/list"}'}
+                pending = asyncio.create_task(gate._http(scope,receive,send))
+                try:
+                    for _ in range(200):
+                        if getattr(lock,"_waiters",None): break
+                        await asyncio.sleep(0.01)
+                    self.assertTrue(getattr(lock,"_waiters",None),"request did not reach actual duplicate-id wait")
+                    # A different process can rotate/revoke on disk while this request waits.
+                    writer = FullAccessTokenStore(Path(tmp),use_os_keychain=False)
+                    getattr(writer,operation)(domain)
+                finally:
+                    lock.release()
+                await asyncio.wait_for(pending,2)
+                self.assertEqual(sent[0]["status"],401)
+                self.assertEqual(dispatches,[])
+                self.assertFalse(lock.locked())
+
+    async def test_scoped_token_revoked_while_request_body_is_pending(self):
+        import asyncio
+        from starlette.applications import Starlette
+        from starlette.responses import Response
+        with TemporaryDirectory() as tmp:
+            store = FullAccessTokenStore(Path(tmp), use_os_keychain=False)
+            active = FullAccess.issue()
+            store.set_remote_switch(True,auto_close_hours=1)
+            gate = BearerGate(Starlette(),Starlette(),"synthetic",["localhost:1234"],[],lambda *_: None,full_access=active,full_access_tokens=store)
+            dispatches = []
+            async def app(scope, receive, send):
+                dispatches.append(scope)
+                await Response(status_code=204)(scope, receive, send)
+            gate.app = gate.google_app = app
+            for domain in ("local_http","public_tunnel"):
+                store.rotate(domain)
+                token = store.get_token(domain)
+                headers = [(b"host",b"localhost:1234"),(b"authorization",f"Bearer {token}".encode()),(b"accept",b"application/json, text/event-stream")]
+                if domain == "public_tunnel": headers.append((b"x-forwarded-for",b"192.0.2.1"))
+                scope = {"type":"http","method":"POST","path":"/mcp","headers":headers,"client":("127.0.0.1",1234)}
+                arrived, release = asyncio.Event(), asyncio.Event()
+                sent = []
+                async def send(msg): sent.append(msg)
+                async def receive():
+                    arrived.set()
+                    await release.wait()
+                    return {"type":"http.request","body":b'{"jsonrpc":"2.0","id":23,"method":"tools/list"}'}
+                pending = asyncio.create_task(gate._http(scope,receive,send))
+                await asyncio.wait_for(arrived.wait(),2)
+                try:
+                    writer = FullAccessTokenStore(Path(tmp),use_os_keychain=False)
+                    writer.revoke(domain)
+                finally:
+                    release.set()
+                await asyncio.wait_for(pending,2)
+                self.assertEqual(sent[0]["status"],401)
+                self.assertEqual(dispatches,[])
+
+    def test_full_access_oauth_principal_tracks_real_token_and_source(self):
+        from starlette.testclient import TestClient
+        from desktop_smoke import FixtureObserver, use_fixture_observer
+        from open_computeruse.desktop_auth import DesktopAuthorizationError
+        from open_computeruse.oauth import MCP_SCOPE, OAuthClient
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)/"state"
+            base.mkdir()
+            state = LocalState(base, startup_config={"tool_profile":"gemini_v1_full", "data_roots":[]})
+            activation = FullAccess.issue()
+            ctl = Controls(state, full_access=activation, coordination_db_path=base/"coord.db")
+            ctl.hotkey_registered = True
+            use_fixture_observer(ctl, FixtureObserver())
+            store = FullAccessTokenStore(base, use_os_keychain=False)
+            store.ensure_tokens()
+            store.set_remote_switch(True, auto_close_hours=8)
+            app = create_app(state,ctl,port=48176,hub_local_token="synthetic-admin",full_access_tokens=store,public_url="https://example.invalid/mcp",oauth_clients_path=base/"clients.json",oauth_access_tokens_path=base/"oauth.json")
+            oauth = app.oauth
+            oauth._clients["synthetic-client"] = OAuthClient("synthetic-client", ("http://127.0.0.1:9999/cb",), "Fixture", issuer=oauth.endpoints.issuer)
+            def issue(family):
+                return json.loads(oauth._issue_token_pair("synthetic-client",MCP_SCOPE,oauth.endpoints.resource,family).body)["access_token"]
+            token1,token2 = issue("family-1"),issue("family-2")
+            record1 = oauth.authenticate_bearer(f"Bearer {token1}".encode())
+            local = oauth.full_access_principal(record1,instance=activation.instance,request_scope="local_http")
+            public = oauth.full_access_principal(record1,instance=activation.instance,request_scope="public_tunnel")
+            other = oauth.full_access_principal(oauth.authenticate_bearer(f"Bearer {token2}".encode()),instance=activation.instance,request_scope="local_http")
+            self.assertNotEqual(local,public)
+            self.assertNotEqual(local,other)
+            for item in (local,public,other):
+                self.assertNotIn(token1,repr(item))
+                self.assertNotIn(record1.token_hash,repr(item))
+                ctl.verify_client(item)
+            ctl.verify_client(activation.principal())
+            ctl.verify_client(activation.public_principal())
+            try:
+                with TestClient(app,base_url="http://127.0.0.1:48176",client=("127.0.0.1",43210)) as http:
+                    def start(token, public=False):
+                        headers={"Authorization":f"Bearer {token}","Accept":"application/json, text/event-stream", "X-Gemini-Bridge-Id":"shared-fixture-bridge"}
+                        if public: headers["X-Forwarded-For"] = "192.0.2.1"
+                        res=http.post("/mcp",headers=headers,json={"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"fixture","version":"1"},"capabilities":{}}})
+                        self.assertEqual(res.status_code,200)
+                        headers["Mcp-Session-Id"]=res.headers["mcp-session-id"]
+                        headers["Mcp-Protocol-Version"]="2025-11-25"
+                        self.assertEqual(http.post("/mcp",headers=headers,json={"jsonrpc":"2.0","method":"notifications/initialized"}).status_code,202)
+                        return headers
+                    lh,ph,oh=start(token1),start(token1,True),start(token2)
+                    self.assertEqual(app.client_sessions[lh["Mcp-Session-Id"]],local)
+                    self.assertEqual(app.client_sessions[ph["Mcp-Session-Id"]],public)
+                    self.assertEqual(app.client_sessions[oh["Mcp-Session-Id"]],other)
+                    def call(headers,method="list_windows",**args):
+                        return http.post("/mcp",headers=headers,json={"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":method,"arguments":args}})
+                    r=call(ph,"begin_desktop_session")
+                    self.assertEqual(r.status_code,200)
+                    body=r.text
+                    if body.startswith(("event:","data:")): body=next(x[5:] for x in body.splitlines() if x.startswith("data:"))
+                    task=json.loads(body)["result"]["structuredContent"]["desktop_session"]
+                    self.assertEqual(call(lh,"list_windows",desktop_session=task).status_code,200)
+                    self.assertEqual(call(oh).status_code,200)
+                    aliases=[ctl._session_aliases[h["Mcp-Session-Id"]] for h in (lh,ph,oh)]
+                    self.assertEqual(len(set(aliases)),3)
+                    self.assertTrue(all(a.startswith("client:full-access-oauth-") for a in aliases))
+                    self.assertTrue(all("shared-fixture-bridge" not in a for a in aliases))
+                    wrong=call({**lh,"X-Forwarded-For":"192.0.2.1"})
+                    self.assertEqual(wrong.status_code,404)
+                    # Simulate an already dispatched delegation verifying its caller at write time.
+                    store.set_remote_switch(False)
+                    with self.assertRaises(DesktopAuthorizationError): ctl.verify_client(public)
+                    with self.assertRaises(DesktopAuthorizationError): ctl.verify_client(activation.public_principal())
+                    ctl.verify_client(local)
+                    ctl.verify_client(other)
+                    self.assertEqual(call(ph).status_code,403)
+                    store.set_remote_switch(True,auto_close_hours=8)
+                    with oauth._lock: oauth._revoke_family_locked("family-1")
+                    for item in (local,public):
+                        with self.assertRaises(DesktopAuthorizationError): ctl.verify_client(item)
+                    ctl.verify_client(other)
+                    self.assertEqual(call(lh).status_code,401)
+                    self.assertEqual(call(ph).status_code,401)
+                    oauth.revoke_all_sessions()
+                    with self.assertRaises(DesktopAuthorizationError): ctl.verify_client(other)
+                    self.assertEqual(call(oh).status_code,401)
+                    ctl.verify_client(activation.principal())
+            finally:
+                ctl.shutdown()
 
     def test_bearer_gate_enforces_scopes_switch_audit_and_legacy_compat(self):
         def _req(port: int, method: str, path: str, body: dict | None = None, headers: dict | None = None) -> tuple[int, str]:

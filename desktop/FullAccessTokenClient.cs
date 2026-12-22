@@ -24,6 +24,7 @@ namespace OpenComputerUseDesktop
         public string RemoteReason;
         public double AutoCloseHours = 8.0;
         public int RemoteRemainingSeconds;
+        public bool RemotePermanent;
         public ScopedTokenInfo LocalHttp = new ScopedTokenInfo();
         public ScopedTokenInfo PublicTunnel = new ScopedTokenInfo();
     }
@@ -70,11 +71,12 @@ namespace OpenComputerUseDesktop
             string path = SecretsPath();
             if (!File.Exists(path))
                 return res;
+            byte[] plain = null;
             try
             {
                 byte[] cipher = File.ReadAllBytes(path);
                 if (cipher.Length == 0) return res;
-                byte[] plain = ProtectedData.Unprotect(cipher, null, DataProtectionScope.CurrentUser);
+                plain = ProtectedData.Unprotect(cipher, null, DataProtectionScope.CurrentUser);
                 var dict = new JavaScriptSerializer().DeserializeObject(Encoding.UTF8.GetString(plain)) as Dictionary<string, object>;
                 if (dict != null)
                 {
@@ -84,6 +86,7 @@ namespace OpenComputerUseDesktop
                 }
             }
             catch (Exception) { }
+            finally { if (plain != null) Array.Clear(plain, 0, plain.Length); }
             return res;
         }
 
@@ -92,8 +95,30 @@ namespace OpenComputerUseDesktop
             string dir = AppPaths.GetUserDataDir();
             Directory.CreateDirectory(dir);
             string json = new JavaScriptSerializer().Serialize(tokens);
-            byte[] cipher = ProtectedData.Protect(Utf8NoBom.GetBytes(json), null, DataProtectionScope.CurrentUser);
-            AtomicWriteBytes(SecretsPath(), cipher);
+            byte[] plain = Utf8NoBom.GetBytes(json);
+            try
+            {
+                byte[] cipher = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser);
+                AtomicWriteBytes(SecretsPath(), cipher);
+            }
+            finally { Array.Clear(plain, 0, plain.Length); }
+        }
+
+        // Same byte-range lock as the Python token store. Never hold it while sending an admin request.
+        private static FileStream AcquireMetaLock()
+        {
+            string path = MetaPath() + ".lock";
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+            try
+            {
+                for (int i = 0; ; i++)
+                {
+                    try { stream.Lock(0, 1); return stream; }
+                    catch (IOException) { if (i >= 100) throw; System.Threading.Thread.Sleep(20); }
+                }
+            }
+            catch { stream.Dispose(); throw; }
         }
 
         private static Dictionary<string, object> ReadMetaOffline()
@@ -168,39 +193,52 @@ namespace OpenComputerUseDesktop
             return (Dictionary<string, object>)entryObj;
         }
 
-        internal static FullAccessTokensSnapshot EnsureAndLoadStatus()
+        internal static FullAccessTokensSnapshot EnsureAndLoadStatus(bool ensure = true)
         {
-            var secrets = ReadSecretsOffline();
-            var meta = ReadMetaOffline();
-            bool changed = false;
-            double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            foreach (string scope in new string[] { "local_http", "public_tunnel" })
+            using (AcquireMetaLock())
             {
-                var sm = EnsureScopeMeta(meta, scope);
-                object revObj;
-                bool wasRevoked = sm.TryGetValue("revoked_at", out revObj) && revObj != null;
-                if (string.IsNullOrEmpty(secrets[scope]) && !wasRevoked)
+                var secrets = ReadSecretsOffline();
+                var meta = ReadMetaOffline();
+                // A refresh after an uncertain request is read-only, including token creation.
+                if (!ensure) return ParseSnapshot(meta, secrets);
+                bool changed = false;
+                double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                foreach (string scope in new string[] { "local_http", "public_tunnel" })
                 {
-                    secrets[scope] = NewToken(scope == "local_http" ? "gcu-fal." : "gcu-fap.");
-                    sm["active"] = true;
-                    sm["preview"] = Mask(secrets[scope]);
-                    sm["created_at"] = now;
-                    changed = true;
+                    var sm = EnsureScopeMeta(meta, scope);
+                    object revObj;
+                    bool wasRevoked = sm.TryGetValue("revoked_at", out revObj) && revObj != null;
+                    if (string.IsNullOrEmpty(secrets[scope]) && !wasRevoked)
+                    {
+                        secrets[scope] = NewToken(scope == "local_http" ? "gcu-fal." : "gcu-fap.");
+                        sm["active"] = true;
+                        sm["preview"] = Mask(secrets[scope]);
+                        sm["created_at"] = now;
+                        changed = true;
+                    }
                 }
+                if (changed)
+                {
+                    WriteSecretsOffline(secrets);
+                    WriteMetaOffline(meta);
+                }
+                return ParseSnapshot(meta, secrets);
             }
-            if (changed)
-            {
-                WriteSecretsOffline(secrets);
-                WriteMetaOffline(meta);
-            }
-            return ParseSnapshot(meta, secrets);
         }
 
         internal static string GetActiveToken(string scope)
         {
-            var secrets = ReadSecretsOffline();
-            string val;
-            return secrets.TryGetValue(scope, out val) ? val : null;
+            try
+            {
+                using (AcquireMetaLock())
+                {
+                    var secrets = ReadSecretsOffline();
+                    string val;
+                    return secrets.TryGetValue(scope, out val) ? val : null;
+                }
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
         }
 
         internal static FullAccessTokensSnapshot Rotate(string scope)
@@ -210,24 +248,28 @@ namespace OpenComputerUseDesktop
             {
                 var snap = ParseSnapshotFromApi(adminResp);
                 if (snap != null) return snap;
+                throw new InvalidDataException("Local service response could not be verified; refresh status before retrying.");
             }
-            var secrets = ReadSecretsOffline();
-            var meta = ReadMetaOffline();
-            double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            string[] targets = scope == "both" ? new string[] { "local_http", "public_tunnel" } : new string[] { scope };
-            foreach (string t in targets)
+            using (AcquireMetaLock())
             {
-                string tok = NewToken(t == "local_http" ? "gcu-fal." : "gcu-fap.");
-                secrets[t] = tok;
-                var sm = EnsureScopeMeta(meta, t);
-                sm["active"] = true;
-                sm["preview"] = Mask(tok);
-                sm["rotated_at"] = now;
-                sm["revoked_at"] = null;
+                var secrets = ReadSecretsOffline();
+                var meta = ReadMetaOffline();
+                double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                string[] targets = scope == "both" ? new string[] { "local_http", "public_tunnel" } : new string[] { scope };
+                foreach (string t in targets)
+                {
+                    string tok = NewToken(t == "local_http" ? "gcu-fal." : "gcu-fap.");
+                    secrets[t] = tok;
+                    var sm = EnsureScopeMeta(meta, t);
+                    sm["active"] = true;
+                    sm["preview"] = Mask(tok);
+                    sm["rotated_at"] = now;
+                    sm["revoked_at"] = null;
+                }
+                WriteSecretsOffline(secrets);
+                WriteMetaOffline(meta);
+                return ParseSnapshot(meta, secrets);
             }
-            WriteSecretsOffline(secrets);
-            WriteMetaOffline(meta);
-            return ParseSnapshot(meta, secrets);
         }
 
         internal static FullAccessTokensSnapshot Revoke(string scope)
@@ -237,53 +279,72 @@ namespace OpenComputerUseDesktop
             {
                 var snap = ParseSnapshotFromApi(adminResp);
                 if (snap != null) return snap;
+                throw new InvalidDataException("Local service response could not be verified; refresh status before retrying.");
             }
-            var secrets = ReadSecretsOffline();
-            var meta = ReadMetaOffline();
-            double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            string[] targets = scope == "both" ? new string[] { "local_http", "public_tunnel" } : new string[] { scope };
-            foreach (string t in targets)
+            using (AcquireMetaLock())
             {
-                secrets[t] = null;
-                var sm = EnsureScopeMeta(meta, t);
-                sm["active"] = false;
-                sm["preview"] = "";
-                sm["revoked_at"] = now;
+                var secrets = ReadSecretsOffline();
+                var meta = ReadMetaOffline();
+                double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                string[] targets = scope == "both" ? new string[] { "local_http", "public_tunnel" } : new string[] { scope };
+                foreach (string t in targets)
+                {
+                    secrets[t] = null;
+                    var sm = EnsureScopeMeta(meta, t);
+                    sm["active"] = false;
+                    sm["preview"] = "";
+                    sm["revoked_at"] = now;
+                }
+                WriteSecretsOffline(secrets);
+                WriteMetaOffline(meta);
+                return ParseSnapshot(meta, secrets);
             }
-            WriteSecretsOffline(secrets);
-            WriteMetaOffline(meta);
-            return ParseSnapshot(meta, secrets);
         }
 
-        internal static FullAccessTokensSnapshot SetRemoteSwitch(bool enabled, double autoCloseHours)
+        internal static FullAccessTokensSnapshot SetRemoteSwitch(bool enabled, double autoCloseHours, bool confirmPermanent = false)
         {
-            string body = new JavaScriptSerializer().Serialize(new { enabled = enabled, auto_close_hours = autoCloseHours });
-            var adminResp = TryAdminPost("/_hub/admin/tokens/remote-switch", body);
+            if (double.IsNaN(autoCloseHours) || double.IsInfinity(autoCloseHours) || autoCloseHours < 0 || autoCloseHours > 720)
+                throw new ArgumentOutOfRangeException("autoCloseHours");
+            bool permanent = autoCloseHours == 0;
+            if (enabled && permanent && !confirmPermanent)
+                throw new InvalidOperationException("Permanent remote access requires explicit confirmation.");
+            string body = new JavaScriptSerializer().Serialize(new { enabled = enabled, auto_close_hours = autoCloseHours, confirm_permanent = confirmPermanent });
+            var adminResp = TryAdminPost("/_hub/admin/tokens/remote-switch", body, true);
             if (adminResp != null)
             {
                 var snap = ParseSnapshotFromApi(adminResp);
                 if (snap != null) return snap;
+                throw new InvalidDataException("Local service response could not be verified; refresh status before retrying.");
             }
-            var secrets = ReadSecretsOffline();
-            var meta = ReadMetaOffline();
-            double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            meta["auto_close_hours"] = autoCloseHours;
-            meta["remote_enabled"] = enabled;
-            if (enabled)
+            using (AcquireMetaLock())
             {
-                meta["remote_enabled_at"] = now;
-                meta["remote_expires_at"] = now + autoCloseHours * 3600.0;
+                var secrets = ReadSecretsOffline();
+                var meta = ReadMetaOffline();
+                double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                meta["auto_close_hours"] = autoCloseHours;
+                meta["remote_enabled"] = enabled;
+                // Match the online store: every explicit switch change revokes
+                // pending public requests from the old authorization epoch.
+                meta["remote_generation"] = Guid.NewGuid().ToString("N");
+                meta["remote_auto_close_mode"] = permanent ? "permanent" : "timed";
+                meta["remote_permanent_confirmed"] = enabled && permanent;
                 meta["remote_auto_closed_at"] = null;
+                if (enabled)
+                {
+                    meta["remote_enabled_at"] = now;
+                    meta["remote_expires_at"] = permanent ? (object)null : now + autoCloseHours * 3600.0;
+                    meta["remote_auto_closed_at"] = null;
+                }
+                else
+                {
+                    meta["remote_expires_at"] = null;
+                }
+                WriteMetaOffline(meta);
+                return ParseSnapshot(meta, secrets);
             }
-            else
-            {
-                meta["remote_expires_at"] = null;
-            }
-            WriteMetaOffline(meta);
-            return ParseSnapshot(meta, secrets);
         }
 
-        private static string TryAdminPost(string path, string jsonBody)
+        private static string TryAdminPost(string path, string jsonBody, bool rejectHttpErrors = false)
         {
             try
             {
@@ -294,13 +355,15 @@ namespace OpenComputerUseDesktop
                     return null;
                 var rt = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(rtPath, Encoding.UTF8)) as Dictionary<string, object>;
                 if (rt == null || !rt.ContainsKey("port") || !rt.ContainsKey("local_token"))
-                    return null;
+                    throw new InvalidDataException("Invalid local service runtime metadata.");
                 int port = Convert.ToInt32(rt["port"]);
                 string tok = rt["local_token"] as string;
-                if (port <= 0 || string.IsNullOrEmpty(tok))
-                    return null;
+                if (port <= 0 || port > 65535 || string.IsNullOrEmpty(tok))
+                    throw new InvalidDataException("Invalid local service endpoint.");
 
                 var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + path);
+                req.Proxy = null;
+                req.AllowAutoRedirect = false;
                 req.Method = "POST";
                 req.ContentType = "application/json";
                 req.Headers["Authorization"] = "Bearer " + tok;
@@ -313,7 +376,15 @@ namespace OpenComputerUseDesktop
                 using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
                     return r.ReadToEnd();
             }
-            catch (Exception) { return null; }
+            catch (WebException ex)
+            {
+                // Only an explicit TCP refusal proves the request did not reach the hub.
+                // Timeouts, responses and possible partial sends must never trigger an offline overwrite.
+                var socket = ex.InnerException as System.Net.Sockets.SocketException;
+                if (ex.Status == WebExceptionStatus.ConnectFailure && socket != null &&
+                    socket.SocketErrorCode == System.Net.Sockets.SocketError.ConnectionRefused) return null;
+                throw;
+            }
         }
 
         private static FullAccessTokensSnapshot ParseSnapshotFromApi(string json)
@@ -342,23 +413,24 @@ namespace OpenComputerUseDesktop
             double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             double? expiresAt = null;
             if (meta.TryGetValue("remote_expires_at", out v) && v != null) expiresAt = Convert.ToDouble(v);
-            if (snap.RemoteEnabled && expiresAt.HasValue && now < expiresAt.Value)
+            object mode, confirmed;
+            snap.RemotePermanent = snap.AutoCloseHours == 0 && !expiresAt.HasValue &&
+                meta.TryGetValue("remote_auto_close_mode", out mode) && Equals(mode, "permanent") &&
+                meta.TryGetValue("remote_permanent_confirmed", out confirmed) && Equals(confirmed, true);
+            if (snap.RemoteEnabled && snap.RemotePermanent)
+                snap.RemoteAllowed = true;
+            else if (snap.RemoteEnabled && snap.AutoCloseHours > 0 && expiresAt.HasValue && now < expiresAt.Value)
             {
                 snap.RemoteAllowed = true;
                 snap.RemoteRemainingSeconds = (int)Math.Max(0, expiresAt.Value - now);
             }
-            else if (meta.TryGetValue("remote_allowed", out v) && v is bool)
-            {
-                snap.RemoteAllowed = (bool)v;
-                if (meta.TryGetValue("remote_remaining_s", out v) && v != null)
-                    snap.RemoteRemainingSeconds = Convert.ToInt32(v);
-            }
             else if (snap.RemoteEnabled && expiresAt.HasValue && now >= expiresAt.Value)
             {
                 snap.RemoteEnabled = false;
-                snap.RemoteAllowed = false;
                 snap.RemoteReason = "remote_access_expired";
             }
+            else
+                snap.RemoteEnabled = false;
 
             snap.LocalHttp = ParseScope(meta, "local_http", secrets);
             snap.PublicTunnel = ParseScope(meta, "public_tunnel", secrets);

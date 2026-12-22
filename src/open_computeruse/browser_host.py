@@ -223,6 +223,12 @@ class _StubBrowser:
         self.upstream_proxy = upstream_proxy
         self._running = False
         self.verified = False
+        self.url = "about:blank"
+        self.epoch = 0
+
+    def authorization_context(self):
+        from .browser import browser_origin
+        return {"origin": browser_origin(self.url), "epoch": self.epoch}
 
     @property
     def running(self) -> bool:
@@ -244,6 +250,8 @@ class _StubBrowser:
     def navigate(self, url: str) -> dict[str, str]:
         if not self._running:
             raise BrowserError("The isolated browser is not running.", code="browser_not_running")
+        self.url = url
+        self.epoch += 1
         return {"url": url, "title": "stub"}
 
     def text_matches(self, text: str, appear: bool, timeout_ms: int) -> bool:

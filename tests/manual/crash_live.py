@@ -12,7 +12,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from text_bar_live import enable_per_monitor_dpi, fixture, hub, until
+from text_bar_live import enable_per_monitor_dpi, fixture, hub, until, pin_fixture
 
 
 def server(folder):
@@ -34,7 +34,7 @@ def crash(folder, hwnd):
                 return json.loads(conn.getresponse().read())
 
         task = secrets.token_hex(16)
-        result = request("observe", task, hwnd=hwnd, pixels=False)
+        result = request("observe_pinned", task, hwnd=hwnd, pixels=False, target_identity=pin_fixture(hwnd))
         ref = next(el["element_ref"] for el in result["view"]["controls"] if el["name"] == "Increment")
         proposal = dict(snapshot=result["snapshot"], candidate=json.dumps({"element_ref": ref}))
         events = folder / "events"

@@ -1,0 +1,82 @@
+{
+  "name": "dsh-sidekick",
+  "version": "3.8.0",
+  "description": "dsh-Sidekick: optional DSH native planning, local SenseVoice and OCU installation guide (Windows)",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./client": "./client.js"
+  },
+  "files": [
+    "index.mjs",
+    "bridge.mjs",
+    "discovery.mjs",
+    "acl.ps1",
+    "README.md",
+    "cordis.patch.yml",
+    "LICENSE",
+    "ocu-install.psm1",
+    "install-ocu.ps1",
+    "locale/*.json",
+    "setup.mjs",
+    "Install-OCU.cmd",
+    "client.js"
+  ],
+  "engines": {
+    "node": ">=22",
+    "dsh": "0.1.7-alpha.1 || 0.3.0-rc.3"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-llm": "0.1.7-alpha.1 || 0.3.0-rc.3",
+    "@deepseek-ai/dsh-agent-default-model": "0.1.7-alpha.1 || 0.3.0-rc.3",
+    "@deepseek-ai/dsh": "0.1.7-alpha.1 || 0.3.0-rc.3"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "license": "SEE LICENSE IN LICENSE",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-llm": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-agent-default-model": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh": {
+      "optional": true
+    }
+  },
+  "bin": {
+    "dsh-sidekick-setup": "./setup.mjs"
+  },
+  "homepage": "https://github.com/Sakura-0311/open-computeruse",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Sakura-0311/open-computeruse.git",
+    "directory": "dsh_host"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "open-computeruse",
+    "sidekick",
+    "computer-use"
+  ]
+}

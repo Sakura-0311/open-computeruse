@@ -186,6 +186,8 @@ namespace OpenComputerUseDesktop
         internal static void Apply(Window window, Window owner, string title)
         {
             window.Resources.MergedDictionaries.Add(Shared);
+            DesignSystem.Apply(window);
+            DesignSystem.NormalizeForm(window.Content as DependencyObject);
             WindowChrome.SetWindowChrome(window, new WindowChrome
             {
                 CaptionHeight = 0,
@@ -211,21 +213,25 @@ namespace OpenComputerUseDesktop
             AutomationProperties.SetName(close, I18n.T("app.close"));
             close.Click += delegate { window.Close(); };
 
-            var header = new Grid { Height = 46 };
+            var header = new Grid { MinHeight = 56, Margin = new Thickness(24, 0, 0, 1) };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var brand = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var brand = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            brand.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            brand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             brand.Children.Add(BrandMark());
             var caption = new TextBlock
             {
                 Text = title,
-                FontSize = 14,
+                FontSize = 15,
+                TextWrapping = TextWrapping.Wrap,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Paint.Brush("#1E322B"),
                 Margin = new Thickness(10, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
             };
+            Grid.SetColumn(caption, 1);
             brand.Children.Add(caption);
             header.Children.Add(brand);
 

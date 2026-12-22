@@ -40,6 +40,7 @@ class IsolatedBrowserFlowTests(TestCase):
         self.browser.start.side_effect = self.start_fixture
         self.browser.close.side_effect = self.close_fixture
         self.browser.navigate.return_value = {"url": URL}
+        self.browser.authorization_context.return_value = {"origin": "https://example.com", "epoch": 0}
         self.browser.watchdog_result.return_value = []
         self.browser.snapshot.return_value = SNAPSHOT
         policy_browser = IsolatedBrowser(["example.com"])
@@ -231,7 +232,7 @@ class IsolatedBrowserFlowTests(TestCase):
         url = {"http": "http://example.com/", "domain": "https://outside.example/"}.get(gate, URL)
 
         def deny_navigation(_action, target, _details, **_kwargs):
-            if target != "example.com":
+            if target != "Browser isolated https://example.com":
                 return
             if gate == "approval":
                 raise ActionRejected("navigation declined")

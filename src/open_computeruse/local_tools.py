@@ -15,6 +15,7 @@ import re
 import stat
 from tempfile import NamedTemporaryFile
 
+from .scope_prompt import PromptText
 from .desktop import ActionRejected, Desktop
 from .policy_loader import PolicyError, _expand, _resolved_roots, load_policy, redact_text, validate_path
 from .powershell_sandbox import SandboxError, run_fixed_diagnostic
@@ -102,6 +103,9 @@ def explorer_relative_path(value: str, scope: WorkspaceScope, *, directory: bool
     _require_local_unredirected(candidate)
     if validate_path(candidate) != candidate or (directory and not candidate.is_dir()):
         raise ValueError("The Explorer context path changed.")
+    from .state_migration import migration_artifact_path
+    if migration_artifact_path(candidate):
+        raise ValueError("The Explorer context path is protected.")
     return candidate.relative_to(scope.root)
 
 
@@ -141,7 +145,8 @@ class WorkspaceFiles:
                         or root.is_relative_to(state_directory) or state_directory.is_relative_to(root)
                         or root not in allowed):
                     raise PolicyError("The named mount does not have the required policy scope.")
-            if root.resolve(strict=False) != root or any(root.is_relative_to(path) for path in denied):
+            from .state_migration import migration_artifact_path
+            if migration_artifact_path(root) or root.resolve(strict=False) != root or any(root.is_relative_to(path) for path in denied):
                 raise PolicyError("The workspace has been redirected or denied.")
             if mount is None:
                 root.mkdir(exist_ok=True)
@@ -155,7 +160,8 @@ class WorkspaceFiles:
         if not SAFE_NAME.fullmatch(name) or os.path.isreserved(name):
             raise ActionRejected("Use a plain, non-reserved filename within the V2 workspace.")
         path = scope.root / name
-        if any(path.is_relative_to(denied) for denied in scope.denied):
+        from .state_migration import migration_artifact_path
+        if migration_artifact_path(path) or any(path.is_relative_to(denied) for denied in scope.denied):
             raise ActionRejected("The requested file is in a hard-denied workspace location.")
         try:
             info = path.lstat()
@@ -185,7 +191,7 @@ class WorkspaceFiles:
                 return {"status": "unavailable"}
             grant = self.desktop._grant(lease)
             self.desktop.authorize_mcp_action(
-                grant.desktop_session, "workspace_read", "读取资源管理器目录", mount, "读取已授权挂载内的活动目录和选中文件名",
+                grant.desktop_session, "workspace_read", "读取资源管理器目录", mount, PromptText("读取已授权挂载内的活动目录和选中文件名"),
                 scoped_to=("mount", mount, "explorer_context"),
                 boundary=str(self._root(mount).root) if self.desktop.scopes.enabled is True else "",
             )
@@ -228,7 +234,7 @@ class WorkspaceFiles:
         if mount is not None or self.desktop.scopes.enabled is True:
             self._root(mount)
             desktop_session = self.desktop.authorize_mcp_action(
-                desktop_session, "workspace_read", "列出工作区文件", mount or "V2 文件区", "列出已配置目录中的文件名",
+                desktop_session, "workspace_read", "列出工作区文件", mount or PromptText("V2 文件区"), PromptText("列出已配置目录中的文件名"),
                 scoped_to=("mount", mount, "list"),
                 boundary=str(self._root(mount).root) if self.desktop.scopes.enabled is True else "",
             )
@@ -249,7 +255,7 @@ class WorkspaceFiles:
         self.desktop.require_scope("filesystem")
         self._path(name, self._root(mount))
         desktop_session = self.desktop.authorize_mcp_action(
-            desktop_session, "workspace_read", "读取文件", mount or "V2 文件区", name,
+            desktop_session, "workspace_read", "读取文件", mount or PromptText("V2 文件区"), name,
             scoped_to=("mount", mount, "read", name) if mount is not None else None,
             boundary=str(self._root(mount).root) if self.desktop.scopes.enabled is True else "",
         )
@@ -269,8 +275,8 @@ class WorkspaceFiles:
         self._path(name, self._root(mount, write=True))
         encoded = text.encode("utf-8")
         desktop_session = self.desktop.authorize_mcp_action(
-            desktop_session, "workspace_create", "创建文本文件", mount or "V2 文件区",
-            f"{name} · {len(text)} 字符 · 不覆盖",
+            desktop_session, "workspace_create", "创建文本文件", mount or PromptText("V2 文件区"),
+            PromptText("{name} · {count} 字符 · 不覆盖", name=name, count=len(text)),
             scoped_to=(mount or "", name, sha256(encoded).hexdigest()) if self.scoped_approval or mount else None,
             boundary=str(self._root(mount).root) if self.desktop.scopes.enabled is True else "",
         )
@@ -355,7 +361,7 @@ class WorkspaceFiles:
         self._path(name, root)
         self._path(destination, root)
         desktop_session = self.desktop.authorize_mcp_action(
-            desktop_session, "workspace_move", "移动文件", mount or "V2 文件区", f"{name} → {destination} · 不覆盖",
+            desktop_session, "workspace_move", "移动文件", mount or PromptText("V2 文件区"), PromptText("{name} → {destination} · 不覆盖", name=name, destination=destination),
             scoped_to=("mount", mount, "move", name, destination) if mount is not None else None,
             boundary=str(self._root(mount).root) if self.desktop.scopes.enabled is True else "",
         )
@@ -436,14 +442,18 @@ def powershell(desktop: Desktop, operation: str, enabled: bool, desktop_session:
         return {"operation": operation, "value": value, "engine": "win32", "desktop_session": desktop_session}
     elif operation in PS_COMMANDS and pid is None and service is None:
         statement = PS_COMMANDS[operation]
+        runner = Path(__file__).with_name("powershell_diagnostics.ps1")
+        source = f"& {{\n{runner.read_text(encoding='utf-8')}\n}} -Operation {operation}"
+        # Bind the grant to the exact script and constant input that will run.
+        # No caller-supplied code or params reach this branch.
+        digest = sha256(source.encode("utf-8") + b"\0" + statement.encode("ascii")).hexdigest()
         desktop_session = desktop.authorize_mcp_action(
             desktop_session, "powershell_diagnostics", "运行只读 PowerShell 诊断", "Windows PowerShell", operation,
             scoped_to=("fixed-diagnostic", operation) if scoped_approval else None,
+            boundary=f"fixed-diagnostic:{operation}:{digest}",
         )
     else:
         raise ActionRejected("Only the fixed PowerShell diagnostics and their typed parameters are supported.")
-    runner = Path(__file__).with_name("powershell_diagnostics.ps1")
-    source = f"& {{\n{runner.read_text(encoding='utf-8')}\n}} -Operation {operation}"
     try:
         status, output = run_fixed_diagnostic(source, statement.encode("ascii"), cancelled=desktop._approval_interrupted)
     except SandboxError as error:

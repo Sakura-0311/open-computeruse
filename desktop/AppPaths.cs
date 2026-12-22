@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Threading;
+using System.Security.Cryptography;
 using System.Web.Script.Serialization;
 
 namespace OpenComputerUseDesktop
@@ -19,6 +21,7 @@ namespace OpenComputerUseDesktop
 
         private static readonly object SyncRoot = new object();
         private static string cachedUserDataDir;
+        private static string cachedFullAccessDir;
         private static string lastMigrationWarning;
 
         internal static string LastMigrationWarning
@@ -48,9 +51,10 @@ namespace OpenComputerUseDesktop
                 if (!string.IsNullOrEmpty(cachedUserDataDir))
                     return cachedUserDataDir;
                 string warning;
-                cachedUserDataDir = ResolveAndMigrateStateDir(DefaultLocalAppData(), out warning);
+                string result = ResolveAndMigrateStateDir(DefaultLocalAppData(), out warning);
+                if (warning == null) cachedUserDataDir = result;
                 lastMigrationWarning = warning;
-                return cachedUserDataDir;
+                return result;
             }
         }
 
@@ -59,76 +63,120 @@ namespace OpenComputerUseDesktop
             return Path.Combine(DefaultLocalAppData(), LegacyAppDirName);
         }
 
+        internal static string GetFullAccessDataDir()
+        {
+            lock (SyncRoot)
+            {
+                string warning;
+                if (cachedFullAccessDir == null)
+                {
+                    string result = ResolveAndMigrateFullAccessStateDir(DefaultLocalAppData(), out warning);
+                    if (warning == null) cachedFullAccessDir = result;
+                    else lastMigrationWarning = warning;
+                    return result;
+                }
+                return cachedFullAccessDir;
+            }
+        }
+
         internal static string ResolveAndMigrateStateDir(string baseDir, out string warning)
         {
+            return ResolvePair(baseDir, NewAppDirName, LegacyAppDirName, false, out warning);
+        }
+
+        internal static string ResolveAndMigrateFullAccessStateDir(string baseDir, out string warning)
+        {
+            return ResolvePair(baseDir, "OpenComputerUse-FullAccess", "GeminiComputerUse-FullAccess", true, out warning);
+        }
+
+        private static string MigrationMutexName(string newDir)
+        {
+            var normalized = new StringBuilder();
+            foreach (char c in newDir)
+                normalized.Append(c >= 'a' && c <= 'z' ? (char)(c - 'a' + 'A') : c);
+            using (var sha = SHA256.Create())
+            {
+                string key = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(normalized.ToString())))
+                    .Replace("-", "").ToLowerInvariant().Substring(0, 32);
+                return @"Local\OCUStateMigration_" + key;
+            }
+        }
+
+        private static string ResolvePair(string baseDir, string newName, string legacyName, bool fullAccess, out string warning)
+        {
             warning = null;
-            if (string.IsNullOrEmpty(baseDir))
-                baseDir = DefaultLocalAppData();
-
-            string newDir = Path.Combine(baseDir, NewAppDirName);
-            string legacyDir = Path.Combine(baseDir, LegacyAppDirName);
+            if (string.IsNullOrEmpty(baseDir)) baseDir = DefaultLocalAppData();
+            baseDir = Path.GetFullPath(baseDir);
+            string newDir = Path.Combine(baseDir, newName);
+            string legacyDir = Path.Combine(baseDir, legacyName);
             string markerPath = Path.Combine(newDir, MigrationMarkerFile);
-
-            if (File.Exists(markerPath) || DirectoryHasEntries(newDir))
-                return newDir;
-
-            if (!Directory.Exists(legacyDir))
+            Directory.CreateDirectory(baseDir);
+            using (var mutex = new Mutex(false, MigrationMutexName(newDir)))
             {
-                try { Directory.CreateDirectory(newDir); } catch (Exception) { }
-                return newDir;
-            }
-
-            string stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
-            string backupDir = Path.Combine(baseDir, LegacyAppDirName + ".migration-backup-" + stamp);
-            string stagingDir = Path.Combine(baseDir, NewAppDirName + ".migrating-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-            bool promoted = false;
-
-            try
-            {
-                // 1. Backup legacy state directory first.
-                CopyDirectoryVerified(legacyDir, backupDir);
-
-                // 2. Copy to staging and verify file sizes.
-                int fileCount = CopyDirectoryVerified(legacyDir, stagingDir);
-
-                // 3. Remove empty placeholder if present, then promote staging.
-                if (Directory.Exists(newDir) && !DirectoryHasEntries(newDir))
-                    Directory.Delete(newDir, false);
-                if (Directory.Exists(newDir))
+                bool locked = false;
+                try
                 {
-                    TryDeleteDir(stagingDir);
-                    return newDir;
+                    try { locked = mutex.WaitOne(TimeSpan.FromSeconds(60)); }
+                    catch (AbandonedMutexException) { locked = true; }
+                    if (!locked) throw new TimeoutException("State migration lock timed out");
+                    if (IsRedirected(newDir) || IsRedirected(legacyDir))
+                        throw new IOException("State migration refuses redirected directories");
+                    if (File.Exists(markerPath)) return newDir;
+                    if (!Directory.Exists(legacyDir))
+                    {
+                        Directory.CreateDirectory(newDir);
+                        return newDir;
+                    }
+                    string stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss") + "-" + Guid.NewGuid().ToString("N");
+                    string backupDir = Path.Combine(baseDir, legacyName + ".migration-backup-" + stamp);
+                    string stagingDir = Path.Combine(baseDir, newName + ".migrating-" + Guid.NewGuid().ToString("N"));
+                    try
+                    {
+                        CopyDirectoryVerified(legacyDir, backupDir, fullAccess);
+                        int fileCount = CopyDirectoryVerified(legacyDir, stagingDir, fullAccess);
+                        if (!Directory.Exists(newDir))
+                            Directory.Move(stagingDir, newDir);
+                        else
+                            fileCount = MergeMissing(stagingDir, newDir);
+                        var marker = new System.Collections.Generic.Dictionary<string, object>
+                        {
+                            { "schema_version", 1 }, { "source", legacyDir }, { "backup", backupDir },
+                            { "migrated_at", DateTimeOffset.UtcNow.ToUnixTimeSeconds() }, { "file_count", fileCount }
+                        };
+                        string tmpMarker = Path.Combine(newDir, "." + MigrationMarkerFile + "." + Guid.NewGuid().ToString("N") + ".tmp");
+                        File.WriteAllText(tmpMarker, new JavaScriptSerializer().Serialize(marker), new UTF8Encoding(false));
+                        File.Move(tmpMarker, markerPath);
+                        return newDir;
+                    }
+                    catch (Exception ex)
+                    {
+                        warning = "State migration failed; retained existing state directory: " + ex.GetType().Name;
+                        return Directory.Exists(newDir) ? newDir : legacyDir;
+                    }
+                    finally { TryDeleteDir(stagingDir); }
                 }
-
-                Directory.Move(stagingDir, newDir);
-                promoted = true;
-
-                var marker = new System.Collections.Generic.Dictionary<string, object>
-                {
-                    { "schema_version", 1 },
-                    { "source", legacyDir },
-                    { "backup", backupDir },
-                    { "migrated_at", DateTimeOffset.UtcNow.ToUnixTimeSeconds() },
-                    { "file_count", fileCount }
-                };
-                string json = new JavaScriptSerializer().Serialize(marker);
-                string tmpMarker = Path.Combine(newDir, "." + MigrationMarkerFile + ".tmp");
-                File.WriteAllText(tmpMarker, json, new UTF8Encoding(false));
-                if (File.Exists(markerPath))
-                    File.Replace(tmpMarker, markerPath, null);
-                else
-                    File.Move(tmpMarker, markerPath);
-
-                return newDir;
+                finally { if (locked) mutex.ReleaseMutex(); }
             }
-            catch (Exception ex)
+        }
+
+        internal static string FindProjectRoot(string baseDirectory, string documents, string projectName)
+        {
+            var folder = new DirectoryInfo(baseDirectory);
+            for (int depth = 0; folder != null && depth < 5; depth++, folder = folder.Parent)
+                if (IsProject(folder.FullName)) return folder.FullName;
+            if (!string.IsNullOrEmpty(documents))
             {
-                TryDeleteDir(stagingDir);
-                if (promoted)
-                    TryDeleteDir(newDir);
-                warning = "状态目录从 " + LegacyAppDirName + " 迁移到 " + NewAppDirName + " 失败，已回滚并继续使用旧目录：" + ex.Message;
-                return legacyDir;
+                var fallback = Path.Combine(documents, "ChatGPT", projectName);
+                if (IsProject(fallback)) return fallback;
             }
+            return null;
+        }
+
+        private static bool IsProject(string directory)
+        {
+            return Directory.Exists(directory) &&
+                File.Exists(Path.Combine(directory, "start-public.py")) &&
+                File.Exists(Path.Combine(directory, "src", "open_computeruse", "__main__.py"));
         }
 
         internal static string ResolveDesktopExe(string rootDir)
@@ -144,49 +192,65 @@ namespace OpenComputerUseDesktop
             return null;
         }
 
-        private static bool DirectoryHasEntries(string dir)
+        private static bool IsRedirected(string path)
         {
-            if (!Directory.Exists(dir))
-                return false;
-            try
-            {
-                string[] files = Directory.GetFiles(dir);
-                if (files.Length > 0) return true;
-                string[] dirs = Directory.GetDirectories(dir);
-                return dirs.Length > 0;
-            }
-            catch (Exception)
-            {
-                return false;
-            }
+            try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
         }
 
-        private static int CopyDirectoryVerified(string srcDir, string dstDir)
+        private static bool Eligible(string path, bool fullRoot)
+        {
+            if (IsRedirected(path)) return false;
+            string leaf = Path.GetFileName(path);
+            string lower = leaf.ToLowerInvariant();
+            if (lower.EndsWith(".tmp") || lower.EndsWith(".lock") || lower.StartsWith(".tmp") ||
+                lower == MigrationMarkerFile) return false;
+            return !fullRoot || leaf == "tabs.toml" || leaf == "ego-backend.json" || leaf == "tab-native";
+        }
+
+        private static int CopyDirectoryVerified(string srcDir, string dstDir, bool fullRoot, bool native = false)
         {
             Directory.CreateDirectory(dstDir);
             int count = 0;
-            string[] files = Directory.GetFiles(srcDir);
-            for (int i = 0; i < files.Length; i++)
+            foreach (string file in Directory.GetFiles(srcDir))
             {
-                string file = files[i];
-                string leaf = Path.GetFileName(file);
-                string lower = leaf.ToLowerInvariant();
-                if (lower.EndsWith(".tmp") || lower.EndsWith(".lock") || lower == "hub-boot.lock")
-                    continue;
-                string dst = Path.Combine(dstDir, leaf);
-                File.Copy(file, dst, true);
-                var srcInfo = new FileInfo(file);
-                var dstInfo = new FileInfo(dst);
-                if (!dstInfo.Exists || dstInfo.Length != srcInfo.Length)
-                    throw new IOException("迁移校验失败：" + leaf + " 大小不一致。");
+                if (!Eligible(file, fullRoot)) continue;
+                string leaf = Path.GetFileName(file).ToLowerInvariant();
+                if (native && (leaf == "host.json" || leaf == "instance.json" || leaf.EndsWith(".exe") || leaf.StartsWith("connected-"))) continue;
+                string dst = Path.Combine(dstDir, Path.GetFileName(file));
+                File.Copy(file, dst, false);
+                if (new FileInfo(dst).Length != new FileInfo(file).Length)
+                    throw new IOException("State migration file verification failed");
                 count++;
             }
-            string[] dirs = Directory.GetDirectories(srcDir);
-            for (int i = 0; i < dirs.Length; i++)
+            foreach (string sub in Directory.GetDirectories(srcDir))
             {
-                string sub = dirs[i];
-                string leaf = Path.GetFileName(sub);
-                count += CopyDirectoryVerified(sub, Path.Combine(dstDir, leaf));
+                if (!Eligible(sub, fullRoot)) continue;
+                count += CopyDirectoryVerified(sub, Path.Combine(dstDir, Path.GetFileName(sub)), false,
+                    native || (fullRoot && Path.GetFileName(sub) == "tab-native"));
+            }
+            return count;
+        }
+
+        private static int MergeMissing(string srcDir, string dstDir)
+        {
+            if (IsRedirected(dstDir) || !Directory.Exists(dstDir))
+                throw new IOException("State migration destination is not a plain directory");
+            int count = 0;
+            foreach (string file in Directory.GetFiles(srcDir))
+            {
+                string dst = Path.Combine(dstDir, Path.GetFileName(file));
+                if (IsRedirected(dst) || File.Exists(dst) || Directory.Exists(dst)) continue;
+                try { File.Move(file, dst); count++; }
+                catch (IOException) { if (!File.Exists(dst) && !Directory.Exists(dst)) throw; }
+            }
+            foreach (string sub in Directory.GetDirectories(srcDir))
+            {
+                string dst = Path.Combine(dstDir, Path.GetFileName(sub));
+                if (IsRedirected(dst) || File.Exists(dst)) continue;
+                Directory.CreateDirectory(dst);
+                count += MergeMissing(sub, dst);
             }
             return count;
         }

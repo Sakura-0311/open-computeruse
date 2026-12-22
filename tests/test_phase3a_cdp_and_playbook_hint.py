@@ -74,6 +74,18 @@ def _make_fake_cdp_environment(pages_spec: list[tuple[str, str]]):
         pg.keyboard = MagicMock()
         pg.mouse = MagicMock()
         pg.screenshot.return_value = RichUIAObserver().png
+        session = MagicMock()
+        def cdp(method, params=None):
+            if method == "DOM.resolveNode":
+                return {"object": {"objectId": str(params["backendNodeId"])}}
+            if method == "DOM.describeNode":
+                return {"node": {"backendNodeId": int(params["objectId"])}}
+            if method == "Runtime.callFunctionOn":
+                return {"result": {"value": True}}
+            return {}
+        session.send.side_effect = cdp
+        pg.context.new_cdp_session.return_value = session
+        pg.get_by_role.return_value.count.return_value = 1
         pg.get_by_role.return_value.first.click.return_value = None
         pg.get_by_role.return_value.first.fill.return_value = None
         pg.goto.side_effect = lambda u, **_kw: setattr(pg, "url", u)
@@ -156,7 +168,8 @@ def test_cdp_tab_routing_skips_internal_pages_and_checks_allowed_hosts() -> None
         # 1. Exact tab_hint match
         cdp1 = CdpAttachedBrowser(allowed_hosts=["example.com"])
         info1 = cdp1.connect("http://127.0.0.1:9222", tab_hint="Settings")
-        assert info1["url"] == "https://example.com/settings"
+        assert info1 == {"connected": True}
+        assert cdp1.authorization_context()["origin"] == "https://example.com"
         cdp1.close()
 
         # 2. 0 match -> TAB_NOT_FOUND
@@ -166,7 +179,7 @@ def test_cdp_tab_routing_skips_internal_pages_and_checks_allowed_hosts() -> None
             raise AssertionError("Expected TAB_NOT_FOUND")
         except BrowserError as err:
             assert err.code == "TAB_NOT_FOUND"
-            assert "Portal Home" in str(err)
+            assert "Portal Home" not in str(err)
 
         # 3. Multiple matches -> AMBIGUOUS_TAB
         cdp3 = CdpAttachedBrowser(allowed_hosts=["example.com"])
@@ -179,7 +192,8 @@ def test_cdp_tab_routing_skips_internal_pages_and_checks_allowed_hosts() -> None
         # 4. No tab_hint skips internal devtools:// / chrome:// pages and picks last real tab
         cdp4 = CdpAttachedBrowser(allowed_hosts=["example.com"])
         info4 = cdp4.connect("http://127.0.0.1:9222")
-        assert info4["url"] == "https://example.com/settings"
+        assert info4 == {"connected": True}
+        assert cdp4.authorization_context()["origin"] == "https://example.com"
         cdp4.close()
 
         # 5. Existing tab domain blocked by allowed_hosts even without goto
@@ -207,7 +221,7 @@ def test_cdp_attach_batch_password_esc_and_non_destructive_disconnect() -> None:
         self._snapshots[snap["snapshot_id"]] = _SnapshotState(
             snapshot_id=snap["snapshot_id"],
             url=snap["url"],
-            epoch=0,
+            epoch=self._page_epoch,
             created=time.monotonic(),
             refs={
                 el["element_ref"]: _ElementRef(
@@ -239,7 +253,6 @@ def test_cdp_attach_batch_password_esc_and_non_destructive_disconnect() -> None:
                         tab_hint="Work Tab",
                         steps=[
                             {"action": "fill", "text": "Query", "value": "cdp test"},
-                            {"action": "press", "key": "Enter"},
                             {"action": "click", "text": "Submit"},
                         ],
                     )
@@ -248,6 +261,12 @@ def test_cdp_attach_batch_password_esc_and_non_destructive_disconnect() -> None:
                 assert "PAGE:Work Tab|https://example.com/app" in res["dom_dsl"]
                 assert "b3|inp|Password|[REDACTED]" in res["dom_dsl"]
 
+                # Unbound CDP keyboard events remain denied after explicit confirmation.
+                with fixture_approvals():
+                    key_res = client.tool("browser_batch", desktop_session=res["desktop_session"], mode="cdp_attach",
+                                          steps=[{"action": "press", "key":"Enter"}])
+                assert key_res["ok"] is False and key_res["stop_reason"]["code"] == "browser_target_unbound"
+                fake_pages[0].keyboard.press.assert_not_called()
                 # Password input blocked with Fail-Fast
                 with fixture_approvals():
                     pwd_res = client.tool(

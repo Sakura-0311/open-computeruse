@@ -44,6 +44,7 @@ namespace OpenComputerUseDesktop
         public string Evidence { get; set; }
         public string Screenshot { get; set; }
         public bool Rescued { get; set; }
+        public Dictionary<string, double> TimingMs { get; set; }
 
         public ReplayStepEntry()
         {
@@ -55,6 +56,37 @@ namespace OpenComputerUseDesktop
             Evidence = "";
             Screenshot = "";
             Rescued = false;
+            TimingMs = new Dictionary<string, double>();
+        }
+    }
+
+    // A detached numeric timing frame, never included in the model's prompt history.
+    internal sealed class SidekickAttemptTiming
+    {
+        private Dictionary<string, double> backend = new Dictionary<string, double>();
+        private readonly Dictionary<string, double> client = new Dictionary<string, double>();
+
+        internal void Backend(Dictionary<string, object> data)
+        {
+            // A backend reply contains the complete numeric snapshot. Omission is meaningful:
+            // if an approval remains open on a later retry, its cumulative net/wait metrics
+            // are unknown. Never keep the earlier partial number or accept client-only keys.
+            backend = SidekickReplayStore.StepTiming(data, false, -1, -1, -1);
+        }
+
+        internal void Add(string key, double elapsed)
+        {
+            if (!SidekickReplayStore.IsClientTimingKey(key) || !SidekickReplayStore.ValidTiming(elapsed)) return;
+            double previous;
+            double total = (client.TryGetValue(key, out previous) ? previous : 0) + elapsed;
+            if (SidekickReplayStore.ValidTiming(total)) client[key] = total;
+        }
+
+        internal Dictionary<string, double> Snapshot()
+        {
+            var result = new Dictionary<string, double>(backend);
+            foreach (var item in client) result[item.Key] = item.Value;
+            return result;
         }
     }
 
@@ -111,7 +143,7 @@ namespace OpenComputerUseDesktop
                 var meta = new ReplayTaskMeta
                 {
                     TaskId = taskId,
-                    Goal = SubtitleSanitizer.Sanitize(goal ?? "", 200),
+                    Goal = CapsuleText.Safe(goal ?? "", 200),
                     StartedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
                     Status = "running",
                     StepCount = 0,
@@ -129,11 +161,11 @@ namespace OpenComputerUseDesktop
             try
             {
                 Directory.CreateDirectory(folder);
-                entry.Time = string.IsNullOrEmpty(entry.Time) ? DateTime.Now.ToString("HH:mm:ss") : entry.Time;
-                entry.Subtitle = SubtitleSanitizer.Sanitize(entry.Subtitle ?? "", 240);
-                entry.Evidence = SubtitleSanitizer.Sanitize(entry.Evidence ?? "", 240);
-                entry.Action = SubtitleSanitizer.Sanitize(entry.Action ?? "", 240);
-                string line = new JavaScriptSerializer().Serialize(entry) + "\n";
+                // Store a sanitized copy; execution state and original model
+                // parameters are never replaced with a redacted display value.
+                var clean=SanitizeEntry(entry);
+                if(String.IsNullOrEmpty(clean.Time))clean.Time=DateTime.Now.ToString("HH:mm:ss");
+                string line = new JavaScriptSerializer().Serialize(clean) + "\n";
                 File.AppendAllText(Path.Combine(folder, "steps.jsonl"), line, new UTF8Encoding(false));
                 var meta = ReadMeta(folder);
                 if (meta != null)
@@ -153,19 +185,220 @@ namespace OpenComputerUseDesktop
             {
                 var meta = ReadMeta(folder);
                 if (meta == null) return;
-                meta.Status = SubtitleSanitizer.Sanitize(status ?? "finished", 40);
+                meta.Status = CapsuleText.Safe(status ?? "finished", 40);
                 meta.FinishedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
                 WriteMeta(folder, meta);
             }
             catch { }
         }
 
+        internal static string DisplayStepStatus(string code)
+        {
+            // Preserve old recordings containing the former literal statuses.
+            switch(code)
+            {
+                case "定位失败": case "locate_failed": return I18n.T("bar.locate_failed");
+                case "待确认": case "uncertain": return I18n.T("bar.step_needs_review");
+                case "已完成": case "completed": return I18n.T("bar.step_completed");
+                default: return code ?? "";
+            }
+        }
+
+        private const string KeyboardHidden = "[keyboard input hidden]";
+        private const string ActionHidden = "[action hidden]";
+        private const string ElementSelected = "[element selected]";
+        private const string SemanticInvoked = "[semantic button requested]";
+
+        // JavaScriptSerializer is deliberately paired with an anchored, strict
+        // singleton JSON grammar. It may otherwise accept duplicate keys or
+        // loose syntax. This grammar permits only one quoted key and a string,
+        // integer, or integer array; decoding then checks the action schema.
+        private const string ReplayJsonString = @"""(?:[^""\\\x00-\x1f]|\\(?:[""\\/bfnrt]|u[0-9a-fA-F]{4}))*""";
+        private const string ReplayJsonInt = @"-?(?:0|[1-9][0-9]*)";
+        private static readonly Regex ReplayActionSyntax = new Regex(
+            @"\A[ \t\r\n]*\{[ \t\r\n]*" + ReplayJsonString + @"[ \t\r\n]*:[ \t\r\n]*(?:" +
+            ReplayJsonString + "|" + ReplayJsonInt + @"|\[[ \t\r\n]*" + ReplayJsonInt +
+            @"(?:[ \t\r\n]*,[ \t\r\n]*" + ReplayJsonInt + @")*[ \t\r\n]*\])[ \t\r\n]*\}[ \t\r\n]*\z",
+            RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+        private static string SafeAction(string action)
+        {
+            if (String.IsNullOrEmpty(action)) return "";
+            if (action == KeyboardHidden || action == ActionHidden || action == ElementSelected || action == SemanticInvoked) return action;
+            if (action.Length > 1024) return ActionHidden;
+            try
+            {
+                if (!ReplayActionSyntax.IsMatch(action)) return ActionHidden;
+                var serializer = new JavaScriptSerializer { MaxJsonLength = 1024, RecursionLimit = 8 };
+                var decoded = serializer.Deserialize<Dictionary<string, object>>(action);
+                if (decoded == null || decoded.Count != 1) return ActionHidden;
+                foreach (var pair in decoded)
+                {
+                    // Never include any raw or decoded candidate strings. Opaque
+                    // references are not needed to display a local task replay.
+                    if ((pair.Key == "type" || pair.Key == "key") && pair.Value is string) return KeyboardHidden;
+                    if (pair.Key == "element_ref" && pair.Value is string && ((string)pair.Value).Length > 0) return ElementSelected;
+                    if (pair.Key == "invoke_element_ref" && pair.Value is string && ((string)pair.Value).Length > 0) return SemanticInvoked;
+                    if (pair.Key == "scroll" && pair.Value is int)
+                    {
+                        int amount = (int)pair.Value;
+                        if (amount >= -20 && amount <= 20 && amount != 0)
+                            return serializer.Serialize(new Dictionary<string, int>{{"scroll", amount}});
+                    }
+                    if ((pair.Key == "click" || pair.Key == "drag") && pair.Value is System.Collections.IList)
+                    {
+                        var items = (System.Collections.IList)pair.Value;
+                        int size = pair.Key == "click" ? 2 : 4;
+                        if (items.Count != size) return ActionHidden;
+                        var coordinates = new int[size];
+                        for (int i = 0; i < size; i++)
+                        {
+                            if (!(items[i] is int)) return ActionHidden;
+                            coordinates[i] = (int)items[i];
+                            if (coordinates[i] < 0 || coordinates[i] > 1000) return ActionHidden;
+                        }
+                        // Reconstruct the action only from a constant key and
+                        // previously validated bounded integers, never raw text.
+                        return serializer.Serialize(new Dictionary<string, int[]>{{pair.Key, coordinates}});
+                    }
+                }
+            }
+            catch { return ActionHidden; }
+            return ActionHidden;
+        }
+
+        internal static bool IsClientTimingKey(string key)
+        {
+            switch (key)
+            {
+                case "planner_request_ms": case "paired_planner_wait_ms":
+                case "relocation_total_wall_ms": case "relocation_planner_request_ms":
+                case "retirement_ack_wall_ms": case "retirement_attempt_wall_ms": return true;
+                default: return false;
+            }
+        }
+
+        internal static bool IsTimingKey(string key)
+        {
+            switch (key)
+            {
+                case "observe": case "plan": case "execute": case "feedback": case "zoom_observe":
+                case "observe_wall_ms": case "planning_gap_wall_ms": case "execute_wall_ms":
+                case "feedback_wall_ms": case "zoom_observe_wall_ms":
+                case "observe_without_approval_ms": case "execute_without_approval_ms":
+                case "zoom_observe_without_approval_ms": case "feedback_without_approval_ms":
+                case "observe_approval_wait_ms": case "zoom_observe_approval_wait_ms":
+                case "execute_approval_wait_ms": case "feedback_approval_wait_ms":
+                case "guide_wait_ms": case "approval_wait_ms": case "replay_write_ms":
+                case "planner_request_ms": case "paired_planner_wait_ms":
+                case "relocation_total_ms": case "retirement_wait_ms": // read old recordings
+                case "relocation_total_wall_ms": case "relocation_planner_request_ms":
+                case "retirement_ack_wall_ms": case "retirement_attempt_wall_ms": return true;
+            }
+            return Regex.IsMatch(key ?? "", @"^(observe|zoom_observe|execute|feedback)_(policy|uia|capture|ocr|action)_ms$");
+        }
+
+        internal static bool ValidTiming(double value)
+        {
+            return !Double.IsNaN(value) && !Double.IsInfinity(value) && value >= 0 && value <= 3600000;
+        }
+
+        private static string BackendTimingKey(string key)
+        {
+            switch (key)
+            {
+                case "observe": return "observe_wall_ms";
+                case "plan": return "planning_gap_wall_ms";
+                case "execute": return "execute_wall_ms";
+                case "feedback": return "feedback_wall_ms";
+                case "zoom_observe": return "zoom_observe_wall_ms";
+                case "observe_without_approval_ms": case "execute_without_approval_ms":
+                case "zoom_observe_without_approval_ms": case "feedback_without_approval_ms":
+                case "observe_approval_wait_ms": case "zoom_observe_approval_wait_ms":
+                case "execute_approval_wait_ms": case "feedback_approval_wait_ms":
+                case "guide_wait_ms": case "approval_wait_ms": case "replay_write_ms": return key;
+                default: return Regex.IsMatch(key ?? "", @"^(observe|zoom_observe|execute|feedback)_(policy|uia|capture|ocr|action)_ms$") ? key : null;
+            }
+        }
+
+        internal static Dictionary<string, double> StepTiming(Dictionary<string, object> backend,
+            bool pairedPlanner, double plannerRequest, double relocation, double retirement)
+        {
+            var result = new Dictionary<string, double>();
+            if (backend != null) foreach (var item in backend)
+            {
+                string key = BackendTimingKey(item.Key);
+                if (key == null || !(item.Value is int || item.Value is long || item.Value is double || item.Value is float || item.Value is decimal)) continue;
+                var value = Convert.ToDouble(item.Value);
+                if (ValidTiming(value)) result[key] = value;
+            }
+            // The route time includes the local Host identity checks around the actual model request.
+            // A paired agent wait is explicitly distinct from a direct model request.
+            if (ValidTiming(plannerRequest)) result[pairedPlanner ? "paired_planner_wait_ms" : "planner_request_ms"] = plannerRequest;
+            if (ValidTiming(relocation)) result["relocation_total_wall_ms"] = relocation;
+            if (ValidTiming(retirement)) result["retirement_ack_wall_ms"] = retirement;
+            return result;
+        }
+
+        internal static void AppendAttemptTiming(string taskId, string status, Dictionary<string, double> raw)
+        {
+            string folder = TaskFolder(taskId);
+            var values = SanitizeTiming(raw);
+            if (folder == null || !Directory.Exists(folder) || values.Count == 0) return;
+            // Non-actions (deny, timeout, pause, stale, error) must not inflate the step count.
+            // This separate JSONL is local, numeric-only, and never feeds the planner.
+            string outcome = Regex.IsMatch(status ?? "", @"^(observed|completed|uncertain|locate_failed|stale|paused|stopped|rejected|failed|unknown|answered|clarify|done|busy|expired|offline|disconnected|unavailable|unpaired|invalid|excluded)$") ? status : "unknown";
+            try
+            {
+                string line = new JavaScriptSerializer().Serialize(new { Status = outcome, TimingMs = values }) + "\n";
+                File.AppendAllText(Path.Combine(folder, "timings.jsonl"), line, new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        // A late acknowledged retirement after the action frame was flushed is
+        // its own event. No action result or previous cumulative times are copied.
+        internal static void AppendDetachedRetirement(string taskId, int recordedSteps, double attemptMs, double ackMs, bool uncertain)
+        {
+            string folder = TaskFolder(taskId);
+            if (folder == null || !Directory.Exists(folder) || !ValidTiming(attemptMs)) return;
+            var values = new Dictionary<string, double> { { "retirement_attempt_wall_ms", attemptMs } };
+            bool acknowledged = ValidTiming(ackMs);
+            if (acknowledged) values["retirement_ack_wall_ms"] = ackMs;
+            try
+            {
+                string line = new JavaScriptSerializer().Serialize(new {
+                    Status = acknowledged && !uncertain ? "retired" : "unknown",
+                    Kind = "retirement", AfterRecordedSteps = Math.Max(0, recordedSteps), TimingMs = values
+                }) + "\n";
+                File.AppendAllText(Path.Combine(folder, "timings.jsonl"), line, new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        private static Dictionary<string, double> SanitizeTiming(Dictionary<string, double> raw)
+        {
+            var result = new Dictionary<string, double>();
+            if (raw != null) foreach (var item in raw)
+                if (IsTimingKey(item.Key) && ValidTiming(item.Value)) result[item.Key] = item.Value;
+            return result;
+        }
+
+        private static ReplayStepEntry SanitizeEntry(ReplayStepEntry e)
+        {
+            return new ReplayStepEntry{Step=e.Step,Time=CapsuleText.Safe(e.Time,40),Subtitle=CapsuleText.Safe(e.Subtitle,240),
+                Evidence=CapsuleText.Safe(e.Evidence,240),Action=SafeAction(e.Action),Status=CapsuleText.Safe(e.Status,40),
+                Screenshot=e.Screenshot,Rescued=e.Rescued,TimingMs=SanitizeTiming(e.TimingMs)};
+        }
         private static ReplayTaskMeta ReadMeta(string folder)
         {
             string path = Path.Combine(folder, "meta.json");
             if (!File.Exists(path)) return null;
             string json = File.ReadAllText(path, Encoding.UTF8);
-            return new JavaScriptSerializer().Deserialize<ReplayTaskMeta>(json);
+            var meta=new JavaScriptSerializer().Deserialize<ReplayTaskMeta>(json);
+            if(meta!=null){meta.Goal=CapsuleText.Safe(meta.Goal,200);meta.Status=CapsuleText.Safe(meta.Status,40);
+                meta.StartedAt=CapsuleText.Safe(meta.StartedAt,40);meta.FinishedAt=CapsuleText.Safe(meta.FinishedAt,40);}
+            return meta;
         }
 
         private static void WriteMeta(string folder, ReplayTaskMeta meta)
@@ -225,7 +458,7 @@ namespace OpenComputerUseDesktop
                     try
                     {
                         var entry = serializer.Deserialize<ReplayStepEntry>(line);
-                        if (entry != null) result.Add(entry);
+                        if (entry != null) result.Add(SanitizeEntry(entry));
                     }
                     catch { }
                 }
@@ -465,7 +698,7 @@ namespace OpenComputerUseDesktop
                     catch { }
                 }
                 var textStack = new StackPanel();
-                string header = "#" + s.Step + "  " + s.Time + "  [" + s.Status + "]"
+                string header = "#" + s.Step + "  " + s.Time + "  [" + SidekickReplayStore.DisplayStepStatus(s.Status) + "]"
                     + (s.Rescued ? ("  · " + T("replay_rescued")) : "");
                 textStack.Children.Add(new TextBlock { Text = header, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#1F6E47") });
                 if (!string.IsNullOrWhiteSpace(s.Subtitle))

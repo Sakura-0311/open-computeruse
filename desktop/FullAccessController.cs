@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -85,7 +86,7 @@ namespace OpenComputerUseDesktop
             get
             {
                 McpEndpointSettings loadedEndpoint;
-                return endpoint != null && root != null && McpEndpoint.TryLoad(root, out loadedEndpoint) &&
+                return endpoint != null && root != null && !RuntimeController.HasPendingRecovery(root) && McpEndpoint.TryLoad(root, out loadedEndpoint) &&
                     File.Exists(Path.Combine(root, ".venv", "Scripts", "python.exe")) &&
                     File.Exists(Path.Combine(root, "src", "open_computeruse", "__main__.py")) &&
                     File.Exists(ShimPath);
@@ -120,6 +121,22 @@ namespace OpenComputerUseDesktop
         internal bool IsRunning
         {
             get { return Mode == FullAccessMode.Launching || Mode == FullAccessMode.Running || Mode == FullAccessMode.Stopping; }
+        }
+
+        // The full backend has no trusted task-idle signal. A live owned
+        // launcher or an external listener must therefore block installation.
+        // Check the OS listener table fresh; the async UI cache can be stale.
+        internal bool HasStoppedForUpdate(bool ownedIdleSafeBackend)
+        {
+            dispatcher.VerifyAccess();
+            if (endpoint == null) return false;
+            return UpdateHandoff.FullAccessStopped(IsRunning || current != null || exitCleanupPending,
+                ownedIdleSafeBackend, delegate
+                {
+                    foreach (var listener in IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners())
+                        if (listener.Port == endpoint.BindPort) return true;
+                    return false;
+                });
         }
 
         internal bool IsPortListening
@@ -196,7 +213,7 @@ namespace OpenComputerUseDesktop
 
             if (!CanStart)
             {
-                SetState(FullAccessMode.Faulted, "missing-config");
+                SetState(FullAccessMode.Faulted, RuntimeController.HasPendingRecovery(root) ? "update-recovery" : "missing-config");
                 return;
             }
             IsElevated = Elevated();
@@ -301,7 +318,7 @@ namespace OpenComputerUseDesktop
                 exitCleanupPending = true;
                 var requested = stopRequested;
                 var listened = everListened;
-                var reason = requested ? "" : listened ? "exited" : code == 2 ? "gates" : "exited";
+                var reason = requested ? "" : code == 23 ? "emergency-hotkey-unavailable" : code == 24 ? "update-recovery" : listened ? "exited" : code == 2 ? "gates" : "exited";
                 tunnelRestartPending = false;
                 tunnelRestartGeneration++;
                 TunnelPhase = "";

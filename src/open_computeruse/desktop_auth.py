@@ -58,6 +58,7 @@ class CapabilityScope(Enum):
 class ClientScope:
     label: str
     generation: str = field(repr=False)
+    instance: str | None = field(default=None, repr=False)
 
 
 DesktopTransport = str | CapabilityScope | ClientScope | None
@@ -153,6 +154,8 @@ class WindowGrant:
     uia_snapshot: tuple | None = field(default=None, repr=False)
     display_topology: tuple | None = field(default=None, repr=False)
     scoped: bool = False
+    trusted_sidekick: bool = False
+    trusted_sidekick_revision: str | None = None
 
 
 @dataclass

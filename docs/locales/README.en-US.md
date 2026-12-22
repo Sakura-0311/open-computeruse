@@ -1,11 +1,11 @@
-# Open Computer Use MCP (v3.7.1) — English Quick Start
+# Open Computer Use MCP (v3.8.0) — English Quick Start
 
 > Default UI language for this archive: **English (`en-US`)** via `package-locale.json`. You can switch between all 9 languages anytime using the top-right dropdown in `Open Computer Use.exe`; preferences persist under `%LOCALAPPDATA%\OpenComputerUse\`.
 
 ## 1. Quick Start (Desktop Console & Remote HTTPS)
 
 1. Extract this archive into a permanent folder.
-2. Run `install.ps1` in PowerShell to prepare `.venv` dependencies (or run `uv sync`).
+2. Run `install.ps1` in PowerShell to prepare `.venv` dependencies (or run `uv sync --frozen --extra browser --extra ocr --extra capture` + `uv run --no-sync python -m playwright install chromium`).
 3. Launch **`Open Computer Use.exe`**, choose **Safe Daily** (default) or **Full Access**, and click **Start MCP**.
 4. Click **Copy URL** to copy your HTTPS MCP endpoint into your Gemini custom MCP connector.
 
@@ -31,7 +31,7 @@
 
 ## 3. Security Guardrails
 
-- Press `Esc` at any time for an immediate hardware-level emergency stop.
+- Global emergency stop: `Ctrl+Alt+F11` in Safe Daily, `Esc` in Full Access. During foreground input `Esc` aborts subsequent input, but is not the Safe Daily global emergency stop.
 - Window binding, password-field blocking, delete confirmation prompts, and `data_roots` boundaries remain active across updates.
 - **Full Access** requires a non-elevated session with Windows Console Host as the default terminal.
 

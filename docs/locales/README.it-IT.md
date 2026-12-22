@@ -1,11 +1,11 @@
-# Open Computer Use MCP (v3.7.1) — Guida rapida
+# Open Computer Use MCP (v3.8.0) — Guida rapida
 
 > Lingua predefinita di questo pacchetto: **Italiano (`it-IT`)** impostata in `package-locale.json`. Puoi cambiare lingua in qualsiasi momento dal menu in alto a destra in `Open Computer Use.exe`; la scelta viene salvata in `%LOCALAPPDATA%\OpenComputerUse\`.
 
 ## 1. Avvio rapido (Console Desktop & HTTPS remoto)
 
 1. Estrai l'archivio in una cartella permanente.
-2. Esegui `install.ps1` in PowerShell per preparare `.venv` (oppure `uv sync`).
+2. Esegui `install.ps1` in PowerShell per preparare `.venv` (oppure `uv sync --frozen --extra browser --extra ocr --extra capture` + `uv run --no-sync python -m playwright install chromium`).
 3. Avvia **`Open Computer Use.exe`**, seleziona **Uso sicuro** (predefinito) o **Accesso completo** e clicca su **Avvia MCP**.
 4. Clicca su **Copia URL** e incolla l'endpoint HTTPS nella configurazione MCP di Gemini.
 
@@ -29,7 +29,7 @@
 
 ## 3. Protezioni di sicurezza
 
-- Premi `Esc` in qualsiasi momento per l'arresto d'emergenza immediato.
+- Arresto d’emergenza globale: `Ctrl+Alt+F11` in modalità quotidiana sicura, `Esc` in accesso completo. Durante l’input in primo piano `Esc` interrompe gli input successivi, ma non sostituisce l’arresto globale della modalità sicura.
 - Restano sempre attivi protezione campi password, conferma eliminazioni, lease delle finestre e limiti `data_roots`.
 
 ## 4. Risoluzione dei problemi

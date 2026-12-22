@@ -186,11 +186,107 @@ class GeminiSubagentTests(unittest.TestCase):
                 self.assertEqual(created.read_text(encoding="utf-8"), "hello new")
                 self.assertTrue(any(a[0] == "gemini_subagent_file_edit" for a in state.audits))
 
+                # Reject traversal/absolute IDs without opening snapshots.
+                for invalid_id in ("../outside", "C:/outside", "gsub-abcdef01234"):
+                    self.assertFalse(full_mgr.rollback(invalid_id)["ok"])
+                # Refuse a forged snapshot entry outside the allowed root before
+                # touching any legitimate target in the same snapshot.
+                rb_path = full_mgr._rollback_dir / (ok["run"]["run_id"] + ".json")
+                payload = json.loads(rb_path.read_text(encoding="utf-8"))
+                forged = dict(payload["files"][0], path=str(outside))
+                corrupted = dict(payload, files=[forged, *payload["files"]])
+                rb_path.write_text(json.dumps(corrupted), encoding="utf-8")
+                self.assertFalse(full_mgr.rollback(ok["run"]["run_id"])["ok"])
+                self.assertEqual(outside.read_text(encoding="utf-8"), "do-not-touch")
+                self.assertEqual(existing.read_text(encoding="utf-8"), "updated by subagent")
+                self.assertTrue(created.exists())
+                rb_path.write_text(json.dumps(payload), encoding="utf-8")
+                self.assertFalse(full_mgr.rollback(ok["run"]["run_id"], owner="wrong")["ok"])
+                self.assertFalse(full_mgr.get_run(ok["run"]["run_id"], owner="wrong")["ok"])
                 rb = full_mgr.rollback(ok["run"]["run_id"])
                 self.assertTrue(rb["ok"], rb)
                 self.assertEqual(existing.read_text(encoding="utf-8"), "original content")
                 self.assertFalse(created.exists())
                 self.assertTrue(any(a[0] == "gemini_subagent_rollback" for a in state.audits))
+                # Duplicate targets fail before any write; a generated edit cannot
+                # ride on the original prompt approval.
+                dup = full_mgr.enqueue(prompt="duplicate", file_edits=[
+                    {"path": str(existing), "text": "first"},
+                    {"path": str(existing), "text": "second"}])
+                self.assertEqual(full_mgr.wait(dup["run"]["run_id"])["run"]["status"], "failed")
+                self.assertEqual(existing.read_text(encoding="utf-8"), "original content")
+                full_mgr._executor = lambda run: {"output": "candidate", "file_edits": [
+                    {"path": str(existing), "text": "generated"}]}
+                seen = []
+                from open_computeruse.input_devices import ActionRejected
+                def reject(params):
+                    seen.append(params)
+                    raise ActionRejected("denied", code="approval_unavailable")
+                new = full_mgr.enqueue(prompt="candidate", owner="a", approve_request=seen.append,
+                                       approve_edits=reject, backend="api", model="gemini-test")
+                completed = full_mgr.wait(new["run"]["run_id"])["run"]
+                self.assertEqual(completed["status"], "failed")
+                self.assertEqual(existing.read_text(encoding="utf-8"), "original content")
+                self.assertEqual(seen[0]["model"], "gemini-test")
+                self.assertEqual(seen[1]["file_edits"], [{"path": str(existing), "text": "generated"}])
+                self.assertFalse(full_mgr.get_run(new["run"]["run_id"], owner="b")["ok"])
+                self.assertEqual(full_mgr.status(owner="b")["runs"], [])
+                accepted = full_mgr.enqueue(prompt="candidate", owner="a", approve_request=seen.append,
+                                            approve_edits=seen.append, backend="api", model="gemini-test")
+                self.assertEqual(full_mgr.wait(accepted["run"]["run_id"])["run"]["status"], "done")
+                self.assertEqual(existing.read_text(encoding="utf-8"), "generated")
+                self.assertTrue(full_mgr.rollback(accepted["run"]["run_id"], owner="a")["ok"])
+                # Caller revoked after approval cannot manually restore a file.
+                full_mgr._executor = lambda run: {"output": "ok"}
+                revoked = full_mgr.enqueue(prompt="one", owner="a", file_edits=[
+                    {"path": str(existing), "text": "revocation-check"}])
+                self.assertEqual(full_mgr.wait(revoked["run"]["run_id"])["run"]["status"], "done")
+                def revoked_checker():
+                    raise ActionRejected("revoked", code="approval_unavailable")
+                self.assertFalse(full_mgr.rollback(revoked["run"]["run_id"], owner="a",
+                                                  verify_owner=revoked_checker)["ok"])
+                self.assertEqual(existing.read_text(encoding="utf-8"), "revocation-check")
+                self.assertTrue(full_mgr.rollback(revoked["run"]["run_id"], owner="a")["ok"])
+                # Change data after the journal check but before FullAccessFiles
+                # takes its own lstat. A fresh lstat must not bless the new bytes.
+                original_run = ff.run
+                def swap_before_write(operation, path, *args, **kwargs):
+                    existing.write_text("concurrent user change", encoding="utf-8")
+                    return original_run(operation, path, *args, **kwargs)
+                from unittest.mock import patch
+                full_mgr._executor = lambda run: {"output": "ok"}
+                with patch.object(ff, "run", side_effect=swap_before_write):
+                    changed = full_mgr.enqueue(prompt="race", file_edits=[
+                        {"path": str(existing), "text": "must not overwrite"}])
+                    self.assertEqual(full_mgr.wait(changed["run"]["run_id"])["run"]["status"], "failed")
+                self.assertEqual(existing.read_text(encoding="utf-8"), "concurrent user change")
+                existing.write_text("original content", encoding="utf-8")
+                def fake_provider_failure(run):
+                    raise RuntimeError("password=FixturePass12345")
+                full_mgr._executor = fake_provider_failure
+                err = full_mgr.enqueue(prompt="failure")
+                failed = full_mgr.wait(err["run"]["run_id"])["run"]
+                self.assertEqual(failed["status"], "failed")
+                self.assertNotIn("FixturePass12345", failed["error"])
+                self.assertNotIn("FixturePass12345", full_mgr._runs_log_path.read_text(encoding="utf-8"))
+                # Inject a second-file I/O failure after the first write. The
+                # journal is already durable and the first write is compensated.
+                full_mgr._executor = lambda run: {"output": "candidate"}
+                from unittest.mock import patch
+                original_run = ff.run
+                def fail_second(operation, path, *args, **kwargs):
+                    if Path(path) == created:
+                        raise OSError("fixture second write failed")
+                    return original_run(operation, path, *args, **kwargs)
+                with patch.object(ff, "run", side_effect=fail_second):
+                    partial = full_mgr.enqueue(prompt="two edits", file_edits=[
+                        {"path": str(existing), "text": "modified"},
+                        {"path": str(created), "text": "new"}])
+                    result = full_mgr.wait(partial["run"]["run_id"])["run"]
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual(existing.read_text(encoding="utf-8"), "original content")
+                self.assertFalse(created.exists())
+                self.assertTrue((full_mgr._rollback_dir / (partial["run"]["run_id"] + ".json")).is_file())
             finally:
                 full_mgr.shutdown()
                 hub.close()
@@ -259,7 +355,7 @@ class GeminiSubagentTests(unittest.TestCase):
                 if run.prompt == "A1":
                     comp = hub.try_acquire_lock(
                         resource=GLOBAL_LOCK_RESOURCE,
-                        agent_id="gemini-subagent-acct-beta",
+                        agent_id="fixture-competing-beta",
                         session_key="competing-beta",
                         ttl_s=30,
                     )
@@ -301,6 +397,31 @@ class GeminiSubagentTests(unittest.TestCase):
                     self.assertGreaterEqual(gap, 0.08, f"Dual-account overlap/short gap between run {i} and {i+1}: {gap:.4f}s")
             finally:
                 mgr.shutdown()
+                hub.close()
+
+    def test_new_manager_can_use_same_account_without_inheriting_old_agent(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = _FakeState(root)
+            hub = CoordinationHub(db_path=root / "coord.db")
+            workers = []
+            try:
+                for _ in range(2):
+                    mgr = GeminiSubagentManager(
+                        controls=_FakeControls(full_access=False), state=state, hub=hub,
+                        _test_min_interval_s=0.10,
+                        executor=lambda run: {"output": "fake"},
+                    )
+                    try:
+                        queued = mgr.enqueue(prompt="test", account_id="same-fake")
+                        self.assertTrue(queued["ok"])
+                        done = mgr.wait(queued["run"]["run_id"], timeout_s=5.0)
+                        self.assertEqual(done["run"]["status"], "done")
+                        workers.append(mgr._accounts["same-fake"].agent_id)
+                    finally:
+                        mgr.shutdown()
+                self.assertNotEqual(workers[0], workers[1])
+            finally:
                 hub.close()
 
     def test_rate_limit_and_challenge_halts_entire_queue(self):

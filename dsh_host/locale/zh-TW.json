@@ -1,0 +1,23 @@
+{
+  "meta": {
+    "title": "dsh-Sidekick",
+    "description": "選用本機安裝指引。先檢查是否已安裝；在本機執行 install-ocu.ps1。模型與遠端介面不能代為安裝。"
+  },
+  "install": {
+    "title": "安裝 Open Computer Use",
+    "download": "是否下載官方 Sakura-0311/open-computeruse v3.8.0（{asset}）？免費下載，模型／系統費用另計。目標：{target}。版本未發布時不可下載；不變更現有安裝或授權。 可在現在或校驗完成後取消；下載期間沒有取消按鈕。",
+    "launch": "校驗值與版本驗證通過。是否從 {target} 開啟官方 OCU 主控台？首次環境準備仍由 OCU 原有介面引導，不自動提升權限或開放完全存取。",
+    "already_installed": "已有安裝或目標目錄，未變更。",
+    "launch_failed": "已驗證的安裝已儲存至 {target}，但主控台未開啟。請手動開啟其中的 Open Computer Use.exe；安裝程式不會覆寫。",
+    "launched": "已啟動校驗通過的官方主控台。",
+    "not_published": "版本尚未發布或下載項目不可用。",
+    "network_error": "下載或啟動失敗，未自動安裝其他內容。",
+    "unsafe_path": "拒絕不安全路徑或重新導向。",
+    "unsafe_redirect": "拒絕不安全路徑或重新導向。",
+    "invalid_locale": "拒絕不安全路徑或重新導向。",
+    "size_limit": "超出大小限制。",
+    "checksum_invalid": "校驗值不符或校驗檔無效。",
+    "unsafe_zip": "拒絕不安全壓縮檔。",
+    "version_invalid": "執行檔版本不是 3.8.0。"
+  }
+}

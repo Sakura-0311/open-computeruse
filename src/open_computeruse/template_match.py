@@ -76,6 +76,9 @@ def validate_template_path(template_path: str, *, protected_dirs: tuple[Path, ..
             code="FILE_PATH_DENIED",
         )
     resolved_candidate = path.resolve(strict=False)
+    from .state_migration import migration_artifact_path
+    if migration_artifact_path(path) or migration_artifact_path(resolved_candidate):
+        raise ActionRejected("Template image cannot be read from a protected directory.", code="FILE_PATH_DENIED")
     for protected in (*_default_protected_dirs(), *protected_dirs):
         try:
             resolved_protected = protected.resolve(strict=False)

@@ -23,6 +23,7 @@ from open_computeruse.oauth import (
     MCP_SCOPE,
     REFRESH_RETRY_GRACE_SECONDS,
     OAuthEndpoints,
+    OAuthClient,
     OAuthServer,
     PendingAuthorization,
     UsedRefreshToken,
@@ -37,6 +38,14 @@ def _pkce_pair() -> tuple[str, str]:
     verifier = secrets.token_urlsafe(48)
     challenge = urlsafe_b64encode(sha256(verifier.encode("ascii")).digest()).decode("ascii").rstrip("=")
     return verifier, challenge
+
+
+def _fixture_token_pair(server, client_id, scope, audience, family_id):
+    # Unit tests bypass the interactive consent page, not the client registry.
+    with server._lock:
+        server._clients[client_id] = OAuthClient(client_id, ("http://127.0.0.1:9999/cb",), "Fixture", issuer=server.endpoints.issuer)
+        assert server._save_persisted_clients_locked()
+    return server._issue_token_pair(client_id, scope, audience, family_id)
 
 
 def _extract_req_id(html_text: str) -> str:
@@ -66,10 +75,11 @@ class OAuthFlowTests(unittest.TestCase):
             port=self.PORT,
             public_url=self.PUBLIC_URL,
             oauth_on_pending_code=self.pending_codes.append,
+            hub_local_token="fixture-oauth-admin",
             oauth_cimd_fetcher=self._fetch_cimd,
             oauth_clients_path=self.clients_path,
         )
-        self.client = TestClient(self.app, base_url=f"http://127.0.0.1:{self.PORT}")
+        self.client = TestClient(self.app, base_url=f"http://127.0.0.1:{self.PORT}", client=("127.0.0.1", 43210))
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
 
@@ -87,6 +97,13 @@ class OAuthFlowTests(unittest.TestCase):
         data = resp.json()
         self.assertTrue(data["client_id"].startswith("gcu-client-"))
         return data["client_id"]
+
+    def _local_approve(self, pending, client=None, token="fixture-oauth-admin"):
+        client = client or self.client
+        response = client.post("/_hub/admin/oauth-consent", headers={"Authorization": "Bearer " + token},
+                               json={"req_id": pending.req_id, "nonce": pending.local_nonce, "action": "approve"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["local_code"], pending.local_code)
 
     def _authorize_and_get_code(
         self,
@@ -110,6 +127,7 @@ class OAuthFlowTests(unittest.TestCase):
         self.assertEqual(len(self.pending_codes), 1)
         pending = self.pending_codes[-1]
         req_id = _extract_req_id(get_resp.text)
+        self._local_approve(pending)
 
         post_resp = self.client.post(
             "/authorize",
@@ -211,6 +229,7 @@ class OAuthFlowTests(unittest.TestCase):
         self.assertGreater(progress["expires_at"], progress["updated_at"])
 
         pending = self.pending_codes[-1]
+        self._local_approve(pending)
         post_resp = self.client.post(
             "/authorize",
             data={"req_id": _extract_req_id(get_resp.text), "action": "approve",
@@ -262,6 +281,7 @@ class OAuthFlowTests(unittest.TestCase):
         })
         self.assertEqual(get_resp.status_code, 200)
         pending = self.pending_codes[-1]
+        self._local_approve(pending)
         wrong_code = "000000" if pending.local_code != "000000" else "111111"
         wrong = self.client.post(
             "/authorize",
@@ -372,6 +392,7 @@ class OAuthFlowTests(unittest.TestCase):
             "state": "s3",
         })
         req_id = _extract_req_id(get_resp.text)
+        self._local_approve(self.pending_codes[-1])
         wrong_code = "000000" if self.pending_codes[-1].local_code != "000000" else "999999"
         bad_approve = self.client.post(
             "/authorize",
@@ -487,10 +508,105 @@ class OAuthFlowTests(unittest.TestCase):
         )
         self.assertNotEqual(static_mcp.status_code, 401)
 
+    def test_confidential_registration_capacity_code_and_refresh_binding(self):
+        endpoint = "http://127.0.0.1:12345/cb"
+        reg = self.client.post("/register",json={"redirect_uris":[endpoint],"token_endpoint_auth_method":"client_secret_post"})
+        self.assertEqual(reg.status_code,201)
+        client_id, secret = reg.json()["client_id"],reg.json()["client_secret"]
+        verifier, challenge = _pkce_pair()
+        code = self._authorize_and_get_code(client_id,endpoint,challenge)
+        server = self.app.oauth
+        self.assertEqual(server._codes[code].token_endpoint_auth_method,"client_secret_post")
+        self.assertEqual(server._codes[code].client_secret_hash,sha256(secret.encode()).hexdigest())
+        with patch("open_computeruse.oauth.MAX_REGISTERED_CLIENTS",2):
+            self.assertEqual(self.client.post("/register",json={"redirect_uris":[endpoint]}).status_code,201)
+            for _ in range(3):
+                self.assertEqual(self.client.post("/register",json={"redirect_uris":[endpoint]}).status_code,429)
+        self.assertIn(client_id,server._clients)
+        form={"grant_type":"authorization_code","code":code,"redirect_uri":endpoint,"client_id":client_id,"code_verifier":verifier}
+        for bad in (None,"wrong-secret","非ASCII"):
+            payload=dict(form)
+            if bad is not None: payload["client_secret"]=bad
+            self.assertEqual(self.client.post("/token",data=payload).status_code,401)
+        # Even possessing valid code+PKCE+secret is insufficient after DCR registration disappears.
+        known=server._clients.pop(client_id)
+        self.assertEqual(self.client.post("/token",data={**form,"client_secret":secret}).status_code,401)
+        server._clients[client_id]=OAuthClient(client_id,(endpoint,),"downgraded",issuer=server.endpoints.issuer)
+        self.assertEqual(self.client.post("/token",data=form).status_code,401)
+        server._clients[client_id]=known
+        valid=self.client.post("/token",data={**form,"client_secret":secret})
+        self.assertEqual(valid.status_code,200)
+        pair=valid.json()
+        form={"grant_type":"refresh_token","refresh_token":pair["refresh_token"],"client_id":client_id}
+        for bad in (None,"wrong-secret","非ASCII"):
+            payload=dict(form)
+            if bad is not None: payload["client_secret"]=bad
+            self.assertEqual(self.client.post("/token",data=payload).status_code,401)
+        server._clients.pop(client_id)
+        self.assertEqual(self.client.post("/token",data={**form,"client_secret":secret}).status_code,401)
+        self.assertIsNone(server.authenticate_bearer(f"Bearer {pair['access_token']}".encode()))
+        server._clients[client_id]=known
+        rotated=self.client.post("/token",data={**form,"client_secret":secret})
+        self.assertEqual(rotated.status_code,200)
+        self.assertEqual(self.client.post("/token",data=form).status_code,401)
+        self.assertIn(rotated.json()["refresh_token"],server._refresh_tokens)
+        self.assertEqual(self.client.post("/token",data={**form,"client_secret":secret}).status_code,200)
+        disk=json.loads(server._access_tokens_path.read_text(encoding="utf-8"))["tokens"]
+        self.assertTrue(any(item["client_id"]==client_id and item["token_endpoint_auth_method"]=="client_secret_post" and item["client_secret_hash"]==sha256(secret.encode()).hexdigest() for item in disk))
+
+    def test_shared_registry_capacity_does_not_overwrite_other_instance(self):
+        import asyncio
+        from starlette.testclient import TestClient
+        path=Path(self.tmp.name)/"shared-clients.json"
+        endpoint=OAuthEndpoints.from_public_url(self.PUBLIC_URL)
+        first=OAuthServer(endpoint,state=self.state,clients_path=path,persist_tokens=False,persist_access_tokens=False)
+        second=OAuthServer(endpoint,state=self.state,clients_path=path,persist_tokens=False,persist_access_tokens=False)
+        async def register(server):
+            body=json.dumps({"redirect_uris":["http://127.0.0.1:12345/cb"]}).encode()
+            async def receive(): return {"type":"http.request","body":body}
+            return await server._handle_register({},receive)
+        with patch("open_computeruse.oauth.MAX_REGISTERED_CLIENTS",2):
+            a=asyncio.run(register(first)); b=asyncio.run(register(second)); blocked=asyncio.run(register(first))
+        self.assertEqual((a.status_code,b.status_code,blocked.status_code),(201,201,429))
+        ids={json.loads(a.body)["client_id"],json.loads(b.body)["client_id"]}
+        final=OAuthServer(endpoint,state=self.state,clients_path=path,persist_tokens=False,persist_access_tokens=False)
+        self.assertEqual(set(final._clients),ids)
+
+    def test_confidential_auth_binding_persisted_and_legacy_fail_closed(self):
+        from dataclasses import replace
+        for mode in ("safe","full"):
+            root=Path(self.tmp.name)/mode
+            root.mkdir()
+            clients=root/"clients.json"; access=root/"access.json"; refresh=root/"refresh.dpapi"
+            def make(): return OAuthServer(OAuthEndpoints.from_public_url(self.PUBLIC_URL),state=self.state,access_mode=mode,persist_tokens=True,clients_path=clients,access_tokens_path=access,refresh_tokens_path=refresh)
+            server=make()
+            client_id=f"synthetic-{mode}"; secret="fixture-confidential-secret"; hashed=sha256(secret.encode()).hexdigest()
+            server._clients[client_id]=OAuthClient(client_id,("http://127.0.0.1:12345/cb",),"Fixture",token_endpoint_auth_method="client_secret_post",client_secret_hash=hashed,issuer=server.endpoints.issuer)
+            self.assertTrue(server._save_persisted_clients_locked())
+            pair=json.loads(server._issue_token_pair(client_id,MCP_SCOPE,self.PUBLIC_URL,"family").body)
+            restarted=make()
+            form={"refresh_token":pair["refresh_token"],"client_id":client_id}
+            self.assertEqual(restarted._exchange_refresh_token(form).status_code,401)
+            self.assertEqual(restarted._exchange_refresh_token({**form,"client_secret":"wrong"}).status_code,401)
+            self.assertIsNotNone(restarted.authenticate_bearer(f"Bearer {pair['access_token']}".encode()))
+            # Simulate a pre-upgrade token whose binding fields are absent.
+            legacy=restarted._refresh_tokens[pair["refresh_token"]]
+            restarted._refresh_tokens[pair["refresh_token"]]=replace(legacy,token_endpoint_auth_method=None,client_secret_hash=None,is_cimd=None)
+            known=restarted._clients.pop(client_id)
+            self.assertEqual(restarted._exchange_refresh_token({**form,"client_secret":secret}).status_code,401)
+            restarted._clients[client_id]=known
+            self.assertEqual(restarted._exchange_refresh_token(form).status_code,401)
+            rotated=restarted._exchange_refresh_token({**form,"client_secret":secret})
+            self.assertEqual(rotated.status_code,200)
+            new=json.loads(rotated.body)["refresh_token"]
+            self.assertEqual(restarted._refresh_tokens[new].client_secret_hash,hashed)
+            self.assertEqual(make()._exchange_refresh_token({"refresh_token":new,"client_secret":secret}).status_code,200)
+            self.assertEqual(server._issue_token_pair("missing",MCP_SCOPE,self.PUBLIC_URL,"missing").status_code,401)
+
     def test_refresh_reuse_within_grace_keeps_family_alive(self):
         endpoints = OAuthEndpoints.from_public_url(self.PUBLIC_URL)
         server = OAuthServer(endpoints, state=self.state, access_mode="safe", persist_tokens=False)
-        pair = json.loads(server._issue_token_pair("c1", MCP_SCOPE, self.PUBLIC_URL, "fam-grace").body)
+        pair = json.loads(_fixture_token_pair(server, "c1", MCP_SCOPE, self.PUBLIC_URL, "fam-grace").body)
         rotated = server._exchange_refresh_token({"refresh_token": pair["refresh_token"], "client_id": "c1"})
         self.assertEqual(rotated.status_code, 200)
         # Retry with the just-consumed token (rotation response lost): redeemed, not revoked.
@@ -507,7 +623,7 @@ class OAuthFlowTests(unittest.TestCase):
         safe_server_1 = OAuthServer(
             endpoints, state=self.state, access_mode="safe", persist_tokens=True, clients_path=self.clients_path
         )
-        resp = safe_server_1._issue_token_pair("c1", MCP_SCOPE, self.PUBLIC_URL, "fam1")
+        resp = _fixture_token_pair(safe_server_1, "c1", MCP_SCOPE, self.PUBLIC_URL, "fam1")
         refresh_tok = resp.body
         import json
         rt_val = json.loads(refresh_tok)["refresh_token"]
@@ -530,9 +646,10 @@ class OAuthFlowTests(unittest.TestCase):
             port=self.PORT + 1,
             public_url=self.PUBLIC_URL,
             oauth_on_pending_code=full_pending.append,
+            hub_local_token="fixture-full-admin",
             oauth_clients_path=self.clients_path,
         )
-        with TestClient(full_app, base_url=f"http://127.0.0.1:{self.PORT + 1}") as full_client:
+        with TestClient(full_app, base_url=f"http://127.0.0.1:{self.PORT + 1}", client=("127.0.0.1", 43210)) as full_client:
             reg = full_client.post("/register", json={"redirect_uris": ["http://127.0.0.1:9999/cb"]}).json()
             verifier, challenge = _pkce_pair()
             get_auth = full_client.get("/authorize", params={
@@ -544,6 +661,7 @@ class OAuthFlowTests(unittest.TestCase):
                 "resource": self.PUBLIC_URL,
             })
             req_id = _extract_req_id(get_auth.text)
+            self._local_approve(full_pending[-1], full_client, "fixture-full-admin")
             post_auth = full_client.post("/authorize", data={
                 "req_id": req_id,
                 "action": "approve",
@@ -606,7 +724,7 @@ class OAuthFlowTests(unittest.TestCase):
         # Full-mode refresh token survives a restart (new instance folder)
         # and lives 7 days.
         full_1 = make("full", full_states[0])
-        pair = json.loads(full_1._issue_token_pair("c-full", MCP_SCOPE, self.PUBLIC_URL, "fam-full").body)
+        pair = json.loads(_fixture_token_pair(full_1, "c-full", MCP_SCOPE, self.PUBLIC_URL, "fam-full").body)
         full_rec = full_1._refresh_tokens[pair["refresh_token"]]
         self.assertEqual(full_rec.access_mode, "full")
         self.assertAlmostEqual(full_rec.expires_at - time.time(), FULL_REFRESH_TOKEN_TTL_SECONDS, delta=60)
@@ -623,7 +741,7 @@ class OAuthFlowTests(unittest.TestCase):
         safe_1 = make("safe")
         cross = safe_1._exchange_refresh_token({"refresh_token": pair2["refresh_token"], "client_id": "c-full"})
         self.assertEqual(cross.status_code, 400)
-        safe_pair = json.loads(safe_1._issue_token_pair("c-safe", MCP_SCOPE, self.PUBLIC_URL, "fam-safe").body)
+        safe_pair = json.loads(_fixture_token_pair(safe_1, "c-safe", MCP_SCOPE, self.PUBLIC_URL, "fam-safe").body)
         safe_rec = safe_1._refresh_tokens[safe_pair["refresh_token"]]
         self.assertAlmostEqual(safe_rec.expires_at - time.time(), REFRESH_TOKEN_TTL_SECONDS, delta=60)
         cross2 = make("full")._exchange_refresh_token(
@@ -643,7 +761,7 @@ class OAuthFlowTests(unittest.TestCase):
 
         # Emergency-stop revocation clears persisted full credentials.
         full_3 = make("full", full_states[2])
-        pair3 = json.loads(full_3._issue_token_pair("c-full", MCP_SCOPE, self.PUBLIC_URL, "fam-full-3").body)
+        pair3 = json.loads(_fixture_token_pair(full_3, "c-full", MCP_SCOPE, self.PUBLIC_URL, "fam-full-3").body)
         full_3.revoke_all_sessions()
         full_4 = make("full", full_states[3])
         gone = full_4._exchange_refresh_token({"refresh_token": pair3["refresh_token"], "client_id": "c-full"})
@@ -684,6 +802,9 @@ class OAuthFlowTests(unittest.TestCase):
                 "scope": MCP_SCOPE,
             })
             self.assertEqual(ok_resp.status_code, 200)
+            # One pending request cannot be overwritten by a second authorization.
+            denied = restarted_client.post("/authorize", data={"req_id": _extract_req_id(ok_resp.text), "action": "deny"}, follow_redirects=False)
+            self.assertEqual(denied.status_code, 302)
 
             # Unknown client_id -> invalid_client log & page
             with self.assertLogs("open_computeruse.oauth", level="WARNING") as cm_client:
@@ -699,7 +820,7 @@ class OAuthFlowTests(unittest.TestCase):
             self.assertIn("invalid_client", missing_resp.text)
             self.assertTrue(any("invalid_client" in line for line in cm_client.output))
 
-            # Mismatched redirect_uri -> invalid_redirect_uri log with diff & page
+            # Mismatched redirect_uri -> fixed reason log & page, no attacker URI contents.
             with self.assertLogs("open_computeruse.oauth", level="WARNING") as cm_redir:
                 bad_redir = restarted_client.get("/authorize", params={
                     "response_type": "code",
@@ -711,7 +832,8 @@ class OAuthFlowTests(unittest.TestCase):
                 })
             self.assertEqual(bad_redir.status_code, 400)
             self.assertIn("invalid_redirect_uri", bad_redir.text)
-            self.assertTrue(any("invalid_redirect_uri" in line and "first_diff_at=" in line for line in cm_redir.output))
+            self.assertTrue(any("invalid_redirect_uri" in line for line in cm_redir.output))
+            self.assertTrue(all(redirect_uri not in line and client_id not in line for line in cm_redir.output))
 
     def test_access_token_hashed_persistence_across_restarts_and_revocation(self):
         with TemporaryDirectory() as tmp:
@@ -729,7 +851,7 @@ class OAuthFlowTests(unittest.TestCase):
                 # 1. Safe mode issues access_token and persists only SHA-256 hash
                 std_ep = OAuthEndpoints.from_public_url(self.PUBLIC_URL)
                 safe_1 = OAuthServer(std_ep, state=self.state, access_mode="safe", persist_tokens=True)
-                pair_1 = json.loads(safe_1._issue_token_pair("c-safe", MCP_SCOPE, std_ep.resource, "fam-safe").body)
+                pair_1 = json.loads(_fixture_token_pair(safe_1, "c-safe", MCP_SCOPE, std_ep.resource, "fam-safe").body)
                 tok_safe = pair_1["access_token"]
                 rt_safe = pair_1["refresh_token"]
 
@@ -768,7 +890,7 @@ class OAuthFlowTests(unittest.TestCase):
                 ts_ep = OAuthEndpoints.from_public_url("https://demo-pc.tail1234.ts.net/mcp")
                 ts_server = OAuthServer(ts_ep, state=self.state, access_mode="safe", persist_tokens=True)
                 self.assertIsNone(ts_server.authenticate_bearer(f"Bearer {tok_safe}".encode("ascii")))
-                pair_ts = json.loads(ts_server._issue_token_pair("c-ts", MCP_SCOPE, ts_ep.resource, "fam-ts").body)
+                pair_ts = json.loads(_fixture_token_pair(ts_server, "c-ts", MCP_SCOPE, ts_ep.resource, "fam-ts").body)
                 tok_ts = pair_ts["access_token"]
                 ts_restarted = OAuthServer(ts_ep, state=self.state, access_mode="safe", persist_tokens=True)
                 self.assertIsNotNone(ts_restarted.authenticate_bearer(f"Bearer {tok_ts}".encode("ascii")))
@@ -779,7 +901,7 @@ class OAuthFlowTests(unittest.TestCase):
                 #    and remains isolated from safe mode tokens
                 full_1 = OAuthServer(std_ep, state=self.state, access_mode="full", persist_tokens=False)
                 self.assertIsNone(full_1.authenticate_bearer(f"Bearer {tok_safe}".encode("ascii")))
-                tok_full = json.loads(full_1._issue_token_pair("c-full", MCP_SCOPE, std_ep.resource, "fam-full").body)["access_token"]
+                tok_full = json.loads(_fixture_token_pair(full_1, "c-full", MCP_SCOPE, std_ep.resource, "fam-full").body)["access_token"]
                 full_2 = OAuthServer(std_ep, state=self.state, access_mode="full", persist_tokens=False)
                 self.assertIsNotNone(full_2.authenticate_bearer(f"Bearer {tok_full}".encode("ascii")))
                 self.assertNotIn(tok_full, expected_store.read_text(encoding="utf-8"))

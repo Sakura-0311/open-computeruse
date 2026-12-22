@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 import json
+from hashlib import sha256
+import re
 import os
 from pathlib import Path
 import secrets
@@ -132,6 +134,10 @@ class CoordinationHub:
         self._task_waiters: list[_TaskWaiter] = []
         self._emergency_stopped = False
         self._swarm_paused = False
+        # A pause belongs to the authenticated coordination principal and Agent
+        # label that first set it. None means the local user owns the pause;
+        # never expose the raw session/credential-generation key in summaries.
+        self._swarm_pause_owner: tuple[str, str] | None = None
         self._reaped_agents: set[str] = set()
 
     def _init_schema(self) -> None:
@@ -229,7 +235,12 @@ class CoordinationHub:
                 CREATE INDEX IF NOT EXISTS idx_dispatch_status ON dispatch_runs(status, started_at);
                 """
             )
+            self._conn.execute("CREATE TABLE IF NOT EXISTS agent_owners (agent_id TEXT PRIMARY KEY, owner_session TEXT NOT NULL)")
+            self._conn.execute("INSERT OR IGNORE INTO agent_owners SELECT agent_id, session_key FROM agents WHERE session_key IS NOT NULL")
+            self._migrate_legacy_session_ids_locked()
             self._migrate_tasks_schema_locked()
+            if "owner" not in {row["name"] for row in self._conn.execute("PRAGMA table_info(dispatch_runs)")}:
+                self._conn.execute("ALTER TABLE dispatch_runs ADD COLUMN owner TEXT")
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id, priority DESC, created_at ASC)"
             )
@@ -237,6 +248,34 @@ class CoordinationHub:
             # just reap truly expired ones right away.
             self._cleanup_expired_locked(time.time())
             self._conn.commit()
+
+    def _migrate_legacy_session_ids_locked(self) -> None:
+        # Old pseudonymous Agent IDs exposed the actual SDK bearer capability.
+        # Translate all known identity fields, preserving relationships.
+        fields = {"agents": ("agent_id", "session_key"), "agent_owners": ("agent_id","owner_session"),
+                  "locks": ("holder_agent_id","owner_session"), "messages": ("from_agent","to_agent"),
+                  "tasks": ("created_by","assigned_to","claimed_by"),
+                  "task_worktrees": ("owner_agent_id",), "dispatch_runs": ("created_by","agent_id")}
+        for table, columns in fields.items():
+            for column in columns:
+                values = self._conn.execute(f"SELECT DISTINCT {column} FROM {table} WHERE {column} LIKE '%mcp:%'").fetchall()
+                for row in values:
+                    old = row[0]
+                    match = re.fullmatch(r"(anon:)?mcp:([0-9a-fA-F]{32})", old or "")
+                    if not match:
+                        continue
+                    new = (match[1] or "") + "mcp:" + sha256(match[2].encode()).hexdigest()
+                    self._conn.execute(f"UPDATE {table} SET {column}=? WHERE {column}=?", (new,old))
+                    if table == "messages":
+                        self._conn.execute("UPDATE messages SET acked_by_json=replace(acked_by_json,?,?)", (old,new))
+
+    def require_known_agent(self, agent_id: str) -> None:
+        if not agent_id:
+            return
+        with self._lock:
+            owner = self._conn.execute("SELECT 1 FROM agent_owners WHERE agent_id=?", (agent_id,)).fetchone()
+            if owner is None:
+                raise ValueError("Recipient or assignee must have a registered authenticated Agent identity.")
 
     def _migrate_tasks_schema_locked(self) -> None:
         existing = {row["name"] for row in self._conn.execute("PRAGMA table_info(tasks)").fetchall()}
@@ -259,8 +298,53 @@ class CoordinationHub:
             self._notify_all_task_waiters_locked()
             self._conn.close()
 
+    @staticmethod
+    def _protected_agent_session(session_key: str | None) -> bool:
+        return isinstance(session_key, str) and session_key.startswith(("client:", "oauth-family:", "mcp:", "stdio:", "anonymous:"))
+
+    def _verify_agent_owner_locked(self, session_key: str, agent_id: str, *, require_registered: bool = False) -> None:
+        if not session_key or session_key.startswith("anonymous:"):
+            raise ValueError("Anonymous requests cannot own coordination identities.")
+        durable = self._conn.execute("SELECT owner_session FROM agent_owners WHERE agent_id = ?", (agent_id,)).fetchone()
+        row = self._conn.execute("SELECT session_key, expires_at FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+        if ((durable and durable["owner_session"] != session_key) or
+                (row and row["session_key"] != session_key)):
+            raise ValueError("The agent is registered to a different authenticated client. Register a different agent ID.")
+        if require_registered and self._protected_agent_session(session_key) and (row is None or row["expires_at"] <= time.time()):
+            raise ValueError("Register the agent ID in this authenticated client before using it.")
+        if row is None:
+            lock_owners = self._conn.execute(
+                "SELECT DISTINCT owner_session FROM locks WHERE holder_agent_id = ? AND expires_at > ?",
+                (agent_id, time.time()),
+            ).fetchall()
+            if any(lock["owner_session"] != session_key for lock in lock_owners):
+                raise ValueError("The agent ID has active locks owned by a different authenticated client.")
+
+    def _record_agent_owner_locked(self, session_key: str, agent_id: str) -> None:
+        # Never release the identifier when a heartbeat expires or unregisters:
+        # its old inbox/tasks/dispatch records still use the identifier.
+        if agent_id.startswith("anon:"):
+            raise ValueError("Reserved automatic Agent identifier.")
+        self._verify_agent_owner_locked(session_key, agent_id)
+        durable = self._conn.execute("SELECT 1 FROM agent_owners WHERE agent_id = ?", (agent_id,)).fetchone()
+        if durable is None and self._protected_agent_session(session_key):
+            # An old database may contain records for an already-expired
+            # identifier whose real owner is unknown. Do not assign its history.
+            history = self._conn.execute(
+                "SELECT 1 FROM messages WHERE from_agent=? OR to_agent=? UNION ALL "
+                "SELECT 1 FROM tasks WHERE created_by=? OR claimed_by=? OR assigned_to=? UNION ALL "
+                "SELECT 1 FROM task_worktrees WHERE owner_agent_id=? UNION ALL "
+                "SELECT 1 FROM dispatch_runs WHERE created_by=? OR agent_id=? LIMIT 1",
+                (agent_id,)*8,
+            ).fetchone()
+            if history is not None:
+                raise ValueError("An old Agent identifier has unverified ownership; choose a new identifier.")
+        self._conn.execute("INSERT OR IGNORE INTO agent_owners(agent_id,owner_session) VALUES (?,?)", (agent_id,session_key))
+        self._verify_agent_owner_locked(session_key, agent_id)
+
     def bind_session_agent(self, session_key: str, agent_id: str) -> None:
         with self._lock:
+            self._verify_agent_owner_locked(session_key, agent_id, require_registered=self._protected_agent_session(session_key))
             self._session_agents[session_key] = agent_id
 
     def unbind_session(self, session_key: str) -> int:
@@ -278,13 +362,21 @@ class CoordinationHub:
         return released
 
     def resolve_agent_id(self, session_key: str, explicit_agent_id: str | None = None) -> str:
-        if explicit_agent_id is not None and explicit_agent_id.strip():
-            return explicit_agent_id.strip()
         with self._lock:
-            bound = self._session_agents.get(session_key)
-            if bound:
-                return bound
-        return f"anon:{session_key}"
+            explicit = explicit_agent_id.strip() if explicit_agent_id is not None else ""
+            chosen = explicit or self._session_agents.get(session_key)
+            if not chosen and self._protected_agent_session(session_key):
+                rows = self._conn.execute("SELECT agent_id FROM agents WHERE session_key=? AND expires_at>?",
+                                          (session_key,time.time())).fetchall()
+                if len(rows) == 1:
+                    chosen = rows[0]["agent_id"]
+                    self._session_agents[session_key] = chosen
+                elif len(rows) > 1:
+                    raise ValueError("Choose one of this principal's registered Agent IDs explicitly.")
+            if chosen:
+                self._verify_agent_owner_locked(session_key, chosen, require_registered=bool(explicit))
+                return chosen
+            return f"anon:{session_key}"
 
     def _cleanup_expired_locked(self, now: float) -> bool:
         """Must be called with self._lock held. Returns True if any lock was removed."""
@@ -404,9 +496,44 @@ class CoordinationHub:
             return self._swarm_paused
 
     def set_swarm_paused(self, paused: bool) -> dict[str, Any]:
+        """Local-admin control only. May take ownership or clear any pause."""
         with self._lock:
             self._swarm_paused = bool(paused)
-        return self.summary()
+            self._swarm_pause_owner = None
+            return self.summary()
+
+    def set_agent_swarm_paused(self, paused: bool, *, agent_id: str, session_key: str,
+                               verify=None) -> dict[str, Any]:
+        """An Agent can pause globally, but cannot undo another owner's pause.
+
+        Repeated pause calls are idempotent and never transfer ownership. A
+        local admin pause supersedes an Agent pause; local admin resume can
+        always clear it. Emergency-stop state is completely independent.
+        """
+        with self._lock:
+            if verify is not None:
+                verify()
+            if agent_id.startswith("anon:") and agent_id != f"anon:{session_key}":
+                raise ValueError("Unknown coordination identity.")
+            self._verify_agent_owner_locked(session_key, agent_id, require_registered=not agent_id.startswith("anon:"))
+            actor = (session_key, agent_id)
+            if self._swarm_paused and self._swarm_pause_owner != actor:
+                if paused:
+                    return {"ok": True, "changed": False, "swarm_paused": True,
+                            "can_resume_swarm": False, "coordination": self.summary()}
+                return {"ok": False, "changed": False, "swarm_paused": True,
+                        "can_resume_swarm": False, "error_code": "SWARM_PAUSE_NOT_OWNER",
+                        "reason": "Only the authenticated pause owner or local administrator may resume swarm dispatch.",
+                        "coordination": self.summary()}
+            changed = self._swarm_paused != bool(paused)
+            if changed:
+                if verify is not None:
+                    verify()
+                self._swarm_paused = bool(paused)
+                self._swarm_pause_owner = actor if paused else None
+            return {"ok": True, "changed": changed, "swarm_paused": self._swarm_paused,
+                    "can_resume_swarm": self._swarm_paused and self._swarm_pause_owner == actor,
+                    "coordination": self.summary()}
 
     def is_agent_active(self, agent_id: str) -> bool:
         """Return True if agent_id is currently registered and not expired."""
@@ -472,8 +599,25 @@ class CoordinationHub:
                 ]
                 return {"ok": True, "agents": agents, "count": len(agents)}
 
+            if action in {"register", "heartbeat", "unregister"}:
+                explicit = agent_id.strip() if agent_id is not None else ""
+                chosen_id = (explicit or f"{ctype}-{secrets.token_hex(4)}" if action == "register"
+                             else explicit or self._session_agents.get(session_key) or f"anon:{session_key}")
+                try:
+                    # Cleanup has acquired the SQLite write transaction; verify
+                    # ownership before any UPSERT, heartbeat or delete.
+                    self._verify_agent_owner_locked(session_key, chosen_id)
+                    if action in {"register", "heartbeat"}:
+                        self._record_agent_owner_locked(session_key, chosen_id)
+                    elif chosen_id.startswith("anon:") and chosen_id != f"anon:{session_key}":
+                        raise ValueError("Reserved Agent identity.")
+                except ValueError:
+                    self._conn.commit()
+                    if lock_removed:
+                        self._notify_all_lock_waiters_locked()
+                    raise
+
             if action == "register":
-                chosen_id = (agent_id or f"{ctype}-{secrets.token_hex(4)}").strip()
                 expires_at = now + ttl
                 self._conn.execute(
                     """
@@ -506,7 +650,6 @@ class CoordinationHub:
                 }
 
             if action == "heartbeat":
-                chosen_id = self.resolve_agent_id(session_key, agent_id)
                 expires_at = now + ttl
                 cur = self._conn.execute(
                     "UPDATE agents SET last_heartbeat = ?, ttl_s = ?, expires_at = ?, status = 'online', session_key = ? WHERE agent_id = ?",
@@ -527,7 +670,6 @@ class CoordinationHub:
                 return {"ok": True, "agent_id": chosen_id, "status": "online", "ttl_s": ttl, "expires_in_s": float(ttl)}
 
             if action == "unregister":
-                chosen_id = self.resolve_agent_id(session_key, agent_id)
                 self._conn.execute("DELETE FROM agents WHERE agent_id = ?", (chosen_id,))
                 del_locks = self._conn.execute("DELETE FROM locks WHERE holder_agent_id = ?", (chosen_id,))
                 if self._session_agents.get(session_key) == chosen_id:
@@ -575,6 +717,13 @@ class CoordinationHub:
 
         with self._lock:
             lock_removed = self._cleanup_expired_locked(now)
+            try:
+                self._verify_agent_owner_locked(session_key, agent_id)
+            except ValueError:
+                self._conn.commit()
+                if lock_removed:
+                    self._notify_all_lock_waiters_locked()
+                raise
             if self._emergency_stopped:
                 self._conn.commit()
                 if lock_removed:
@@ -589,6 +738,12 @@ class CoordinationHub:
                     "reason": "Emergency stop is active; coordination locks are frozen until restart.",
                 }
 
+            if lock_kind == "path":
+                cleaning = self._conn.execute("SELECT worktree_path FROM task_worktrees WHERE status='cleaning'").fetchall()
+                if any(paths_conflict(norm_key, normalize_windows_path(row["worktree_path"])[1]) for row in cleaning):
+                    self._conn.commit()
+                    return {"ok": False, "acquired": False, "error_code": "WORKTREE_CLEANUP_PENDING",
+                            "resource": canonical, "reason": "Verified worktree cleanup is in progress."}
             conflicts = self._find_conflicting_locks_locked(
                 resource=canonical, lock_kind=lock_kind, norm_key=norm_key, agent_id=agent_id,
             )
@@ -650,11 +805,22 @@ class CoordinationHub:
         session_key: str,
         ttl_s: int = DEFAULT_LOCK_TTL_SECONDS,
         wait_timeout_s: float = 0.0,
+        verify=None,
     ) -> dict[str, Any]:
+        def attempt():
+            if verify is not None:
+                verify()
+            result = self.try_acquire_lock(resource=resource, agent_id=agent_id, session_key=session_key, ttl_s=ttl_s)
+            if verify is not None:
+                try:
+                    verify()
+                except Exception:
+                    if result.get("acquired"):
+                        self.release_lock(resource=resource, agent_id=agent_id)
+                    raise
+            return result
         wait_budget = max(0.0, min(float(wait_timeout_s or 0.0), MAX_LOCK_WAIT_SECONDS))
-        result = await asyncio.to_thread(
-            self.try_acquire_lock, resource=resource, agent_id=agent_id, session_key=session_key, ttl_s=ttl_s,
-        )
+        result = await asyncio.to_thread(attempt)
         if result["ok"] or wait_budget <= 0.0 or result.get("error_code") == "EMERGENCY_STOP":
             return result
 
@@ -667,9 +833,7 @@ class CoordinationHub:
                 self._lock_waiters.append(waiter)
             try:
                 # Re-check immediately after registering waiter to prevent missed notifications.
-                result = await asyncio.to_thread(
-                    self.try_acquire_lock, resource=resource, agent_id=agent_id, session_key=session_key, ttl_s=ttl_s,
-                )
+                result = await asyncio.to_thread(attempt)
                 if result["ok"] or result.get("error_code") == "EMERGENCY_STOP":
                     return result
                 remaining = deadline - time.monotonic()
@@ -685,9 +849,7 @@ class CoordinationHub:
                 with self._lock:
                     if waiter in self._lock_waiters:
                         self._lock_waiters.remove(waiter)
-            result = await asyncio.to_thread(
-                self.try_acquire_lock, resource=resource, agent_id=agent_id, session_key=session_key, ttl_s=ttl_s,
-            )
+            result = await asyncio.to_thread(attempt)
             if result["ok"] or result.get("error_code") == "EMERGENCY_STOP" or time.monotonic() >= deadline:
                 return result
 
@@ -1216,10 +1378,17 @@ class CoordinationHub:
             "count": len(created_children),
         }
 
-    def get_task(self, *, task_id: str) -> dict[str, Any]:
+    @staticmethod
+    def _may_view_task(row, viewer):
+        # An unassigned pending task is the intentionally shared work queue.
+        # Assigned/claimed/completed work is visible only to participants.
+        return (viewer is None or viewer in {row["created_by"], row["assigned_to"], row["claimed_by"]}
+                or (row["status"] == "pending" and row["assigned_to"] is None and row["claimed_by"] is None))
+
+    def get_task(self, *, task_id: str, viewer=None) -> dict[str, Any]:
         with self._lock:
             row = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-            if row is None:
+            if row is None or not self._may_view_task(row, viewer):
                 return {
                     "ok": False,
                     "error_code": "TASK_NOT_FOUND",
@@ -1237,9 +1406,13 @@ class CoordinationHub:
         parent_task_id: str | None = None,
         prefix: str | None = None,
         limit: int = 50,
+        viewer=None,
     ) -> dict[str, Any]:
         clauses: list[str] = []
         params: list[Any] = []
+        if viewer is not None:
+            clauses.append("(created_by=? OR assigned_to=? OR claimed_by=? OR (status='pending' AND assigned_to IS NULL AND claimed_by IS NULL))")
+            params.extend((viewer,viewer,viewer))
         if status:
             if status not in TASK_STATUSES:
                 raise ValueError(f"Unsupported task status filter: {status!r}")
@@ -1288,7 +1461,7 @@ class CoordinationHub:
                     "reason": "Swarm mode is paused; resume before claiming tasks.",
                 }
             row = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-            if row is None:
+            if row is None or not self._may_view_task(row, agent_id):
                 return {
                     "ok": False,
                     "claimed": False,
@@ -1306,6 +1479,12 @@ class CoordinationHub:
                     "claimed_by": row["claimed_by"],
                     "reason": f"Task {task_id} is already {row['status']} (claimed_by={row['claimed_by']}).",
                 }
+            self._verify_agent_owner_locked(session_key, agent_id)
+            if row["assigned_to"] not in (None, agent_id):
+                return {"ok": False, "claimed": False, "error_code": "TASK_ASSIGNED_ELSEWHERE",
+                        "reason": "Task is assigned to another Agent."}
+            if self._conn.execute("SELECT 1 FROM task_worktrees WHERE task_id=? AND status='cleaning'", (task_id,)).fetchone():
+                raise ValueError("Task worktree cleanup is in progress.")
             deps = json.loads(row["depends_on_json"])
             blocking = self._blocking_deps_locked(deps)
             if blocking:
@@ -1545,6 +1724,10 @@ class CoordinationHub:
                     "task_id": task_id,
                     "reason": f"Task {task_id!r} does not exist.",
                 }
+            if row["created_by"] != agent_id:
+                raise ValueError("Only the task creator may reassign it.")
+            if self._conn.execute("SELECT 1 FROM task_worktrees WHERE task_id=? AND status='cleaning'", (task_id,)).fetchone():
+                raise ValueError("Task worktree cleanup is in progress.")
             if row["status"] in {"done", "canceled"}:
                 return {
                     "ok": False,
@@ -1552,10 +1735,9 @@ class CoordinationHub:
                     "task_id": task_id,
                     "reason": f"Task {task_id} is already {row['status']} and cannot be reassigned.",
                 }
-            previous_holder = row["claimed_by"]
-            if previous_holder:
-                cur_locks = self._conn.execute("DELETE FROM locks WHERE holder_agent_id = ?", (previous_holder,))
-                released_locks = cur_locks.rowcount or 0
+            # Locks have no task-bound ownership column. Do not revoke an
+            # unrelated Agent's locks by reassigning one task. The actual
+            # lock owner can release its own resources or wait for expiry.
             next_error = (reason or row["last_error"] or "reassigned").strip()
             self._conn.execute(
                 """
@@ -1607,6 +1789,12 @@ class CoordinationHub:
                     "task_id": task_id,
                     "reason": f"Task {task_id!r} does not exist.",
                 }
+            if agent_id not in {row["created_by"], row["assigned_to"], row["claimed_by"]}:
+                raise ValueError("Only an authorized participant may update this task.")
+            if assigned_to and assigned_to != row["assigned_to"] and row["created_by"] != agent_id:
+                raise ValueError("Only the creator may change task assignment.")
+            if self._conn.execute("SELECT 1 FROM task_worktrees WHERE task_id=? AND status='cleaning'", (task_id,)).fetchone():
+                raise ValueError("Task worktree cleanup is in progress.")
             next_status = status or row["status"]
             if next_status not in TASK_STATUSES:
                 raise ValueError(f"Unsupported task status: {next_status!r}")
@@ -1654,6 +1842,10 @@ class CoordinationHub:
             now = time.time()
             with self._lock:
                 row = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+                if row is not None and agent_id not in {row["created_by"], row["assigned_to"], row["claimed_by"]}:
+                    raise ValueError("Only an authorized participant may complete this task.")
+                if self._conn.execute("SELECT 1 FROM task_worktrees WHERE task_id=? AND status='cleaning'", (task_id,)).fetchone():
+                    raise ValueError("Task worktree cleanup is in progress.")
                 if row is not None and int(row["retry_count"]) < int(row["max_retries"]):
                     next_assigned = None if row["assigned_to"] == row["claimed_by"] else row["assigned_to"]
                     self._conn.execute(
@@ -1693,10 +1885,14 @@ class CoordinationHub:
         *,
         parent_task_id: str | None = None,
         task_ids: list[str] | None = None,
+        viewer=None,
     ) -> dict[str, Any]:
         """Aggregate status, progress, artifacts, and results across a group of tasks."""
         clauses: list[str] = []
         params: list[Any] = []
+        if viewer is not None:
+            clauses.append("(created_by=? OR assigned_to=? OR claimed_by=? OR (status='pending' AND assigned_to IS NULL AND claimed_by IS NULL))")
+            params.extend((viewer,viewer,viewer))
         if parent_task_id:
             clauses.append("parent_task_id = ?")
             params.append(parent_task_id)
@@ -1858,48 +2054,69 @@ class CoordinationHub:
             "pending_task_ids": pending,
         }
 
-    async def cleanup_task_worktree_async(self, *, task_id: str, force: bool = False) -> dict[str, Any]:
+    def _plan_worktree_cleanup_locked(self, task_id, agent_id, session_key):
+        self._verify_agent_owner_locked(session_key, agent_id, require_registered=True)
+        task = self._conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        wt = self._conn.execute("SELECT * FROM task_worktrees WHERE task_id=?", (task_id,)).fetchone()
+        if (task is None or agent_id not in {task["created_by"], task["assigned_to"], task["claimed_by"]}
+                or (wt is not None and wt["owner_agent_id"] != agent_id)):
+            return {"ok": False, "needed": False, "cleaned": False, "error_code": "TASK_NOT_OWNED"}
+        if task["status"] not in TERMINAL_TASK_STATUSES:
+            return {"ok": False, "needed": False, "cleaned": False, "error_code": "TASK_NOT_TERMINAL"}
+        if wt is None and not task["worktree_path"]:
+            return {"ok": True, "needed": False, "cleaned": False, "reason":"No worktree attached."}
+        if (wt is None or wt["status"] != "active" or not task["worktree_path"] or
+                any(task[key] != wt[key] for key in ("repo_path", "worktree_path", "branch_name"))):
+            return {"ok": False, "needed": False, "cleaned": False, "error_code":"WORKTREE_UNVERIFIED"}
+        _, key = normalize_windows_path(wt["worktree_path"])
+        if self._conn.execute("SELECT 1 FROM dispatch_runs WHERE task_id=? AND status='running'", (task_id,)).fetchone():
+            return {"ok": False, "needed": False, "cleaned": False, "error_code":"WORKTREE_ACTIVE_DISPATCH"}
+        locks = self._conn.execute("SELECT norm_key, lock_kind, holder_agent_id FROM locks WHERE expires_at>?", (time.time(),)).fetchall()
+        if any(row["holder_agent_id"] == agent_id or
+               (row["lock_kind"] == "path" and paths_conflict(key, row["norm_key"])) for row in locks):
+            return {"ok": False, "needed": False, "cleaned": False, "error_code":"WORKTREE_LOCKED"}
+        return {"ok": True, "needed": True, "task_id": task_id, "agent_id": agent_id,
+                "status":task["status"], "updated_at":task["updated_at"], "repo_path":wt["repo_path"],
+                "worktree_path":wt["worktree_path"], "branch_name":wt["branch_name"]}
+
+    def plan_worktree_cleanup(self, *, task_id, agent_id, session_key):
         with self._lock:
-            wt_row = self._conn.execute("SELECT * FROM task_worktrees WHERE task_id = ?", (task_id,)).fetchone()
-            task_row = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-            if task_row is None and wt_row is None:
-                return {
-                    "ok": False,
-                    "cleaned": False,
-                    "error_code": "TASK_NOT_FOUND",
-                    "task_id": task_id,
-                    "reason": f"Task {task_id!r} does not exist.",
-                }
-            repo_path = (wt_row["repo_path"] if wt_row else None) or (task_row["repo_path"] if task_row else None)
-            wt_path = (wt_row["worktree_path"] if wt_row else None) or (task_row["worktree_path"] if task_row else None)
-            branch_name = (wt_row["branch_name"] if wt_row else None) or (task_row["branch_name"] if task_row else None) or ""
+            return self._plan_worktree_cleanup_locked(task_id, agent_id, session_key)
 
-        if not wt_path or not repo_path:
-            return {"ok": True, "cleaned": False, "task_id": task_id, "reason": "No worktree attached to this task."}
-
-        result = await self.worktree_manager.cleanup_worktree_async(
-            repo_path=repo_path, worktree_path=wt_path, branch_name=branch_name, force=force,
-        )
-        result["task_id"] = task_id
-        if result.get("ok"):
-            _, norm_key = normalize_windows_path(wt_path)
-            now = time.time()
-            with self._lock:
-                self._conn.execute(
-                    "UPDATE task_worktrees SET status = 'cleaned', cleaned_at = ? WHERE task_id = ?",
-                    (now, task_id),
-                )
-                self._conn.execute(
-                    "UPDATE tasks SET worktree_path = NULL, updated_at = ? WHERE id = ?",
-                    (now, task_id),
-                )
-                cur = self._conn.execute(
-                    "DELETE FROM locks WHERE lock_kind = 'path' AND norm_key = ?",
-                    (norm_key,),
-                )
+    async def cleanup_task_worktree_async(self, *, task_id, agent_id, session_key, approval_plan, verify, force=False):
+        verify()
+        with self._lock:
+            # SQLite write reservation makes cleanup and lock acquisitions
+            # mutually exclusive across hub instances, not just one thread.
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                plan = self._plan_worktree_cleanup_locked(task_id, agent_id, session_key)
+                if not plan.get("needed") or plan != approval_plan:
+                    self._conn.rollback()
+                    return {"ok":False,"cleaned":False,"error_code":"WORKTREE_AUTH_CHANGED"}
+                self._conn.execute("UPDATE task_worktrees SET status='cleaning' WHERE task_id=?", (task_id,))
                 self._conn.commit()
-                if (cur.rowcount or 0) > 0:
-                    self._notify_all_lock_waiters_locked()
+            except BaseException:
+                self._conn.rollback()
+                raise
+        try:
+            verify()
+            result = await self.worktree_manager.cleanup_worktree_async(
+                repo_path=plan["repo_path"], worktree_path=plan["worktree_path"],
+                branch_name=plan["branch_name"], force=force, task_id=task_id, verify=verify,
+            )
+        except BaseException:
+            # Unknown Git outcome: keep the reservation to block unsafe retry.
+            raise
+        result["task_id"] = task_id
+        with self._lock:
+            if result.get("ok") and result.get("cleaned"):
+                self._conn.execute("UPDATE task_worktrees SET status='cleaned', cleaned_at=? WHERE task_id=?", (time.time(),task_id))
+                self._conn.execute("UPDATE tasks SET worktree_path=NULL, updated_at=? WHERE id=?", (time.time(),task_id))
+            else:
+                status = "cleaning" if result.get("outcome_unknown") else "active"
+                self._conn.execute("UPDATE task_worktrees SET status=? WHERE task_id=?", (status,task_id))
+            self._conn.commit()
         return result
 
     def record_dispatch_run(
@@ -1914,16 +2131,17 @@ class CoordinationHub:
         cwd: str,
         log_path: str,
         started_at: float,
+        owner: str | None = None,
     ) -> None:
         with self._lock:
             self._conn.execute(
                 """
                 INSERT INTO dispatch_runs (
-                    run_id, task_id, adapter, agent_id, created_by, pid, cwd, status, exit_code, log_path, summary, started_at, finished_at
+                    run_id, task_id, adapter, agent_id, created_by, pid, cwd, status, exit_code, log_path, summary, started_at, finished_at, owner
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'running', NULL, ?, '', ?, NULL)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'running', NULL, ?, '', ?, NULL, ?)
                 """,
-                (run_id, task_id, adapter, agent_id, created_by, pid, cwd, log_path, started_at),
+                (run_id, task_id, adapter, agent_id, created_by, pid, cwd, log_path, started_at, owner),
             )
             self._conn.commit()
 
@@ -1974,16 +2192,19 @@ class CoordinationHub:
             "finished_at": row["finished_at"],
         }
 
-    def get_dispatch_run(self, run_id: str) -> dict[str, Any] | None:
+    def get_dispatch_run(self, run_id: str, *, owner=None) -> dict[str, Any] | None:
         with self._lock:
             row = self._conn.execute("SELECT * FROM dispatch_runs WHERE run_id = ?", (run_id,)).fetchone()
-            return self._serialize_dispatch(row) if row is not None else None
+            return self._serialize_dispatch(row) if row is not None and (owner is None or row["owner"] == owner) else None
 
     def list_dispatch_runs(
-        self, *, status: str | None = None, task_id: str | None = None, limit: int = 50,
+        self, *, status: str | None = None, task_id: str | None = None, limit: int = 50, owner=None,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
         params: list[Any] = []
+        if owner is not None:
+            clauses.append("owner = ?")
+            params.append(owner)
         if status:
             clauses.append("status = ?")
             params.append(status)
@@ -2020,6 +2241,9 @@ class CoordinationHub:
             running_dispatches_row = self._conn.execute(
                 "SELECT COUNT(*) AS cnt FROM dispatch_runs WHERE status = 'running'"
             ).fetchone()
+            swarm_paused = self._swarm_paused
+            owner = self._swarm_pause_owner
+            emergency_stopped = self._emergency_stopped
             self._conn.commit()
             if lock_removed:
                 self._notify_all_lock_waiters_locked()
@@ -2053,7 +2277,7 @@ class CoordinationHub:
             aid = r["agent_id"]
             held = locks_by_agent.get(aid, [])
             cur_task = active_task_by_agent.get(aid)
-            if self._swarm_paused:
+            if swarm_paused:
                 state = "paused"
             elif cur_task is not None or held:
                 state = "busy"
@@ -2078,8 +2302,10 @@ class CoordinationHub:
             "active_locks": locks,
             "active_tasks": active_tasks,
             "running_dispatches": int(running_dispatches_row["cnt"]) if running_dispatches_row else 0,
-            "emergency_stopped": self._emergency_stopped,
-            "swarm_paused": self._swarm_paused,
+            "emergency_stopped": emergency_stopped,
+            "swarm_paused": swarm_paused,
+            "swarm_pause_owner": ({"kind": "agent", "agent_id": owner[1] if not owner[1].startswith("anon:") else None}
+                                  if owner is not None else {"kind": "local_user", "agent_id": None}) if swarm_paused else None,
             "task_counts": task_counts,
             "overall_progress": overall_progress,
         }

@@ -25,10 +25,12 @@ jobs:
           uv run --with pytest --with pyyaml python -m pytest \
             tests/test_cross_platform_compat.py \
             tests/test_macos_backend.py \
+            tests/test_macos_shell_lifecycle.py \
             tests/test_multi_agent_coordination.py \
             tests/test_phase_b_tasks_dispatch.py \
             tests/test_tailscale_funnel_extension.py \
             tests/test_oauth.py \
+            tests/test_macos_packaging.py \
             -v
 
       - name: Verify --mac-doctor CLI diagnostics
@@ -37,5 +39,13 @@ jobs:
       - name: Run SwiftPM unit tests (GeminiMCPCore)
         run: swift test --package-path macos/GeminiMCPApp
 
-      - name: Build, Ad-hoc sign, and archive Open Computer Use.app
-        run: bash macos/build_app.sh --version dev-ci --output-dir dist/macos-ci
+      - name: Build and ad-hoc sign universal arm64+x86_64 launcher
+        id: macos-build
+        run: |
+          version="$(uv run --no-sync python -c 'import tomllib; from pathlib import Path; print(tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"])')"
+          bash macos/build_app.sh --version "$version" --output-dir dist/macos-ci
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Verify both launcher architectures in macOS archive
+        run: |
+          bash macos/verify_universal.sh --archive "dist/macos-ci/Open-Computer-Use-v${{ steps.macos-build.outputs.version }}-macOS-Beta.zip" "${{ steps.macos-build.outputs.version }}"

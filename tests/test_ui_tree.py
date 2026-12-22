@@ -1,4 +1,5 @@
 import unittest
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -112,6 +113,85 @@ class UiTreeTests(unittest.TestCase):
                     self.assertIsNone(state["selected_text"])
                     self.assertEqual([node["name"] for node in state["elements"]], ["root", "document"])
             read.assert_not_called()
+
+    def test_sidekick_controls_only_keeps_tree_focus_and_protection_without_document_read(self):
+        document = Element("document", Element("button"), document=True)
+        root = Element("root", document)
+        observer = WindowsObserver()
+        with (
+            patch("open_computeruse.windows._scoped_focus", return_value=document) as focus,
+            patch("open_computeruse.windows._focus_metadata",
+                  return_value={"password": False, "offscreen": False}),
+            patch("open_computeruse.windows._provider_text", return_value=("body", "selection")) as read,
+        ):
+            normal = observer._inspect_state_ui(automation_for(root), {"hwnd": 1, "pid": 17}, 40, 6)
+            read.assert_called_once()
+            self.assertEqual(normal["document_text"], "body")
+            read.reset_mock()
+            focus.reset_mock()
+            fast = observer._inspect_state_ui(automation_for(root), {"hwnd": 1, "pid": 17}, 40, 6,
+                                              include_document_text=False)
+            self.assertEqual(fast["elements"], normal["elements"])
+            self.assertEqual(fast["focused_element"], normal["focused_element"])
+            self.assertEqual(fast["truncated"], normal["truncated"])
+            self.assertIsNone(fast["document_text"])
+            self.assertIsNone(fast["selected_text"])
+            read.assert_not_called()
+            self.assertEqual(focus.call_count, 2)  # original before/after focus checks, not skipped
+
+    def test_controls_only_uses_distinct_disposable_read_worker(self):
+        observer = WindowsObserver()
+        target = {"hwnd": 1, "pid": 17}
+        with (
+            patch.object(observer, "_target", return_value=target) as current,
+            patch("open_computeruse.windows.request_background", return_value={"elements": []}) as worker,
+        ):
+            observer.inspect_state(1)
+            self.assertEqual(worker.call_args.args[0], "foreground_state")
+            observer.inspect_state(1, include_document_text=False)
+            self.assertEqual(worker.call_args.args[0], "foreground_controls")
+            self.assertEqual(current.call_count, 4)  # target verified both before and after each read
+
+    def test_controls_only_still_discards_changed_focus(self):
+        before, after = Element("before"), Element("password", password=True)
+        observer = WindowsObserver()
+        with (
+            patch("open_computeruse.windows._scoped_focus", side_effect=[before, after]),
+            patch("open_computeruse.windows._focus_metadata",
+                  side_effect=[{"password": False, "offscreen": False},
+                               {"password": True, "offscreen": False}]),
+            patch("open_computeruse.windows._provider_text") as read,
+        ):
+            state = observer._inspect_state_ui(automation_for(before), {"hwnd": 1, "pid": 17},
+                                               40, 6, include_document_text=False)
+            self.assertTrue(state["focused_element"]["password"])
+            self.assertIsNone(state["document_text"])
+            read.assert_not_called()
+
+    def test_controls_only_removes_simulated_slow_text_provider(self):
+        # Deliberate synthetic latency: not a physical Windows speed claim.
+        document = Element("document", document=True)
+        observer = WindowsObserver()
+        def slow_provider(*args):
+            time.sleep(.12)
+            return "fixture", None
+        with (
+            patch("open_computeruse.windows._scoped_focus", return_value=document),
+            patch("open_computeruse.windows._focus_metadata",
+                  return_value={"password": False, "offscreen": False}),
+            patch("open_computeruse.windows._provider_text", side_effect=slow_provider) as read,
+        ):
+            def measure(include):
+                start = time.perf_counter()
+                for _ in range(4):
+                    observer._inspect_state_ui(automation_for(document), {"hwnd": 1, "pid": 17}, 40, 6,
+                                               include_document_text=include)
+                return time.perf_counter() - start
+            default = measure(True)
+            fast = measure(False)
+            self.assertEqual(read.call_count, 4)
+            self.assertGreaterEqual(default - fast, .36)
+            print(f"synthetic 4x UIA reads: default={default*1000:.1f}ms controls_only={fast*1000:.1f}ms")
 
     def test_mcp_depth_range_is_accepted_and_bounds_are_strict(self):
         _validate_ui_limits(10, 0)

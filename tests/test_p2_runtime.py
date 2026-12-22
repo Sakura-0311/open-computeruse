@@ -2,6 +2,7 @@ import asyncio
 import base64
 from collections import Counter
 from importlib.util import module_from_spec, spec_from_file_location
+from inspect import getclosurevars
 import json
 from hashlib import sha256
 import os
@@ -121,7 +122,24 @@ class ProfileTests(unittest.TestCase):
                     (root / "config.toml").write_text(f'tool_profile = "{name}"\n', encoding="ascii")
                 listener.bind(("127.0.0.1", 0))
                 listener.listen()
-                with stage(root, listener) as (state, port):
+                # Intercept registration of the actual MCP handler only to
+                # observe its independent runtime handler registry/predicate.
+                # Do not derive the expected catalog from the text under test.
+                catalogs = []
+                register_tool = MCPServer.tool
+
+                def capture_tool(mcp, *args, **kwargs):
+                    bind = register_tool(mcp, *args, **kwargs)
+
+                    def observe(function):
+                        if function.__name__ == "call_extended_tool":
+                            nonlocals = getclosurevars(function).nonlocals
+                            catalogs.append((nonlocals["_all_handlers"], nonlocals["enabled"]))
+                        return bind(function)
+
+                    return observe
+
+                with (patch.object(MCPServer, "tool", new=capture_tool), stage(root, listener) as (state, port)):
                     profile = ToolProfile.load(state)
                     client = Client(port, state.token())
                     tools = client.result("tools/list", {})["tools"]
@@ -131,6 +149,24 @@ class ProfileTests(unittest.TestCase):
                         tool: entry["description"] for tool, entry in profile.catalog.items()
                         if profile.enabled(tool)
                     }
+                    # Directly visible tool set remains frozen; only the folded
+                    # description suffix depends on actual enabled registration.
+                    self.assertEqual(set(actual), set(expected))
+                    if "call_extended_tool" in expected:
+                        self.assertTrue(catalogs)
+                        for handlers, enabled in catalogs:
+                            folded = sorted(
+                                tool for tool in handlers
+                                if tool != "call_extended_tool" and enabled(tool, folded=True)
+                            )
+                            self.assertTrue(all(callable(handlers[tool][0]) for tool in folded))
+                            self.assertEqual(
+                                actual["call_extended_tool"],
+                                expected["call_extended_tool"] + " Available tools: " + ", ".join(folded),
+                            )
+                        expected["call_extended_tool"] = actual["call_extended_tool"]
+                    else:
+                        self.assertEqual(catalogs, [])
                     self.assertEqual(actual, expected)
                     self.assertEqual(len(actual), len(tools))
                     self.assertEqual(client.tool("get_status")["tool_profile"], name)

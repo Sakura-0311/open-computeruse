@@ -13,7 +13,7 @@ from open_computeruse.core import Controls
 from open_computeruse.plugin_control import PluginPolicy, read_policy, update_policy
 from open_computeruse.tab_bridge import RealTabBridge
 from open_computeruse.tab_leases import TabError
-from open_computeruse.tab_settings import configure
+from open_computeruse.tab_settings import configure, registered as inspect_registered
 
 ORIGIN = "https://example.com"
 OTHER = "https://other.example.com"
@@ -141,6 +141,64 @@ class EditorTests(unittest.TestCase):
             nested = WorkspaceFiles(self.policy.parent / "workspace", Mock())
             self.assertEqual(nested._root().root, self.policy.parent / "workspace")
 
+    def test_migration_artifacts_are_denied_across_file_and_workspace_apis(self):
+        from open_computeruse.local_tools import WorkspaceFiles
+        from open_computeruse.full_access import FullAccess, protected_paths
+        from open_computeruse.full_access_files import FullAccessFiles
+        from open_computeruse.platform_compat import is_protected_directory
+        names = ("GeminiComputerUseMCP.migration-backup-old", "GeminiComputerUse-FullAccess.migration-backup-old",
+                 "OpenComputerUse.migrating-new", "OpenComputerUse-FullAccess.migrating-new")
+        activation = FullAccess.issue()
+        protected = protected_paths(activation, self.state / "instance")
+        self.assertIn(self.local / "OpenComputerUse", protected)
+        self.assertIn(self.local / "OpenComputerUse-FullAccess", protected)
+        self.assertIn(self.state, protected)
+        # Instantiate API before the migration artifacts exist, exercising live protection.
+        files = FullAccessFiles([str(self.local)], tuple(path for path in protected if not self.local.is_relative_to(path)))
+        workspace = WorkspaceFiles(self.state / "workspace", Mock(),
+            mounts={"m" + str(i): str(self.local / name) for i, name in enumerate(names)})
+        scopes = [self.local / name for name in names]
+        with patch("open_computeruse.local_tools.load_policy"), patch("open_computeruse.local_tools._resolved_roots",
+                return_value=(self.state, scopes, [], [])):
+            for i, path in enumerate(scopes):
+                path.mkdir()
+                sample = path / "config.txt"
+                sample.write_text("synthetic", encoding="utf-8")
+                self.assertTrue(is_protected_directory(path))
+                self.assertTrue(is_protected_directory(sample))
+                for operation, target, text in (("read", sample, None), ("write", sample, "unsafe"),
+                                                ("delete", path, None), ("list", path, None)):
+                    with self.assertRaises(Exception) as err:
+                        files.run(operation, str(target), None, text, lambda: None, lambda *_: True)
+                    self.assertEqual(err.exception.code, "FILE_PATH_DENIED")
+                with self.assertRaises(Exception):
+                    workspace._root("m" + str(i), write=True)
+                self.assertEqual(sample.read_text(encoding="utf-8"), "synthetic")
+        entries = files.run("list", str(self.local), None, None, lambda: None, lambda *_: True)["entries"]
+        self.assertTrue(all(entry["name"] not in names for entry in entries))
+
+    def test_registered_requires_no_conflicting_registry_view(self):
+        from open_computeruse.tab_settings import HOST, EXTENSION
+        import winreg
+        directory = self.project / "tab-native"
+        directory.mkdir()
+        manifest = directory / "host.json"
+        exe = directory / "TabFixtureHost.exe"
+        exe.write_bytes(b"synthetic")
+        manifest.write_text(json.dumps({"name": HOST, "type": "stdio", "path": str(exe),
+                                        "allowed_origins": [EXTENSION]}), encoding="utf-8")
+        handle32, handle64 = Mock(), Mock()
+        handle32.__enter__ = Mock(return_value=handle32)
+        handle32.__exit__ = Mock()
+        handle64.__enter__ = Mock(return_value=handle64)
+        handle64.__exit__ = Mock()
+        with patch.object(winreg, "OpenKey", side_effect=[handle32, handle64]), patch.object(
+                winreg, "QueryValueEx", side_effect=[(str(manifest), 1), (str(self.local / "conflict.json"), 1)]):
+            self.assertFalse(inspect_registered(directory, "chrome"))
+        with patch.object(winreg, "OpenKey", side_effect=[handle32, FileNotFoundError()]), patch.object(
+                winreg, "QueryValueEx", return_value=(str(manifest), 1)):
+            self.assertTrue(inspect_registered(directory, "chrome"))
+
     def test_shell_explicit_plugin_policy_targets_are_denied(self):
         from open_computeruse.full_access_shell import ShellPool
         shell = ShellPool((), memory_mib=64, process_limit=1, default_timeout=1, max_timeout=1)
@@ -149,6 +207,20 @@ class EditorTests(unittest.TestCase):
             with self.assertRaises(Exception) as error:
                 shell.run("task", "cmd", command, self.project, 1, lambda: True)
             self.assertEqual(error.exception.code, "shell_policy_denied")
+
+
+    def test_shell_explicit_dsh_bridge_control_directory_is_denied(self):
+        from open_computeruse.full_access_shell import ShellPool
+        shell = ShellPool((), memory_mib=64, process_limit=1, default_timeout=1, max_timeout=1)
+        for command in (
+            'type "%LOCALAPPDATA%/OpenComputerUse/dsh-bridge/discovery.json"',
+            r'Get-Content .\DSH-BRIDGE\discovery.json',
+            r'dir "$env:LOCALAPPDATA\OpenComputerUse\dsh-bridge"',
+        ):
+            with self.subTest(command=command):
+                with self.assertRaises(Exception) as error:
+                    shell.run("task", "cmd", command, self.project, 1, lambda: True)
+                self.assertEqual(error.exception.code, "shell_policy_denied")
 
 
 class LivePolicyTests(unittest.TestCase):
@@ -190,10 +262,15 @@ class LivePolicyTests(unittest.TestCase):
         try:
             self.update(enabled=False)
             deadline=time.monotonic()+1
-            while bridge.leases.lease is not None and time.monotonic()<deadline:
-                time.sleep(.01)
-            self.assertIsNone(bridge.leases.lease)
-            self.assertFalse((self.host / "connected-chrome").exists())
+            # refresh_policy revokes the lease, notifies waiters and removes
+            # the connection marker while holding this condition. Observe
+            # the completed transition, not the unsynchronized interval
+            # between lease revocation and marker deletion.
+            with bridge.changed:
+                while bridge.leases.lease is not None and time.monotonic()<deadline:
+                    bridge.changed.wait(min(.05, max(0, deadline-time.monotonic())))
+                self.assertIsNone(bridge.leases.lease)
+                self.assertFalse((self.host / "connected-chrome").exists())
             with self.assertRaises(TabError): bridge.leases.current()
             with self.assertRaises(TabError): bridge.message("connection", {"type":"poll"})
             with self.assertRaises(TabError): bridge.check_snapshot(lease,snap["snapshot_id"],"e1")

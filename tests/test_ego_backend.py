@@ -70,6 +70,21 @@ class EgoSettingsTests(TestCase):
             setting(path, False)
             self.assertIsNone(enabled_generation(path))
 
+    def test_full_access_instance_resolves_parent_and_rejects_zero_generation(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "OpenComputerUse-FullAccess"
+            instance = root / uuid.uuid4().hex
+            instance.mkdir(parents=True)
+            self.assertEqual(setting(root), enabled_generation(instance))
+            setting(instance)
+            setting(root, False)
+            self.assertIsNone(enabled_generation(instance))
+            (root / SETTINGS_FILE).write_text(json.dumps({
+                "schema": 1, "enabled": True, "risk_acknowledged": True,
+                "generation": str(uuid.UUID(int=0))}), encoding="utf-8")
+            self.assertIsNone(enabled_generation(instance))
+            self.assertIsNone(enabled_generation(root))
+
     def test_probe_exact_fixture_no_agent_input_and_immediate_revoke(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp)
@@ -141,7 +156,7 @@ class EgoLeaseTests(TestCase):
         def vendor(*args, **kwargs):
             events.append("vendor")
             return vendor_receipt(args[0])
-        with patch.object(self.controls, "_browser_observation", side_effect=lambda session: events.append("observe")), \
+        with patch.object(self.controls, "_browser_observation", side_effect=lambda session, browser, **kwargs: events.append("observe")), \
              patch.object(EgoReadOnlyBrowser, "_run", side_effect=vendor):
             self.controls.start_browser(url=PROBE_URL, include_snapshot=True)
             self.assertEqual(events[:2], ["observe", "vendor"])

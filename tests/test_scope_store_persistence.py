@@ -90,3 +90,29 @@ class ScopePersistenceTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.approve(session="a", duration=None)
         self.assertEqual(self.store.manage()["grants"], [])
+
+    def test_unidentified_nonce_approval_is_once_only(self):
+        self.store.manage("enable")
+        untrusted = replace(self.scope, source="MCP HTTP unidentified synthetic-nonce")
+        self.assertFalse(untrusted.reusable)
+        for duration in ("session", "7d", "30d", "forever"):
+            with self.subTest(duration=duration), self.assertRaises(PermissionError):
+                self.approve(scope=untrusted, duration=duration)
+        receipt = self.approve(scope=untrusted, duration="once")
+        self.assertTrue(self.store.valid(receipt))
+        self.assertEqual(self.store.manage()["grants"], [])
+        self.assertEqual(self.store.sessions, {})
+        with self.assertRaises(PermissionError):
+            self.approve(scope=untrusted, duration=None)
+
+    def test_named_verified_generation_can_still_remember(self):
+        self.store.manage("enable")
+        verified = replace(self.scope, source="MCP named-client verified-generation")
+        stdio = replace(self.scope, source="MCP stdio process-nonce")
+        self.assertFalse(stdio.reusable)
+        with self.assertRaises(PermissionError):
+            self.approve(scope=stdio, duration="30d")
+        self.assertTrue(verified.reusable)
+        grant = self.approve(scope=verified, duration="30d")
+        self.assertEqual(self.approve(scope=verified, duration=None)["id"], grant["id"])
+        self.assertEqual(len(self.store.manage()["grants"]), 1)

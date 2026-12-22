@@ -52,12 +52,15 @@ def dpapi(value: bytes, *, protect: bool) -> bytes:
     source = Blob(len(value), source_buffer)
     result = Blob()
     function = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
-    if not function(ct.byref(source), None, None, None, None, 1, ct.byref(result)):
-        raise OSError(ct.get_last_error(), "Windows DPAPI failed")
     try:
+        if not function(ct.byref(source), None, None, None, None, 1, ct.byref(result)):
+            raise OSError(ct.get_last_error(), "Windows DPAPI failed")
         return ct.string_at(result.data, result.size)
     finally:
-        kernel32.LocalFree(result.data)
+        ct.memset(source_buffer, 0, len(value))
+        if result.data:
+            ct.memset(result.data, 0, result.size)
+            kernel32.LocalFree(result.data)
 
 
 class LocalState:

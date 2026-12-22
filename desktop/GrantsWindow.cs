@@ -20,6 +20,12 @@ namespace OpenComputerUseDesktop
         private readonly TextBlock mode = Line("", 12);
         private readonly Border modeBadge = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 4, 10, 4) };
         private readonly CheckBox enabled = new CheckBox { FontSize = 15, FontWeight = FontWeights.SemiBold };
+        private readonly CheckBox rememberedLaunch = new CheckBox { FontSize = 14, FontWeight = FontWeights.SemiBold, IsChecked = false, IsEnabled = false };
+        private Border rememberedLaunchCard;
+        private bool? confirmedRememberedLaunch;
+        private readonly CheckBox trustedSidekick = new CheckBox { FontSize = 14, FontWeight = FontWeights.SemiBold, IsChecked = false, IsEnabled = false };
+        private Border trustedSidekickCard;
+        private bool? confirmedTrustedSidekick;
         private readonly DockPanel page = new DockPanel { Margin = new Thickness(24, 20, 24, 18) };
 
         private static string T(string key) { return I18n.T("grants." + key); }
@@ -99,6 +105,7 @@ namespace OpenComputerUseDesktop
             switchRow.Children.Add(enabled);
             switchBox.Children.Add(switchRow);
             switchBox.Children.Add(Line(T("help"), 13));
+            switchBox.Children.Add(Line(T("eligibility"), 12));
             heading.Children.Add(Card(switchBox, "#EAF3ED", new Thickness(0, 12, 0, 14)));
 
             var tools = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 8) };
@@ -132,15 +139,112 @@ namespace OpenComputerUseDesktop
             DockPanel.SetDock(footer, Dock.Bottom);
             page.Children.Add(footer);
 
-            page.Children.Add(new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            // Keep the extra risk card in the scrollable portion; it must not
+            // push the list and its revoke buttons outside small viewports.
+            var list = new StackPanel();
+            var launchBox = new StackPanel();
+            rememberedLaunch.Content = Line(T("launch_optin"), 14);
+            rememberedLaunch.VerticalAlignment = VerticalAlignment.Center;
+            rememberedLaunch.VerticalContentAlignment = VerticalAlignment.Center;
+            rememberedLaunch.Foreground = Ink("#805514");
+            AutomationProperties.SetName(rememberedLaunch, T("launch_optin"));
+            AutomationProperties.SetHelpText(rememberedLaunch, T("launch_optin_help"));
+            rememberedLaunch.Click += ChangeRememberedLaunch;
+            launchBox.Children.Add(rememberedLaunch);
+            launchBox.Children.Add(Line(T("launch_optin_help"), 12));
+            rememberedLaunchCard = Card(launchBox, "#FFF5DD", new Thickness(0, 0, 2, 10));
+            rememberedLaunchCard.Visibility = Visibility.Collapsed;
+            list.Children.Add(rememberedLaunchCard);
+            var sidekickBox = new StackPanel();
+            trustedSidekick.Content = Line(T("trusted_sidekick"), 14);
+            trustedSidekick.VerticalContentAlignment = VerticalAlignment.Center;
+            trustedSidekick.Foreground = Ink("#805514");
+            AutomationProperties.SetName(trustedSidekick, T("trusted_sidekick"));
+            AutomationProperties.SetHelpText(trustedSidekick, T("trusted_sidekick_help"));
+            trustedSidekick.Click += ChangeTrustedSidekick;
+            sidekickBox.Children.Add(trustedSidekick);
+            sidekickBox.Children.Add(Line(T("trusted_sidekick_help"), 12));
+            trustedSidekickCard = Card(sidekickBox, "#FFF5DD", new Thickness(0, 0, 2, 10));
+            trustedSidekickCard.Visibility = Visibility.Collapsed;
+            list.Children.Add(trustedSidekickCard);
+            list.Children.Add(rows);
+            page.Children.Add(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 1, 3, 1) });
             Content = page;
+            DesignSystem.Apply(this);
+            DesignSystem.NormalizeForm(page);
             Loaded += delegate { LoadEntries("list", null); };
         }
 
         private static DateTime Local(object seconds)
         {
             return new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(Convert.ToDouble(seconds)).ToLocalTime();
+        }
+
+        // Called only by the local management checkbox. The authoritative
+        // backend enable operation also requires its own native L3 consent.
+        internal static string RememberedLaunchOperation(bool? confirmed, bool requested, bool ordinaryEnabled)
+        {
+            if (!confirmed.HasValue || confirmed.Value == requested) return null;
+            if (requested && !ordinaryEnabled) return null;
+            return requested ? "enable_remembered_launch" : "disable_remembered_launch";
+        }
+
+        private void ChangeRememberedLaunch(object sender, RoutedEventArgs e)
+        {
+            bool requested = rememberedLaunch.IsChecked == true;
+            // Do not depict approval before the native risk confirmation and
+            // authoritative DPAPI response. An unsuccessful change stays off.
+            rememberedLaunch.IsChecked = confirmedRememberedLaunch ?? false;
+            string operation = RememberedLaunchOperation(confirmedRememberedLaunch, requested, enabled.IsChecked == true);
+            if (operation != null) LoadEntries(operation, null);
+        }
+
+        private void RenderRememberedLaunch(Dictionary<string, object> data)
+        {
+            object value;
+            confirmedRememberedLaunch = data != null && data.TryGetValue("allow_remembered_launch", out value) && value is bool
+                ? (bool?)value : null;
+            rememberedLaunch.IsChecked = confirmedRememberedLaunch ?? false;
+            rememberedLaunchCard.Visibility = confirmedRememberedLaunch.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            // If the broad scoped approval feature is disabled, the user may
+            // still revoke a previously enabled opt-in, but never enable it.
+            rememberedLaunch.IsEnabled = confirmedRememberedLaunch.HasValue &&
+                (enabled.IsChecked == true || confirmedRememberedLaunch == true);
+        }
+
+        internal static string TrustedSidekickOperation(bool? confirmed, bool requested)
+        {
+            if (!confirmed.HasValue || confirmed.Value == requested) return null;
+            return requested ? "enable_trusted_sidekick" : "disable_trusted_sidekick";
+        }
+
+        private void ChangeTrustedSidekick(object sender, RoutedEventArgs e)
+        {
+            bool requested = trustedSidekick.IsChecked == true;
+            trustedSidekick.IsChecked = confirmedTrustedSidekick ?? false;
+            string operation = TrustedSidekickOperation(confirmedTrustedSidekick, requested);
+            if (operation != null) LoadEntries(operation, null);
+        }
+
+        private void RenderTrustedSidekick(Dictionary<string, object> data)
+        {
+            object value;
+            confirmedTrustedSidekick = data != null && data.TryGetValue("allow_trusted_sidekick", out value) && value is bool
+                ? (bool?)value : null;
+            trustedSidekick.IsChecked = confirmedTrustedSidekick ?? false;
+            trustedSidekickCard.Visibility = confirmedTrustedSidekick.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            trustedSidekick.IsEnabled = confirmedTrustedSidekick.HasValue;
+        }
+
+        private static bool IsRememberedLaunch(Dictionary<string, object> scope)
+        {
+            object action, risk, boundary, subject;
+            return scope != null && scope.TryGetValue("action", out action) && (string)action == "launch"
+                && scope.TryGetValue("risk", out risk) && (string)risk == "L3"
+                && scope.TryGetValue("boundary", out boundary) && (string)boundary == "typed-installed-launch:no-args"
+                && scope.TryGetValue("source", out subject)
+                && ((string)subject ?? "").StartsWith("MCP full-access-local_http ", StringComparison.Ordinal);
         }
 
         private Border Entry(Dictionary<string, object> entry)
@@ -164,6 +268,8 @@ namespace OpenComputerUseDesktop
             badges.Children.Add(Badge(T((string)scope["action"]), "#EDF6EF", "#20563F"));
             var risk = (string)scope["risk"];
             badges.Children.Add(Badge(risk, risk == "L1" ? "#EDF6EF" : "#FFF0D4", risk == "L1" ? "#20563F" : "#805514"));
+            if (IsRememberedLaunch(scope))
+                badges.Children.Add(Badge(T("launch_exact"), "#FCEDE7", "#872F23"));
             var duration = T((string)entry["duration"]);
             bool expired = false;
             if (entry["expires"] != null) {
@@ -180,7 +286,9 @@ namespace OpenComputerUseDesktop
             timestamps.Foreground = Ink("#5C7168");
             body.Children.Add(timestamps);
             body.Children.Add(Copyable((string)scope["path"], 12));
-            body.Children.Add(Line(T("boundary") + "  " + scope["boundary"] + "  ·  " + scope["source"], 12));
+            var boundary = Convert.ToString(scope["boundary"]);
+            body.Children.Add(Line(T("boundary") + "  " + (String.IsNullOrEmpty(boundary) ? T("current_app") : boundary), 12));
+            body.Children.Add(Line(T("source") + "  " + scope["source"], 12));
 
             var detail = new StackPanel { Margin = new Thickness(9, 5, 0, 0) };
             detail.Children.Add(Copyable("ID  " + entry["id"], 11));
@@ -195,14 +303,18 @@ namespace OpenComputerUseDesktop
         {
             rows.Children.Clear();
             enabled.IsChecked = (bool)data["enabled"];
-            mode.Text = T(enabled.IsChecked == true ? "state_on" : "state_off");
-            mode.Foreground = Ink(enabled.IsChecked == true ? "#20563F" : "#54615B");
-            modeBadge.Background = Surface(enabled.IsChecked == true ? "#D6ECDB" : "#E8EDE9");
+            RenderRememberedLaunch(data);
+            RenderTrustedSidekick(data);
+            bool scopedEnabled = enabled.IsChecked == true;
+            bool trustOnly = !scopedEnabled && confirmedTrustedSidekick == true;
+            mode.Text = T(scopedEnabled ? "state_on" : trustOnly ? "state_sidekick_only" : "state_off");
+            mode.Foreground = Ink(scopedEnabled ? "#20563F" : trustOnly ? "#785412" : "#54615B");
+            modeBadge.Background = Surface(scopedEnabled ? "#D6ECDB" : trustOnly ? "#FAEAC9" : "#E8EDE9");
             foreach (Dictionary<string, object> item in (IEnumerable)data["grants"])
                 rows.Children.Add(Entry(item));
             count.Text = String.Format(T("count"), rows.Children.Count);
-            notice.Text = rows.Children.Count == 0 ? T("empty") : "";
-            notice.Visibility = rows.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            notice.Text = !scopedEnabled ? T(trustOnly ? "inactive_trusted_sidekick" : "inactive") : rows.Children.Count == 0 ? T("empty") : "";
+            notice.Visibility = String.IsNullOrEmpty(notice.Text) ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private async void LoadEntries(string operation, string id)
@@ -210,18 +322,46 @@ namespace OpenComputerUseDesktop
             page.IsEnabled = false;
             notice.Visibility = Visibility.Visible;
             notice.Text = "…";
-            try {
-                var data = await Task.Run(() => store.Grants(operation, id));
-                RenderEntries(data);
-            } catch (Exception) {
-                enabled.IsChecked = null;
-                rows.Children.Clear();
-                count.Text = "";
-                mode.Text = "—";
-                modeBadge.Background = Surface("#E8EDE9");
-                notice.Text = T("error");
-                notice.Visibility = Visibility.Visible;
-            } finally { page.IsEnabled = true; }
+            try
+            {
+                bool failed = false;
+                try
+                {
+                    var data = await Task.Run(() => store.Grants(operation, id));
+                    RenderEntries(data);
+                }
+                catch (Exception) { failed = true; }
+                if (failed)
+                {
+                    bool reloaded = false;
+                    if (operation == "enable_remembered_launch" || operation == "disable_remembered_launch" ||
+                        operation == "enable_trusted_sidekick" || operation == "disable_trusted_sidekick")
+                    {
+                        // An enable can be declined at the native risk prompt.
+                        // A failed disable must not be shown as successful.
+                        try
+                        {
+                            var actual = await Task.Run(() => store.Grants("list", null));
+                            RenderEntries(actual);
+                            reloaded = true;
+                        }
+                        catch (Exception) { }
+                    }
+                    if (!reloaded)
+                    {
+                        enabled.IsChecked = null;
+                        RenderRememberedLaunch(null);
+                        RenderTrustedSidekick(null);
+                        rows.Children.Clear();
+                        count.Text = "";
+                        mode.Text = "—";
+                        modeBadge.Background = Surface("#E8EDE9");
+                    }
+                    notice.Text = T("error");
+                    notice.Visibility = Visibility.Visible;
+                }
+            }
+            finally { page.IsEnabled = true; }
         }
     }
 }

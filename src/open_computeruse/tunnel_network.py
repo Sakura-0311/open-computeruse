@@ -237,12 +237,20 @@ def proxy_command() -> int:
         port = int(sys.argv[2])
         if not 1 <= port <= 65535:
             return 2
+        # A peer may close while OpenSSH still holds this pipe open. A daemon
+        # blocked in BufferedReader can retain its lock during interpreter
+        # finalization (fatal _enter_buffered_busy on Windows). Read the raw
+        # descriptor instead so shutdown never waits on the buffered lock.
+        stdin_fd = sys.stdin.fileno()
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.setmode(stdin_fd, os.O_BINARY)
+            msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)
         stream = connect_via_proxy(os.environ[PROXY_KEY], sys.argv[1], port)
         def upload():
             try:
                 while True:
-                    reader = getattr(sys.stdin.buffer, "read1", sys.stdin.buffer.read)
-                    chunk = reader(65536)
+                    chunk = os.read(stdin_fd, 65536)
                     if not chunk:
                         break
                     stream.sendall(chunk)

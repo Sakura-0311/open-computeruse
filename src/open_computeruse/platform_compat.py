@@ -36,10 +36,13 @@ def get_app_state_dir(app_name: str | None = None) -> Path:
     Defaults to ``OpenComputerUse`` and performs one-shot idempotent migration
     from the previous state directory when present.
     """
-    from .state_migration import LEGACY_APP_DIR_NAME, NEW_APP_DIR_NAME, get_cached_state_dir
+    from .state_migration import (LEGACY_APP_DIR_NAME, NEW_APP_DIR_NAME, get_cached_state_dir,
+                                  LEGACY_FULL_ACCESS_DIR_NAME, NEW_FULL_ACCESS_DIR_NAME, get_cached_full_access_dir)
 
     if app_name is None or app_name in (NEW_APP_DIR_NAME, LEGACY_APP_DIR_NAME):
         return get_cached_state_dir().active_dir
+    if app_name in (NEW_FULL_ACCESS_DIR_NAME, LEGACY_FULL_ACCESS_DIR_NAME):
+        return get_cached_full_access_dir().active_dir
 
     if is_macos():
         return (Path.home() / "Library" / "Application Support" / app_name).resolve()
@@ -346,7 +349,7 @@ def protected_system_roots(worktrees_root: Path | None = None) -> tuple[Path, ..
     if worktrees_root is not None:
         roots.append(worktrees_root)
 
-    from .state_migration import PROTECTED_STATE_NAMES as app_dir_names
+    from .state_migration import PROTECTED_STATE_NAMES as app_dir_names, protected_state_base
 
     if is_macos():
         app_support = Path.home() / "Library" / "Application Support"
@@ -365,7 +368,7 @@ def protected_system_roots(worktrees_root: Path | None = None) -> tuple[Path, ..
             if val:
                 roots.append(Path(val).resolve())
     else:
-        base = get_app_state_dir().parent
+        base = protected_state_base()
         for name in app_dir_names:
             roots.append((base / name).resolve())
         for posix_root in ("/usr", "/bin", "/sbin", "/etc"):
@@ -379,7 +382,8 @@ def protected_system_roots(worktrees_root: Path | None = None) -> tuple[Path, ..
 
 def is_protected_directory(candidate: Path, *, worktrees_root: Path | None = None) -> bool:
     """Return True if candidate is a root directory or lies inside an OS/app protected directory."""
-    if len(candidate.parts) <= 1:
+    from .state_migration import migration_artifact_path
+    if len(candidate.parts) <= 1 or migration_artifact_path(candidate):
         return True
     for protected in protected_system_roots(worktrees_root):
         if candidate == protected or candidate.is_relative_to(protected):

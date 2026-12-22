@@ -25,6 +25,7 @@ from open_computeruse.custom_domain import (
     save_custom_domain_config,
     validate_custom_domain_url,
 )
+from open_computeruse.full_access import FullAccess
 from open_computeruse.full_access_tokens import FullAccessTokenStore
 from open_computeruse.server import create_app
 from open_computeruse.state import LocalState
@@ -271,11 +272,12 @@ class CustomDomainBackendTests(unittest.TestCase):
             tokens.ensure_tokens()
             pub_token = tokens.get_token("public_tunnel")
             local_token = tokens.get_token("local_http")
-            controls = Controls(state, coordination_db_path=root / "coord.db")
+            controls = Controls(state, full_access=FullAccess.issue(), coordination_db_path=root / "coord.db")
+            controls.hotkey_registered = True  # Synthetic gate fixture, no physical registration.
             try:
                 with patch.dict(os.environ, {"LOCALAPPDATA": str(root / "localappdata")}):
                     save_custom_domain_config({"enabled": True, "url": "https://cf-full.example.com"})
-                    # Simulate Full Access BearerGate with remote switch OFF by default
+                    # Use a real Full Access activation with its instance-bound principal.
                     app = create_app(
                         state,
                         controls,
@@ -284,17 +286,6 @@ class CustomDomainBackendTests(unittest.TestCase):
                         hub_local_token="hub-secret",
                         full_access_tokens=tokens,
                     )
-                    # Force full_access gate path for scoped token / remote switch verification
-                    class _StubFullAccess:
-                        def scope_logs(self):
-                            from contextlib import nullcontext
-                            return nullcontext()
-                        def authenticate(self, _presented):
-                            return None
-                        def principal(self):
-                            return "full-access"
-
-                    app.full_access = _StubFullAccess()
                     with TestClient(app, base_url="http://127.0.0.1:8092") as client:
                         # Remote switch is OFF -> even with valid public_tunnel token, custom domain is rejected 403
                         r_off = client.get(
@@ -319,6 +310,18 @@ class CustomDomainBackendTests(unittest.TestCase):
                             },
                         )
                         self.assertEqual(r_wrong_scope.status_code, 401)
+                        # Correct public credential gets through the access gate; this bare GET
+                        # intentionally has no active MCP session yet.
+                        r_right_scope = client.get(
+                            "/mcp",
+                            headers={
+                                "Host": "cf-full.example.com",
+                                "Authorization": f"Bearer {pub_token}",
+                                "CF-Connecting-IP": "198.51.100.7",
+                                "Accept": "text/event-stream",
+                            },
+                        )
+                        self.assertNotIn(r_right_scope.status_code, (401, 403))
             finally:
                 controls.shutdown()
 

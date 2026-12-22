@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import base64
 from collections import deque
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
@@ -33,6 +34,8 @@ import logging
 import os
 from pathlib import Path
 import queue
+import re
+import stat
 import secrets
 import subprocess
 import threading
@@ -42,6 +45,7 @@ import urllib.error
 import urllib.request
 
 from .input_devices import ActionRejected
+from .subtitle_filter import sanitize_subtitle
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +106,9 @@ class _SubagentRun:
     backend: str
     model: str
     file_edits: list[dict[str, str]]
+    owner: str = ""
+    approve_edits: Any = None
+    verify_owner: Any = None
     status: str = "queued"  # queued | running | done | failed | cancelled | halted
     created_at: float = field(default_factory=time.time)
     started_at: float | None = None
@@ -204,7 +211,7 @@ class GeminiSubagentManager:
             if existing is not None:
                 self._ensure_global_worker()
                 return existing
-            agent_id = f"gemini-subagent-{acct}"
+            agent_id = f"gemini-subagent-{secrets.token_hex(16)}"
             session_key = f"gemini-subagent:{acct}:{secrets.token_hex(6)}"
             self._hub.register_agent(
                 action="register",
@@ -254,6 +261,10 @@ class GeminiSubagentManager:
         title: str | None = None,
         file_edits: list[dict[str, str]] | None = None,
         priority: int = 0,
+        owner: str = "",
+        approve_request=None,
+        approve_edits=None,
+        verify_owner=None,
     ) -> dict[str, Any]:
         clean_prompt = (prompt or "").strip()
         if not clean_prompt:
@@ -282,6 +293,18 @@ class GeminiSubagentManager:
                 "error": "Subagent file edits are only permitted in locally confirmed Full Access mode.",
             }
 
+        clean_model = model or DEFAULT_API_MODEL
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", clean_model) or ".." in clean_model:
+            raise ValueError("Invalid model identifier.")
+        if approve_request is not None:
+            if edits_in:
+                edits_in = self._normalize_edits(edits_in)
+            approve_request({"account_id": acct, "backend": chosen_backend, "model": clean_model,
+                             "title": title or clean_prompt[:64], "priority": priority, "prompt": clean_prompt,
+                             "credential_route": ("shared process GEMINI_API_KEY; account_id is only a queue label"
+                                                  if chosen_backend == "api" else
+                                                  "shared current Gemini CLI login; account_id is only a queue label"),
+                             "file_edits": edits_in})
         aq = self._ensure_account(acct)
         with self._global_cond:
             if aq.halted:
@@ -298,7 +321,7 @@ class GeminiSubagentManager:
             task_res = self._hub.create_task(
                 title=(title or clean_prompt[:64]),
                 description=clean_prompt[:512],
-                created_by="gemini-subagent-manager",
+                created_by=aq.agent_id,
                 assigned_to=aq.agent_id,
                 priority=priority,
                 required_resources=[GLOBAL_LOCK_RESOURCE],
@@ -312,8 +335,11 @@ class GeminiSubagentManager:
                 agent_id=aq.agent_id,
                 prompt=clean_prompt,
                 backend=chosen_backend,
-                model=model or DEFAULT_API_MODEL,
+                model=clean_model,
                 file_edits=edits_in,
+                owner=owner,
+                approve_edits=approve_edits,
+                verify_owner=verify_owner,
             )
             with self._lock:
                 self._runs[run_id] = run
@@ -442,6 +468,8 @@ class GeminiSubagentManager:
                 pass
 
             try:
+                if run.verify_owner is not None:
+                    run.verify_owner()
                 payload = self._invoke_backend(run)
                 output = str(payload.get("output", ""))
                 returned_edits = payload.get("file_edits") or []
@@ -455,22 +483,29 @@ class GeminiSubagentManager:
                     run.error = "Emergency stop or queue halt occurred during execution."
                 else:
                     if all_edits:
+                        all_edits = self._normalize_edits(all_edits)
+                        if returned_edits:
+                            if run.approve_edits is None:
+                                raise ActionRejected("Additional edits require local confirmation.", code="approval_unavailable")
+                            run.approve_edits({"run_id": run.run_id, "account_id": run.account_id,
+                                               "model": run.model, "file_edits": all_edits})
                         self._apply_file_edits(aq, run, all_edits)
-                    run.output = output
+                    run.output = sanitize_subtitle(output, max_chars=0)
                     run.status = "done"
-                    self._safe_complete_task(run, "done", output[:300] or "completed")
+                    self._safe_complete_task(run, "done", sanitize_subtitle(output, max_chars=300) or "completed")
             except _RateLimitOrChallengeError as exc:
                 run.status = "failed"
-                run.error = str(exc)
+                run.error = sanitize_subtitle(str(exc), max_chars=512)
                 self._safe_complete_task(run, "failed", run.error)
-                self._halt_account_locked(aq, str(exc))
+                self._halt_account_locked(aq, run.error)
             except ActionRejected as exc:
                 run.status = "failed"
-                run.error = f"{exc.code}: {exc}"
+                run.error = sanitize_subtitle(f"{exc.code}: {exc}", max_chars=512)
                 self._safe_complete_task(run, "failed", run.error)
             except Exception as exc:
-                msg = str(exc)
-                marker = _detect_halt_marker(msg)
+                raw_message = str(exc)
+                marker = _detect_halt_marker(raw_message)
+                msg = sanitize_subtitle(raw_message, max_chars=512)
                 run.status = "failed"
                 run.error = msg
                 self._safe_complete_task(run, "failed", msg)
@@ -528,10 +563,12 @@ class GeminiSubagentManager:
                 err_body = exc.read().decode("utf-8", errors="replace")
             except Exception:
                 pass
+            from .subtitle_filter import sanitize_subtitle
             marker = _detect_halt_marker(err_body, status_code=exc.code)
+            safe_error = sanitize_subtitle(err_body, max_chars=240)
             if marker:
-                raise _RateLimitOrChallengeError(f"{marker}: HTTP {exc.code} {err_body[:240]}") from None
-            raise RuntimeError(f"Gemini API HTTP {exc.code}: {err_body[:240]}") from None
+                raise _RateLimitOrChallengeError(f"{marker}: HTTP {exc.code} {safe_error}") from None
+            raise RuntimeError(f"Gemini API HTTP {exc.code}: {safe_error}") from None
         candidates = data.get("candidates") or []
         parts: list[str] = []
         for cand in candidates[:1]:
@@ -542,9 +579,12 @@ class GeminiSubagentManager:
         return {"output": "\n".join(parts)}
 
     def _call_gemini_cli(self, run: _SubagentRun) -> dict[str, Any]:
+        from .private_files import filtered_child_env
+        from .subtitle_filter import sanitize_subtitle
         try:
             proc = subprocess.run(
-                ["gemini", "-p", run.prompt],
+                ["gemini", "--model", run.model, "-p", run.prompt],
+                env=filtered_child_env(),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -556,132 +596,206 @@ class GeminiSubagentManager:
         combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
         marker = _detect_halt_marker(combined)
         if marker:
-            raise _RateLimitOrChallengeError(f"{marker}: {combined[:240]}")
+            raise _RateLimitOrChallengeError(f"{marker}: {sanitize_subtitle(combined, max_chars=240)}")
         if proc.returncode != 0:
-            raise RuntimeError(f"gemini CLI exited {proc.returncode}: {(proc.stderr or proc.stdout).strip()[:240]}")
+            raise RuntimeError(f"gemini CLI exited {proc.returncode}: {sanitize_subtitle(proc.stderr or proc.stdout, max_chars=240)}")
         return {"output": (proc.stdout or "").strip()}
 
-    def _apply_file_edits(self, aq: _AccountQueue, run: _SubagentRun, edits: list[dict[str, str]]) -> None:
+    def _normalize_edits(self, edits):
         full_files = self._controls.full_files
-        if self._controls.full_access is None or full_files is None:
-            raise ActionRejected("Subagent file edits require locally confirmed Full Access mode.", code="FULL_ACCESS_REQUIRED")
-
-        snapshots: list[dict[str, Any]] = []
-        applied: list[dict[str, Any]] = []
+        if not self._controls.full_access or full_files is None:
+            raise ActionRejected("Subagent file edits require Full Access.", code="FULL_ACCESS_REQUIRED")
+        normalized, seen = [], set()
         for item in edits:
-            # Validate strictly against data_roots and protected locations.
-            target: Path = full_files._path(item["path"], change_tree=False)
-            if target in getattr(full_files, "_root_identities", {}):
-                raise ActionRejected("Select a file inside the data root.", code="FILE_PATH_DENIED")
+            target = full_files._path(item["path"], change_tree=True)
+            key = os.path.normcase(str(target))
+            if key in seen:
+                raise ActionRejected("Duplicate file edit path.", code="FILE_PATH_DENIED")
+            seen.add(key)
+            normalized.append({"path": str(target), "text": item["text"]})
+        return normalized
 
-            path_lock = f"path:{target}"
-            lk = self._hub.try_acquire_lock(
-                resource=path_lock,
-                agent_id=aq.agent_id,
-                session_key=aq.session_key,
-                ttl_s=60,
-            )
-            if not lk.get("ok"):
-                raise RuntimeError(f"Could not acquire lock on {target}: {lk.get('reason')}")
-            try:
-                existed = target.exists()
-                before_bytes = target.read_bytes() if existed else b""
-                before_sha = _sha256_bytes(before_bytes) if existed else None
-                new_bytes = item["text"].encode("utf-8")
-                after_sha = _sha256_bytes(new_bytes)
-
-                snapshots.append(
-                    {
-                        "path": str(target),
-                        "existed": existed,
-                        "before_b64": base64.b64encode(before_bytes).decode("ascii") if existed else None,
-                        "before_sha256": before_sha,
-                        "after_sha256": after_sha,
-                    }
-                )
-                target.parent.mkdir(parents=True, exist_ok=True)
-                tmp = target.with_name(f".{target.name}.gsub-tmp-{secrets.token_hex(4)}")
-                try:
-                    tmp.write_bytes(new_bytes)
-                    os.replace(tmp, target)
-                finally:
-                    if tmp.exists():
-                        try:
-                            tmp.unlink()
-                        except OSError:
-                            pass
-
-                applied.append({"path": str(target), "existed": existed, "before_sha256": before_sha, "after_sha256": after_sha})
-                self._audit(
-                    "gemini_subagent_file_edit",
-                    "L2",
-                    "success",
-                    f"run={run.run_id} path={target} before={before_sha or 'NEW'} after={after_sha}",
-                )
-            finally:
-                try:
-                    self._hub.release_lock(resource=path_lock, agent_id=aq.agent_id)
-                except Exception:
-                    pass
-
-        self._rollback_dir.mkdir(parents=True, exist_ok=True)
-        rb_path = self._rollback_dir / f"{run.run_id}.json"
-        rb_payload = {
-            "run_id": run.run_id,
-            "account_id": run.account_id,
-            "created_at": time.time(),
-            "rolled_back": False,
-            "files": snapshots,
-        }
-        rb_path.write_text(json.dumps(rb_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        run.edits = applied
-        run.rollback_available = True
-
-    def rollback(self, run_id: str) -> dict[str, Any]:
-        clean_id = (run_id or "").strip()
-        if not clean_id:
-            return {"ok": False, "error": "run_id is required."}
-        rb_path = self._rollback_dir / f"{clean_id}.json"
-        if not rb_path.is_file():
-            return {"ok": False, "error": f"No rollback snapshot found for run_id={clean_id}."}
-        data = json.loads(rb_path.read_text(encoding="utf-8"))
-        if data.get("rolled_back"):
-            return {"ok": False, "error": f"Run {clean_id} has already been rolled back."}
+    def _apply_file_edits(self, aq: _AccountQueue, run: _SubagentRun, edits: list[dict[str, str]]) -> None:
+        from .full_access_files import _open, _pinned_directories, _READ, _WRITE, _DELETE, TEXT_BYTES, _fingerprint
         full_files = self._controls.full_files
+        edits = self._normalize_edits(edits)
+        snapshots, applied = [], []
+        rb_path = self._rollback_dir / f"{run.run_id}.json"
+        def check():
+            if self._emergency_stopped or aq.halted or self._stopping:
+                raise ActionRejected("Subagent file edits interrupted.", code="operation_cancelled")
+            if run.verify_owner is not None:
+                run.verify_owner()
+
+        with ExitStack() as cleanup:
+            for item in edits:
+                target = Path(item["path"])
+                # Lock and pin every parent before any writes.
+                cleanup.enter_context(full_files._directories(target.parent))
+                resource = f"path:{target}"
+                lk = self._hub.try_acquire_lock(resource=resource, agent_id=aq.agent_id,
+                                                session_key=aq.session_key, ttl_s=60)
+                if not lk.get("ok"):
+                    raise ActionRejected("Could not lock edit target.", code="FILE_PATH_DENIED")
+                cleanup.callback(self._hub.release_lock, resource=resource, agent_id=aq.agent_id)
+                try:
+                    with _open(target, _READ) as (_, source, info):
+                        if not stat.S_ISREG(info.st_mode) or info.st_size > TEXT_BYTES:
+                            raise ActionRejected("Edit target must be bounded text.", code="FILE_PATH_DENIED")
+                        before = source.read(TEXT_BYTES + 1)
+                        before_id = _fingerprint(info)
+                    existed = True
+                except FileNotFoundError:
+                    before, existed, before_id = b"", False, None
+                new = item["text"].encode("utf-8")
+                if len(new) > TEXT_BYTES:
+                    raise ActionRejected("Edit text exceeds file size limit.", code="FILE_SIZE_LIMIT")
+                snapshots.append({"path": str(target), "existed": existed,
+                                  "before_b64": base64.b64encode(before).decode("ascii") if existed else None,
+                                  "before_sha256": _sha256_bytes(before) if existed else None, "before_id": before_id,
+                                  "after_sha256": _sha256_bytes(new)})
+            payload = {"run_id": run.run_id, "account_id": run.account_id, "created_at": time.time(),
+                       "owner": run.owner, "rolled_back": False, "files": snapshots}
+            check()
+            self._rollback_dir.mkdir(parents=True, exist_ok=True)
+            cleanup.enter_context(_pinned_directories(self._rollback_dir))
+            with _open(rb_path, _READ | _WRITE | _DELETE, create=True) as (_, journal, _):
+                journal.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+                journal.flush()
+                os.fsync(journal.fileno())
+            run.rollback_available = True
+            try:
+                for item, entry in zip(edits, snapshots):
+                    check()
+                    target = Path(item["path"])
+                    try:
+                        with _open(target, _READ) as (_, current, _):
+                            digest = _sha256_bytes(current.read(TEXT_BYTES + 1))
+                    except FileNotFoundError:
+                        digest = None
+                    if digest != entry["before_sha256"]:
+                        raise ActionRejected("Edit target changed before write.", code="FILE_PATH_DENIED")
+                    full_files.run("write", str(target), None, item["text"], check, lambda *_: False,
+                                   expected_before=(entry["before_id"], entry["before_sha256"]))
+                    applied.append({k: v for k, v in entry.items() if k != "before_b64"})
+                    run.edits = list(applied)
+                    self._audit("gemini_subagent_file_edit", "L3", "success", f"run={run.run_id}")
+            except Exception:
+                outcome = self.rollback(run.run_id, owner=run.owner, only_paths={a["path"] for a in applied})
+                if outcome.get("ok"):
+                    run.edits = []
+                raise
+
+    def rollback(self, run_id: str, *, owner=None, only_paths=None, verify_owner=None) -> dict[str, Any]:
+        from .full_access_files import _open, _pinned_directories, _READ, _WRITE, _DELETE, _mark_deleted
+
+        clean_id = run_id or ""
+        if not re.fullmatch(r"gsub-[0-9a-f]{12}", clean_id):
+            return {"ok": False, "error": "Invalid rollback run_id."}
+        full_files = self._controls.full_files
+        if not self._controls.full_access or full_files is None:
+            return {"ok": False, "error": "Rollback requires Full Access and configured data roots."}
+        rb_path = self._rollback_dir / f"{clean_id}.json"
         restored: list[str] = []
         deleted: list[str] = []
-        for entry in reversed(data.get("files") or []):
-            raw_path = str(entry["path"])
-            target = full_files._path(raw_path, change_tree=False) if full_files is not None else Path(raw_path)
-            if entry.get("existed"):
-                raw_bytes = base64.b64decode(entry["before_b64"] or "")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                tmp = target.with_name(f".{target.name}.gsub-rb-{secrets.token_hex(4)}")
-                try:
-                    tmp.write_bytes(raw_bytes)
-                    os.replace(tmp, target)
-                finally:
-                    if tmp.exists():
+        try:
+            with ExitStack() as cleanup:
+                cleanup.enter_context(_pinned_directories(rb_path.parent))
+                _, snapshot, _ = cleanup.enter_context(_open(rb_path, _READ | _WRITE))
+                data = json.load(snapshot)
+                if data.get("run_id") != clean_id or not isinstance(data.get("files"), list):
+                    raise ValueError("Invalid rollback snapshot.")
+                if owner is not None and data.get("owner") != owner:
+                    return {"ok": False, "error": "Unknown rollback run."}
+                if data.get("rolled_back"):
+                    return {"ok": False, "error": f"Run {clean_id} has already been rolled back."}
+                # Preflight every entry before writing anything. Pin each authorized
+                # parent chain to prevent directory or junction replacement.
+                entries = []
+                seen = set()
+                if verify_owner is not None:
+                    verify_owner()
+                for entry in reversed(data["files"]):
+                    if only_paths is not None and entry["path"] not in only_paths:
+                        continue
+                    target = full_files._path(entry["path"], change_tree=True)
+                    if target in seen:
+                        raise ValueError("Duplicate rollback path.")
+                    seen.add(target)
+                    cleanup.enter_context(full_files._directories(target.parent))
+                    before = (base64.b64decode(entry["before_b64"] or "", validate=True)
+                              if entry["existed"] is True else None)
+                    if before is not None and _sha256_bytes(before) != entry["before_sha256"]:
+                        raise ValueError("Rollback snapshot checksum mismatch.")
+                    try:
+                        with _open(target, _READ) as (_, source, info):
+                            if not stat.S_ISREG(info.st_mode):
+                                raise ValueError("Rollback target is not a regular file.")
+                            current = _sha256_bytes(source.read())
+                        if current == entry["before_sha256"]:
+                            continue
+                        if current != entry["after_sha256"]:
+                            raise ValueError("Rollback target changed after the recorded edit.")
+                    except FileNotFoundError:
+                        # A created file may already be gone; do not recreate a
+                        # previously existing file that a user has since removed.
+                        if before is not None:
+                            raise
+                    entries.append((target, before, entry["after_sha256"]))
+                for target, before, after in entries:
+                    # Automatic compensation is limited to recorded successful
+                    # mutations; manual recovery revalidates the current caller.
+                    if only_paths is None and self._emergency_stopped:
+                        raise ActionRejected("Rollback interrupted by emergency stop.")
+                    if verify_owner is not None:
+                        verify_owner()
+                    if before is not None:
+                        # Stage with exclusive, non-reparse open; recheck the
+                        # target immediately before replacing the directory entry.
+                        tmp = target.with_name(f".{target.name}.gsub-rb-{secrets.token_hex(12)}")
                         try:
-                            tmp.unlink()
-                        except OSError:
-                            pass
-                restored.append(str(target))
-            else:
-                if target.exists():
-                    target.unlink()
-                    deleted.append(str(target))
-        data["rolled_back"] = True
-        data["rolled_back_at"] = time.time()
-        rb_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                            with _open(tmp, _READ | _WRITE, create=True) as (_, stream, _):
+                                stream.write(before)
+                                stream.flush()
+                                os.fsync(stream.fileno())
+                            with _open(target, _READ) as (_, stream, _):
+                                if _sha256_bytes(stream.read()) != after:
+                                    raise ValueError("Rollback target changed during rollback.")
+                                if verify_owner is not None:
+                                    verify_owner()
+                            os.replace(tmp, target)
+                        finally:
+                            tmp.unlink(missing_ok=True)
+                        restored.append(str(target))
+                    else:
+                        try:
+                            with _open(target, _READ | _DELETE) as (handle, stream, _):
+                                if _sha256_bytes(stream.read()) != after:
+                                    raise ValueError("Rollback target changed during rollback.")
+                                if verify_owner is not None:
+                                    verify_owner()
+                                _mark_deleted(handle)
+                        except FileNotFoundError:
+                            continue
+                        deleted.append(str(target))
+                if only_paths is None:
+                    data["rolled_back"] = True
+                    data["rolled_back_at"] = time.time()
+                snapshot.seek(0)
+                snapshot.write((json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+                snapshot.truncate()
+                snapshot.flush()
+        except (OSError, ValueError, KeyError, TypeError, ActionRejected) as error:
+            return {"ok": False, "error": f"Rollback denied: {error}", "restored": restored, "deleted": deleted}
         with self._lock:
             run = self._runs.get(clean_id)
-            if run is not None:
+            if run is not None and only_paths is None:
                 run.rollback_available = False
-        self._audit("gemini_subagent_rollback", "L2", "success", f"run={clean_id} restored={len(restored)} deleted={len(deleted)}")
+        self._audit("gemini_subagent_rollback", "L3", "success", f"run={clean_id} restored={len(restored)} deleted={len(deleted)}")
         return {"ok": True, "run_id": clean_id, "restored": restored, "deleted": deleted}
 
     def _halt_account_locked(self, aq: _AccountQueue, reason: str) -> int:
+        reason = sanitize_subtitle(reason, max_chars=512)
         cancelled_count = 0
         with self._global_cond:
             aq.halted = True
@@ -760,28 +874,35 @@ class GeminiSubagentManager:
         if worker is not None and worker.is_alive():
             worker.join(timeout=2.0)
 
-    def get_run(self, run_id: str) -> dict[str, Any]:
+    def get_run(self, run_id: str, *, owner=None) -> dict[str, Any]:
         with self._lock:
             run = self._runs.get((run_id or "").strip())
-        if run is None:
+        if run is None or (owner is not None and run.owner != owner):
             return {"ok": False, "error": f"Unknown run_id: {run_id}"}
         return {"ok": True, "run": run.to_dict()}
 
-    def wait(self, run_id: str, timeout_s: float = 60.0) -> dict[str, Any]:
+    def wait(self, run_id: str, timeout_s: float = 60.0, *, owner=None) -> dict[str, Any]:
         with self._lock:
             run = self._runs.get((run_id or "").strip())
-        if run is None:
+        if run is None or (owner is not None and run.owner != owner):
             return {"ok": False, "error": f"Unknown run_id: {run_id}"}
         done = run.done_event.wait(timeout=max(0.1, min(float(timeout_s), 600.0)))
         return {"ok": done, "timed_out": not done, "run": run.to_dict()}
 
-    def status(self, account_id: str | None = None) -> dict[str, Any]:
+    def status(self, account_id: str | None = None, *, owner=None) -> dict[str, Any]:
         with self._lock:
             accounts = list(self._accounts.values())
             runs = list(self._runs.values())
         with self._global_cond:
             pending_snapshot = list(self._global_pending)
             active_run = self._active_run
+        if owner is not None:
+            runs = [r for r in runs if r.owner == owner]
+            pending_snapshot = [r for r in pending_snapshot if r.owner == owner]
+            active_run = active_run if active_run and active_run.owner == owner else None
+            # Account queue is globally shared; its halt reason and other callers'
+            # run ids are administrative information, not ordinary client output.
+            accounts = []
         if account_id:
             acct = _normalize_account_id(account_id)
             accounts = [a for a in accounts if a.account_id == acct]

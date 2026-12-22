@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
 import difflib
 from functools import partial
+from hashlib import sha256
 import inspect
 import json
 import logging
@@ -46,6 +47,7 @@ MCP_DUPLICATE_ID_WAIT_SECONDS = 30.0
 """Idle lifetime (15 minutes) for both stateful MCP pools, independent of task authorization."""
 from .gemini_compat import google_compatibility, is_google_client
 from .full_access import FullAccess
+from .full_access_tokens import TokenStorageError
 from .full_access_files import TEXT_BYTES
 from .custom_domain import (
     load_custom_domain_config,
@@ -265,6 +267,8 @@ _TRACE_METHODS = {b"server/discover", b"tools/list", b"tools/call", b"ping"}
 _TRACE_STATE_KEY = "_gemini_connector_tool"
 _CLIENT_STATE_KEY = "_gemini_authenticated_client"
 _OAUTH_CLIENT_ID_KEY = "_gemini_oauth_client_id"
+_COORD_OWNER_KEY = "_gemini_coordination_owner"
+_COORD_VERIFY_KEY = "_gemini_coordination_verify"
 _DIRECT_CONNECTOR_TOOLS = frozenset({
     "get_status", "get_audit_log", "emergency_stop",
     "agent_register", "hub_lock", "hub_mail", "hub_task", "hub_dispatch", "gemini_subagent",
@@ -274,6 +278,8 @@ _DIRECT_CONNECTOR_TOOLS = frozenset({
 _CONNECTOR_TOOL: ContextVar[ExecutionReceipt | None] = ContextVar("connector_tool", default=None)
 _CLIENT_SCOPE: ContextVar[ClientScope | None] = ContextVar("client_scope", default=None)
 _OAUTH_CLIENT_ID: ContextVar[str | None] = ContextVar("oauth_client_id", default=None)
+_COORD_OWNER: ContextVar[str | None] = ContextVar("coord_owner", default=None)
+_COORD_VERIFY: ContextVar = ContextVar("coord_verify", default=None)
 
 
 async def _bind_authenticated_client(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
@@ -282,6 +288,10 @@ async def _bind_authenticated_client(ctx: ServerRequestContext, call_next: CallN
     client = state_map.get(_CLIENT_STATE_KEY)
     oauth_client_id = state_map.get(_OAUTH_CLIENT_ID_KEY)
     saved = _CLIENT_SCOPE.set(client if isinstance(client, ClientScope) else None)
+    owner = state_map.get(_COORD_OWNER_KEY)
+    saved_owner = _COORD_OWNER.set(owner if isinstance(owner, str) and owner else None)
+    verifier = state_map.get(_COORD_VERIFY_KEY)
+    saved_verify = _COORD_VERIFY.set(verifier if callable(verifier) else None)
     saved_oauth = _OAUTH_CLIENT_ID.set(
         oauth_client_id if isinstance(oauth_client_id, str) and oauth_client_id else None
     )
@@ -289,6 +299,8 @@ async def _bind_authenticated_client(ctx: ServerRequestContext, call_next: CallN
         return await call_next(ctx)
     finally:
         _OAUTH_CLIENT_ID.reset(saved_oauth)
+        _COORD_VERIFY.reset(saved_verify)
+        _COORD_OWNER.reset(saved_owner)
         _CLIENT_SCOPE.reset(saved)
 
 
@@ -385,6 +397,7 @@ class BearerGate:
         self.full_access = full_access
         self.client_credentials = client_credentials
         self.client_sessions: dict[str, ClientScope] = {}
+        self.coordination_sessions: dict[str, str] = {}
         self._id_locks: dict[tuple[str, str], asyncio.Lock] = {}
         self.base_hosts = frozenset(host.encode("ascii") for host in hosts)
         self.hosts = set(self.base_hosts)
@@ -511,11 +524,23 @@ class BearerGate:
         if scope["type"] != "http":
             await self.lifecycle(scope, receive, send)
             return
-        if self.full_access is not None:
-            with self.full_access.scope_logs():
-                await self._http(scope, receive, send)
-            return
-        await self._http(scope, receive, send)
+        response_started = False
+        async def send_once(message):
+            nonlocal response_started
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)
+        try:
+            if self.full_access is not None:
+                with self.full_access.scope_logs():
+                    await self._http(scope, receive, send_once)
+                return
+            await self._http(scope, receive, send_once)
+        except TokenStorageError:
+            if response_started:
+                # The response is already in flight; never send a second start.
+                raise
+            await JSONResponse({"error": "token_storage_unavailable"}, status_code=503)(scope, receive, send)
 
     async def _http(self, scope, receive, send):
         headers = Headers(scope=scope)
@@ -527,7 +552,48 @@ class BearerGate:
             if not hosts or hosts[0].encode("latin-1") not in self.oauth_hosts:
                 await Response(status_code=421)(scope, receive, send)
                 return
-            await self.oauth.handle_http(scope, receive, send)
+            request_route = self._classify_request_scope(scope, headers)
+            if scope["path"] in self.oauth.endpoints.authorize_paths and scope["method"] == "POST":
+                origins = headers.getlist("origin")
+                expected_origin = (self.oauth.endpoints.origin if request_route == "public_tunnel"
+                                   else f"{scope.get('scheme', 'http')}://{hosts[0]}")
+                if len(origins) > 1 or (origins and origins[0] != expected_origin):
+                    await Response(status_code=403)(scope, receive, send)
+                    return
+            scope = {**scope, "_ocu_oauth_route": request_route, "_ocu_oauth_host": hosts[0]}
+            public_gate = (self.full_access_tokens is not None and request_route == "public_tunnel")
+            if public_gate:
+                status = self.full_access_tokens.status()
+                remote_epoch = (status.get("remote_generation"), status.get("remote_enabled_at"))
+                if not status.get("remote_allowed") or remote_epoch == (None, None):
+                    await JSONResponse({"error": status.get("remote_reason") or "remote_access_disabled"}, status_code=403)(scope, receive, send)
+                    return
+
+                def remote_guard():
+                    current = self.full_access_tokens.status()
+                    return current.get("remote_allowed") is True and (current.get("remote_generation"), current.get("remote_enabled_at")) == remote_epoch
+
+                # Reopening the switch never restores a request admitted in its old generation.
+                # OAuth handlers await the request body before registering or issuing tokens.
+                # Recheck after each body read, before the handler consumes the bytes.
+                class RemoteAccessClosed(Exception):
+                    pass
+
+                async def guarded_receive():
+                    message = await receive()
+                    if not remote_guard():
+                        raise RemoteAccessClosed("remote_access_disabled_or_changed")
+                    return message
+
+                # The request can wait for CIMD metadata; revalidate the switch
+                # at pending admission, local approval and code consumption.
+                scope = {**scope, "_ocu_oauth_remote_guard": remote_guard}
+                try:
+                    await self.oauth.handle_http(scope, guarded_receive, send)
+                except RemoteAccessClosed as exc:
+                    await JSONResponse({"error": str(exc)}, status_code=403)(scope, receive, send)
+            else:
+                await self.oauth.handle_http(scope, receive, send)
             return
 
         values = headers.getlist("authorization")
@@ -559,6 +625,32 @@ class BearerGate:
                 payload = self.admin_status_handler() if self.admin_status_handler else {"ok": True}
                 await JSONResponse(payload)(scope, receive, send)
                 return
+            if scope["path"] == "/_hub/admin/oauth-consent":
+                # This branch is nested under the independent local-admin bearer,
+                # raw loopback peer, no-forwarding, Host and Origin gates above.
+                # Never expose the nonce or verification code through MCP tools.
+                private_headers = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+                if self.oauth is None:
+                    await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404, headers=private_headers)(scope, receive, send)
+                    return
+                if method == "GET":
+                    await JSONResponse({"pending": self.oauth.local_pending()}, headers=private_headers)(scope, receive, send)
+                    return
+                if method != "POST":
+                    await Response(status_code=405, headers={"Allow": "GET, POST"})(scope, receive, send)
+                    return
+                from .oauth import _OAuthBodyDisconnected
+                try:
+                    raw = await self.oauth._read_body(receive, limit=4096)
+                    command = json.loads(raw)
+                except _OAuthBodyDisconnected:
+                    return
+                except (ValueError, RecursionError, TypeError):
+                    await JSONResponse({"ok": False, "error": "invalid_request"}, status_code=400, headers=private_headers)(scope, receive, send)
+                    return
+                result = self.oauth.local_decision(command)
+                await JSONResponse(result, status_code=200 if result.get("ok") else 409, headers=private_headers)(scope, receive, send)
+                return
             if scope["path"] in {"/_hub/admin/tunnel-extension/status", "/_hub/admin/tunnel-extension/preflight"}:
                 if method != "GET":
                     await Response(status_code=405)(scope, receive, send)
@@ -580,6 +672,16 @@ class BearerGate:
                 status_code, payload = await self.admin_custom_domain_handler("status", {})
                 await JSONResponse(payload, status_code=status_code)(scope, receive, send)
                 return
+            if scope["path"] == "/_hub/admin/tokens/status":
+                if method != "GET":
+                    await Response(status_code=405, headers={"Allow": "GET"})(scope, receive, send)
+                    return
+                if self.admin_tokens_handler is None:
+                    await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404)(scope, receive, send)
+                    return
+                status_code, payload = self.admin_tokens_handler("status", {})
+                await JSONResponse(payload, status_code=status_code)(scope, receive, send)
+                return
             if method != "POST":
                 await Response(status_code=405)(scope, receive, send)
                 return
@@ -587,21 +689,23 @@ class BearerGate:
                 if self.text_steps is None or self.full_access is not None or self.client_credentials:
                     await Response(status_code=403)(scope, receive, send)
                     return
+                from .target_identity import PINNED_OBSERVE_LIMIT, TextStepTooLarge, parse_text_step_payload
                 raw = bytearray()
                 while True:
                     event = await receive()
                     if event["type"] != "http.request":
                         return
-                    raw.extend(event.get("body", b""))
-                    if len(raw) > 4096:
+                    if len(raw) + len(event.get("body", b"")) > PINNED_OBSERVE_LIMIT:
                         await Response(status_code=413)(scope, receive, send)
                         return
+                    raw.extend(event.get("body", b""))
                     if not event.get("more_body"):
                         break
                 try:
-                    command = json.loads(raw)
-                    if not isinstance(command, dict):
-                        raise ValueError
+                    command = parse_text_step_payload(raw)
+                except TextStepTooLarge:
+                    await Response(status_code=413)(scope, receive, send)
+                    return
                 except (ValueError, RecursionError):
                     await Response(status_code=400)(scope, receive, send)
                     return
@@ -763,13 +867,6 @@ class BearerGate:
                 if self.admin_tokens_handler is None:
                     await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404)(scope, receive, send)
                     return
-                if action == "status":
-                    if method != "GET":
-                        await Response(status_code=405)(scope, receive, send)
-                        return
-                    status_code, payload = self.admin_tokens_handler(action, {})
-                    await JSONResponse(payload, status_code=status_code)(scope, receive, send)
-                    return
                 if method != "POST":
                     await Response(status_code=405)(scope, receive, send)
                     return
@@ -849,7 +946,20 @@ class BearerGate:
                             status_code=403,
                         )(scope, receive, send)
                         return
-                scoped_client, _ = self.full_access_tokens.authenticate(presented, req_scope)
+                try:
+                    scoped_client, denied_reason = self.full_access_tokens.authenticate(presented, req_scope, instance=self.full_access.instance)
+                except TokenStorageError:
+                    await JSONResponse({"error": "token_storage_unavailable"}, status_code=503)(scope, receive, send)
+                    return
+                if denied_reason in {"token_storage_unavailable", "scoped_token_inactive"}:
+                    status_code = 503 if denied_reason == "token_storage_unavailable" else 401
+                    await JSONResponse({"error": denied_reason}, status_code=status_code)(scope, receive, send)
+                    return
+                # Closure between the first check and scoped authentication must never fall back
+                # to a legacy credential or OAuth bearer token.
+                if req_scope == "public_tunnel" and denied_reason in {"remote_access_disabled", "remote_access_expired"}:
+                    await JSONResponse({"error": denied_reason}, status_code=403)(scope, receive, send)
+                    return
                 if scoped_client is not None:
                     client = scoped_client
                     bearer_valid = True
@@ -857,24 +967,52 @@ class BearerGate:
             if not bearer_valid:
                 client = self.full_access.authenticate(presented)
                 bearer_valid = client is not None
+                if bearer_valid and self._classify_request_scope(scope, headers) == "public_tunnel":
+                    client = self.full_access.public_principal()
         else:
             client = self._named_client(presented) if self.client_credentials else None
             bearer_valid = client is not None if self.client_credentials else secrets.compare_digest(presented, self.expected)
         if not bearer_valid and is_hub_local and self.full_access is None and not self.client_credentials:
             bearer_valid = True
         oauth_client_id: str | None = None
+        coord_owner: str | None = None
+        coord_verify = None
         if not bearer_valid and self.oauth is not None:
             oauth_record = self.oauth.authenticate_bearer(presented)
             if oauth_record is not None:
                 bearer_valid = True
                 oauth_client_id = oauth_record.client_id
-                client = self.full_access.principal() if self.full_access is not None else None
+                # Current access-token generation is authenticated by OAuth on
+                # every request. Stable family identity intentionally survives
+                # valid rotation/reconnect, but separate grants/client/audience
+                # and ingress scopes cannot inherit another Agent.
+                if self.full_access is None:
+                    identity = ["oauth-family", oauth_record.client_id, oauth_record.family_id,
+                                oauth_record.audience, oauth_record.scope,
+                                self._classify_request_scope(scope, headers)]
+                    coord_owner = "oauth-family:" + sha256(json.dumps(identity, ensure_ascii=True).encode()).hexdigest()
+                    def coord_verify():
+                        current = self.oauth.authenticate_bearer(presented)
+                        if (current is None or current.token_hash != oauth_record.token_hash
+                                or current.family_id != oauth_record.family_id or current.client_id != oauth_record.client_id):
+                            raise ActionRejected("OAuth coordination authorization was revoked or expired.")
+                client = (self.oauth.full_access_principal(oauth_record, instance=self.full_access.instance,
+                            request_scope=self._classify_request_scope(scope, headers))
+                          if self.full_access is not None else None)
         google_client = is_google_client(headers)
         response, rejection = self._gate(scope["path"], headers, bearer_valid)
         if response is None and scope["path"] != "/mcp" and scope["path"] in self.mcp_paths:
             scope = {**scope, "path": "/mcp"}
         if response is None and oauth_client_id is not None:
-            scope = {**scope, "state": {**scope.get("state", {}), _OAUTH_CLIENT_ID_KEY: oauth_client_id}}
+            scope = {**scope, "state": {**scope.get("state", {}), _OAUTH_CLIENT_ID_KEY: oauth_client_id,
+                                        _COORD_OWNER_KEY: coord_owner, _COORD_VERIFY_KEY: coord_verify}}
+        if response is None and client is None:
+            sessions = headers.getlist("mcp-session-id")
+            if len(sessions) > 1 or (sessions and ((coord_owner is not None and self.coordination_sessions.get(sessions[0]) != coord_owner)
+                                                   or (coord_owner is None and sessions[0] in self.coordination_sessions))):
+                response, rejection = Response(status_code=404), "client_session_unavailable"
+            elif coord_owner is not None:
+                send = self._coordination_session_sender(send, coord_owner, scope["method"], sessions[0] if sessions else None)
         if response is None and client is not None:
             sessions = headers.getlist("mcp-session-id")
             if sessions and (len(sessions) != 1
@@ -896,10 +1034,26 @@ class BearerGate:
             if scope["method"] == "POST":
                 body_bytes, receive = await self._buffer_request_body(receive)
                 tool_label = self._extract_rpc_tool_name(body_bytes)
+            if matched_token_scope == "public_tunnel":
+                allowed, reason = self.full_access_tokens.is_remote_allowed()
+                if not allowed:
+                    await JSONResponse({"error": reason}, status_code=403)(scope, receive, send)
+                    return
+            if not self._scoped_client_current(client, scope):
+                await JSONResponse({"error": "scoped_credential_revoked"}, status_code=401)(scope, receive, send)
+                return
             self.full_access_tokens.record_usage(matched_token_scope, source=source_label, tool=tool_label)
         if response is None and scope["method"] == "POST" and scope["path"] == "/mcp":
             busy, scope, receive, guard = await self._serialize_duplicate_id(scope, headers, receive)
             if busy is not None:
+                if self.full_access_tokens is not None and self._classify_request_scope(scope, headers) == "public_tunnel":
+                    allowed, reason = self.full_access_tokens.is_remote_allowed()
+                    if not allowed:
+                        await JSONResponse({"error": reason}, status_code=403)(scope, receive, send)
+                        return
+                if matched_token_scope is not None and not self._scoped_client_current(client, scope):
+                    await JSONResponse({"error": "scoped_credential_revoked"}, status_code=401)(scope, receive, send)
+                    return
                 await busy(scope, receive, send)
                 return
         try:
@@ -999,7 +1153,43 @@ class BearerGate:
             await lock.acquire()
         return None, scope, receive, (lock, key)
 
+    def _scoped_client_current(self, client, scope) -> bool:
+        if client is None or self.full_access is None or self.full_access_tokens is None:
+            return False
+        request_scope = self._classify_request_scope(scope, Headers(scope=scope))
+        try:
+            return (client.label == f"full-access-{request_scope}" and
+                    self.full_access_tokens.validate_principal(client, instance=self.full_access.instance))
+        except TokenStorageError:
+            return False
+
     async def _dispatch(self, app, client, rejection, connector_status, scope, receive, send, *, request_id=None):
+        # The request may have waited for its body, a duplicate-id lock or tracing.
+        # Do not start a new public operation after the master switch has closed.
+        # This does not forcibly cancel an operation already handed to the app.
+        if rejection is None and self.full_access_tokens is not None and self._classify_request_scope(scope, Headers(scope=scope)) == "public_tunnel":
+            allowed, reason = self.full_access_tokens.is_remote_allowed()
+            if not allowed:
+                await JSONResponse({"error": reason}, status_code=403)(scope, receive, send)
+                return
+        if rejection is None and client is not None:
+            if client.label in {"full-access-local_http", "full-access-public_tunnel"}:
+                if not self._scoped_client_current(client, scope):
+                    await JSONResponse({"error": "scoped_credential_revoked"}, status_code=401)(scope, receive, send)
+                    return
+            elif client.label in {"full-access-oauth-local_http", "full-access-oauth-public_tunnel", "full-access-legacy-public_tunnel"}:
+                request_scope = self._classify_request_scope(scope, Headers(scope=scope))
+                if request_scope == "public_tunnel" and (self.full_access_tokens is None or not self.full_access_tokens.is_remote_allowed()[0]):
+                    await JSONResponse({"error": "remote_access_disabled"}, status_code=403)(scope, receive, send)
+                    return
+                if client.label == "full-access-legacy-public_tunnel":
+                    current = request_scope == "public_tunnel" and self.full_access is not None and client == self.full_access.public_principal()
+                else:
+                    current = (client.label == f"full-access-oauth-{request_scope}" and self.full_access is not None and self.oauth is not None
+                               and self.oauth.validate_full_access_principal(client, instance=self.full_access.instance))
+                if not current:
+                    await JSONResponse({"error": "full_access_credential_revoked"}, status_code=401)(scope, receive, send)
+                    return
         if scope["method"] == "POST" and connector_status is not None:
             await self._report_connector_post(app, scope, receive, send, rejection, connector_status, request_id)
             return
@@ -1024,6 +1214,21 @@ class BearerGate:
             if value is not None and secrets.compare_digest(presented, b"Bearer " + value.encode("ascii")):
                 matches.append(ClientScope(label, client_generation(value)))
         return matches[0] if len(matches) == 1 else None
+
+    def _coordination_session_sender(self, send, owner: str, method: str, current: str | None):
+        async def wrapped(message):
+            if message["type"] == "http.response.start" and message["status"] in {200, 204}:
+                if method == "DELETE" and current:
+                    self.coordination_sessions.pop(current, None)
+                elif method == "POST" and current is None:
+                    session = next((value.decode("ascii") for key, value in message.get("headers", ())
+                                    if key.lower() == b"mcp-session-id"), None)
+                    if session:
+                        if len(self.coordination_sessions) >= 128:
+                            self.coordination_sessions.pop(next(iter(self.coordination_sessions)))
+                        self.coordination_sessions[session] = owner
+            await send(message)
+        return wrapped
 
     def _client_session_sender(self, send, client: ClientScope, method: str, current: str | None):
         async def wrapped(message):
@@ -1210,19 +1415,42 @@ def _build_mcp_server(
     phase_one_excluded = {"launch_app", "navigate_browser", "browser_run", "browser_isolated_download",
                           "batch_actions", "paste_text", "workspace_read", "workspace_write"}
 
-    def enabled(name: str) -> bool:
+    def enabled(name: str, *, folded: bool = False) -> bool:
+        # Lean folds catalog entries rather than granting all registered handlers.
+        # The full-access-only handlers are outside the catalog.
+        if name in {"begin_desktop_session", "shell_run", "filesystem"}:
+            return full_access is not None
+        entry = profile.catalog.get(name)
+        if entry is None:
+            return False
         if not profile.enabled(name):
+            if not folded or profile.name != "gemini_v1_lean":
+                return False
+            if name in {"browser_run", "paste_text", "workspace_read", "workspace_write"}:
+                if name not in profile.optional:
+                    return False
+            elif entry["group"] not in profile.groups and name not in {
+                "get_audit_log", "emergency_stop", "agent_register", "hub_lock", "hub_mail",
+                "hub_task", "hub_dispatch", "gemini_subagent",
+            }:
+                return False
+        if folded:
+            if name in {"read_clipboard", "write_clipboard", "paste_text"} and state.config.get("enable_clipboard_tools") is not True:
+                return False
+            if entry["group"] == "browser_real_tab" and controls.tab_bridge is None:
+                return False
+        if entry["group"] == "browser_isolated" and controls.browser is None and (folded or (full_access is not None and profile.name != "gemini_v1_lean")):
             return False
-        if profile.name == "gemini_v1_lean":
-            return True
-        if full_access is None:
-            return True
-        group = profile.catalog[name]["group"]
-        if group == "system_power":
-            return name in {"get_audit_log", "emergency_stop"}
-        if group == "browser_isolated" and controls.browser is None:
-            return False
-        return name not in phase_one_excluded
+        if full_access is not None and (folded or (full_access is not None and profile.name != "gemini_v1_lean")):
+            if entry["group"] == "system_power":
+                return name in {"get_audit_log", "emergency_stop"}
+            # Preserve the directly exposed lean batch tool, but do not enable
+            # the hidden Phase 1 exclusions as extended calls.
+            if name in phase_one_excluded and not profile.enabled(name):
+                return False
+            if profile.name != "gemini_v1_lean" and name in phase_one_excluded:
+                return False
+        return True
 
     desktop_guidance = (
         " Prefer background UIA calls (background=True, background_invoke/background_set_value/background_toggle/"
@@ -1239,7 +1467,7 @@ def _build_mcp_server(
     instructions = (
         "Start a bounded task with begin_desktop_session, then select a window using its desktop_session. "
         "Ordinary unelevated desktop windows and configured isolated browser tools are available in this phase. "
-        "Use shell_run for bounded unelevated commands and filesystem for configured data roots. "
+        "Use shell_run only after explicit, one-time consent to non-isolated OS-identity execution; data_roots applies to filesystem, not shell. "
         "Pass each window's own lease and end the task when finished."
     ) if full_access is not None else (
         "Obtain local approval for the first task and desktop window. In full mode, that approval covers all supported"
@@ -1298,7 +1526,12 @@ def _build_mcp_server(
             takes_ctx = "ctx" in sig.parameters
             _all_handlers[function.__name__] = (function, takes_ctx)
             if enabled(function.__name__):
-                mcp.tool(description=entry["description"], **settings)(function)
+                description = entry["description"]
+                if function.__name__ == "call_extended_tool":
+                    candidates = sorted(name for name in _all_handlers if name != "call_extended_tool"
+                                        and enabled(name, folded=True))
+                    description += " Available tools: " + ", ".join(candidates)
+                mcp.tool(description=description, **settings)(function)
             return function
         return bind
 
@@ -1336,33 +1569,71 @@ def _build_mcp_server(
         except ExecutionError as error:
             raise ToolError(str(error)) from None
 
+    stdio_agent_identity = "stdio:" + secrets.token_hex(16)
+
     def session_key_for(ctx: Context) -> str:
         if is_stdio:
-            return "stdio:local"
+            return stdio_agent_identity
         headers = ctx.headers or {}
-        bridge_id = (headers.get("x-gemini-bridge-id") or "").strip()
-        if bridge_id and re.fullmatch(r"[A-Za-z0-9_.:-]{6,96}", bridge_id):
-            mcp_session = (headers.get("mcp-session-id") or "").strip()
-            skey = f"bridge:{bridge_id}"
-            if mcp_session:
-                controls.bind_session_alias(mcp_session, skey)
-            return skey
-        oauth_client_id = _OAUTH_CLIENT_ID.get()
-        if oauth_client_id:
-            mcp_session = (headers.get("mcp-session-id") or "").strip()
-            skey = f"oauth:{oauth_client_id}"
-            if mcp_session:
-                controls.bind_session_alias(mcp_session, skey)
-            return skey
         client = _CLIENT_SCOPE.get()
+        owner = _COORD_OWNER.get()
+        session = (headers.get("mcp-session-id") or "").strip()
         if isinstance(client, ClientScope):
-            return f"client:{client.label}"
-        if is_google_client(headers):
-            return "google:connector"
-        mcp_session = (headers.get("mcp-session-id") or "").strip()
-        if mcp_session:
-            return f"mcp:{mcp_session}"
-        return "http:anonymous"
+            # Authentication wins over every caller-supplied bridge alias.
+            skey = f"client:{client.label}:{client.generation}"
+        elif owner:
+            skey = owner
+        elif session and ctx.protocol_version not in MODERN_PROTOCOL_VERSIONS:
+            # Legacy shared bearer is a capability, not a named user. Only
+            # the SDK-validated transport session may own coordination state.
+            skey = "mcp:" + sha256(session.encode()).hexdigest()
+        else:
+            return "anonymous:" + secrets.token_hex(16)
+        if session:
+            controls.bind_session_alias(session, skey)
+        return skey
+
+    def coordination_key_for(ctx: Context) -> str:
+        key = session_key_for(ctx)
+        verifier = _COORD_VERIFY.get()
+        if verifier is not None:
+            try:
+                verifier()
+            except ActionRejected as exc:
+                raise ToolError("Coordination authorization was revoked or expired.") from exc
+        if key.startswith("anonymous:"):
+            raise ToolError("Coordination requires an authenticated client or a validated stateful transport session.")
+        return key
+
+    def coordination_verifier(ctx):
+        principal = _CLIENT_SCOPE.get()
+        verifier = _COORD_VERIFY.get()
+        def verify():
+            if verifier is not None:
+                verifier()
+            if isinstance(principal, ClientScope):
+                controls.verify_client(principal)
+        return verify
+
+    def coordination_public_summary(ctx: Context, summary: dict[str, Any]) -> dict[str, Any]:
+        # The local admin keeps its full view. MCP clients only see their own
+        # detailed activity, a discoverable Agent directory and aggregate counts.
+        try:
+            viewer = controls.hub.resolve_agent_id(coordination_key_for(ctx))
+        except (ValueError, ToolError):
+            viewer = None
+        agents = []
+        if viewer is not None:
+            for info in summary.get("online_agents", []):
+                if info["agent_id"] == viewer:
+                    agents.append(info)
+                else:
+                    agents.append({**info, "workspace": None, "current_task_id": None,
+                                   "current_task_title": None, "current_task_progress": 0,
+                                   "held_locks": []})
+        return {**summary, "online_agents": agents,
+                "active_locks": [lock for lock in summary.get("active_locks", [])
+                                 if viewer is not None and lock["holder_agent_id"] == viewer]}
 
     async def desktop_call(ctx: Context, name: str, risk: str, function, *args):
         transport = transport_for(ctx)
@@ -1385,7 +1656,7 @@ def _build_mcp_server(
         return await desktop_call(ctx, name, risk, function, lease, *args)
 
     @register(annotations=readonly)
-    async def get_status(approval_id: str | None = None) -> dict[str, Any]:
+    async def get_status(ctx: Context, approval_id: str | None = None) -> dict[str, Any]:
         if approval_id is not None:
             raise ToolError("Use get_status directly to collect an approval result.")
         activity = controls.activity()
@@ -1407,7 +1678,8 @@ def _build_mcp_server(
             active_reason = unavailable if activity in {"emergency", "paused", "pausing"} else None
             file_reason = active_reason or (None if controls.full_files.roots else "data_roots_not_configured")
             reserved = {
-                "shell": capability("unelevated_job", approval_reason("shell", active_reason)),
+                "shell": {**capability("non_isolated_os_identity", approval_reason("shell", active_reason)),
+                          "isolated": False, "data_roots_enforced": False, "requires_explicit_risk_consent": True},
                 "filesystem": capability("data_roots", approval_reason("filesystem", file_reason)),
             }
         else:
@@ -1446,7 +1718,7 @@ def _build_mcp_server(
             "emergency_key": (
                 FULL_ACCESS_STOP_HOTKEY_LABEL if full_access is not None else STOP_HOTKEY_LABEL
             ) if controls.hotkey_registered else None,
-            "coordination": coordination_summary,
+            "coordination": coordination_public_summary(ctx, coordination_summary),
             "tunnel_extension": controls.tunnel_extension_status(),
             "effective_capabilities": {
                 "desktop": capability("ordinary_user_windows" if full_access is not None else "window_scoped",
@@ -1468,14 +1740,14 @@ def _build_mcp_server(
                 begin_desktop_session
             )
 
-        @mcp.tool(description="Prefer for CLI/script tasks instead of GUI clicks. Run a bounded PowerShell, CMD, or zsh command under the local operator token.")
+        @mcp.tool(description="Prefer for CLI/script tasks instead of GUI clicks. Run a bounded PowerShell, CMD, or zsh command (maximum 1024 characters; approved in full) under the local operator token.")
         async def shell_run(
             ctx: Context, desktop_session: Token, engine: Literal["powershell", "cmd", "zsh"],
-            command: Annotated[str, Field(min_length=1, max_length=131072)],
+            command: Annotated[str, Field(min_length=1, max_length=1024)],
             cwd: Annotated[str, Field(max_length=768)] | None = None,
             timeout_s: Annotated[int, Field(ge=1, le=180)] | None = None,
         ) -> dict[str, Any]:
-            return await desktop_call(ctx, "shell_run", "L2", controls.shell_run, desktop_session, engine, command,
+            return await desktop_call(ctx, "shell_run", "L3", controls.shell_run, desktop_session, engine, command,
                                       cwd, timeout_s)
 
         _all_handlers["shell_run"] = (shell_run, True)
@@ -2402,7 +2674,7 @@ def _build_mcp_server(
         return await execute(
             "browser_isolated_start", "L2", controls.start_browser, desktop_session, profile, visible, profile_name,
             url, include_snapshot,
-            transport=transport_for(ctx),
+            transport=transport_for(ctx), session_key=session_key_for(ctx),
         )
 
     def tab_session(ctx: Context) -> str:
@@ -2453,7 +2725,7 @@ def _build_mcp_server(
     ) -> dict[str, Any]:
         return await execute(
             "browser_isolated_navigate", "L2", controls.browser_navigate, lease, url, return_delta, include_snapshot,
-            transport=transport_for(ctx),
+            transport=transport_for(ctx), session_key=session_key_for(ctx),
         )
 
     @register(annotations=readonly)
@@ -2467,14 +2739,14 @@ def _build_mcp_server(
         return await execute(
             "browser_isolated_snapshot", "L0", controls.browser_snapshot, lease,
             include_console_errors, network_idle_timeout_ms, (selector.role, selector.name) if selector else None,
-            transport=transport_for(ctx),
+            transport=transport_for(ctx), session_key=session_key_for(ctx),
         )
 
     @register(annotations=readonly, structured_output=False)
     async def browser_isolated_screenshot(ctx: Context, lease: Token) -> list:
         data = await execute(
-            "browser_isolated_screenshot", "L0", lambda: controls.scoped_browser(lease).screenshot(),
-            transport=transport_for(ctx),
+            "browser_isolated_screenshot", "L0", controls.browser_screenshot, lease,
+            transport=transport_for(ctx), session_key=session_key_for(ctx),
         )
         return image_result(data, {"source": "isolated_browser"})
 
@@ -2490,14 +2762,14 @@ def _build_mcp_server(
             return await execute(
                 "browser_isolated_click", "L2", controls.browser_action, lease, controls.browser_write,
                 ("click_ref", "点击网页控件", f"ref {element_ref}", snapshot_id, element_ref), return_delta,
-                transport=transport_for(ctx),
+                transport=transport_for(ctx), session_key=session_key_for(ctx),
             )
         if not role or not name:
             raise ToolError("Supply an exact role and name, or a snapshot_id with element_ref.")
         return await execute(
             "browser_isolated_click", "L2", controls.browser_action, lease, controls.browser_write,
             ("click_role", "点击网页控件", f"{role} · {name}", role, name), return_delta,
-            transport=transport_for(ctx),
+            transport=transport_for(ctx), session_key=session_key_for(ctx),
         )
 
     @register()
@@ -2514,14 +2786,14 @@ def _build_mcp_server(
             return await execute(
                 "browser_isolated_type", "L2", controls.browser_action, lease, controls.browser_write,
                 ("type_ref", "填写网页输入框", f"ref {element_ref}", snapshot_id, element_ref, text), return_delta,
-                transport=transport_for(ctx),
+                transport=transport_for(ctx), session_key=session_key_for(ctx),
             )
         if not label or text is None:
             raise ToolError("Supply an exact label and text, or a snapshot_id with element_ref.")
         return await execute(
             "browser_isolated_type", "L2", controls.browser_action, lease, controls.browser_write,
             ("type_label", "填写网页输入框", f"{label} · {text}", label, text), return_delta,
-            transport=transport_for(ctx),
+            transport=transport_for(ctx), session_key=session_key_for(ctx),
         )
 
     @register()
@@ -2532,7 +2804,7 @@ def _build_mcp_server(
         payload = [step.model_dump(exclude_none=True) for step in steps]
         return await execute(
             "browser_isolated_batch_actions", "L2", controls.browser_batch, lease, snapshot_id, payload,
-            transport=transport_for(ctx),
+            transport=transport_for(ctx), session_key=session_key_for(ctx),
         )
 
     @register()
@@ -2542,7 +2814,7 @@ def _build_mcp_server(
     ) -> dict[str, Any]:
         return await execute(
             "browser_isolated_request_handoff", "L2", controls.browser_handoff, lease, resume, reason,
-            transport=transport_for(ctx),
+            transport=transport_for(ctx), session_key=session_key_for(ctx),
         )
 
     @register()
@@ -2552,7 +2824,7 @@ def _build_mcp_server(
         return await execute(
             "browser_isolated_scroll", "L2", controls.browser_action, lease, controls.browser_write,
             ("scroll", "滚动网页", str(delta_y), delta_y), return_delta,
-            transport=transport_for(ctx),
+            transport=transport_for(ctx), session_key=session_key_for(ctx),
         )
 
     @register()
@@ -2561,14 +2833,14 @@ def _build_mcp_server(
     ) -> dict[str, Any]:
         return await execute(
             "browser_isolated_download", "L2", controls.browser_download, lease, url,
-            transport=transport_for(ctx),
+            transport=transport_for(ctx), session_key=session_key_for(ctx),
         )
 
     @register()
     async def browser_isolated_close(ctx: Context, lease: Token) -> dict[str, Any]:
         return await execute(
             "browser_isolated_close", "L2", controls.close_browser, lease,
-            transport=transport_for(ctx),
+            transport=transport_for(ctx), session_key=session_key_for(ctx),
         )
 
     @register(annotations=readonly)
@@ -2664,10 +2936,10 @@ def _build_mcp_server(
         return {"events": state.recent_audit(limit, client_id=client.label if isinstance(client, ClientScope) else None)}
 
     @register()
-    async def emergency_stop() -> dict[str, Any]:
+    async def emergency_stop(ctx: Context) -> dict[str, Any]:
         controls.stop()
         state.audit("emergency_stop", "L0", "success", 0)
-        return {"stopped": True, "coordination": controls.hub.summary()}
+        return {"stopped": True, "coordination": coordination_public_summary(ctx, controls.hub.summary())}
 
     @register()
     async def agent_register(
@@ -2679,7 +2951,7 @@ def _build_mcp_server(
         capabilities: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = None,
         ttl_s: Annotated[int, Field(ge=10, le=3600)] = 120,
     ) -> dict[str, Any]:
-        skey = session_key_for(ctx)
+        skey = coordination_key_for(ctx)
         try:
             result = await asyncio.to_thread(
                 controls.hub.register_agent,
@@ -2719,7 +2991,7 @@ def _build_mcp_server(
         ttl_s: Annotated[int, Field(ge=1, le=600)] = 60,
         wait_timeout_s: Annotated[float, Field(ge=0.0, le=30.0)] = 0.0,
     ) -> dict[str, Any]:
-        skey = session_key_for(ctx)
+        skey = coordination_key_for(ctx)
         try:
             if action == "status":
                 # Short-circuit read-only lock status immediately without caller resolution or wait loops.
@@ -2735,6 +3007,7 @@ def _build_mcp_server(
                         session_key=skey,
                         ttl_s=ttl_s,
                         wait_timeout_s=wait_timeout_s,
+                        verify=coordination_verifier(ctx),
                     )
                 elif action == "renew":
                     result = await asyncio.to_thread(
@@ -2748,6 +3021,7 @@ def _build_mcp_server(
                     raise ToolError(f"Unsupported hub_lock action: {action}")
         except ValueError as error:
             raise ToolError(str(error)) from None
+        coordination_verifier(ctx)()
         client = transport_for(ctx) if (
             full_access is not None or state.config.get("require_distinct_client_credentials") is True
         ) else None
@@ -2774,12 +3048,13 @@ def _build_mcp_server(
         timeout_s: Annotated[float, Field(ge=0.1, le=60.0)] = 20.0,
         agent_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
     ) -> dict[str, Any]:
-        skey = session_key_for(ctx)
+        skey = coordination_key_for(ctx)
         caller_id = controls.hub.resolve_agent_id(skey, agent_id)
         try:
             if action == "send":
                 if not to_agent or body is None:
                     raise ToolError("to_agent and body are required for hub_mail send.")
+                controls.hub.require_known_agent(to_agent)
                 result = controls.hub.send_mail(
                     from_agent=caller_id,
                     to_agent=to_agent,
@@ -2801,6 +3076,7 @@ def _build_mcp_server(
                 raise ToolError(f"Unsupported hub_mail action: {action}")
         except ValueError as error:
             raise ToolError(str(error)) from None
+        coordination_verifier(ctx)()
         client = transport_for(ctx) if (
             full_access is not None or state.config.get("require_distinct_client_credentials") is True
         ) else None
@@ -2850,16 +3126,21 @@ def _build_mcp_server(
         limit: Annotated[int, Field(ge=1, le=200)] = 50,
         agent_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
     ) -> dict[str, Any]:
-        skey = session_key_for(ctx)
+        skey = coordination_key_for(ctx)
         caller_id = await asyncio.to_thread(controls.hub.resolve_agent_id, skey, agent_id)
         try:
             if action == "create":
+                if created_by and created_by.strip() != caller_id:
+                    raise ToolError("Task creator must match the authenticated Agent.")
                 if not title:
                     raise ToolError("title is required for hub_task create.")
+                controls.hub.require_known_agent(assigned_to)
+                if parent_task_id and not controls.hub.get_task(task_id=parent_task_id, viewer=caller_id).get("ok"):
+                    raise ToolError("Unknown or unauthorized parent task.")
                 res = await asyncio.to_thread(
                     controls.hub.create_task,
                     title=title,
-                    created_by=(created_by.strip() if created_by and created_by.strip() else caller_id),
+                    created_by=caller_id,
                     description=description,
                     assigned_to=assigned_to,
                     depends_on=depends_on,
@@ -2872,11 +3153,17 @@ def _build_mcp_server(
                     max_retries=max_retries,
                 )
             elif action == "split":
+                if created_by and created_by.strip() != caller_id:
+                    raise ToolError("Task creator must match the authenticated Agent.")
                 if not subtasks:
                     raise ToolError("subtasks is required for hub_task split.")
+                for item in subtasks:
+                    controls.hub.require_known_agent(item.get("assigned_to"))
+                if parent_task_id and not controls.hub.get_task(task_id=parent_task_id, viewer=caller_id).get("ok"):
+                    raise ToolError("Unknown or unauthorized parent task.")
                 res = await asyncio.to_thread(
                     controls.hub.split_tasks,
-                    created_by=(created_by.strip() if created_by and created_by.strip() else caller_id),
+                    created_by=caller_id,
                     subtasks=subtasks,
                     parent_task_id=parent_task_id,
                     parent_title=title,
@@ -2890,12 +3177,12 @@ def _build_mcp_server(
                     claimed_by=claimed_by,
                     parent_task_id=parent_task_id,
                     prefix=prefix,
-                    limit=limit,
+                    limit=limit, viewer=caller_id,
                 )
             elif action == "get":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task get.")
-                res = await asyncio.to_thread(controls.hub.get_task, task_id=task_id)
+                res = await asyncio.to_thread(controls.hub.get_task, task_id=task_id, viewer=caller_id)
             elif action == "claim":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task claim.")
@@ -2910,6 +3197,7 @@ def _build_mcp_server(
             elif action == "update":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task update.")
+                controls.hub.require_known_agent(assigned_to)
                 res = await asyncio.to_thread(
                     controls.hub.update_task,
                     task_id=task_id,
@@ -2937,6 +3225,7 @@ def _build_mcp_server(
             elif action == "reassign":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task reassign.")
+                controls.hub.require_known_agent(target_agent_id or assigned_to)
                 res = await asyncio.to_thread(
                     controls.hub.reassign_task,
                     task_id=task_id,
@@ -2948,17 +3237,17 @@ def _build_mcp_server(
                 res = await asyncio.to_thread(
                     controls.hub.summarize_tasks,
                     parent_task_id=parent_task_id or task_id,
-                    task_ids=task_ids,
+                    task_ids=task_ids, viewer=caller_id,
                 )
-            elif action == "pause_swarm":
-                coord = await asyncio.to_thread(controls.hub.set_swarm_paused, True)
-                res = {"ok": True, "swarm_paused": True, "coordination": coord}
-            elif action == "resume_swarm":
-                coord = await asyncio.to_thread(controls.hub.set_swarm_paused, False)
-                res = {"ok": True, "swarm_paused": False, "coordination": coord}
+            elif action in {"pause_swarm", "resume_swarm"}:
+                res = await asyncio.to_thread(
+                    controls.hub.set_agent_swarm_paused, action == "pause_swarm",
+                    agent_id=caller_id, session_key=skey, verify=coordination_verifier(ctx),
+                )
+                res["coordination"] = coordination_public_summary(ctx, res["coordination"])
             elif action == "swarm_status":
                 coord = await asyncio.to_thread(controls.hub.summary)
-                res = {"ok": True, "coordination": coord}
+                res = {"ok": True, "coordination": coordination_public_summary(ctx, coord)}
             elif action == "cancel":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task cancel.")
@@ -2968,39 +3257,95 @@ def _build_mcp_server(
             elif action == "wait":
                 if not task_ids:
                     raise ToolError("task_ids is required for hub_task wait.")
+                if any(not controls.hub.get_task(task_id=tid, viewer=caller_id).get("ok") for tid in task_ids):
+                    raise ToolError("Unknown or unauthorized task.")
                 res = await controls.hub.wait_tasks_async(task_ids=task_ids, mode=mode, timeout_s=timeout_s)
+                if any(not controls.hub.get_task(task_id=tid, viewer=caller_id).get("ok") for tid in task_ids):
+                    raise ToolError("Task visibility changed while waiting.")
             elif action == "cleanup_worktree":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task cleanup_worktree.")
-                res = await controls.hub.cleanup_task_worktree_async(task_id=task_id, force=force)
+                plan = controls.hub.plan_worktree_cleanup(task_id=task_id, agent_id=caller_id, session_key=skey)
+                if not plan.get("ok") or not plan.get("needed"):
+                    res = plan
+                else:
+                    await approve_external(ctx, "Clean terminal task worktree", plan["worktree_path"],
+                                           f"Task {task_id}; branch {plan['branch_name']}; repository {plan['repo_path']}. "
+                                           "Only a clean Git worktree will be removed. Dirty contents are never force-deleted.")
+                    res = await controls.hub.cleanup_task_worktree_async(
+                        task_id=task_id, agent_id=caller_id, session_key=skey, approval_plan=plan,
+                        verify=delegation_verifier(ctx), force=force,
+                    )
             else:
                 raise ToolError(f"Unsupported hub_task action: {action}")
         except ValueError as error:
             raise ToolError(str(error)) from None
+        coordination_verifier(ctx)()
         client = transport_for(ctx) if (
             full_access is not None or state.config.get("require_distinct_client_credentials") is True
         ) else None
         target_label = task_id or (res.get("task", {}).get("task_id") if isinstance(res, dict) else None) or "*"
+        detail = f"{action}:{target_label}"
+        if action in {"pause_swarm", "resume_swarm"}:
+            # Stable pseudonymous actor, not the raw transport key or untrusted label.
+            actor = sha256((skey + "\0" + caller_id).encode()).hexdigest()[:16]
+            detail = f"{action} actor {actor} changed {res.get('changed', False)}"
+            if not res.get("ok"):
+                detail += " reason swarm_pause_not_owner"
         await asyncio.to_thread(
             state.audit,
-            "hub_task", "L0", "success" if res.get("ok") else "denied", 0,
+            "hub_task", "L3" if action == "cleanup_worktree" else "L0", "success" if res.get("ok") else "denied", 0,
             client_id=client.label if isinstance(client, ClientScope) else None,
-            detail=f"{action}:{target_label}",
+            detail=detail,
         )
         return res
 
     async def approve_external(ctx, name, target, details):
-        if controls.desktop.scopes.enabled is True:
+        def check():
+            controls.desktop.approve(name, target, details, risk="L3", scope="shell",
+                                     require_confirmation=True)
+        await desktop_call(ctx, name, "L3", check)
+
+    def delegation_owner(ctx):
+        return sha256(coordination_key_for(ctx).encode()).hexdigest()
+
+    def delegation_verifier(ctx):
+        transport = transport_for(ctx)
+        coord_verify = _COORD_VERIFY.get()
+        def verify():
+            if coord_verify is not None:
+                coord_verify()
+            if controls.stopped.is_set() or controls.paused.is_set():
+                raise ActionRejected("Delegation cancelled or paused.", code="operation_cancelled")
+            if isinstance(transport, ClientScope):
+                controls.verify_client(transport)
+        return verify
+
+    def delegation_approval(ctx, name):
+        loop = asyncio.get_running_loop()
+        transport, skey = transport_for(ctx), session_key_for(ctx)
+        verify = delegation_verifier(ctx)
+        def approve_params(params):
+            details = json.dumps(params, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            # A formal dialog must display the complete request; no digest-only
+            # or truncated prompt approval.
+            if len(details) > 1024:
+                raise ValueError("Complete delegation approval must fit 1024 characters; shorten the request.")
             def check():
-                controls.desktop._authorize_scope("command", name, target, details, risk="L3")
-            await desktop_call(ctx, name, "L3", check)
+                controls.desktop.approve(name, "Delegation", details, risk="L3", scope="shell",
+                                         require_confirmation=True)
+            future = asyncio.run_coroutine_threadsafe(
+                execute(name, "L3", check, transport=transport, session_key=skey), loop)
+            future.result()
+            verify()
+        return approve_params
 
     @register()
     async def hub_dispatch(
         ctx: Context,
         action: Literal["spawn", "status", "list", "logs", "cancel"],
         adapter: Literal["codex", "claude", "agy", "gemini"] | None = None,
-        prompt: Annotated[str, Field(min_length=1, max_length=16384)] | None = None,
+        prompt: Annotated[str, Field(min_length=1, max_length=1024)] | None = None,
         task_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
         run_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
         cwd: Annotated[str, Field(max_length=512)] | None = None,
@@ -3012,14 +3357,21 @@ def _build_mcp_server(
         agent_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
         worker_agent_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
     ) -> dict[str, Any]:
-        skey = session_key_for(ctx)
+        skey = coordination_key_for(ctx)
         caller_id = controls.hub.resolve_agent_id(skey, agent_id)
+        owner = delegation_owner(ctx)
         try:
             if action == "spawn":
                 if not adapter or not prompt:
                     raise ToolError("adapter and prompt are required for hub_dispatch spawn.")
-                await approve_external(ctx, "hub_dispatch", adapter, prompt)
-                res = controls.dispatcher.spawn(
+                if worker_agent_id is not None:
+                    raise ToolError("Worker Agent identifiers are assigned by the server.")
+                if task_id:
+                    owned_task = controls.hub.get_task(task_id=task_id, viewer=caller_id).get("task")
+                    if not owned_task or caller_id != owned_task["created_by"]:
+                        raise ToolError("Unknown or unauthorized dispatch task.")
+                res = await asyncio.to_thread(
+                    controls.dispatcher.spawn,
                     adapter=adapter,
                     prompt=prompt,
                     caller_agent_id=caller_id,
@@ -3027,32 +3379,41 @@ def _build_mcp_server(
                     cwd=cwd,
                     timeout_s=timeout_s,
                     worker_agent_id=worker_agent_id,
+                    owner=owner,
+                    approve_request=delegation_approval(ctx, "hub_dispatch"),
                 )
             elif action == "status":
                 if not run_id:
                     raise ToolError("run_id is required for hub_dispatch status.")
+                if controls.hub.get_dispatch_run(run_id, owner=owner) is None:
+                    raise ToolError("Unknown or unauthorized dispatch run.")
                 res = controls.dispatcher.run_status(run_id=run_id)
             elif action == "list":
-                res = controls.dispatcher.list_runs(status=status, task_id=task_id, limit=limit)
+                res = controls.dispatcher.list_runs(status=status, task_id=task_id, limit=limit, owner=owner)
             elif action == "logs":
                 if not run_id:
                     raise ToolError("run_id is required for hub_dispatch logs.")
+                if controls.hub.get_dispatch_run(run_id, owner=owner) is None:
+                    raise ToolError("Unknown or unauthorized dispatch run.")
                 res = controls.dispatcher.read_logs(run_id=run_id, offset=offset, max_bytes=max_bytes)
             elif action == "cancel":
                 if not run_id:
                     raise ToolError("run_id is required for hub_dispatch cancel.")
+                if controls.hub.get_dispatch_run(run_id, owner=owner) is None:
+                    raise ToolError("Unknown or unauthorized dispatch run.")
                 res = controls.dispatcher.cancel_run(run_id=run_id)
             else:
                 raise ToolError(f"Unsupported hub_dispatch action: {action}")
         except ValueError as error:
             raise ToolError(str(error)) from None
+        coordination_verifier(ctx)()
         client = transport_for(ctx) if (
             full_access is not None or state.config.get("require_distinct_client_credentials") is True
         ) else None
         target_label = run_id or (res.get("run_id") if isinstance(res, dict) else None) or adapter or "*"
         await asyncio.to_thread(
             state.audit,
-            "hub_dispatch", "L2" if action == "spawn" else "L0", "success" if res.get("ok") else "denied", 0,
+            "hub_dispatch", "L3" if action == "spawn" else "L0", "success" if res.get("ok") else "denied", 0,
             client_id=client.label if isinstance(client, ClientScope) else None,
             detail=f"{action}:{target_label}",
         )
@@ -3062,7 +3423,7 @@ def _build_mcp_server(
     async def gemini_subagent(
         ctx: Context,
         action: Literal["enqueue", "status", "list", "wait", "rollback", "halt", "resume"],
-        prompt: Annotated[str, Field(min_length=1, max_length=16384)] | None = None,
+        prompt: Annotated[str, Field(min_length=1, max_length=1024)] | None = None,
         account_id: Annotated[str, Field(min_length=1, max_length=64)] = "default",
         backend: Literal["api", "cli"] | None = None,
         model: Annotated[str, Field(min_length=1, max_length=64)] = "gemini-2.5-flash",
@@ -3074,11 +3435,11 @@ def _build_mcp_server(
         reason: Annotated[str, Field(max_length=256)] | None = None,
     ) -> dict[str, Any]:
         mgr = controls.gemini_subagents
+        owner = delegation_owner(ctx)
         try:
             if action == "enqueue":
                 if not prompt:
                     raise ToolError("prompt is required for gemini_subagent enqueue.")
-                await approve_external(ctx, "gemini_subagent", backend or "Gemini", prompt)
                 res = await asyncio.to_thread(
                     mgr.enqueue,
                     prompt=prompt,
@@ -3088,35 +3449,42 @@ def _build_mcp_server(
                     title=title,
                     file_edits=file_edits,
                     priority=priority,
+                    owner=owner,
+                    approve_request=delegation_approval(ctx, "gemini_subagent"),
+                    approve_edits=delegation_approval(ctx, "gemini_subagent additional edits"),
+                    verify_owner=delegation_verifier(ctx),
                 )
             elif action == "status":
-                res = await asyncio.to_thread(mgr.get_run, run_id) if run_id else await asyncio.to_thread(mgr.status, account_id)
+                res = await asyncio.to_thread(mgr.get_run, run_id, owner=owner) if run_id else await asyncio.to_thread(mgr.status, account_id, owner=owner)
             elif action == "list":
-                res = await asyncio.to_thread(mgr.status, None)
+                res = await asyncio.to_thread(mgr.status, None, owner=owner)
             elif action == "wait":
                 if not run_id:
                     raise ToolError("run_id is required for gemini_subagent wait.")
-                res = await asyncio.to_thread(mgr.wait, run_id, timeout_s)
+                res = await asyncio.to_thread(mgr.wait, run_id, timeout_s, owner=owner)
             elif action == "rollback":
                 if not run_id:
                     raise ToolError("run_id is required for gemini_subagent rollback.")
                 await approve_external(ctx, "gemini_subagent", "rollback", run_id)
-                res = await asyncio.to_thread(mgr.rollback, run_id)
+                res = await asyncio.to_thread(mgr.rollback, run_id, owner=owner, verify_owner=delegation_verifier(ctx))
             elif action == "halt":
+                await approve_external(ctx, "gemini_subagent halt", account_id, reason or "Manual halt")
                 res = await asyncio.to_thread(mgr.halt, account_id, reason or "Manual halt")
             elif action == "resume":
+                await approve_external(ctx, "gemini_subagent resume", account_id, "Resume account queue")
                 res = await asyncio.to_thread(mgr.resume, account_id)
             else:
                 raise ToolError(f"Unsupported gemini_subagent action: {action}")
         except ValueError as error:
             raise ToolError(str(error)) from None
+        coordination_verifier(ctx)()
         client = transport_for(ctx) if (
             full_access is not None or state.config.get("require_distinct_client_credentials") is True
         ) else None
         target_label = run_id or (res.get("run", {}).get("run_id") if isinstance(res, dict) else None) or account_id
         await asyncio.to_thread(
             state.audit,
-            "gemini_subagent", "L2" if action in {"enqueue", "rollback"} else "L0", "success" if res.get("ok") else "denied", 0,
+            "gemini_subagent", "L3" if action in {"enqueue", "rollback"} else "L0", "success" if res.get("ok") else "denied", 0,
             client_id=client.label if isinstance(client, ClientScope) else None,
             detail=f"{action}:{target_label}",
         )
@@ -3581,8 +3949,10 @@ def _build_mcp_server(
         if target == "call_extended_tool":
             raise ToolError("Recursive invocation of call_extended_tool is forbidden.")
         entry = _all_handlers.get(target)
+        if entry is not None and not enabled(target, folded=True):
+            raise ToolError(f"Extended tool {target!r} is disabled by the current profile, features or mode.")
         if entry is None:
-            candidates = sorted(k for k in _all_handlers.keys() if k != "call_extended_tool")
+            candidates = sorted(k for k in _all_handlers.keys() if k != "call_extended_tool" and enabled(k, folded=True))
             matches = difflib.get_close_matches(target, candidates, n=4, cutoff=0.35)
             hint = f" Similar tools: {', '.join(matches)}" if matches else ""
             raise ToolError(f"Unknown extended tool {target!r}.{hint}")
@@ -3655,6 +4025,8 @@ def create_app(
     hub_local_token: str | None = None,
     full_access_tokens=None,
 ):
+    # The same scoped credential store is checked at HTTP dispatch and at the desktop/tool boundary.
+    controls.full_access_tokens = full_access_tokens
     mcp, profile, enabled = _build_mcp_server(
         state,
         controls,
@@ -3714,8 +4086,12 @@ def create_app(
         ),
         cimd_fetcher=oauth_cimd_fetcher,
         on_pending_code=oauth_on_pending_code,
+        stop_check=controls.stopped.is_set,
     )
+    if full_access is None:
+        controls.add_emergency_stop_listener(oauth.stop_issuance)
     if full_access is not None:
+        controls.full_access_oauth = oauth
         # Esc hotkey and the admin endpoint both end in controls.stop();
         # persisted Full Access credentials must not survive either.
         controls.add_emergency_stop_listener(oauth.revoke_all_sessions)
@@ -3737,22 +4113,24 @@ def create_app(
             "oauth_authorization": oauth.authorization_progress(),
         }
         if full_access_tokens is not None:
-            payload["full_access_tokens"] = full_access_tokens.status()
+            try:
+                payload["full_access_tokens"] = full_access_tokens.status()
+            except TokenStorageError:
+                payload["full_access_tokens"] = {"token_storage_error": "token_storage_unavailable"}
         return payload
 
     def admin_tokens(action: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        try:
+            return _admin_tokens(action, body)
+        except TokenStorageError:
+            # Do not report a successful mutation after incomplete durable storage.
+            return 503, {"ok": False, "error": "token_storage_unavailable"}
+
+    def _admin_tokens(action: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         if full_access_tokens is None:
             return 404, {"ok": False, "error": "tokens_not_enabled"}
         if action == "status":
             return 200, {"ok": True, "full_access_tokens": full_access_tokens.status()}
-        if action == "reveal":
-            req_scope = str(body.get("scope") or "").strip()
-            if req_scope not in {"local_http", "public_tunnel"}:
-                return 400, {"ok": False, "error": "invalid_scope"}
-            tok = full_access_tokens.get_token(req_scope)
-            if not tok:
-                return 404, {"ok": False, "error": "token_revoked"}
-            return 200, {"ok": True, "scope": req_scope, "token": tok}
         if action == "rotate":
             req_scope = str(body.get("scope") or "both").strip()
             if req_scope not in {"local_http", "public_tunnel", "both"}:
@@ -3764,10 +4142,14 @@ def create_app(
                 return 400, {"ok": False, "error": "invalid_scope"}
             return 200, {"ok": True, "full_access_tokens": full_access_tokens.revoke(req_scope)}
         if action == "remote-switch":
-            enabled = bool(body.get("enabled", False))
-            raw_hours = body.get("auto_close_hours")
-            hours = float(raw_hours) if raw_hours is not None else None
-            return 200, {"ok": True, "full_access_tokens": full_access_tokens.set_remote_switch(enabled, auto_close_hours=hours)}
+            try:
+                snapshot = full_access_tokens.set_remote_switch(
+                    body.get("enabled", False), auto_close_hours=body.get("auto_close_hours"),
+                    confirm_permanent=body.get("confirm_permanent") is True,
+                )
+            except (ValueError, TypeError, OverflowError):
+                return 400, {"ok": False, "error": "invalid_remote_switch_or_permanent_confirmation"}
+            return 200, {"ok": True, "full_access_tokens": snapshot}
         return 404, {"ok": False, "error": "unknown_action"}
 
     def admin_release_locks() -> dict[str, Any]:
@@ -3782,7 +4164,7 @@ def create_app(
 
     def admin_swarm_pause(paused: bool) -> dict[str, Any]:
         coord = controls.hub.set_swarm_paused(paused)
-        state.audit("hub_swarm_pause" if paused else "hub_swarm_resume", "L0", "success", 0, detail=f"paused={paused}")
+        state.audit("hub_swarm_pause" if paused else "hub_swarm_resume", "L0", "success", 0, detail=f"paused {paused}")
         return {"ok": True, "swarm_paused": paused, "coordination": coord}
 
     def admin_emergency_stop() -> dict[str, Any]:

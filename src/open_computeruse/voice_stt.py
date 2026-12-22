@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import base64
 from io import BytesIO
+import json
+import re
 import os
 from pathlib import Path
 import threading
@@ -63,28 +65,89 @@ def _validate_model(model: str | None) -> str:
     return value
 
 
-def _model_snapshot_exists(model_dir: Path, model: str) -> bool:
-    """Check whether model weights are already cached locally without hitting the network."""
-    if not model_dir.is_dir():
-        return False
-    # Check HuggingFace cache layout (models--Systran--faster-whisper-<name>/snapshots/*/model.bin)
-    hf_dir = model_dir / f"models--Systran--faster-whisper-{model}"
-    if hf_dir.is_dir():
-        for match in hf_dir.rglob("model.bin"):
-            if match.is_file() and match.stat().st_size > 1_000_000:
-                return True
-    # Also support direct local folder layout (<model_dir>/<model>/model.bin)
-    direct = model_dir / model / "model.bin"
-    if direct.is_file() and direct.stat().st_size > 1_000_000:
+def _read_model_json(path: Path):
+    # Official tiny/base/small sidecars are small; cap local reads and reject
+    # empty/truncated JSON (including incomplete cache downloads).
+    if not path.is_file() or not 0 < path.stat().st_size <= 16 * 1024 * 1024:
+        raise ValueError("Incomplete model metadata")
+    with path.open("r", encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+def _complete_model_directory(path: Path, *, minimum_weight_bytes: int = 1_000_000) -> bool:
+    """Require all offline CTranslate2/Whisper assets in one directory.
+
+    faster-whisper 1.2.1 loads a missing tokenizer via from_pretrained even
+    with local_files_only=True. preprocessor_config.json is optional for the
+    supported Systran tiny/base/small models; the feature extractor defaults apply.
+    This is an asset-readiness check, not a cryptographic weight-integrity test.
+    """
+    try:
+        weights = path / "model.bin"
+        if not weights.is_file() or weights.stat().st_size < minimum_weight_bytes:
+            return False
+        config = _read_model_json(path / "config.json")
+        if not isinstance(config, dict) or not all(isinstance(config.get(key), list) for key in ("lang_ids", "suppress_ids", "suppress_ids_begin")):
+            return False
+        tokenizer = _read_model_json(path / "tokenizer.json")
+        if not isinstance(tokenizer, dict) or not isinstance(tokenizer.get("model"), dict) or not tokenizer["model"]:
+            return False
+        # Official converted models use vocabulary.txt; newer compatible
+        # CTranslate2 conversions may use vocabulary.json instead.
+        vocabulary = path / "vocabulary.txt"
+        if not vocabulary.is_file() or vocabulary.stat().st_size <= 0:
+            tokens = _read_model_json(path / "vocabulary.json")
+            if not isinstance(tokens, (dict, list)) or not tokens:
+                return False
+        preprocessor = path / "preprocessor_config.json"
+        if preprocessor.exists() or preprocessor.is_symlink():
+            if not isinstance(_read_model_json(preprocessor), dict):
+                return False
         return True
-    return False
+    except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
+        return False
 
 
-def _find_direct_model_path(model_dir: Path, model: str) -> str | None:
+def _official_weight_floor(model: str) -> int:
+    # The three Systran snapshots are distributed as float16 weights of about
+    # 75.5 / 145 / 484 decimal MB. Leave margin for version/MB-vs-MiB differences
+    # while rejecting visibly truncated official cache files. Direct converted
+    # folders retain their lower existing floor for quantized local models.
+    return int(MODEL_EXPECTED_BYTES[model] * 0.9)
+
+
+def _find_model_path(model_dir: Path, model: str) -> Path | None:
+    # Direct local conversion first. Never mix sidecars across snapshots.
     direct = model_dir / model
-    if (direct / "model.bin").is_file() and (direct / "model.bin").stat().st_size > 1_000_000:
-        return str(direct)
+    if _complete_model_directory(direct):
+        return direct
+    hf_dir = model_dir / f"models--Systran--faster-whisper-{model}"
+    snapshots = hf_dir / "snapshots"
+    minimum = _official_weight_floor(model)
+    try:
+        # Prefer the current Hugging Face revision, then other complete cached
+        # revisions. A partial current snapshot must not be passed by model name.
+        ref = hf_dir / "refs" / "main"
+        if ref.is_file() and ref.stat().st_size <= 128:
+            revision = ref.read_text(encoding="ascii").strip()
+            if re.fullmatch(r"[0-9a-fA-F]{40}", revision):
+                current = snapshots / revision
+                if _complete_model_directory(current, minimum_weight_bytes=minimum):
+                    return current
+    except (OSError, ValueError, UnicodeError):
+        pass
+    try:
+        for candidate in sorted(snapshots.iterdir(), reverse=True):
+            if candidate.is_dir() and _complete_model_directory(candidate, minimum_weight_bytes=minimum):
+                return candidate
+    except (OSError, ValueError, UnicodeError):
+        pass
     return None
+
+
+def _model_snapshot_exists(model_dir: Path, model: str) -> bool:
+    """Check for one usable local model's assets without network access."""
+    return _find_model_path(model_dir, model) is not None
 
 
 def wav_bytes_to_float32_16k(wav_bytes: bytes):
@@ -224,18 +287,23 @@ class LocalWhisperEngine:
         poller.start()
         try:
             from faster_whisper import WhisperModel
+            from faster_whisper.utils import download_model
             start = time.monotonic()
             with self._lock:
+                model_path = Path(download_model(model_name, cache_dir=str(directory), local_files_only=False))
+                if (not _complete_model_directory(model_path, minimum_weight_bytes=_official_weight_floor(model_name))
+                        or _find_model_path(directory, model_name) is None):
+                    raise ValueError("Downloaded model is incomplete; retry the explicit download.")
                 instance = WhisperModel(
-                    model_name,
+                    str(model_path),
                     device="cpu",
                     compute_type="int8",
                     download_root=str(directory),
-                    local_files_only=False,
+                    local_files_only=True,
                 )
                 self._loaded_model = instance
                 self._loaded_name = model_name
-                self._loaded_dir = directory
+                self._loaded_dir = model_path
             final_bytes = _dir_bytes(hf_subdir) + _dir_bytes(directory / model_name)
             self._set_download_state(
                 downloading=False,
@@ -273,13 +341,14 @@ class LocalWhisperEngine:
             poller.join(0.5)
 
     def _get_offline_model(self, model_name: str, directory: Path):
-        if self._loaded_model is not None and self._loaded_name == model_name and self._loaded_dir == directory:
+        model_path = _find_model_path(directory, model_name)
+        if model_path is None:
+            raise ValueError("Local model is incomplete; explicit download required.")
+        if self._loaded_model is not None and self._loaded_name == model_name and self._loaded_dir == model_path:
             return self._loaded_model
         from faster_whisper import WhisperModel
-        direct = _find_direct_model_path(directory, model_name)
-        model_ref = direct if direct is not None else model_name
         instance = WhisperModel(
-            model_ref,
+            str(model_path),
             device="cpu",
             compute_type="int8",
             download_root=str(directory),
@@ -287,7 +356,7 @@ class LocalWhisperEngine:
         )
         self._loaded_model = instance
         self._loaded_name = model_name
-        self._loaded_dir = directory
+        self._loaded_dir = model_path
         return instance
 
     def transcribe(self, wav_bytes: bytes, model: str = "tiny", language: str | None = None) -> dict:

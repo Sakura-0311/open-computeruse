@@ -95,20 +95,24 @@ namespace OpenComputerUseDesktop
     {
         private static readonly Regex[] PathPatterns = new Regex[]
         {
-            new Regex(@"[A-Za-z]:\\(?:[^\\/:*?""<>|\r\n]+\\)+[^\\/:*?""<>|\r\n]*"),
-            new Regex(@"[A-Za-z]:/(?:[^/:*?""<>|\r\n\s]+/)+[^/:*?""<>|\r\n\s]*"),
+            new Regex(@"(?<![A-Za-z0-9])[A-Za-z]:\\(?:[^\\/:*?""<>|\r\n]+\\)*[^\\/:*?""<>|\r\n]*"),
+            new Regex(@"(?<![A-Za-z0-9])[A-Za-z]:/(?:[^/:*?""<>|\r\n\s]+/)*[^/:*?""<>|\r\n\s]*"),
             new Regex(@"\\\\[^\\/\s]+\\[^\\/\s]+\\[^\s""']+"),
             new Regex(@"(?<![A-Za-z0-9:])/(?:Users|home|etc|var|opt|tmp|root|private)/[^\s""'，。；：、]+")
         };
 
         private static readonly Regex[] SecretPatterns = new Regex[]
         {
+            new Regex(@"[""\x27](?:type|key)[""\x27]\s*:\s*(?:""(?:\\.|[^""\\])*""?|\x27(?:\\.|[^\x27\\])*\x27?)", RegexOptions.IgnoreCase),
+            new Regex(@"(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|token|secret|password|passwd|otp|verification[_ -]?code|local[_ -]?code|one[_ -]?time[_ -]?code|\u5bc6\u7801|\u53e3\u4ee4|\u4ee4\u724c|\u5bc6\u94a5|\u91d1\u9470|\u9a8c\u8bc1\u7801|\u9a57\u8b49\u78bc)[""\x27]?\s*[:=\uff1a]\s*(?:""(?:\\.|[^""\\])*""?|\x27(?:\\.|[^\x27\\])*\x27?|(?:Bearer|Basic)\s+[^\s,;\uff0c\uff1b""\x27{}\[\]]+|[^\s,;\uff0c\uff1b""\x27{}\[\]]+)", RegexOptions.IgnoreCase),
             new Regex(@"\bsk-[A-Za-z0-9_-]{8,}\b"),
             new Regex(@"\bgcu-[A-Za-z0-9._-]{8,}\b"),
             new Regex(@"\bghp_[A-Za-z0-9]{8,}\b"),
             new Regex(@"\bAIza[A-Za-z0-9_-]{12,}\b"),
-            new Regex(@"\bBearer\s+\S+", RegexOptions.IgnoreCase),
-            new Regex(@"(?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd|密码|令牌|密钥|口令)\s*[:=：]\s*[^\s,;，；""']+", RegexOptions.IgnoreCase),
+            new Regex(@"\b(?:Bearer|Basic)\s+[^\s,;""\x27}]+", RegexOptions.IgnoreCase),
+            new Regex(@"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b", RegexOptions.IgnoreCase),
+            new Regex(@"\b(?:xox[baprs]-|github_pat_)[A-Za-z0-9_-]+", RegexOptions.IgnoreCase),
+            new Regex(@"(?:\bOTP\b|\bverification code\b|\blocal code\b|\bone.time code\b|\u9a8c\u8bc1\u7801|\u9a57\u8b49\u78bc)\s*(?:(?:is\b|\u4e3a|\u70ba|\u662f)\s*)?[:=\uff1a]?\s*\d{4,10}\b", RegexOptions.IgnoreCase),
             new Regex(@"\b[A-Fa-f0-9]{24,}\b"),
             new Regex(@"\b[A-Za-z0-9+/_-]{32,}={0,2}\b")
         };
@@ -160,7 +164,7 @@ namespace OpenComputerUseDesktop
             "прекрати", "прекратить", "стой", "постой"
         };
 
-        internal const string DetailHint = "（详情在悬浮栏）";
+        internal static string DetailHint { get { return I18n.T("bar.detail_hint"); } }
 
         internal static string StripControlAndBidi(string text)
         {
@@ -198,10 +202,10 @@ namespace OpenComputerUseDesktop
             if (string.IsNullOrEmpty(text)) return "";
             string value = StripControlAndBidi(text);
             if (value.Length == 0) return "";
-            for (int i = 0; i < PathPatterns.Length; i++)
-                value = PathPatterns[i].Replace(value, "[已隐藏路径]");
             for (int i = 0; i < SecretPatterns.Length; i++)
                 value = SecretPatterns[i].Replace(value, "[已隐藏敏感信息]");
+            for (int i = 0; i < PathPatterns.Length; i++)
+                value = PathPatterns[i].Replace(value, "[已隐藏路径]");
             value = Regex.Replace(value, @"(?:\[已隐藏敏感信息\]\s*){2,}", "[已隐藏敏感信息] ").Trim();
             value = Regex.Replace(value, @"(?:\[已隐藏路径\]\s*){2,}", "[已隐藏路径] ").Trim();
             if (maxChars > 1 && value.Length > maxChars)
@@ -225,7 +229,7 @@ namespace OpenComputerUseDesktop
             if (clean.Length <= maxSubtitleChars && parts.Count <= 2)
                 return clean;
 
-            int budget = Math.Max(16, maxSubtitleChars - DetailHint.Length);
+            int budget = Math.Max(1, maxSubtitleChars - DetailHint.Length);
             string picked = "";
             int limit = Math.Min(2, parts.Count);
             for (int i = 0; i < limit; i++)
@@ -250,7 +254,7 @@ namespace OpenComputerUseDesktop
             }
             if (picked.Length == 0)
                 picked = clean.Substring(0, Math.Max(1, budget - 1)).TrimEnd() + "…";
-            detail = raw;
+            detail = clean;
             return picked + DetailHint;
         }
 
@@ -317,6 +321,7 @@ namespace OpenComputerUseDesktop
     internal static class MonitorPlacement
     {
         internal const int GWL_EXSTYLE = -20;
+        internal const uint WS_EX_TOPMOST = 0x00000008;
         internal const uint WS_EX_LAYERED = 0x00080000;
         internal const uint WS_EX_TRANSPARENT = 0x00000020;
         internal const uint WS_EX_NOACTIVATE = 0x08000000;
@@ -349,6 +354,12 @@ namespace OpenComputerUseDesktop
         [DllImport("user32.dll")]
         internal static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
 
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct POINT { public int X, Y; }
+
+        [DllImport("user32.dll")]
+        internal static extern IntPtr MonitorFromPoint(POINT point, uint flags);
+
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         internal static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFO info);
 
@@ -366,6 +377,26 @@ namespace OpenComputerUseDesktop
 
         [DllImport("user32.dll")]
         internal static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern int MapWindowPoints(IntPtr from, IntPtr to, ref RECT rect, uint points);
+
+        [DllImport("kernel32.dll")]
+        private static extern void SetLastError(uint error);
+
+        internal static bool TryClientScreenRect(IntPtr hwnd, out RECT rect)
+        {
+            if (!GetClientRect(hwnd, out rect)) return false;
+            // Map both edges as one RECT so mirrored windows are normalized in
+            // the same way as the backend's physical client capture.
+            SetLastError(0);
+            int offset = MapWindowPoints(hwnd, IntPtr.Zero, ref rect, 2);
+            if (offset == 0 && Marshal.GetLastWin32Error() != 0) return false;
+            return rect.Right > rect.Left && rect.Bottom > rect.Top;
+        }
 
         [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
         private static extern IntPtr GetWindowLongPtr64(IntPtr hwnd, int index);
@@ -394,6 +425,21 @@ namespace OpenComputerUseDesktop
             }
         }
 
+        internal static bool IsClickThroughNoActivate(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            uint required = WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+            long style = IntPtr.Size == 8 ? GetWindowLongPtr64(hwnd, GWL_EXSTYLE).ToInt64() : GetWindowLong32(hwnd, GWL_EXSTYLE);
+            return (style & required) == required;
+        }
+
+        internal static bool IsTopmost(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            long style = IntPtr.Size == 8 ? GetWindowLongPtr64(hwnd, GWL_EXSTYLE).ToInt64() : GetWindowLong32(hwnd, GWL_EXSTYLE);
+            return (style & WS_EX_TOPMOST) != 0;
+        }
+
         internal static bool IsCaptureExcluded(IntPtr hwnd)
         {
             uint value;
@@ -402,11 +448,29 @@ namespace OpenComputerUseDesktop
 
         internal static bool TryGetWindowMonitor(IntPtr hwnd, out int[] monitorWorkRect, out int[] monitorFullRect, out uint dpi)
         {
+            return TryGetWindowMonitor(hwnd, out monitorWorkRect, out monitorFullRect, out dpi, false);
+        }
+
+        // Guide marks cannot use a guessed display scale. Keep the legacy
+        // subtitle fallback separate.
+        internal static bool TryGetWindowMonitor(IntPtr hwnd, out int[] monitorWorkRect, out int[] monitorFullRect, out uint dpi, bool strictDpi)
+        {
+            return TryGetMonitor(hwnd == IntPtr.Zero ? IntPtr.Zero : MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                out monitorWorkRect, out monitorFullRect, out dpi, strictDpi);
+        }
+
+        internal static bool TryGetPointMonitor(int x, int y, out int[] monitorWorkRect, out int[] monitorFullRect, out uint dpi)
+        {
+            // DEFAULTTONULL: gaps in display topology cannot be clamped.
+            return TryGetMonitor(MonitorFromPoint(new POINT { X = x, Y = y }, 0),
+                out monitorWorkRect, out monitorFullRect, out dpi, true);
+        }
+
+        private static bool TryGetMonitor(IntPtr hmon, out int[] monitorWorkRect, out int[] monitorFullRect, out uint dpi, bool strictDpi)
+        {
             monitorWorkRect = null;
             monitorFullRect = null;
             dpi = 96;
-            if (hwnd == IntPtr.Zero) return false;
-            IntPtr hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             if (hmon == IntPtr.Zero) return false;
             var info = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
             if (!GetMonitorInfoW(hmon, ref info)) return false;
@@ -415,11 +479,13 @@ namespace OpenComputerUseDesktop
             try
             {
                 uint dx, dy;
-                if (GetDpiForMonitor(hmon, 0, out dx, out dy) == 0 && dx >= 72 && dx <= 480)
+                if (GetDpiForMonitor(hmon, 0, out dx, out dy) == 0 && dx >= 72 && dx <= 480 && (!strictDpi || dx == dy))
                     dpi = dx;
+                else if (strictDpi) { dpi = 0; return false; }
             }
             catch
             {
+                if (strictDpi) { dpi = 0; return false; }
                 dpi = 96;
             }
             return true;
@@ -759,7 +825,7 @@ namespace OpenComputerUseDesktop
                 if (IsVisible) Hide();
                 return;
             }
-            ShowMessage(string.IsNullOrWhiteSpace(text) ? "伴行模式字幕预览" : text, "", false);
+            ShowMessage(string.IsNullOrWhiteSpace(text) ? I18n.T("sidekick.subtitle_preview_text") : text, "", false);
         }
 
         internal void BeginStream(string stepBadge = null)
@@ -845,7 +911,7 @@ namespace OpenComputerUseDesktop
             if (!settings.Enabled) return;
             EnsureShown();
             messageText.Opacity = 1.0;
-            messageText.Text = "已停下";
+            messageText.Text = I18n.T("bar.stopped");
             Reposition();
             FadeTo(1.0, 80);
             RestartFadeTimer();

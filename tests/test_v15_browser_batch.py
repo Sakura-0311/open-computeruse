@@ -11,7 +11,7 @@ from open_computeruse.browser_host_client import HostedBrowser, select_browser
 
 def _controls(browser):
     controls = SimpleNamespace(
-        scoped_browser=lambda lease: browser,
+        scoped_browser=lambda lease, **kwargs: browser,
         browser_action=Mock(return_value={"ok": True}),
         browser_snapshot=Mock(return_value={"snapshot_id": "fresh-snapshot", "url": "https://example.com/x"}),
         _browser_wait=Mock(return_value={"matched": True, "text": "ready"}),
@@ -129,6 +129,9 @@ class BrowserBatchTests(TestCase):
         browser._stub = True
         controls = _controls(browser)
         controls._browser_wait = lambda *args: Controls._browser_wait(controls, *args)
+        controls._cdp_browser = None
+        controls._browser_context = lambda *args: Controls._browser_context(controls, *args)
+        controls._browser_recheck = lambda *args: Controls._browser_recheck(controls, *args)
         try:
             browser.start()
             result = Controls.browser_batch(controls, "lease", None, [

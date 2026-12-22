@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+import base64
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import threading
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from PIL import Image
 
@@ -111,7 +112,7 @@ class LocateSelfRescueTests(unittest.TestCase):
         controls.desktop.click_element.assert_not_called()
 
     def test_zoom_observe_respects_pixels_privacy_flag(self):
-        def make_step(pixels: bool):
+        def make_step(pixels: bool, replay=False):
             controls = MagicMock()
             controls.stopped = threading.Event()
             controls.paused = threading.Event()
@@ -131,7 +132,7 @@ class LocateSelfRescueTests(unittest.TestCase):
             }
             controls.desktop._grant.return_value = grant
             controls.desktop._same_target.return_value = None
-            step = Step(controls, pixels)
+            step = Step(controls, pixels, replay_task_id="20261222_123456_aabbccdd" if replay else None, replay_step_index=1 if replay else 0)
             step.lease = "lease-1"
             step.window = {"hwnd": 123, "title": "Win", "process": "app.exe", "dpi": 96, "rect": [0, 0, 400, 300]}
             step.focused = step.focus()
@@ -145,6 +146,26 @@ class LocateSelfRescueTests(unittest.TestCase):
         with_px = make_step(True).zoom_observe([200, 200, 800, 800])
         self.assertIn("zoom_jpeg", with_px["view"])
         self.assertGreater(len(with_px["view"]["zoom_jpeg"]), 100)
+
+        attempt_ids = set()
+        for pixels in (True, False):
+            step = make_step(pixels, replay=True)
+            self.assertRegex(step._replay_attempt_id, r"^[a-f0-9]{16}$")
+            attempt_ids.add(step._replay_attempt_id)
+            step._replay_store = MagicMock()
+            step._replay_store.save_screenshot_file.return_value = "fixture-zoom"
+            with patch("open_computeruse.text_step.crop_and_zoom_image", wraps=crop_and_zoom_image) as crop:
+                result = step.zoom_observe([200, 200, 800, 800])
+            self.assertEqual(crop.call_count, 1)
+            step._replay_store.save_screenshot_file.assert_called_once()
+            saved = step._replay_store.save_screenshot_file.call_args.args[2]
+            self.assertEqual(step._replay_store.save_screenshot_file.call_args.kwargs["attempt_id"], step._replay_attempt_id)
+            if pixels:
+                self.assertEqual(saved, base64.b64decode(result["view"]["zoom_jpeg"]))
+            else:
+                self.assertNotIn("zoom_jpeg", result["view"])
+            self.assertEqual(result["replay_zoom_screenshot"], "fixture-zoom")
+        self.assertEqual(len(attempt_ids), 2)
 
     @unittest.skipUnless(os.name == "nt" and CSC_PATH.is_file(), "Requires Windows csc.exe")
     def test_csharp_parse_locate_failed_and_map_zoom_point(self):
@@ -162,6 +183,8 @@ class LocateSelfRescueTests(unittest.TestCase):
                 str(harness),
                 str(REPO_ROOT / "desktop" / "AppPaths.cs"),
                 str(REPO_ROOT / "desktop" / "TextPlanner.cs"),
+                str(REPO_ROOT / "desktop" / "CandidateUnicode.cs"),
+                str(REPO_ROOT / "desktop" / "DshHostClient.cs"),
             ]
             comp = subprocess.run(cmd, text=True, capture_output=True, encoding="utf-8", errors="replace", timeout=30)
             self.assertEqual(comp.returncode, 0, msg=f"csc failed: {comp.stdout}\n{comp.stderr}")

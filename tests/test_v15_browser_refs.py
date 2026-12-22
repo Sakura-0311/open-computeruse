@@ -64,6 +64,10 @@ class FakeSession:
         if method == "Input.insertText":
             self.values[5] = params["text"]
             return {}
+        if method == "Runtime.callFunctionOn":
+            if len(params["arguments"]) == 2:
+                self.values[int(params["objectId"].split("-")[1])] = params["arguments"][1]["value"]
+            return {"result":{"value":True}}
         if method == "Input.dispatchMouseEvent":
             return {}
         raise AssertionError(f"Unexpected CDP call: {method}")
@@ -78,6 +82,7 @@ def _browser(session):
         url="https://example.com/fixture",
         main_frame="frame-main",
         is_closed=lambda: False,
+        frames=[],
     )
     browser._page = page
     browser._context = SimpleNamespace(new_cdp_session=lambda _page: session)
@@ -123,19 +128,19 @@ class SnapshotRefTests(TestCase):
         self.assertEqual(denied.exception.code, "browser_target_protected")
         self.assertFalse(any(method == "Input.insertText" for method, _ in session.calls))
 
-    def test_click_uses_cdp_input_events_without_js_callbacks(self):
+    def test_click_uses_fixed_cdp_node_and_never_raw_coordinates(self):
         session = FakeSession()
         browser, page = _browser(session)
         state = browser._build_snapshot(page)
         button = next(item for item in state.refs.values() if item.role == "button")
         browser.click_ref(state.snapshot_id, button.ref)
         methods = [method for method, _ in session.calls]
-        self.assertEqual(methods.count("Input.dispatchMouseEvent"), 2)
-        self.assertNotIn("Runtime.callFunctionOn", methods)
+        self.assertNotIn("Input.dispatchMouseEvent", methods)
+        self.assertEqual(methods.count("Runtime.callFunctionOn"), 1)
         self.assertNotIn("Runtime.evaluate", methods)
         self.assertNotIn("Input.insertText", methods)
 
-    def test_type_uses_cdp_insert_text_and_reads_back_the_value(self):
+    def test_type_uses_fixed_cdp_node_with_data_argument_and_verified_value(self):
         session = FakeSession()
         browser, page = _browser(session)
         state = browser._build_snapshot(page)
@@ -143,5 +148,6 @@ class SnapshotRefTests(TestCase):
         result = browser.type_ref(state.snapshot_id, field.ref, "MCP-150")
         self.assertTrue(result["verified"])
         methods = [method for method, _ in session.calls]
-        self.assertIn("Input.insertText", methods)
-        self.assertNotIn("Runtime.callFunctionOn", methods)
+        self.assertNotIn("Input.insertText", methods)
+        self.assertIn("Runtime.callFunctionOn", methods)
+        self.assertEqual(session.values[5], "MCP-150")

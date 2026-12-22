@@ -8,6 +8,9 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import Mock
 
+from open_computeruse.core import ExecutionError
+from open_computeruse.desktop import ActionRejected, focus_identity
+from open_computeruse.windows import WindowsObservationError
 from open_computeruse.text_step import Step, TextSteps, build_step_evidence, parse_candidate
 
 
@@ -58,25 +61,119 @@ class MultiStepHubTests(IsolatedAsyncioTestCase):
                 {"name": "密码", "control_type": "Edit", "password": True, "rect": [100, 60, 240, 90]},
             ]
         }
-        self.desktop = SimpleNamespace(observer=observer)
+        observer.focused_element.return_value = {}
+        self.window = observer.foreground_window.return_value
+        self.desktop = Mock(observer=observer)
+        self.desktop.scopes.enabled = True
+        self.desktop.scopes.valid.return_value = True
+        self.desktop._same_target.return_value = self.window
+        self.desktop.inspect_state.return_value = {"window": self.window, **observer.inspect_ui.return_value}
         self.hub = Mock()
-        self.controls = SimpleNamespace(stopped=event, cancelled=event, paused=event, desktop=self.desktop, hub=self.hub)
+        self.controls = SimpleNamespace(stopped=event, cancelled=event, paused=event, desktop=self.desktop, hub=self.hub, active=None)
+        async def run(name, risk, worker, *args, **kw):
+            self.assertEqual(name, "text_bar_peek")
+            self.assertEqual(risk, "L0")
+            self.assertEqual(kw, {"transport": self.step.owner, "session_key": self.step.owner, "agent_id": self.step.owner})
+            try:
+                return worker(*args)
+            except (ActionRejected, WindowsObservationError) as exc:
+                raise ExecutionError(str(exc)) from exc
+        self.controls.run = run
         self.controller = TextSteps(self.controls)
+        self.task = secrets.token_hex(16)
+        self.step = self.controller.active[self.task] = Step(self.controls, False)
+        self.step.phase = "planning"
+        self.step.busy = False
+        self.step.snapshot = "snap1"
+        self.step.window = self.window.copy()
+        self.step.lease = "fixture-lease"
+        self.step.focused = focus_identity({})
+        self.step.observation_grant = {"fixture": "original receipt"}
+        self.step.view = {"title": "never reuse this cached view"}
+
+    async def peek(self, **overrides):
+        return await self.controller.handle({"op": "peek", "task": self.task, "hwnd": 1001, "pixels": False, **overrides})
+
+    def assert_no_direct_observation(self):
+        for name in ("foreground_window", "list_windows", "inspect_ui", "screenshot_background", "screenshot"):
+            getattr(self.desktop.observer, name).assert_not_called()
 
     async def test_peek_is_read_only_and_does_not_disturb_active_step(self):
-        task = secrets.token_hex(16)
-        step = self.controller.active[task] = Step(self.controls, False)
-        step.phase = "executing"
-        step.snapshot = "snap1"
-        res = await self.controller.handle({"op": "peek", "hwnd": 1001, "pixels": False})
+        res = await self.peek()
         self.assertEqual(res["state"], "peeked")
         self.assertEqual(res["view"]["title"], "测试窗口")
-        # Password element must be excluded from peek controls.
-        names = [c["name"] for c in res["view"]["controls"]]
-        self.assertEqual(names, ["保存"])
-        # Active step remains untouched and no foreground lock acquired.
-        self.assertIs(self.controller.active[task], step)
+        self.assertEqual([c["name"] for c in res["view"]["controls"]], ["保存"])
+        self.desktop.inspect_state.assert_called_once_with("fixture-lease", maximum=40, depth=5, include_document_text=False)
+        self.desktop.scopes.valid.assert_called_with(self.step.observation_grant)
+        self.assertIs(self.controller.active[self.task], self.step)
+        self.assertEqual(self.step.snapshot, "snap1")
+        self.assertFalse(self.step.busy)
         self.hub.try_acquire_lock.assert_not_called()
+        self.assert_no_direct_observation()
+
+    async def test_unbound_wrong_window_or_pixels_never_observe(self):
+        for override in ({"task": None}, {"task": "a"*32}, {"hwnd": 9999}, {"pixels": True}):
+            with self.subTest(override=override):
+                self.assertNotEqual((await self.peek(**override))["state"], "peeked")
+        self.desktop.inspect_state.assert_not_called()
+        self.assert_no_direct_observation()
+
+    async def test_busy_executing_and_stopped_never_observe(self):
+        self.step.busy = True
+        self.assertEqual((await self.peek())["state"], "unavailable")
+        self.step.busy = False
+        self.step.phase = "executing"
+        self.assertEqual((await self.peek())["state"], "unavailable")
+        self.step.phase = "planning"
+        self.controls.stopped.set()
+        self.assertEqual((await self.peek())["state"], "unavailable")
+        self.desktop.inspect_state.assert_not_called()
+        self.assert_no_direct_observation()
+
+    async def test_missing_or_revoked_receipt_never_observe(self):
+        original = self.step.observation_grant
+        self.step.observation_grant = None
+        self.assertEqual(await self.peek(), {"state": "unavailable"})
+        self.step.observation_grant = original
+        self.desktop.scopes.valid.return_value = False
+        self.assertEqual(await self.peek(), {"state": "unavailable"})
+        self.desktop.inspect_state.assert_not_called()
+        self.assert_no_direct_observation()
+
+    async def test_closed_window_never_falls_back_to_foreground(self):
+        self.desktop._same_target.side_effect = WindowsObservationError("window_unavailable", "fixture closed")
+        self.assertEqual(await self.peek(), {"state": "unavailable"})
+        self.desktop.inspect_state.assert_not_called()
+        self.assert_no_direct_observation()
+
+    async def test_password_focus_never_observe(self):
+        self.desktop.observer.focused_element.return_value = {"password": True}
+        self.assertEqual(await self.peek(), {"state": "unavailable"})
+        self.desktop.inspect_state.assert_not_called()
+        self.assert_no_direct_observation()
+
+    async def test_revoked_during_inspect_discards_result(self):
+        result = self.desktop.inspect_state.return_value
+        def revoked(*args, **kwargs):
+            self.desktop.scopes.valid.return_value = False
+            return result
+        self.desktop.inspect_state.side_effect = revoked
+        self.assertEqual(await self.peek(), {"state": "unavailable"})
+        self.assert_no_direct_observation()
+
+    async def test_stop_during_inspect_discards_result(self):
+        result = self.desktop.inspect_state.return_value
+        def stopped(*args, **kwargs):
+            self.controls.stopped.set()
+            return result
+        self.desktop.inspect_state.side_effect = stopped
+        self.assertEqual(await self.peek(), {"state": "unavailable"})
+        self.assert_no_direct_observation()
+
+    async def test_mismatched_process_identity_discards_result(self):
+        self.desktop.inspect_state.return_value["window"] = {**self.window, "pid": 333}
+        self.assertEqual(await self.peek(), {"state": "unavailable"})
+        self.assert_no_direct_observation()
 
     async def test_status_exposes_approval_prompt_matching_dialog(self):
         task = secrets.token_hex(16)

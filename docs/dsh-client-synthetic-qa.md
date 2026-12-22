@@ -1,0 +1,10 @@
+# DSH Host synthetic cross-implementation QA (Windows)
+
+This procedure is exclusively for an isolated, synthetic B `createBridge` fixture. Do not start the user's DSH installation or set the environment state directory to the real OCU profile. No real credentials, model calls, microphone or recording are needed. The B fixture should answer `/v1/plan` with a strict JSON candidate such as `{"element_ref":"fixture"}` and `/v1/asr` with a fixed fixture string, advertise ready `sensevoice-local`, and create its protected discovery directory using the agreed v1 schema under the same scratch state root.
+
+1. Create a new explicit scratch state directory, set `GEMINI_MCP_STATE_DIR` to that absolute directory, and create an empty file `dsh-synthetic-fixture.marker` in it. Ensure it is not the real `%LOCALAPPDATA%\OpenComputerUse` profile. Start only the B synthetic bridge with that directory's `dsh-bridge\discovery.json` path.
+2. Compile `tests/fixtures/dsh_host_client_fixture.cs` with `desktop/AppPaths.cs`, `desktop/TextPlanner.cs`, `desktop/DshHostClient.cs`, `desktop/VoiceInput.cs` (C# 5 and .NET Framework references, see `tests/test_dsh_host_client.py`).
+3. Run the compiled fixture with argument `--client-only` and the same scratch `GEMINI_MCP_STATE_DIR`. It refuses the real state profile or an absent synthetic marker. The fixture deliberately grants consent only to the fake status, sends synthetic text and a tiny silent PCM WAV, validates the typed candidate and locally revokes. It never invokes vendor CLI or reads vendor credential files. End the synthetic bridge afterwards.
+4. Expected outputs: six PASS lines: explicit scoped consent, typed planner result, local ASR capability, ASR result, delayed plan rejected on revoke, and local revoke. Configure a delayed synthetic response for prompt `fixture-delay`. No UI authorization or real Host readiness claim follows from this fixture.
+
+The default fixture invocation (without `--client-only`) runs a separate in-process TCP mock and verifies discovery ACL, identity, typed candidate gate, no missing consent upload, provider/generation/token rotation, cancellation and durable local disable.

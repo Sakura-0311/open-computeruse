@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Darwin
 
 public struct DaemonLaunchPlan: Equatable, Sendable {
     public let executablePath: String
@@ -11,6 +12,12 @@ public struct DaemonLaunchPlan: Equatable, Sendable {
         self.arguments = arguments
         self.workingDirectory = workingDirectory
     }
+}
+
+struct UVLaunchers {
+    let uv: String?
+    let uvx: String?
+    var isAvailable: Bool { uv != nil || uvx != nil }
 }
 
 public enum PathProber {
@@ -110,6 +117,19 @@ public enum PathProber {
         )
     }
 
+    static func probeUVLaunchers(
+        environment: [String: String],
+        homeDirectory: String = NSHomeDirectory(),
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> UVLaunchers {
+        let pathDirs = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        return UVLaunchers(
+            uv: probeUV(environment: environment, homeDirectory: homeDirectory, isExecutable: isExecutable),
+            uvx: probeExecutable(candidates: uvxCandidates, extraPathEntries: pathDirs,
+                                 binaryName: "uvx", homeDirectory: homeDirectory, isExecutable: isExecutable)
+        )
+    }
+
     public static func probeTailscale(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         homeDirectory: String = NSHomeDirectory(),
@@ -125,18 +145,44 @@ public enum PathProber {
         )
     }
 
+    public static func projectVersionMatches(_ projectDir: URL, _ version: String) -> Bool {
+        guard let text = try? String(contentsOf: projectDir.appendingPathComponent("pyproject.toml"), encoding: .utf8) else { return false }
+        return text.split(separator: "\n").contains { line in
+            let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            return parts.count == 2 && parts[0] == "version" && parts[1] == "\"" + version + "\""
+        } && text.contains("name = \"open-computeruse\"")
+    }
+
     public static func buildDaemonLaunchPlan(
         uvPath: String?,
         projectDir: URL?,
         uvxPath: String? = nil,
+        expectedVersion: String,
+        projectVersionMatches: (URL, String) -> Bool = PathProber.projectVersionMatches,
         fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) -> DaemonLaunchPlan? {
+        buildLaunchPlan(uvPath: uvPath, projectDir: projectDir, uvxPath: uvxPath,
+                        expectedVersion: expectedVersion, backendArguments: ["--stop-on-stdin"],
+                        projectVersionMatches: projectVersionMatches, fileExists: fileExists)
+    }
+
+    private static func buildLaunchPlan(
+        uvPath: String?,
+        projectDir: URL?,
+        uvxPath: String?,
+        expectedVersion: String,
+        backendArguments: [String],
+        projectVersionMatches: (URL, String) -> Bool,
+        fileExists: (String) -> Bool
+    ) -> DaemonLaunchPlan? {
+        guard expectedVersion.range(of: "^[0-9]+\\.[0-9]+\\.[0-9]+$", options: .regularExpression) != nil else { return nil }
+        let pinned = "open-computeruse==" + expectedVersion
         if let projectDir {
             let pyproject = projectDir.appendingPathComponent("pyproject.toml").path
-            if fileExists(pyproject), let uvPath {
+            if fileExists(pyproject), projectVersionMatches(projectDir, expectedVersion), let uvPath {
                 return DaemonLaunchPlan(
                     executablePath: uvPath,
-                    arguments: ["--directory", projectDir.path, "run", "python", "-m", "open_computeruse"],
+                    arguments: ["--directory", projectDir.path, "run", "python", "-m", "open_computeruse"] + backendArguments,
                     workingDirectory: projectDir.path
                 )
             }
@@ -144,14 +190,14 @@ public enum PathProber {
         if let uvxPath {
             return DaemonLaunchPlan(
                 executablePath: uvxPath,
-                arguments: ["open-computeruse"],
+                arguments: ["--from", pinned, "open-computeruse"] + backendArguments,
                 workingDirectory: nil
             )
         }
         if let uvPath {
             return DaemonLaunchPlan(
                 executablePath: uvPath,
-                arguments: ["tool", "run", "--from", "open-computeruse", "open-computeruse"],
+                arguments: ["tool", "run", "--from", pinned, "open-computeruse"] + backendArguments,
                 workingDirectory: nil
             )
         }
@@ -162,21 +208,51 @@ public enum PathProber {
         uvPath: String?,
         projectDir: URL?,
         uvxPath: String? = nil,
+        expectedVersion: String,
+        projectVersionMatches: (URL, String) -> Bool = PathProber.projectVersionMatches,
         fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) -> DaemonLaunchPlan? {
-        guard let base = buildDaemonLaunchPlan(
-            uvPath: uvPath,
-            projectDir: projectDir,
-            uvxPath: uvxPath,
-            fileExists: fileExists
-        ) else {
-            return nil
+        buildLaunchPlan(uvPath: uvPath, projectDir: projectDir, uvxPath: uvxPath,
+                        expectedVersion: expectedVersion, backendArguments: ["--mac-doctor"],
+                        projectVersionMatches: projectVersionMatches, fileExists: fileExists)
+    }
+}
+
+// uv/uvx may start Python as a child instead of replacing the launcher.
+enum HubProcessOwnership {
+    static func owns(hubPID: Int?, launchPID: Int?, parent: (Int) -> Int?) -> Bool {
+        guard let hubPID, let launchPID, hubPID > 1, launchPID > 1 else { return false }
+        var cursor = hubPID
+        var visited = Set<Int>()
+        for _ in 0..<32 {
+            guard cursor > 1, visited.insert(cursor).inserted else { return false }
+            if cursor == launchPID { return true }
+            guard let next = parent(cursor) else { return false }
+            cursor = next
         }
-        return DaemonLaunchPlan(
-            executablePath: base.executablePath,
-            arguments: base.arguments + ["--mac-doctor"],
-            workingDirectory: base.workingDirectory
-        )
+        return false
+    }
+
+    static func parentPID(_ pid: Int) -> Int? {
+        guard let processID = pid_t(exactly: pid) else { return nil }
+        var query = [CTL_KERN, KERN_PROC, KERN_PROC_PID, processID]
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        let count = u_int(query.count)
+        guard sysctl(&query, count, &info, &size, nil, 0) == 0,
+              size == MemoryLayout<kinfo_proc>.stride else { return nil }
+        return Int(info.kp_eproc.e_ppid)
+    }
+}
+
+enum StartupCancellationTarget: Equatable {
+    case observe, stopManaged, stopLauncher
+
+    static func choose<Launch: AnyObject>(_ launch: Launch, current: Launch?,
+                                         running: Bool, waiting: Bool, managed: Bool) -> Self {
+        guard current === launch, running else { return .observe }
+        if managed { return .stopManaged }
+        return waiting ? .stopLauncher : .observe
     }
 }
 
@@ -188,13 +264,37 @@ public final class DaemonLauncher: ObservableObject {
     @Published public private(set) var tunnelState: TunnelExtensionState?
     @Published public private(set) var preflightInfo: TailscalePreflightInfo?
     @Published public private(set) var tccStatus: TccStatus = TccPermissions.currentStatus()
-    @Published public private(set) var uvFound: Bool = true
-    @Published public private(set) var uvPath: String?
+    @Published public private(set) var hasLauncherExecutable: Bool = false
     @Published public private(set) var tailscalePath: String?
     @Published public private(set) var lastError: String?
 
     public let adminClient: HubAdminClient
-    private var childProcess: Process?
+    private let expectedVersion: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
+    private var hubVersionMismatch = false
+    @Published private var childProcess: Process?
+    public var isAwaitingBackend: Bool { !isRunning && childProcess != nil && !hubVersionMismatch }
+    @Published private var launchWasReady = false
+    @Published public private(set) var startupCancellationUnconfirmed = false
+    public var canCancelStartup: Bool {
+        !isTransitioning && !startupCancellationUnconfirmed && isWaitingForFirstBackend && childProcess?.isRunning == true
+    }
+    private var isWaitingForFirstBackend: Bool { isAwaitingBackend && !launchWasReady }
+    public var canRequestStart: Bool {
+        !isRunning && !isTransitioning && childProcess == nil && !hubVersionMismatch && !startupCancellationUnconfirmed
+    }
+
+    public var isManagedDaemon: Bool {
+        guard isRunning, !hubVersionMismatch, let childProcess, childProcess.isRunning else { return false }
+        return HubProcessOwnership.owns(hubPID: statusResponse?.pid,
+                                        launchPID: Int(childProcess.processIdentifier),
+                                        parent: HubProcessOwnership.parentPID)
+    }
+
+    private func managedRuntime() -> HubRuntimeDescriptor? {
+        guard isManagedDaemon, let runtime = adminClient.readRuntimeDescriptor(),
+              runtime.pid == statusResponse?.pid, runtime.version == expectedVersion else { return nil }
+        return runtime
+    }
     private var pollTimer: Timer?
     private var powerOffObserver: NSObjectProtocol?
     private var terminateObserver: NSObjectProtocol?
@@ -209,8 +309,7 @@ public final class DaemonLauncher: ObservableObject {
     public func refreshLocalEnvironment() {
         tccStatus = TccPermissions.currentStatus()
         let env = PathProber.buildMergedEnvironment()
-        uvPath = PathProber.probeUV(environment: env)
-        uvFound = uvPath != nil
+        hasLauncherExecutable = PathProber.probeUVLaunchers(environment: env).isAvailable
         tailscalePath = PathProber.probeTailscale(environment: env)
     }
 
@@ -231,30 +330,28 @@ public final class DaemonLauncher: ObservableObject {
     }
 
     public func startDaemon() async {
-        refreshLocalEnvironment()
-        if isRunning || isTransitioning {
-            return
-        }
-        if await refreshStatusFromHub() {
+        guard canRequestStart else { return }
+        // Reserve the launch before any suspension. Only termination releases
+        // the spawned process, even after a slow start.
+        isTransitioning = true
+        var ownsTransition = true
+        defer { if ownsTransition { isTransitioning = false } }
+        if await refreshStatusFromHub() || hubVersionMismatch {
             return
         }
         let env = PathProber.buildMergedEnvironment()
-        let uvx = PathProber.probeExecutable(
-            candidates: PathProber.uvxCandidates,
-            extraPathEntries: (env["PATH"] ?? "").split(separator: ":").map(String.init),
-            binaryName: "uvx"
-        )
+        let launchers = PathProber.probeUVLaunchers(environment: env)
+        hasLauncherExecutable = launchers.isAvailable
         guard let plan = PathProber.buildDaemonLaunchPlan(
-            uvPath: uvPath,
+            uvPath: launchers.uv,
             projectDir: discoverProjectDirectory(),
-            uvxPath: uvx
+            uvxPath: launchers.uvx,
+            expectedVersion: expectedVersion
         ) else {
-            uvFound = false
-            lastError = "uv not found."
+            lastError = "uv or exact application version is unavailable."
             return
         }
 
-        isTransitioning = true
         lastError = nil
         do {
             let proc = Process()
@@ -268,64 +365,116 @@ public final class DaemonLauncher: ObservableObject {
             proc.standardInput = pipe
             proc.standardOutput = FileHandle.nullDevice
             proc.standardError = FileHandle.nullDevice
-            proc.terminationHandler = { [weak self] _ in
+            proc.terminationHandler = { [weak self] terminated in
                 Task { @MainActor [weak self] in
-                    self?.childProcess = nil
-                    self?.isRunning = false
+                    guard let self, self.childProcess === terminated else { return }
+                    self.childProcess = nil
+                    _ = await self.refreshStatusFromHub()
                 }
             }
             try proc.run()
+            launchWasReady = false
             childProcess = proc
+            ownsTransition = false
+            isTransitioning = false
 
             for _ in 0..<40 {
                 try? await Task.sleep(nanoseconds: 250_000_000)
-                if await refreshStatusFromHub() {
-                    isTransitioning = false
-                    return
-                }
-                if !proc.isRunning {
+                guard childProcess === proc, !isTransitioning, !startupCancellationUnconfirmed else { return }
+                if await refreshStatusFromHub() { return }
+                guard childProcess === proc, !isTransitioning, !startupCancellationUnconfirmed else { return }
+                if hubVersionMismatch || !proc.isRunning {
                     break
                 }
             }
-            lastError = "Daemon startup timed out."
+            if !hubVersionMismatch && !proc.isRunning { lastError = "Daemon exited before it was ready." }
+            // Continued periodic/manual polling handles a still starting process.
         } catch {
             lastError = error.localizedDescription
         }
-        isTransitioning = false
     }
 
     public func stopDaemon(keepTunnelConfig: Bool = true) async {
+        guard !isTransitioning, let runtime = managedRuntime(), let proc = childProcess else { return }
         isTransitioning = true
         defer { isTransitioning = false }
-        _ = try? await adminClient.stopTunnelExtension(keepConfig: keepTunnelConfig)
-        if let proc = childProcess, proc.isRunning {
-            if let stdinPipe = proc.standardInput as? Pipe {
-                stdinPipe.fileHandleForWriting.write(Data("STOP\n".utf8))
-                try? stdinPipe.fileHandleForWriting.close()
-            }
-            for _ in 0..<20 where proc.isRunning {
+        await stopManagedDaemon(proc, runtime: runtime, keepTunnelConfig: keepTunnelConfig)
+    }
+
+    private func stopManagedDaemon(_ proc: Process, runtime: HubRuntimeDescriptor, keepTunnelConfig: Bool) async {
+        _ = try? await adminClient.stopTunnelExtension(keepConfig: keepTunnelConfig, runtime: runtime)
+        if childProcess === proc && proc.isRunning {
+            requestPrivateStop(proc)
+            // Python allows 8s for graceful shutdown after receiving STOP.
+            for _ in 0..<100 where proc.isRunning {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
-            if proc.isRunning {
-                proc.terminate()
-            }
+            if proc.isRunning { proc.terminate() }
         }
-        childProcess = nil
-        isRunning = false
-        statusResponse = nil
-        tunnelState = nil
+        _ = await refreshStatusFromHub()
+    }
+
+    public func cancelStartup() async {
+        guard canCancelStartup, let proc = childProcess else { return }
+        isTransitioning = true
+        defer { isTransitioning = false }
+
+        func target() -> StartupCancellationTarget {
+            StartupCancellationTarget.choose(proc, current: childProcess, running: proc.isRunning,
+                                             waiting: isWaitingForFirstBackend, managed: managedRuntime() != nil)
+        }
+        if await refreshStatusFromHub(), target() == .stopManaged, let runtime = managedRuntime() {
+            await stopManagedDaemon(proc, runtime: runtime, keepTunnelConfig: true)
+            return
+        }
+        guard target() == .stopLauncher else { return }
+
+        // No verified child runtime yet. Request STOP on this exact Process's
+        // own stdin, never via a PID, discovered child or foreign hub.
+        startupCancellationUnconfirmed = true
+        requestPrivateStop(proc)
+        for _ in 0..<25 {
+            guard childProcess === proc, proc.isRunning else { break }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        _ = await refreshStatusFromHub()
+        if target() == .stopManaged, let runtime = managedRuntime() {
+            await stopManagedDaemon(proc, runtime: runtime, keepTunnelConfig: true)
+        } else if target() == .stopLauncher {
+            proc.terminate()
+        }
+        // uv/uvx exit alone cannot establish that its possible child daemon
+        // also exited. Retain the read-only watch and restart block.
+    }
+
+    private func requestPrivateStop(_ proc: Process) {
+        if let pipe = proc.standardInput as? Pipe {
+            try? pipe.fileHandleForWriting.write(contentsOf: Data("STOP\n".utf8))
+            try? pipe.fileHandleForWriting.close()
+        }
     }
 
     public func refreshStatusFromHub() async -> Bool {
         refreshLocalEnvironment()
         do {
             let st = try await adminClient.fetchStatus()
+            guard st.version == expectedVersion && !expectedVersion.isEmpty else {
+                hubVersionMismatch = true
+                isRunning = false
+                statusResponse = nil
+                tunnelState = nil
+                lastError = "A different OCU backend version is running. Stop it locally and restart this app."
+                return false
+            }
+            hubVersionMismatch = false
             statusResponse = st
             tunnelState = st.tunnelExtension
             isRunning = true
+            if isManagedDaemon && !launchWasReady { launchWasReady = true }
             lastError = nil
             return true
         } catch {
+            hubVersionMismatch = false
             isRunning = false
             statusResponse = nil
             tunnelState = nil
@@ -334,11 +483,13 @@ public final class DaemonLauncher: ObservableObject {
     }
 
     public func toggleTunnelExtension(enable: Bool) async {
+        guard let runtime = managedRuntime() else { return }
         lastError = nil
         do {
             let resp = enable
-                ? try await adminClient.startTunnelExtension()
-                : try await adminClient.stopTunnelExtension(keepConfig: false)
+                ? try await adminClient.startTunnelExtension(runtime: runtime)
+                : try await adminClient.stopTunnelExtension(keepConfig: false, runtime: runtime)
+            guard managedRuntime() == runtime else { return }
             if let pf = resp.preflight {
                 preflightInfo = pf
             }
@@ -354,8 +505,10 @@ public final class DaemonLauncher: ObservableObject {
     }
 
     public func releaseAllLocks() async {
+        guard let runtime = managedRuntime() else { return }
         do {
-            let resp = try await adminClient.releaseAllLocks()
+            let resp = try await adminClient.releaseAllLocks(runtime: runtime)
+            guard managedRuntime() == runtime else { return }
             if let coord = resp.coordination, let st = statusResponse {
                 statusResponse = HubAdminStatusResponse(
                     ok: st.ok,
@@ -372,8 +525,10 @@ public final class DaemonLauncher: ObservableObject {
     }
 
     public func triggerEmergencyStop() async {
+        guard let runtime = managedRuntime() else { return }
         do {
-            let resp = try await adminClient.emergencyStop()
+            let resp = try await adminClient.emergencyStop(runtime: runtime)
+            guard managedRuntime() == runtime else { return }
             if let tunnel = resp.tunnelExtension {
                 tunnelState = tunnel
             }
@@ -394,15 +549,13 @@ public final class DaemonLauncher: ObservableObject {
 
     public func runMacDoctor() async -> Result<String, Error> {
         let env = PathProber.buildMergedEnvironment()
-        let uvx = PathProber.probeExecutable(
-            candidates: PathProber.uvxCandidates,
-            extraPathEntries: (env["PATH"] ?? "").split(separator: ":").map(String.init),
-            binaryName: "uvx"
-        )
+        let launchers = PathProber.probeUVLaunchers(environment: env)
+        hasLauncherExecutable = launchers.isAvailable
         guard let plan = PathProber.buildDoctorLaunchPlan(
-            uvPath: uvPath,
+            uvPath: launchers.uv,
             projectDir: discoverProjectDirectory(),
-            uvxPath: uvx
+            uvxPath: launchers.uvx,
+            expectedVersion: expectedVersion
         ) else {
             return .failure(HubAdminError.runtimeNotFound)
         }
@@ -439,13 +592,11 @@ public final class DaemonLauncher: ObservableObject {
     public func shutdownSynchronouslyOnExit() {
         pollTimer?.invalidate()
         pollTimer = nil
-        adminClient.stopTunnelSyncOnShutdown(keepConfig: true, timeout: 2.0)
+        if let runtime = managedRuntime() {
+            adminClient.stopTunnelSyncOnShutdown(keepConfig: true, timeout: 2.0, runtime: runtime)
+        }
         if let proc = childProcess, proc.isRunning {
-            if let stdinPipe = proc.standardInput as? Pipe {
-                stdinPipe.fileHandleForWriting.write(Data("STOP\n".utf8))
-                try? stdinPipe.fileHandleForWriting.close()
-            }
-            proc.terminate()
+            requestPrivateStop(proc)
         }
     }
 
