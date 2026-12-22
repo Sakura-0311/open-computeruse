@@ -27,6 +27,15 @@ namespace OpenComputerUseDesktop
                 specified.Trim(), "ego-backend.json");
         }
 
+        internal static bool HasMutationTarget(string path)
+        { return !String.IsNullOrWhiteSpace(path); }
+
+        internal static string TryResolveMutationTarget(string root, bool full)
+        {
+            try { return ResolvePath(root, full); }
+            catch (Exception error) { if (!ApprovalScopeSettingsStore.IsSettingsError(error)) throw; return null; }
+        }
+
         internal static bool Enabled(string path, bool strict = false)
         {
             string generation;
@@ -260,7 +269,11 @@ namespace OpenComputerUseDesktop
             try
             {
                 Find<ComboBoxItem>("EgoExternalOption").IsEnabled = false;
-                Find<ComboBox>("EgoBackend").IsEnabled = true; // Built-in/off remains available; external enable does not.
+                // Full has a designated app-data target; resolve it only when
+                // clicked or in the existing background refresh (migration may
+                // be costly). Safe requires an actual root or explicit state dir.
+                Find<ComboBox>("EgoBackend").IsEnabled = FullAccess || EgoBackendPreference.HasMutationTarget(
+                    EgoBackendPreference.TryResolveMutationTarget(runtime.Root, false));
                 Find<ComboBox>("EgoBackend").SelectedIndex = -1;
                 Find<TextBlock>("EgoStatus").Text = I18n.T("ego.status_unknown");
             }
@@ -273,14 +286,14 @@ namespace OpenComputerUseDesktop
             { RenderUnknownEgo(); return; }
             egoStatusKnown = false;
             var installed = snapshot.Detection == "available";
-            if (egoDisableFailed && !snapshot.Active && String.Equals(egoFailedDisablePath, snapshot.Path, StringComparison.OrdinalIgnoreCase))
+            if (egoDisableFailed && EgoBackendPreference.HasMutationTarget(snapshot.Path) && !snapshot.Active && String.Equals(egoFailedDisablePath, snapshot.Path, StringComparison.OrdinalIgnoreCase))
             { egoDisableFailed = false; egoFailedDisablePath = null; UpdateModeControls(); RefreshUpdateButton(); }
             egoControlsUpdating = true;
             try
             {
-                Find<ComboBoxItem>("EgoExternalOption").IsEnabled = installed && !egoDisableFailed && !updateInProgress && !egoExitWaiting && !explicitExitRequested;
-                Find<ComboBox>("EgoBackend").IsEnabled = !String.IsNullOrWhiteSpace(snapshot.Path);
-                Find<ComboBox>("EgoBackend").SelectedIndex = snapshot.Active ? 1 : 0;
+                Find<ComboBoxItem>("EgoExternalOption").IsEnabled = EgoBackendPreference.HasMutationTarget(snapshot.Path) && installed && !egoDisableFailed && !updateInProgress && !egoExitWaiting && !explicitExitRequested;
+                Find<ComboBox>("EgoBackend").IsEnabled = EgoBackendPreference.HasMutationTarget(snapshot.Path);
+                Find<ComboBox>("EgoBackend").SelectedIndex = !EgoBackendPreference.HasMutationTarget(snapshot.Path) ? -1 : snapshot.Active ? 1 : 0;
                 Find<TextBlock>("EgoStatus").Text = I18n.T(snapshot.Active ?
                     (installed ? "ego.active" : "ego.unavailable_active") :
                     (installed ? "ego.available" : "ego." + snapshot.Detection));
@@ -295,7 +308,8 @@ namespace OpenComputerUseDesktop
         {
             if (closing || egoControlsUpdating || !egoControlsReady || Find<ComboBox>("EgoBackend").SelectedIndex < 0) return;
             var root = runtime.Root; var full = FullAccess;
-            var path = EgoBackendPreference.ResolvePath(root, full);
+            var path = EgoBackendPreference.TryResolveMutationTarget(root, full);
+            if (!EgoBackendPreference.HasMutationTarget(path)) { RenderUnknownEgo(); return; }
             var generation = egoStatusRefresh.Generation;
             var modalIntent = Interlocked.Read(ref egoMutationEpoch);
             var preferenceGeneration = egoPreferenceGeneration;
@@ -348,7 +362,7 @@ namespace OpenComputerUseDesktop
                     try { window.Dispatcher.BeginInvoke(new Action(() =>
                     {
                         egoMutationPending--;
-                        if (!enable)
+                        if (!enable && EgoBackendPreference.HasMutationTarget(path))
                         {
                             if (result != "ego.disabled_feedback") { egoDisableFailed = true; egoFailedDisablePath = path; }
                             else if (String.Equals(egoFailedDisablePath, path, StringComparison.OrdinalIgnoreCase))

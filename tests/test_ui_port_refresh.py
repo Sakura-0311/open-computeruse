@@ -50,6 +50,16 @@ class Fixture {
       try {
         var assembly=Assembly.LoadFrom(args[0]);var controller=assembly.GetType("OpenComputerUseDesktop.FullAccessController");
         var ego=assembly.GetType("OpenComputerUseDesktop.EgoBackendPreference");
+        var resolveTarget=ego.GetMethod("TryResolveMutationTarget",BindingFlags.Static|BindingFlags.NonPublic);
+        var hasTarget=ego.GetMethod("HasMutationTarget",BindingFlags.Static|BindingFlags.NonPublic);
+        var oldStateDir=Environment.GetEnvironmentVariable("GEMINI_MCP_STATE_DIR");
+        try {
+          Environment.SetEnvironmentVariable("GEMINI_MCP_STATE_DIR",null);
+          var absent=resolveTarget.Invoke(null,new object[]{null,false});
+          Check(!(bool)hasTarget.Invoke(null,new object[]{absent}),"null root unexpectedly allowed off mutation");
+          var ready=resolveTarget.Invoke(null,new object[]{Path.GetDirectoryName(args[0]),false});
+          Check((bool)hasTarget.Invoke(null,new object[]{ready}),"ready root did not allow off for unknown target");
+        } finally { Environment.SetEnvironmentVariable("GEMINI_MCP_STATE_DIR",oldStateDir); }
         var save=ego.GetMethod("Save",BindingFlags.Static|BindingFlags.NonPublic);
         var enabled=ego.GetMethod("Enabled",BindingFlags.Static|BindingFlags.NonPublic,null,new[]{typeof(string),typeof(bool),typeof(string).MakeByRefType()},null);
         string pref=Path.Combine(Path.GetDirectoryName(args[0]),"fixture-ego.json");
@@ -174,6 +184,9 @@ class PortProbeTests(unittest.TestCase):
         ego = (ROOT / "desktop/EgoBackendSettings.cs").read_text(encoding="utf-8-sig")
         self.assertIn("Interlocked.Read(ref egoMutationEpoch) != modalIntent", ego)
         self.assertIn("egoFailedDisablePath", ego)
+        self.assertIn("if (!EgoBackendPreference.HasMutationTarget(path)) { RenderUnknownEgo(); return; }", ego)
+        self.assertIn("if (!enable && EgoBackendPreference.HasMutationTarget(path))", ego)
+        self.assertIn("EgoBackendPreference.TryResolveMutationTarget(runtime.Root, false)", ego)
         self.assertIn("ReferenceEquals(currentOwner, observedOwner)", apply)
 
     @unittest.skipUnless(os.name == "nt" and CSC.exists(), "Windows WPF dispatcher")
