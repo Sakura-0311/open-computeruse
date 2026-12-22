@@ -2722,6 +2722,7 @@ namespace OpenComputerUseDesktop
         {
             explicitExitRequested = true;
             closeApproved = true;
+            Interlocked.Increment(ref egoMutationEpoch);
             // OS session termination can forcibly end this process. Initiate
             // cancellation first; no claim of a confirmed stop is made here.
             if(textBar != null) StopAllSidekickComponents();
@@ -2751,6 +2752,32 @@ namespace OpenComputerUseDesktop
             {
                 e.Cancel = true;
                 HideToTray();
+                return;
+            }
+            // The exit was accepted, not a hide-to-tray action. Stop any old
+            // enable intent now, before asynchronous shutdown can yield.
+            Interlocked.Increment(ref egoMutationEpoch);
+            if (egoExitWaiting) { e.Cancel = true; return; }
+            if (egoMutationPending != 0 || egoDisableFailed)
+            {
+                e.Cancel = true;
+                egoExitWaiting = true;
+                try
+                {
+                    // Dispatcher continues pumping while a pending durable disable
+                    // completes; an acknowledged close never silently drops it.
+                    if (!await EgoBackendPreference.WaitForExitAsync(() => egoMutationPending, () => egoDisableFailed))
+                    {
+                        explicitExitRequested = false;
+                        closeApproved = false;
+                        window.Show();
+                        MessageBox.Show(window, I18n.T("ego.failed"), I18n.T("ego.external"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                        RefreshEgoBackend(true);
+                        return;
+                    }
+                    window.Dispatcher.BeginInvoke(new Action(window.Close));
+                }
+                finally { egoExitWaiting = false; }
                 return;
             }
             if (textBar != null)

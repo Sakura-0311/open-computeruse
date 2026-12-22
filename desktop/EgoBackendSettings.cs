@@ -111,6 +111,14 @@ namespace OpenComputerUseDesktop
             catch { stream.Dispose(); throw; }
         }
 
+        // Called by accepted normal window close on the Dispatcher. Never
+        // synchronously block its message pump or cancel an explicit disable.
+        internal static async Task<bool> WaitForExitAsync(Func<int> pending, Func<bool> failed)
+        {
+            while (pending() != 0) await Task.Delay(50);
+            return !failed();
+        }
+
         internal sealed class PreferenceConflictException : InvalidOperationException { }
 
         internal static void Save(string path, bool enabled, bool acknowledged, string expectedGeneration)
@@ -159,6 +167,8 @@ namespace OpenComputerUseDesktop
         private bool egoStatusKnown;
         private long egoMutationEpoch;
         private int egoMutationPending;
+        private bool egoDisableFailed;
+        private bool egoExitWaiting;
         private LatestReadRefresh<EgoDisplaySnapshot> egoStatusRefresh;
         private sealed class EgoDisplaySnapshot
         {
@@ -286,7 +296,7 @@ namespace OpenComputerUseDesktop
             var generation = egoStatusRefresh.Generation;
             var preferenceGeneration = egoPreferenceGeneration;
             var enable = Find<ComboBox>("EgoBackend").SelectedIndex == 1;
-            if (enable && (!egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency))
+            if (enable && (egoExitWaiting || explicitExitRequested || closeApproved || !egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency))
             {
                 egoFeedbackKey = "settings.reconfirm";
                 Find<TextBlock>("EgoFeedback").Text = I18n.T(egoFeedbackKey);
@@ -333,6 +343,8 @@ namespace OpenComputerUseDesktop
                     try { window.Dispatcher.BeginInvoke(new Action(() =>
                     {
                         egoMutationPending--;
+                        if (!enable) egoDisableFailed = result != "ego.disabled_feedback";
+                        else if (result == "ego.enabled_feedback" && Interlocked.Read(ref egoMutationEpoch) == intent) egoDisableFailed = false;
                         if (closing || FullAccess != full || !String.Equals(runtime.Root, root, StringComparison.Ordinal)) return;
                         if (Interlocked.Read(ref egoMutationEpoch) == intent)
                         {

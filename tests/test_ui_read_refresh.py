@@ -174,6 +174,16 @@ class Fixture {
         if (rotated.LocalHttp.Preview == issued.LocalHttp.Preview) throw new Exception("fixture preview collision; rerun");
         File.WriteAllText(freshMeta,oldMeta);
         MustFail();
+        string revoked = Path.Combine(dir, "revoked-close"); Directory.CreateDirectory(revoked);
+        Environment.SetEnvironmentVariable("OCU_TEST_STATE", revoked);
+        FullAccessTokenClient.EnsureAndLoadStatus(true);
+        FullAccessTokenClient.Revoke("both"); File.Delete(Path.Combine(revoked,"full-access-tokens-meta.json"));
+        FullAccessTokenClient.SetRemoteSwitchCas(false,8,false,null,false);
+        MustFail();
+        bool blocked=false;
+        try { FullAccessTokenClient.EnsureAndLoadStatus(true); } catch(InvalidDataException) { blocked=true; }
+        if (!blocked || FullAccessTokenClient.GetActiveToken("local_http") != null || FullAccessTokenClient.GetActiveToken("public_tunnel") != null)
+            throw new Exception("missing-history close recreated revoked tokens");
         Console.WriteLine("PASS strict synthetic token snapshots and offline cross-process CAS");
     }
 }

@@ -282,6 +282,17 @@ namespace OpenComputerUseDesktop
             catch (UnauthorizedAccessException) { return null; }
         }
 
+        private static void PreserveRecoveryVeto(Dictionary<string, object> meta, bool fresh)
+        {
+            if (fresh)
+            {
+                foreach (var scope in new[] { "local_http", "public_tunnel" }) EnsureScopeMeta(meta, scope);
+                return;
+            }
+            try { ValidateReadSnapshot(ReadMetaOffline(strict: true), ReadSecretsOffline(strict: true)); }
+            catch (Exception) { meta["credential_recovery_required"] = true; }
+        }
+
         internal static FullAccessTokensSnapshot Rotate(string scope)
         {
             var adminResp = TryAdminPost("/_hub/admin/tokens/rotate", "{\"scope\":\"" + scope + "\"}");
@@ -293,8 +304,10 @@ namespace OpenComputerUseDesktop
             }
             using (AcquireMetaLock())
             {
+                bool fresh = IsMissing(SecretsPath()) && IsMissing(MetaPath());
                 var secrets = ReadSecretsOffline();
                 var meta = ReadMetaOffline();
+                PreserveRecoveryVeto(meta, fresh);
                 double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 string[] targets = scope == "both" ? new string[] { "local_http", "public_tunnel" } : new string[] { scope };
                 foreach (string t in targets)
@@ -324,8 +337,10 @@ namespace OpenComputerUseDesktop
             }
             using (AcquireMetaLock())
             {
+                bool fresh = IsMissing(SecretsPath()) && IsMissing(MetaPath());
                 var secrets = ReadSecretsOffline();
                 var meta = ReadMetaOffline();
+                PreserveRecoveryVeto(meta, fresh);
                 double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 string[] targets = scope == "both" ? new string[] { "local_http", "public_tunnel" } : new string[] { scope };
                 foreach (string t in targets)
@@ -377,9 +392,12 @@ namespace OpenComputerUseDesktop
             }
             using (AcquireMetaLock())
             {
-                bool freshClose = !enabled && IsMissing(SecretsPath()) && IsMissing(MetaPath());
+                bool freshClose = IsMissing(SecretsPath()) && IsMissing(MetaPath());
                 var secrets = ReadSecretsOffline(strict: compare);
                 var meta = ReadMetaOffline(strict: compare);
+                PreserveRecoveryVeto(meta, freshClose);
+                object recovery;
+                if (enabled && meta.TryGetValue("credential_recovery_required", out recovery) && !Equals(recovery, false)) throw new InvalidDataException();
                 if (compare)
                 {
                     ValidateReadSnapshot(meta, secrets);
@@ -508,7 +526,8 @@ namespace OpenComputerUseDesktop
         private static void ValidateReadSnapshot(Dictionary<string, object> meta, Dictionary<string, string> secrets)
         {
             object raw;
-            if (!meta.TryGetValue("schema_version", out raw) || !Equals(raw, 1)) throw new InvalidDataException();
+            if (!meta.TryGetValue("schema_version", out raw) || !Equals(raw, 1) ||
+                meta.TryGetValue("credential_recovery_required", out raw) && !Equals(raw, false)) throw new InvalidDataException();
             var scopes = meta["scopes"] as Dictionary<string, object>;
             if (scopes == null) throw new InvalidDataException();
             foreach (string scope in new[] { "local_http", "public_tunnel" })
@@ -518,8 +537,8 @@ namespace OpenComputerUseDesktop
                 var item = entry as Dictionary<string, object>;
                 var token = secrets[scope];
                 if (item == null || !item.TryGetValue("active", out active) || !(active is bool) ||
-                    (bool)active != (token != null) || token != null && (token.Length < 24 ||
-                    !token.StartsWith(scope == "local_http" ? "gcu-fal." : "gcu-fap.", StringComparison.Ordinal))) throw new InvalidDataException();
+                    (bool)active != (token != null) || token != null && (token.Length < 24 || token.Length > 256 ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(token, scope == "local_http" ? @"\Agcu-fal\.[A-Za-z0-9_-]+\z" : @"\Agcu-fap\.[A-Za-z0-9_-]+\z"))) throw new InvalidDataException();
                 object preview;
                 if (!item.TryGetValue("preview", out preview) || !(preview is string) || !String.Equals((string)preview, Mask(token), StringComparison.Ordinal)) throw new InvalidDataException();
                 foreach (var field in new[] { "created_at", "rotated_at", "revoked_at" })

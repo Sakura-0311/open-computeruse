@@ -79,15 +79,23 @@ class Fixture {
         var timer=new DispatcherTimer(DispatcherPriority.Normal){Interval=TimeSpan.FromMilliseconds(20)};
         timer.Tick+=(s,e)=>ticks++;timer.Start();
         int startTicks=ticks;
+        var waitForExit=ego.GetMethod("WaitForExitAsync",BindingFlags.Static|BindingFlags.NonPublic);
+        int pendingDisable=1; bool disableFailed=false;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(ui));
+        var exit=(Task<bool>)waitForExit.Invoke(null,new object[]{new Func<int>(()=>pendingDisable),new Func<bool>(()=>disableFailed)});
         Task waiting;
         using(var held=new FileStream(pref+".lock",FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.ReadWrite)){
           held.Lock(0,1);
           waiting=Task.Run(()=>save.Invoke(null,new object[]{pref,false,false,"ignored"}));
           Pump(()=>ticks-startTicks>=10,1000);
-          Check(!waiting.IsCompleted,"contended preference lock bypassed");
+          Check(!waiting.IsCompleted && !exit.IsCompleted,"normal exit dropped contended disable");
           held.Unlock(0,1);
         }
         Pump(()=>waiting.IsCompleted,2000);Check(!waiting.IsFaulted,"contended disable failed");
+        pendingDisable=0; Pump(()=>exit.IsCompleted,1000); Check(exit.Result,"completed disable did not permit exit");
+        disableFailed=true;
+        var failedExit=(Task<bool>)waitForExit.Invoke(null,new object[]{new Func<int>(()=>0),new Func<bool>(()=>disableFailed)});
+        Check(failedExit.IsCompleted && !failedExit.Result,"failed disable permitted silent exit");
         Console.WriteLine("PASS preference contention dispatcher pulses="+(ticks-startTicks));
         var gate=new LatestReadRefresh<bool?>(a=>ui.BeginInvoke(DispatcherPriority.Background,a),TimeSpan.FromSeconds(2));
         owner=new object();mode=Mode("Launching");var first=owner;
@@ -134,6 +142,11 @@ class PortProbeTests(unittest.TestCase):
         app = (ROOT / "desktop/DesktopApp.cs").read_text(encoding="utf-8-sig")
         self.assertIn("var locked = running || closing || portChecking", app)
         self.assertIn("fullAccess.CanStart && !portUnknown", app)
+        closing = app.split("private async void OnClosing", 1)[1].split("private sealed class", 1)[0]
+        self.assertLess(closing.index("Interlocked.Increment(ref egoMutationEpoch)"), closing.index("if (textBar != null)"))
+        self.assertLess(closing.index("WaitForExitAsync"), closing.index("if (closeApproved ||"))
+        self.assertIn("explicitExitRequested = false", closing)
+        self.assertIn("closeApproved = false", closing)
         self.assertIn("ReferenceEquals(currentOwner, observedOwner)", apply)
 
     @unittest.skipUnless(os.name == "nt" and CSC.exists(), "Windows WPF dispatcher")
@@ -152,7 +165,7 @@ class PortProbeTests(unittest.TestCase):
                 f"/out:{exe}",f"/reference:{CSC.parent / 'WPF/WindowsBase.dll'}",
                 str(ROOT / "desktop/LatestReadRefresh.cs"),str(fixture)],capture_output=True,text=True,errors="replace",timeout=20)
             self.assertEqual(compile.returncode,0,compile.stdout+compile.stderr)
-            result = subprocess.run([str(exe),str(app)],capture_output=True,text=True,errors="replace",timeout=10)
+            result = subprocess.run([str(exe),str(app)],capture_output=True,text=True,errors="replace",timeout=25)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             self.assertIn("PASS port lifecycle",result.stdout)
             self.assertIn("PASS Ego cross-process CAS",result.stdout)

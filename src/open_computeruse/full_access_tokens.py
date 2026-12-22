@@ -255,7 +255,7 @@ class FullAccessTokenStore:
         if isinstance(parsed, dict):
             for scope in VALID_TOKEN_SCOPES:
                 val = parsed.get(scope)
-                if isinstance(val, str) and val.startswith(TOKEN_PREFIX[scope]) and len(val) >= 24:
+                if _valid_token(scope, val):
                     out[scope] = val
         return out
 
@@ -285,7 +285,7 @@ class FullAccessTokenStore:
             return meta
         if not isinstance(loaded, dict):
             return meta
-        for key in ("remote_enabled", "remote_enabled_at", "remote_generation", "auto_close_hours", "remote_expires_at", "remote_auto_closed_at", "remote_auto_close_mode", "remote_permanent_confirmed"):
+        for key in ("remote_enabled", "remote_enabled_at", "remote_generation", "auto_close_hours", "remote_expires_at", "remote_auto_closed_at", "remote_auto_close_mode", "remote_permanent_confirmed", "credential_recovery_required"):
             if key in loaded:
                 meta[key] = loaded[key]
         loaded_scopes = loaded.get("scopes")
@@ -660,23 +660,34 @@ class FullAccessTokenStore:
                 if self._native_storage:
                     self._load_keychain_tokens()
                 else:
-                    self._tokens = self._read_secrets()
+                    if self._missing_file(self.meta_path) and self._missing_file(self.secrets_path):
+                        self._tokens = {scope: None for scope in VALID_TOKEN_SCOPES}
+                    else:
+                        try:
+                            _, self._tokens = self._strict_file_pair(include_tokens=True)
+                        except TokenStorageError:
+                            # Preserve veto through all later writes, without
+                            # silently changing otherwise valid local credentials.
+                            self._meta["credential_recovery_required"] = True
+                            self._tokens = self._read_secrets()
             except Exception as exc:
                 _logger.warning("Failed to decrypt full access tokens: %s", type(exc).__name__)
                 self._tokens = {"local_http": None, "public_tunnel": None}
+                if not self._native_storage:
+                    self._meta["credential_recovery_required"] = True
             for scope in VALID_TOKEN_SCOPES:
                 tok = self._tokens.get(scope)
                 self._meta["scopes"][scope]["active"] = bool(tok)
                 self._meta["scopes"][scope]["preview"] = _mask_token(tok) if tok else ""
 
-    def _strict_file_pair(self):
+    def _strict_file_pair(self, *, include_tokens=False):
         """Validate the actual durable pair, before the lenient reload can normalize it."""
         try:
             meta = json.loads(self.meta_path.read_text(encoding="utf-8"))
             blob = self.secrets_path.read_bytes()
             tokens = json.loads(_unprotect_secret_bytes(blob).decode("utf-8"))
             if (not isinstance(meta, dict) or type(meta.get("schema_version")) is not int
-                    or meta["schema_version"] != 1 or not isinstance(tokens, dict)
+                    or meta["schema_version"] != 1 or meta.get("credential_recovery_required", False) is not False or not isinstance(tokens, dict)
                     or not isinstance(meta.get("scopes"), dict)):
                 raise TokenStorageError()
             generation = meta.get("remote_generation")
@@ -698,7 +709,7 @@ class FullAccessTokenStore:
                 entry = meta["scopes"].get(scope)
                 token = tokens[scope]
                 if (not isinstance(entry, dict) or type(entry.get("active")) is not bool
-                        or token is not None and (not isinstance(token, str) or not token.startswith(TOKEN_PREFIX[scope]) or len(token) < 24)
+                        or token is not None and not _valid_token(scope, token)
                         or entry["active"] != (token is not None)
                         or entry.get("preview") != _mask_token(token)):
                     raise TokenStorageError()
@@ -710,7 +721,7 @@ class FullAccessTokenStore:
                 if (token is not None and (not issued or entry["revoked_at"] is not None)
                         or token is None and issued and entry["revoked_at"] is None):
                     raise TokenStorageError()
-            return meta
+            return (meta, {scope: tokens[scope] for scope in VALID_TOKEN_SCOPES}) if include_tokens else meta
         except Exception as exc:
             raise TokenStorageError() from exc
 
@@ -884,6 +895,8 @@ class FullAccessTokenStore:
             permanent = hours == 0
             if enabled and permanent and confirm_permanent is not True:
                 raise ValueError("permanent_confirmation_required")
+            if enabled and self._meta.get("credential_recovery_required", False) is not False:
+                raise TokenStorageError()
             self._meta["auto_close_hours"] = hours
             self._meta["remote_auto_close_mode"] = "permanent" if permanent else "timed"
             self._meta["remote_permanent_confirmed"] = enabled and permanent
@@ -898,7 +911,7 @@ class FullAccessTokenStore:
             else:
                 self._meta["remote_expires_at"] = None
                 self._audit("full_access_remote_switch", "success", detail="enabled=false")
-            if not enabled and not self._native_storage and self._missing_file(self.meta_path) and self._missing_file(self.secrets_path):
+            if not self._native_storage and self._missing_file(self.meta_path) and self._missing_file(self.secrets_path):
                 # Fresh-store close must leave a complete, empty pair. Do not
                 # repair any partial pre-existing state by inventing credentials.
                 self._write_secrets({scope: None for scope in VALID_TOKEN_SCOPES})
@@ -909,6 +922,8 @@ class FullAccessTokenStore:
         with self._lock, self._disk_lock():
             self._refresh_meta()
             current = self._clock() if now is None else float(now)
+            if self._meta.get("credential_recovery_required", False) is not False:
+                return False, "remote_access_disabled"
             if self._meta.get("remote_enabled") is not True:
                 if self._meta.get("remote_auto_closed_at"):
                     return False, "remote_access_expired"

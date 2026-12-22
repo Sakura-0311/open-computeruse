@@ -100,6 +100,34 @@ s.set_remote_switch(False)
                 store.set_remote_switch(True, expected_generation=snapshot["remote_generation"], expected_allowed=False)
             with self.assertRaises(TokenStorageError): store.ensure_tokens()
 
+    def test_revoked_pair_missing_metadata_close_does_not_reissue(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FullAccessTokenStore(Path(directory), use_os_keychain=False)
+            store.ensure_tokens(); store.revoke("both")
+            store.meta_path.unlink()
+            store.set_remote_switch(False)
+            self.assertFalse(store.is_remote_allowed()[0])
+            self.assertTrue(json.loads(store.meta_path.read_text(encoding="utf-8"))["credential_recovery_required"])
+            reopened = FullAccessTokenStore(Path(directory), use_os_keychain=False)
+            with self.assertRaises(TokenStorageError): reopened.ensure_tokens()
+            self.assertIsNone(reopened.get_token("local_http"))
+            self.assertIsNone(reopened.get_token("public_tunnel"))
+            with self.assertRaises(TokenStorageError): reopened.set_remote_switch(True)
+
+    def test_usage_flush_cannot_normalize_interrupted_rotation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FullAccessTokenStore(Path(directory), use_os_keychain=False)
+            store.ensure_tokens()
+            store.set_remote_switch(True, auto_close_hours=1)
+            previous = store.meta_path.read_bytes()
+            store.rotate("public_tunnel")
+            store.meta_path.write_bytes(previous)
+            self.assertFalse(store.is_remote_allowed(now=253402300799)[0])
+            self.assertEqual(store.meta_path.read_bytes(), previous)  # TTL cannot normalize the corrupt pair
+            store.record_usage("local_http", source="fixture", tool="fixture", force_flush=True)
+            self.assertTrue(json.loads(store.meta_path.read_text(encoding="utf-8"))["credential_recovery_required"])
+            with self.assertRaises(TokenStorageError): store.ensure_tokens()
+
     def test_initial_store_identity_is_distinct(self):
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
             left = FullAccessTokenStore(Path(a), use_os_keychain=False)
