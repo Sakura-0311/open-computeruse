@@ -23,11 +23,11 @@ namespace OpenComputerUseDesktop
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
         private static readonly Dictionary<string,string> Arguments = new Dictionary<string,string>(StringComparer.Ordinal) {
             {"gemini", "--acp"}, {"antigravity", "acp"}, {"qoder", "--acp"}, {"opencode", "acp"},
-            {"copilot", "--acp"}, {"qwen", "--acp"}, {"kimi", "acp"}, {"claude", ""}, {"custom", ""}
+            {"copilot", "--acp"}, {"qwen", "--acp"}, {"kimi", "acp"}, {"claude", ""}, {"cline", "--acp"}, {"cursor", "acp"}, {"grok", "--no-auto-update agent stdio"}, {"custom", ""}
         };
         private static readonly Dictionary<string,string> Names = new Dictionary<string,string>(StringComparer.Ordinal) {
             {"gemini", "gemini.exe"}, {"antigravity", "agy.exe"}, {"qoder", "qoder.exe"},
-            {"opencode", "opencode.exe"}, {"copilot", "copilot.exe"}, {"qwen", "qwen.exe"}, {"kimi", "kimi.exe"}, {"claude", "claude-agent-acp.exe"}
+            {"opencode", "opencode.exe"}, {"copilot", "copilot.exe"}, {"qwen", "qwen.exe"}, {"kimi", "kimi.exe"}, {"claude", "claude-agent-acp.exe"}, {"cline", "cline.exe"}, {"cursor", "cursor-agent.exe"}, {"grok", "grok.exe"}
         };
         private static readonly HashSet<string> ShellNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "cmd.exe","powershell.exe","pwsh.exe","wscript.exe","cscript.exe","mshta.exe","rundll32.exe",
@@ -154,6 +154,17 @@ namespace OpenComputerUseDesktop
                             using(var session=new Session(child,token,allowed)){
                                 var initialized=session.Call(1,"initialize",Obj("protocolVersion",1,"clientCapabilities",Obj(),"clientInfo",Obj("name","open-computeruse","version","3.9.0")),null,null);
                                 if(!(Get(initialized,"protocolVersion") is int)||(int)initialized["protocolVersion"]!=1)throw Bad("unsupported protocol version");
+                                // Grok's official cached_token ACP authentication uses an
+                                // already logged-in native profile. No key, token, account
+                                // credential, terminal auth or interactive login is passed.
+                                if(kind=="grok"){
+                                    var methods=Get(initialized,"authMethods") as System.Collections.IList;
+                                    if(methods==null||methods.Count<1||methods.Count>32)throw Bad("cached login not advertised");
+                                    var ids=new HashSet<string>(StringComparer.Ordinal);
+                                    foreach(var method in methods){string authId=Str(Map(method),"id");if(authId.Length==0||authId.Length>128||!ids.Add(authId))throw Bad("invalid authentication methods");}
+                                    if(!ids.Contains("cached_token"))throw Bad("cached login not advertised");
+                                    session.Call(4,"authenticate",Obj("methodId","cached_token"),null,null);
+                                }
                                 var created=session.Call(2,"session/new",Obj("cwd",work,"mcpServers",new object[0]),null,null);
                                 string sid=Str(created,"sessionId");if(sid.Length==0||sid.Length>256||Regex.IsMatch(sid,@"[\x00-\x1f\x7f]"))throw Bad("invalid session id");
                                 session.SessionId=sid;
@@ -217,6 +228,11 @@ namespace OpenComputerUseDesktop
                         if(m!="session/update"||sid==null||text==null)throw Bad("unexpected agent activity");
                         var p=Map(Get(d,"params"));if(Str(p,"sessionId")!=sid)throw Bad("session mismatch");
                         var update=Map(Get(p,"update"));string type=Str(update,"sessionUpdate");
+                        // ACP advisory metadata is bounded JSON data for the exact session.
+                        // Never use these fields as instructions, invoke commands or
+                        // carry them into the model answer. Tool updates remain denied.
+                        if(type=="available_commands_update"||type=="current_mode_update"||type=="config_option_update"
+                            ||type=="session_info_update"||type=="plan")continue;
                         if(type!="agent_message_chunk"&&type!="agent_thought_chunk")throw Bad("agent attempted tool or unsupported activity");
                         var content=Map(Get(update,"content"));if(Str(content,"type")!="text")throw Bad("non-text agent content");
                         string chunk=Str(content,"text");if(type=="agent_message_chunk"){if(text.Length+chunk.Length>MaxText)throw Bad("planner output too large");text.Append(chunk);}continue;
