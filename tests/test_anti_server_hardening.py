@@ -11,10 +11,12 @@ import unittest
 from unittest.mock import patch
 
 from starlette.applications import Starlette
+from starlette.responses import Response
+from open_computeruse.full_access import FullAccess, _LOG_SCOPE
 from open_computeruse.full_access_tokens import FullAccessTokenStore, TokenStorageError
 from open_computeruse.oauth import _atomic_write_bytes, _write_oauth_private_bytes
 from open_computeruse.private_files import create_private_bytes, read_private_bytes
-from open_computeruse.server import BearerGate
+from open_computeruse.server import BearerGate, _admin_token_action, _CLIENT_STATE_KEY
 from open_computeruse.state import LocalState
 
 
@@ -169,3 +171,88 @@ class TokenThreadTests(unittest.IsolatedAsyncioTestCase):
             release.set()
         await request
         self.assertEqual(sent[0]["status"], 200)
+
+
+    async def test_busy_store_returns_503_without_rotating_or_claiming_remote_off(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FullAccessTokenStore(Path(directory), use_os_keychain=False)
+            tokens = store.ensure_tokens()
+            before = store.set_remote_switch(True, auto_close_hours=1)
+            stopped = []
+            dispatched = []
+            active = FullAccess.issue()
+            async def app(scope, receive, send):
+                dispatched.append(scope)
+                await Response(status_code=204)(scope, receive, send)
+            gate = BearerGate(app, app, "fixture-mcp", ["localhost:1234"], [], lambda *_: None,
+                              hub_local_token="fixture-admin", full_access=active, full_access_tokens=store,
+                              admin_tokens_handler=lambda action, body: _admin_token_action(store, action, body),
+                              admin_emergency_stop_handler=lambda: stopped.append(True) or {"ok": True})
+            async def call(path, method="POST", body=None, public=False):
+                sent = []
+                async def receive(): return {"type": "http.request", "body": json.dumps(body or {}).encode(), "more_body": False}
+                async def send(message): sent.append(message)
+                auth = tokens["public_tunnel"] if public else "fixture-admin"
+                headers = [(b"host", b"localhost:1234"), (b"authorization", ("Bearer " + auth).encode())]
+                if public: headers.extend([(b"x-forwarded-for", b"192.0.2.1"), (b"accept", b"application/json, text/event-stream")])
+                await gate({"type": "http", "method": method, "path": path, "headers": headers,
+                            "client": ("127.0.0.1", 10), "query_string": b""}, receive, send)
+                return sent[0]["status"], sent[1].get("body", b"")
+            ready, release = threading.Event(), threading.Event()
+            def hold():
+                with store._lock:
+                    ready.set()
+                    release.wait(4)
+            worker = threading.Thread(target=hold)
+            worker.start()
+            try:
+                self.assertTrue(ready.wait(2))
+                status_task = asyncio.create_task(call("/_hub/admin/tokens/status", "GET"))
+                await asyncio.sleep(0.02)
+                self.assertEqual(await call("/_hub/admin/emergency-stop"), (200, b'{"ok":true}'))
+                self.assertEqual(stopped, [True])
+                self.assertEqual(await status_task, (503, b'{"error":"token_storage_unavailable"}'))
+                for route, body in (("rotate", {"scope":"both"}), ("remote-switch", {"enabled":False})):
+                    self.assertEqual(await call("/_hub/admin/tokens/" + route, body=body),
+                                     (503, b'{"error":"token_storage_unavailable"}'))
+                self.assertEqual(await call("/mcp", body={"id":1,"method":"tools/list"}, public=True),
+                                 (503, b'{"error":"token_storage_unavailable"}'))
+            finally:
+                release.set(); worker.join()
+            self.assertEqual(dispatched, [])
+            self.assertEqual(store.ensure_tokens(), tokens)
+            self.assertEqual(store.status()["remote_generation"], before["remote_generation"])
+            self.assertTrue(store.status()["remote_allowed"])  # failed OFF did not claim durable success
+            self.assertEqual((await call("/_hub/admin/tokens/remote-switch", body={"enabled":False}))[0], 200)
+            self.assertFalse(store.status()["remote_allowed"])
+
+    async def test_worker_auth_inherits_log_scope_and_exact_client_principal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FullAccessTokenStore(Path(directory), use_os_keychain=False)
+            credential = store.ensure_tokens()["local_http"]
+            active = FullAccess.issue()
+            auth = ("Bearer " + credential).encode()
+            expected = store.authenticate(auth, "local_http", instance=active.instance)[0]
+            contexts, principals = [], []
+            real_auth = store.authenticate
+            def traced(*args, **kwargs):
+                contexts.append((_LOG_SCOPE.get(), threading.get_ident()))
+                return real_auth(*args, **kwargs)
+            async def app(scope, receive, send):
+                principals.append(scope["state"][_CLIENT_STATE_KEY])
+                await Response(status_code=204)(scope, receive, send)
+            gate = BearerGate(app, app, "fixture-mcp", ["localhost:1234"], [], lambda *_: None,
+                              full_access=active, full_access_tokens=store)
+            sent = []
+            async def receive(): return {"type": "http.request", "body": b'{"id":1,"method":"tools/list"}', "more_body":False}
+            async def send(message): sent.append(message)
+            with patch.object(store, "authenticate", side_effect=traced):
+                await gate({"type":"http","method":"POST","path":"/mcp",
+                            "headers":[(b"host",b"localhost:1234"),(b"authorization",auth),(b"accept",b"application/json, text/event-stream")],
+                            "client":("127.0.0.1", 10), "query_string":b""},receive,send)
+            self.assertEqual(sent[0]["status"], 204)
+            self.assertEqual(principals, [expected])
+            self.assertEqual(len(contexts),1)
+            self.assertIs(contexts[0][0],active)
+            self.assertNotEqual(contexts[0][1],threading.get_ident())
+            self.assertIsNone(_LOG_SCOPE.get())
