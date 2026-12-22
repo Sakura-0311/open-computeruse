@@ -11,6 +11,7 @@ from threading import Event, Thread
 import time
 
 from .worker_job import WorkerJob, start_python_worker
+from .phase_timing import BACKGROUND_CHILD_PHASES, capture_phase, capture_profile, current_capture_profile
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -73,15 +74,17 @@ def request_background(
 
     _check_cancelled(cancelled)
     deadline = time.monotonic() + (_FOREGROUND_TIMEOUT_SECONDS if operation in _FOREGROUND_CONTROL else _TIMEOUT_SECONDS)
+    profile = current_capture_profile.get()
     try:
-        job = WorkerJob()
-        process = start_python_worker("open_computeruse.background_worker")
-        try:
-            job.add_process(process.pid)
-        except OSError:
-            with suppress(OSError):
-                process.kill()
-            raise
+        with capture_phase("background_start", profile):
+            job = WorkerJob()
+            process = start_python_worker("open_computeruse.background_worker", *(["--profile"] if profile is not None else []))
+            try:
+                job.add_process(process.pid)
+            except OSError:
+                with suppress(OSError):
+                    process.kill()
+                raise
     except OSError:
         raise BackgroundError("background_start", "The local background worker could not start.") from None
 
@@ -107,24 +110,30 @@ def request_background(
     def exchange() -> None:
         nonlocal output
         try:
-            if foreground_click:
-                process.stdin.write(payload + b"\n")
-                process.stdin.flush()
-            else:
-                with process.stdin as pipe:
-                    pipe.write(payload)
+            with capture_phase("background_request_write", profile):
+                if foreground_click:
+                    process.stdin.write(payload + b"\n")
+                    process.stdin.flush()
+                else:
+                    with process.stdin as pipe:
+                        pipe.write(payload)
         except OSError:
             pass
         try:
             with process.stdout as pipe:
                 if foreground_click:
-                    prefix = pipe.readline(_RESPONSE_LIMIT + 1)
+                    with capture_phase("background_ready_wait", profile):
+                        prefix = pipe.readline(_RESPONSE_LIMIT + 1)
                     if prefix == _READY:
                         prepared.set()
                         prefix = b""
-                    output = prefix + pipe.read(_RESPONSE_LIMIT + 1 - len(prefix))
+                    with capture_phase("background_reply_wait", profile):
+                        output = prefix + pipe.read(_RESPONSE_LIMIT + 1 - len(prefix))
                 else:
-                    output = pipe.read(_RESPONSE_LIMIT + 1)
+                    # Existing reads have no READY handshake. This wall time
+                    # includes worker startup/provider work and EOF, not pure IPC.
+                    with capture_phase("background_reply_wait", profile):
+                        output = pipe.read(_RESPONSE_LIMIT + 1)
         except OSError:
             pass
         finally:
@@ -145,7 +154,8 @@ def request_background(
                 raise failure("background_timeout", "The window did not answer in time.")
             if prepared.is_set() and not committed and not finished.is_set():
                 try:
-                    commit(send_commit)
+                    with capture_phase("background_commit_gate", profile):
+                        commit(send_commit)
                     if not committed:
                         raise BackgroundError("background_cancelled", "Foreground commit was not granted.")
                 except Exception:
@@ -157,41 +167,49 @@ def request_background(
                     raise failure("background_response", "The window returned too much accessibility data.")
                 if process.poll() is not None:
                     break
-                with suppress(subprocess.TimeoutExpired):
-                    process.wait(timeout=min(remaining, _CHECK_INTERVAL))
-    finally:
-        try:
-            if process.poll() is None:
-                # Ask the per-call Job to reap the process (and any descendant it may
-                # have spawned) and confirm the tree cleared before falling back to a
-                # direct kill, the same escalation ShellPool already uses for shell_run.
-                confirmed = False
-                with suppress(OSError):
-                    job.terminate()
-                try:
-                    confirmed = job.wait_for_exit(1.0)
-                except OSError:
-                    confirmed = False
-                if not confirmed:
-                    with suppress(OSError):
-                        process.kill()
+                with capture_phase("background_exit_wait", profile):
                     with suppress(subprocess.TimeoutExpired):
-                        process.wait(timeout=1)
-                    if process.poll() is None:
-                        _LOGGER.warning("Background worker pid=%s did not confirm exit.", process.pid)
-        finally:
-            if foreground_click:
-                with suppress(OSError, ValueError):
-                    process.stdin.close()
-            # Always release the Job's own handle, confirmed or not -- terminate()
-            # and wait_for_exit() never close it themselves, only stop() does.
-            with suppress(OSError):
-                job.stop()
+                        process.wait(timeout=min(remaining, _CHECK_INTERVAL))
+    finally:
+        with capture_phase("background_retire", profile):
+            try:
+                if process.poll() is None:
+                    # Ask the per-call Job to reap the process (and any descendant it may
+                    # have spawned) and confirm the tree cleared before falling back to a
+                    # direct kill, the same escalation ShellPool already uses for shell_run.
+                    confirmed = False
+                    with suppress(OSError):
+                        job.terminate()
+                    try:
+                        confirmed = job.wait_for_exit(1.0)
+                    except OSError:
+                        confirmed = False
+                    if not confirmed:
+                        with suppress(OSError):
+                            process.kill()
+                        with suppress(subprocess.TimeoutExpired):
+                            process.wait(timeout=1)
+                        if process.poll() is None:
+                            _LOGGER.warning("Background worker pid=%s did not confirm exit.", process.pid)
+            finally:
+                if foreground_click:
+                    with suppress(OSError, ValueError):
+                        process.stdin.close()
+                # Always release the Job's own handle, confirmed or not -- terminate()
+                # and wait_for_exit() never close it themselves, only stop() does.
+                with suppress(OSError):
+                    job.stop()
 
     try:
         if process.returncode != 0 or not output:
             raise ValueError
         envelope = json.loads(output)
+        if profile is not None and isinstance(envelope, dict):
+            sample = envelope.pop("profile_ns", None)
+            if (isinstance(sample, dict) and set(sample) <= BACKGROUND_CHILD_PHASES
+                    and all(type(v) is int and 0 <= v <= 60_000_000_000 for v in sample.values())):
+                for phase, ns in sample.items():
+                    profile.record(phase, ns)
         if set(envelope) == {"result"} and isinstance(envelope["result"], dict):
             if foreground_click and (not committed or envelope["result"].get("delivered") is not True):
                 raise ValueError
@@ -224,30 +242,32 @@ def _child_request(payload: bytes, *, authorize=None) -> dict:
         return _error("background_request", "The background request is invalid.")
 
     try:
-        from .background_uia import dispatch
-        from .windows import WindowsObservationError, WindowsObserver, _window_identity
+        with capture_phase("background_child_import"):
+            from .background_uia import dispatch
+            from .windows import WindowsObservationError, WindowsObserver, _window_identity
     except Exception:
         return _error("background_start", "The local background worker could not initialize.")
     try:
-        if operation in _FOREGROUND_READS:
-            observer = WindowsObserver()
-            expected = request["window"]
-            hwnd = expected["hwnd"]
-            current = observer._target(hwnd)
-            if _window_identity(current) != _window_identity(expected) or current["title"] != expected["title"]:
-                raise WindowsObservationError("window_changed", "The approved window changed before its state was read.")
-            read = observer._inspect_ui_native if operation == "foreground_inspect" else observer._inspect_state_native
-            options = {"include_offscreen": request.get("include_offscreen", False)}
-            if operation == "foreground_controls":
-                options["include_document_text"] = False
-            result = read(hwnd, request["max_nodes"], request["max_depth"], **options)
-            if observer._target(hwnd) != current:
-                raise WindowsObservationError("window_changed", "The approved window changed while its state was read.")
-        else:
-            if operation == "foreground_click":
-                result = dispatch(operation, request, authorize=authorize)
+        with capture_phase("background_child_provider"):
+            if operation in _FOREGROUND_READS:
+                observer = WindowsObserver()
+                expected = request["window"]
+                hwnd = expected["hwnd"]
+                current = observer._target(hwnd)
+                if _window_identity(current) != _window_identity(expected) or current["title"] != expected["title"]:
+                    raise WindowsObservationError("window_changed", "The approved window changed before its state was read.")
+                read = observer._inspect_ui_native if operation == "foreground_inspect" else observer._inspect_state_native
+                options = {"include_offscreen": request.get("include_offscreen", False)}
+                if operation == "foreground_controls":
+                    options["include_document_text"] = False
+                result = read(hwnd, request["max_nodes"], request["max_depth"], **options)
+                if observer._target(hwnd) != current:
+                    raise WindowsObservationError("window_changed", "The approved window changed while its state was read.")
             else:
-                result = dispatch(operation, request)
+                if operation == "foreground_click":
+                    result = dispatch(operation, request, authorize=authorize)
+                else:
+                    result = dispatch(operation, request)
         if not isinstance(result, dict):
             raise TypeError
         return {"result": result}
@@ -258,23 +278,25 @@ def _child_request(payload: bytes, *, authorize=None) -> dict:
         return _error(failure.code, str(failure))
 
 
-def main() -> int:
-    from .windows import enable_per_monitor_dpi
-
-    enable_per_monitor_dpi()
+def _main() -> int:
+    with capture_phase("background_child_init"):
+        from .windows import enable_per_monitor_dpi
+        enable_per_monitor_dpi()
     protocol_stdout = sys.stdout.buffer
     with redirect_stdout(sys.stderr):
-        payload = sys.stdin.buffer.readline(_REQUEST_LIMIT + 2)
+        with capture_phase("background_child_request_read"):
+            payload = sys.stdin.buffer.readline(_REQUEST_LIMIT + 2)
         granted = False
 
         def authorize():
             nonlocal granted
             if granted:
                 raise RuntimeError("Duplicate foreground commit.")
-            protocol_stdout.write(_READY)
-            protocol_stdout.flush()
-            if sys.stdin.buffer.readline(len(_COMMIT) + 1) != _COMMIT:
-                raise RuntimeError("Foreground commit was not received.")
+            with capture_phase("background_child_commit_wait"):
+                protocol_stdout.write(_READY)
+                protocol_stdout.flush()
+                if sys.stdin.buffer.readline(len(_COMMIT) + 1) != _COMMIT:
+                    raise RuntimeError("Foreground commit was not received.")
             granted = True
 
         response = _child_request(payload.rstrip(b"\n"), authorize=authorize)
@@ -287,8 +309,27 @@ def main() -> int:
             return 2
         if len(encoded) > _RESPONSE_LIMIT:
             return 2
+        profile = current_capture_profile.get()
+        if profile is not None:
+            # Optional measurements must not consume the existing response
+            # budget or change an otherwise valid result/error into a failure.
+            try:
+                measured = _encode({**response, "profile_ns": profile.durations_ns})
+                if len(measured) <= _RESPONSE_LIMIT:
+                    encoded = measured
+            except (TypeError, ValueError, UnicodeError, RecursionError):
+                pass
     protocol_stdout.write(encoded)
     return 0
+
+
+def main() -> int:
+    # Profile only on the private worker command line. Existing payload and
+    # READY/COMMIT protocol are identical; no tool-facing switch is added.
+    if sys.argv[1:] == ["--profile"]:
+        with capture_profile():
+            return _main()
+    return _main()
 
 
 if __name__ == "__main__":

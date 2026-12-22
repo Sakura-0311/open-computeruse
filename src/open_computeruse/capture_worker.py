@@ -395,7 +395,8 @@ def _capture(payload: bytes) -> tuple[bytes, dict]:
         raise WindowsObservationError("window_changed", "The approved window changed before capture.")
     if not wgc:
         return observer._screenshot_native(hwnd, expected=before)
-    observer._verify_wgc_protection(before, foreground=client_only)
+    with capture_phase("wgc_protection_pre"):
+        observer._verify_wgc_protection(before, foreground=client_only)
     frame_rect = _extended_frame_bounds(hwnd)
     client_rect = None
     try:
@@ -411,9 +412,11 @@ def _capture(payload: bytes) -> tuple[bytes, dict]:
         if target(hwnd) != before:
             raise WindowsObservationError("window_changed", "The approved window changed before the client capture fallback.")
         png, metadata = observer._screenshot_native(hwnd, expected=before)
-        observer._verify_wgc_protection(before, foreground=True)
+        with capture_phase("wgc_protection_post"):
+            observer._verify_wgc_protection(before, foreground=True)
         return png, {**metadata, "capture_fallback": error.code}
-    observer._verify_wgc_protection(before, foreground=client_only)
+    with capture_phase("wgc_protection_post"):
+        observer._verify_wgc_protection(before, foreground=client_only)
     if target(hwnd) != before:
         raise WindowsObservationError("window_changed", "The approved window changed while it was captured.")
     if frame_rect != _extended_frame_bounds(hwnd) or (client_only and client_rect != _client_bounds(hwnd)):
