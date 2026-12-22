@@ -43,8 +43,15 @@ class ScopedActions:
 
     def _check_receipts(self):
         for grant in getattr(self._request, "receipts", ()):
-            if not self.scopes.valid(grant):
+            if not self.scopes.valid(grant) or not self._console_receipt_current(grant):
                 raise ActionRejected("The approval expired or was revoked.", code="approval_unavailable")
+
+    def _console_receipt_current(self, grant):
+        if grant.get("duration") != "console_pregrant":
+            return True
+        scope = grant["scope"]
+        return (grant.get("console_source") == self._console_source(scope["boundary"])
+                and scope["source"] == self._source())
 
     def _source(self):
         step = current_step.get()
@@ -73,8 +80,43 @@ class ScopedActions:
             nonce = self._request.anonymous_scope_source = secrets.token_hex(16)
         return "MCP HTTP unidentified " + nonce
 
+    def _console_source(self, boundary=""):
+        """Resolve the runtime principal, never a label supplied by a tool caller."""
+        step = current_step.get()
+        transport = getattr(self, "transport", None)
+        full_access = getattr(self, "full_access", None)
+        verify_client = getattr(self, "verify_client", None)
+        if step is not None:
+            from .text_step import Step
+            if (not isinstance(step, Step) or step.desktop is not self or full_access is not None
+                    or transport != step.owner or boundary == "background"
+                    or not isinstance(step.target_identity, PinnedTarget)):
+                return None
+            try:
+                window = self.observer.foreground_window(require_complete_identity=True)
+                return "sidekick" if self._local_pinned_sidekick(window, False) else None
+            except (OSError, ValueError, RuntimeError, TypeError, AttributeError):
+                return None
+        if transport == "stdio" and full_access is None:
+            return "local_stdio"
+        if not isinstance(transport, ClientScope) or verify_client is None:
+            return None
+        if full_access is None:
+            if transport.instance is not None or transport.label not in {"spark-web", "gemini-windows"}:
+                return None
+        elif (transport.instance != full_access.instance or transport.label not in {
+                "full-access-local_http", "full-access-public_tunnel",
+                "full-access-oauth-local_http", "full-access-oauth-public_tunnel"}):
+            return None
+        try:
+            if verify_client(transport) is False:
+                return None
+        except (OSError, ValueError, RuntimeError):
+            return None
+        return transport.label
+
     def _authorize_scope(self, category, action, target, details, *, session=None, application=None,
-                         risk="L2", boundary=""):
+                         risk="L2", boundary="", console_action=None, console_eligible=True):
         self.require_running()
         batch = current_batch.get()
         if risk == "L3":
@@ -114,7 +156,14 @@ class ScopedActions:
             if current_step.get():
                 session = scope.source
             operation = getattr(self._request, "operation", category)
-            grant = self.scopes.resolve(scope, session, prompt, self.require_running, operation)
+            group = self._console_source(boundary) if console_eligible else None
+            if group is not None:
+                kwargs = {"console_source": group}
+                if console_action is not None:
+                    kwargs["console_action"] = console_action
+                grant = self.scopes.resolve(scope, session, prompt, self.require_running, operation, **kwargs)
+            else:
+                grant = self.scopes.resolve(scope, session, prompt, self.require_running, operation)
         except (OSError, ValueError) as exc:
             raise ActionRejected("Local approval denied, expired or unavailable.", code="approval_unavailable") from exc
         if hasattr(self._request, "receipts"):
@@ -154,7 +203,7 @@ class ScopedActions:
     def _observe_scope(self, application, session, window, background):
         step = current_step.get()
         if step and step.observation_grant:
-            if not self.scopes.valid(step.observation_grant):
+            if not self.scopes.valid(step.observation_grant) or not self._console_receipt_current(step.observation_grant):
                 raise ActionRejected("The observation approval was revoked.", code="approval_unavailable")
             return
         boundary = "background" if background else "foreground"
@@ -206,7 +255,8 @@ class ScopedActions:
         policy = self.authorizations.policy()
         token = session or secrets.token_urlsafe(24)
         self._authorize_scope(category, action, target, details, session=token, risk=risk,
-                              application=application, boundary=boundary)
+                              application=application, boundary=boundary,
+                              console_action="browser_download" if capability == "browser_download" else None)
         if session is not None:
             self.authorizations.valid_session(session, self.transport)
         else:

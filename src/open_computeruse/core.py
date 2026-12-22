@@ -1183,7 +1183,7 @@ class Controls:
             from .tab_bridge import tab_prompts
             _, _, action, warning = tab_prompts()
             self.desktop.approve(action, lease.origin, f"{warning} · {element_ref} · {bridge.labels[element_ref]}",
-                                 risk="L3", scope="sensitive_actions", require_confirmation=True)
+                                 risk="L3", scope="sensitive_actions", require_confirmation=True, console_action="click")
             check()
 
         def commit(deliver):
@@ -1441,7 +1441,7 @@ class Controls:
             # Only the original transport can request cleanup. Its next task must
             # not implicitly authorize closing a browser from a revoked task.
             self.desktop.approve(
-                "关闭已失效任务的隔离浏览器", PromptText("独立 Chromium"), PromptText("结束会话并停止浏览器"), scope="browser",
+                "关闭已失效任务的隔离浏览器", PromptText("独立 Chromium"), PromptText("结束会话并停止浏览器"), scope="browser", console_action="window", console_eligible=False,
             )
             self.scoped_browser(lease, allow_expired_task=True, allow_closed=True, observe=False)
         else:
@@ -1499,10 +1499,10 @@ class Controls:
             }.get(method)
             if high_risk_delete:
                 self.desktop.approve("确认删除用户数据", target, f"{action} · {details}", risk="L3",
-                                     scope="destructive_delete")
+                                     scope="destructive_delete", console_action="click" if method in {"click_ref", "click_role"} else "input")
             elif sensitive_web_action:
                 self.desktop.approve("确认敏感网页操作", target, f"{action} · {details}", risk="L3",
-                                     scope="sensitive_actions")
+                                     scope="sensitive_actions", console_action="click" if method in {"click_ref", "click_role"} else "input")
             elif capability is not None:
                 self.desktop.authorize_mcp_action(
                     self._active_browser_session(lease), capability, action, target, details, boundary=target,
@@ -1866,7 +1866,7 @@ class Controls:
                     if len(expected_context) > 3 and set(expected_context[3]) - {expected_context[1]}:
                         raise BrowserError("Unbound key presses require a single-origin document.", code="browser_target_unbound")
                     self.desktop.approve("Browser key press", self._browser_boundary(expected_context), str(key), risk="L3",
-                                         scope="browser", require_confirmation=True)
+                                         scope="browser", require_confirmation=True, console_action="input")
                     self._browser_recheck(browser, expected_context)
                     self.scoped_browser(lease, observe=False)
                     browser.press_key(key)

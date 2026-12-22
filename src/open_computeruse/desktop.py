@@ -414,7 +414,8 @@ class Desktop(ScopedActions):
 
     @timed("policy_ms")
     def approve(self, action: str, target: str, details: str, risk: str = "L2", *,
-                scope: str = "window_grants", require_confirmation: bool = False) -> None:
+                scope: str = "window_grants", require_confirmation: bool = False,
+                console_action: str | None = None, console_eligible: bool = True) -> None:
         self.require_scope(scope)
         batch = current_batch.get()
         if batch is not None and risk == "L3":
@@ -422,7 +423,12 @@ class Desktop(ScopedActions):
         if self.scopes.enabled:
             category = {"destructive_delete": "file_write", "shell": "command",
                         "clipboard_read": "clipboard", "clipboard_write": "clipboard", "browser": "input"}.get(scope, "click")
-            self._authorize_scope(category, action, target, details, risk="L3")
+            alias = console_action or {
+                "destructive_delete": "file_delete", "clipboard_read": "clipboard_read",
+                "clipboard_write": "clipboard_write",
+            }.get(scope)
+            self._authorize_scope(category, action, target, details, risk="L3",
+                                  console_action=alias, console_eligible=console_eligible and scope != "shell")
             return
         if self.approval_settings.scope_only and not require_confirmation and risk != "L3":
             self.require_running()
