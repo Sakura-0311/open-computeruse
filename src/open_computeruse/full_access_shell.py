@@ -490,7 +490,7 @@ class ShellPool:
                             if path != cwd and path.is_relative_to(cwd))
         if (_DESTRUCTIVE.search(command) or re.search(r"-verb\s+runas\b", normalized)
                 or re.search(r"\\\\\.\\|\\\\\?\\(?:physicaldrive|globalroot|volume\{)|\\device\\harddisk", normalized)
-                or re.search(r"(?<![\w.])(?:\.state|desktop-authorization\.json|plugin-control\.json|dsh-bridge|credential-[\w-]+\.dpapi)(?![\w.])",
+                or re.search(r"(?<![\w.])(?:\.state|desktop-authorization\.json|plugin-control\.json|console-pregrants\.(?:dpapi|lock)|scope-grants\.(?:dpapi|lock|jsonl)|dsh-bridge|credential-[\w-]+\.dpapi)(?![\w.])",
                              normalized)
                 or re.search(r"(?:geminicomputerusemcp|geminicomputeruse-fullaccess)\.migration-backup-|opencomputeruse(?:-fullaccess)?\.migrating-", normalized)
                 or any(path in normalized for path in direct_paths)):

@@ -209,6 +209,21 @@ class EditorTests(unittest.TestCase):
             self.assertEqual(error.exception.code, "shell_policy_denied")
 
 
+    def test_shell_explicit_preauthorization_state_is_denied(self):
+        from open_computeruse.full_access_shell import ShellPool
+        shell = ShellPool((), memory_mib=64, process_limit=1, default_timeout=1, max_timeout=1)
+        for command in (
+            "type console-pregrants.dpapi",
+            'type "%LOCALAPPDATA%/OpenComputerUse-FullAccess/console-pregrants.dpapi"',
+            "Get-Content CONSOLE-PREGRANTS.LOCK",
+            "Get-Content scope-grants.dpapi",
+            "Get-Content scope-grants.jsonl",
+        ):
+            with self.subTest(command=command):
+                with self.assertRaises(Exception) as error:
+                    shell.run("task", "cmd", command, self.project, 1, lambda: True)
+                self.assertEqual(error.exception.code, "shell_policy_denied")
+
     def test_shell_explicit_dsh_bridge_control_directory_is_denied(self):
         from open_computeruse.full_access_shell import ShellPool
         shell = ShellPool((), memory_mib=64, process_limit=1, default_timeout=1, max_timeout=1)

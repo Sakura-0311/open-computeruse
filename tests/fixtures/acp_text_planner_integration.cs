@@ -48,7 +48,7 @@ internal static class AcpTextPlannerFixture {
     static PlannerSettings Bind(string name) {
         PlannerSettings.ClearLocked();
         string path=Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location),name+".exe");
-        var saved=PlannerSettings.SaveAcpLocal(PlannerSettings.ReadLocal(),"custom",path,AcpAgentClient.Fingerprint(path));
+        bool priorConsentRevoked; var saved=PlannerSettings.SaveAcpLocal(PlannerSettings.ReadLocal(),"custom",path,AcpAgentClient.Fingerprint(path),out priorConsentRevoked); Check(priorConsentRevoked,"synthetic previous consent cleanup");
         string failure;var effective=PlannerSettings.ResolveEffective(out failure);
         Check(effective!=null && effective.IsAcp && effective.PlannerId==saved.PlannerId,"effective binding");
         return effective;

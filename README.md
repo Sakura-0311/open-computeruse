@@ -20,7 +20,7 @@ Python now uses `open_computeruse`. The old import `gemini_computer_use` forward
 
 <!-- mcp-name: io.github.Sakura-0311/open-computeruse -->
 
-**Shell is not an OS sandbox.** Each command requires explicit, one-time local confirmation describing the non-isolated OS identity, same-user data and network access, potential administrator inheritance and the fact that data_roots only restricts filesystem tools. If explicit consent is absent, the command does not execute.
+**Shell is not an OS sandbox.** By default each command requires explicit local confirmation. In the Windows console, users may actively save a scoped long-term permission for an eligible authenticated source, including L3 Shell after inline risk acknowledgment (off by default); matching unexpired permissions avoid duplicate pop-ups and missing permissions still require approval. Shell can access same-user data and networks, may inherit administrator rights, and data_roots only restricts filesystem tools. Full-access activation, remote gating, protected targets, stop and final dispatch checks remain. [Console preauthorization](docs/console-preauthorization-3.9.md).
 
 Browser input is origin-bound: fixed node clicks and supported text fields, and fixed-document scrolling in isolated mode. Raw browser key presses and raw CDP scrolling are unavailable. Cross-origin iframe documents are read-only after per-origin approval. Fixed DOM events are synthetic; websites requiring trusted keyboard/input events must use human takeover. Cross-origin download redirects are refused. Agent-authored JavaScript is not exposed.
 
