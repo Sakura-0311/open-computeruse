@@ -1770,33 +1770,38 @@ class OAuthServer:
             # still yields a failed receipt and is safe to retry.
             failed = False
             try:
-                raw = read_private_bytes(self._access_tokens_path)
-                doc = json.loads(raw.decode("utf-8"))
-                items = doc["tokens"]
-                if not isinstance(items, list):
-                    raise ValueError("invalid_oauth_access_store")
-                doc["tokens"] = [row for row in items if isinstance(row, dict)
-                    and (row.get("access_mode", "safe") != "full" or row.get("emergency_epoch") == current)]
-                _write_oauth_private_bytes(self._access_tokens_path, json.dumps(doc).encode("utf-8"))
-                if json.loads(read_private_bytes(self._access_tokens_path).decode("utf-8")) != doc:
-                    raise OSError("oauth_access_revoke_unconfirmed")
-            except FileNotFoundError:
-                pass
+                try:
+                    raw = read_private_bytes(self._access_tokens_path)
+                except FileNotFoundError:
+                    raw = None  # Only initial absence proves there was nothing to revoke.
+                if raw is not None:
+                    doc = json.loads(raw.decode("utf-8"))
+                    items = doc["tokens"]
+                    if not isinstance(items, list):
+                        raise ValueError("invalid_oauth_access_store")
+                    doc["tokens"] = [row for row in items if isinstance(row, dict)
+                        and (row.get("access_mode", "safe") != "full" or row.get("emergency_epoch") == current)]
+                    _write_oauth_private_bytes(self._access_tokens_path, json.dumps(doc).encode("utf-8"))
+                    if json.loads(read_private_bytes(self._access_tokens_path).decode("utf-8")) != doc:
+                        raise OSError("oauth_access_revoke_unconfirmed")
             except (OSError, ValueError, TypeError, KeyError):
                 failed = True
             path = self._persist_path()
             if path is not None:
                 try:
-                    rows = json.loads(dpapi(read_private_bytes(path), protect=False).decode("utf-8"))
-                    if not isinstance(rows, list):
-                        raise ValueError("invalid_oauth_refresh_store")
-                    kept = [row for row in rows if isinstance(row, dict)
-                        and row.get("access_mode") == "full" and row.get("emergency_epoch") == current]
-                    _write_oauth_private_bytes(path, dpapi(json.dumps(kept).encode("utf-8"), protect=True))
-                    if json.loads(dpapi(read_private_bytes(path), protect=False).decode("utf-8")) != kept:
-                        raise OSError("oauth_refresh_revoke_unconfirmed")
-                except FileNotFoundError:
-                    pass
+                    try:
+                        raw = read_private_bytes(path)
+                    except FileNotFoundError:
+                        raw = None  # Missing after a write/readback is a failure, not absence.
+                    if raw is not None:
+                        rows = json.loads(dpapi(raw, protect=False).decode("utf-8"))
+                        if not isinstance(rows, list):
+                            raise ValueError("invalid_oauth_refresh_store")
+                        kept = [row for row in rows if isinstance(row, dict)
+                            and row.get("access_mode") == "full" and row.get("emergency_epoch") == current]
+                        _write_oauth_private_bytes(path, dpapi(json.dumps(kept).encode("utf-8"), protect=True))
+                        if json.loads(dpapi(read_private_bytes(path), protect=False).decode("utf-8")) != kept:
+                            raise OSError("oauth_refresh_revoke_unconfirmed")
                 except (OSError, ValueError, TypeError, KeyError):
                     failed = True
             if failed:

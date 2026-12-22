@@ -11,6 +11,7 @@ import secrets
 import socket
 import sys
 import threading
+import time
 
 import uvicorn
 
@@ -58,7 +59,8 @@ def require_emergency_hotkey(controls: Controls, hotkey, label: str | None = Non
     controls.hotkey_registered = hotkey.start()
     if controls.hotkey_registered:
         return True
-    controls.stop()
+    controls.latch_stop()
+    _confirm_stopped_before_shutdown(controls)
     label = label or ("Esc (CGEventTap)" if is_macos() else STOP_HOTKEY_LABEL)
     print(f"Emergency stop {label} is unavailable. MCP was not started; free the shortcut or grant Accessibility and retry.",
           file=sys.stderr, flush=True)
@@ -90,31 +92,84 @@ def listen(endpoint: tuple[str, int] = ENDPOINT.loopback) -> socket.socket:
         raise
 
 
+def _warn_unconfirmed_emergency_stop() -> None:
+    print("Emergency stop is active locally, but persistent credentials could not be confirmed revoked. "
+          "Do not restart; retry emergency stop until confirmed.", file=sys.stderr, flush=True)
+
+
+def _confirm_stopped_before_shutdown(controls: Controls, *, timeout: float = 8.0) -> bool:
+    # A durable callback itself can block on a failing OS store or worker.
+    # Wait at most the advertised budget, not just a bounded number of calls.
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        done = threading.Event()
+        results = []
+        def retry():
+            try:
+                results.append(controls.stop())
+            except Exception:
+                pass  # an absent receipt is explicitly unconfirmed
+            finally:
+                done.set()
+        threading.Thread(target=retry, name="ocu-stop-receipt", daemon=True).start()
+        if not done.wait(remaining):
+            break  # no second writer is started while this attempt is pending
+        if results and results[0]["durable_confirmed"]:
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(0.2, remaining))
+    _warn_unconfirmed_emergency_stop()
+    return False
+
+
+def _finish_launcher_stop(server: uvicorn.Server, controls: Controls) -> None:
+    # A lost launcher pipe cannot receive another STOP. Keep the instance
+    # latched and retry only its incomplete durable operations. Never voluntarily
+    # exit on an unconfirmed receipt. An external forced exit remains unknowable.
+    while not server.should_exit:
+        receipt = controls.stop()
+        if receipt["durable_confirmed"]:
+            server.should_exit = True
+            return
+        _warn_unconfirmed_emergency_stop()
+        time.sleep(1.0)
+
+
 def watch_launcher_input(server: uvicorn.Server, controls: Controls) -> None:
     """Read fixed commands from the local launcher's private input pipe."""
     try:
         for line in sys.stdin:
             command = line.rstrip("\r\n")
             if command == "STOP":
-                break
+                receipt = controls.stop()
+                if receipt["durable_confirmed"]:
+                    server.should_exit = True
+                    return
+                _warn_unconfirmed_emergency_stop()
+                continue  # A still-open launcher pipe may send STOP again.
             if command in {"PAUSE", "RESUME"}:
                 controls.set_paused(command == "PAUSE")
     except (OSError, ValueError):
         pass
-    finally:
-        receipt = controls.stop()
-        if not receipt["durable_confirmed"]:
-            print("Emergency stop is active locally, but persistent credentials could not be confirmed revoked. "
-                  "Do not restart until the local operator retries and confirms the stop.", file=sys.stderr, flush=True)
-        server.should_exit = True
+    if not server.should_exit:
+        _finish_launcher_stop(server, controls)
 
 
 def record_local_emergency_stop(controls: Controls, state: LocalState) -> dict:
     receipt = controls.stop()
-    state.audit("local_hotkey_stop", "L0", "success" if receipt["ok"] else "error", 0)
     if not receipt["durable_confirmed"]:
-        print("Emergency stop is active locally, but persistent credentials could not be confirmed revoked. "
-              "Do not restart until the local operator retries and confirms the stop.", file=sys.stderr, flush=True)
+        _warn_unconfirmed_emergency_stop()
+    try:
+        state.audit("local_hotkey_stop", "L0", "success" if receipt["ok"] else "error", 0)
+        receipt["audit_confirmed"] = True
+    except Exception:
+        receipt["audit_confirmed"] = False
+        receipt["ok"] = False
+        print("Emergency stop audit write failed.", file=sys.stderr, flush=True)
     return receipt
 
 
@@ -182,24 +237,34 @@ def serve_full_access(settings_path: Path | None) -> int:
     try:
         from .full_access_tokens import FullAccessTokenStore, TokenStorageError
 
-        if not require_emergency_hotkey(controls, hotkey, FULL_ACCESS_STOP_HOTKEY_LABEL):
-            return EMERGENCY_HOTKEY_UNAVAILABLE_EXIT
+        # Assemble every durable stop participant before the hotkey callback
+        # can run. No credential display, listener binding, runtime publication
+        # or serving is possible before hotkey registration has succeeded.
+        controls.expect_emergency_durable("remote_close")
         token_store = FullAccessTokenStore(state_dir=default_user_data_dir(), audit_fn=state.audit)
-        try:
-            token_store.ensure_tokens()
-        except TokenStorageError:
-            print("token_storage_unavailable: repair local credential storage before restarting Full Access.", file=sys.stderr, flush=True)
-            return 25
         app = create_app(
             state, controls, port=ENDPOINT.bind_port,
             hub_local_token=hub_local_token, full_access_tokens=token_store,
         )
-        if not show_full_access_credential(activation) or controls.stopped.is_set():
+        if not require_emergency_hotkey(controls, hotkey, FULL_ACCESS_STOP_HOTKEY_LABEL):
+            return EMERGENCY_HOTKEY_UNAVAILABLE_EXIT
+        if controls.stopped.is_set():
+            raise ValueError("Full access was cancelled before listening.")
+        try:
+            token_store.ensure_tokens()
+        except TokenStorageError:
+            if controls.stopped.is_set():
+                raise ValueError("Full access was cancelled before listening.") from None
+            print("token_storage_unavailable: repair local credential storage before restarting Full Access.", file=sys.stderr, flush=True)
+            return 25
+        if controls.stopped.is_set() or not show_full_access_credential(activation) or controls.stopped.is_set():
             raise ValueError("Full access was cancelled before listening.")
         with listen(endpoint) as listener:
             actual_port = listener.getsockname()[1]
             controls.warm_capture()
             controls.warm_ocr()
+            if controls.stopped.is_set():
+                raise ValueError("Full access was cancelled before serving.")
             info = build_hub_runtime_info(
                 port=actual_port,
                 local_token=hub_local_token,
@@ -215,6 +280,8 @@ def serve_full_access(settings_path: Path | None) -> int:
             ))
             server.run(sockets=[listener])
     finally:
+        if controls.stopped.is_set() and controls.hotkey_registered:
+            _confirm_stopped_before_shutdown(controls)
         clear_hub_runtime(runtime_path, pid=os.getpid(), local_token=hub_local_token)
         hotkey.close()
         controls.shutdown()

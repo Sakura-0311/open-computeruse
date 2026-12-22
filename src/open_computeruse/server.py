@@ -2942,11 +2942,8 @@ def _build_mcp_server(
 
     @register()
     async def emergency_stop(ctx: Context) -> dict[str, Any]:
-        controls.latch_stop()
-        receipt = await asyncio.shield(asyncio.to_thread(controls.stop))
-        state.audit("emergency_stop", "L0", "success" if receipt["ok"] else "error", 0)
-        return {"stopped": receipt["local_stopped"], **receipt,
-                "coordination": coordination_public_summary(ctx, controls.hub.summary())}
+        return await _mcp_emergency_stop_receipt(controls, state,
+            lambda: coordination_public_summary(ctx, controls.hub.summary()))
 
     @register()
     async def agent_register(
@@ -4018,6 +4015,48 @@ def create_stdio_server(state: LocalState, controls: Controls) -> MCPServer:
     return mcp
 
 
+async def _mcp_emergency_stop_receipt(controls, state, coordination_summary) -> dict[str, Any]:
+    controls.latch_stop()
+    receipt = await asyncio.shield(asyncio.to_thread(controls.stop))
+    try:
+        state.audit("emergency_stop", "L0", "success" if receipt["ok"] else "error", 0)
+        receipt["audit_confirmed"] = True
+    except Exception:
+        receipt["audit_confirmed"] = False
+        receipt["ok"] = False
+    try:
+        coordination = coordination_summary()
+    except Exception:
+        coordination = None
+        receipt["ok"] = False
+    return {"stopped": receipt["local_stopped"], **receipt, "coordination": coordination}
+
+
+def _admin_emergency_stop_receipt(controls, state) -> dict[str, Any]:
+    # Controls.stop owns all mutating cleanup; duplicate admin calls cannot
+    # repeat process termination or lock deletion while another call runs.
+    receipt = controls.stop()
+    coord = extension = None
+    try:
+        coord = controls.hub.summary()
+        extension = controls.tunnel_extension_status()
+    except Exception:
+        receipt["ok"] = False
+    try:
+        state.audit("hub_emergency_stop", "L0", "success" if receipt["ok"] else "error", 0,
+                    detail=f"released={receipt['released']},canceled={receipt['canceled']}")
+        receipt["audit_confirmed"] = True
+    except Exception:
+        receipt["audit_confirmed"] = False
+        receipt["ok"] = False
+    return {
+        **receipt,
+        "emergency_stopped": receipt["local_stopped"],
+        "coordination": coord,
+        "tunnel_extension": extension,
+    }
+
+
 def _admin_token_action(full_access_tokens, action: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     if full_access_tokens is None:
         return 404, {"ok": False, "error": "tokens_not_enabled"}
@@ -4185,35 +4224,7 @@ def create_app(
         return {"ok": True, "swarm_paused": paused, "coordination": coord}
 
     def admin_emergency_stop() -> dict[str, Any]:
-        # Do not let an ancillary coordination read prevent the durable stop.
-        prior_locks = 0
-        try:
-            prior_locks = int(controls.hub.summary().get("lock_count", 0))
-        except Exception:
-            pass
-        receipt = controls.stop()
-        released = canceled = 0
-        coord = extension = None
-        try:
-            released = max(prior_locks, controls.hub.release_all_locks())
-            canceled = controls.dispatcher.stop_all(reason="admin_emergency_stop")
-            coord = controls.hub.summary()
-            extension = controls.tunnel_extension_status()
-        except Exception:
-            receipt["ok"] = False
-        try:
-            state.audit("hub_emergency_stop", "L0", "success" if receipt["ok"] else "error", 0,
-                        detail=f"released={released},canceled={canceled}")
-        except Exception:
-            receipt["ok"] = False
-        return {
-            **receipt,
-            "emergency_stopped": receipt["local_stopped"],
-            "released": released,
-            "canceled": canceled,
-            "coordination": coord,
-            "tunnel_extension": extension,
-        }
+        return _admin_emergency_stop_receipt(controls, state)
 
     gate: BearerGate | None = None
 

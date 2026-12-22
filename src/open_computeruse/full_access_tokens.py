@@ -773,6 +773,8 @@ class FullAccessTokenStore:
     def ensure_tokens(self) -> dict[str, str]:
         """Generate scoped long-lived tokens once (if never issued yet, not after explicit revoke)."""
         with self._locked_store():
+            if self._emergency_closed.is_set():
+                raise TokenStorageError()
             self.reload()
             now = self._clock()
             if self._native_storage:
@@ -782,6 +784,8 @@ class FullAccessTokenStore:
                                 if self._binding["scopes"][scope]["state"] == "unissued"
                                 and scope not in self._pending["scopes"]
                                 and scope not in _PROCESS_DENIED.get(self.state_dir, set()))
+                if self._emergency_closed.is_set():
+                    raise TokenStorageError()
                 if targets:
                     self._keychain_transaction("issue", targets, now)
                 return {scope: tok for scope, tok in self._tokens.items() if tok}
@@ -796,6 +800,7 @@ class FullAccessTokenStore:
                     if not history["active"] and history["revoked_at"] is None and (history["created_at"] is not None or history["rotated_at"] is not None):
                         raise TokenStorageError()
             changed = False
+            issued = []
             if self._meta.get("remote_generation") is None and self._meta.get("remote_enabled") is False:
                 self._meta["remote_generation"] = secrets.token_hex(16)
                 changed = True
@@ -810,10 +815,18 @@ class FullAccessTokenStore:
                     smeta["rotated_at"] = None
                     smeta["revoked_at"] = None
                     changed = True
-                    self._audit("full_access_token_issue", "success", detail=f"scope={scope}")
+                    issued.append(scope)
+            if self._emergency_closed.is_set():
+                # Discard uncommitted issuance; never leave generated secrets in
+                # memory after a startup Esc. If a durable transaction already
+                # began, finish its pair atomically before the stop acquires the lock.
+                self.reload()
+                raise TokenStorageError()
             if changed:
                 self._write_secrets(self._tokens)
                 self._write_meta(self._meta)
+                for scope in issued:
+                    self._audit("full_access_token_issue", "success", detail=f"scope={scope}")
             return {s: t for s, t in self._tokens.items() if t}
 
     def get_token(self, scope: TokenScope) -> str | None:

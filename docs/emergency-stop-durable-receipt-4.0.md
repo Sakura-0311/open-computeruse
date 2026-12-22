@@ -62,3 +62,28 @@ cross-process closure or physical durability under a storage failure.
    WPF online/offline status and authorized recovery with old and new generations.
    If all persistent writers fail, no software can promise restart protection: explicit
    warning, prevent normal restart where possible, manual recovery required.
+
+
+## Follow-up after blind review
+
+The full-access startup constructs the store and registers both durable handlers
+before hotkey activation; scoped credential issuance, disclosure and listener
+binding occur only after successful registration and a non-stopped check.
+Expected-but-unregistered durable handlers are pending, never not-required.
+Startup cancellation waits up to eight seconds for completion before shutdown;
+a blocked callback cannot turn this into an unbounded wait. A timeout emits
+the explicit do-not-restart warning, not a successful receipt.
+
+The admin wrapper no longer repeats process termination or lock release;
+the core records counts from its single cleanup pass. Admin/MCP audit writes
+are reported separately and cannot mask failure receipts. FileNotFoundError
+during OAuth cleanup write or readback fails the receipt; only initial absence
+is allowed. The private launcher pipe retries Stop while still open or after EOF
+until durable confirmation (the current launcher path is safe mode only).
+
+Follow-up Windows synthetic regression: 21 emergency tests + six existing
+StartupTests passed, including deterministic Esc during hotkey.start, no
+credential issuance before hotkey success, audit failure, concurrent admin
+calls, actual MCP structured response path, bounded blocked-writer shutdown,
+initial OAuth absence versus write/readback disappearance, and no signing
+when an in-memory initial issuance is interrupted before committing.

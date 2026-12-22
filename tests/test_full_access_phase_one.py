@@ -97,6 +97,20 @@ def status(port, credential, *, origin=None, session=None):
         return connection.getresponse().status
 
 
+@contextmanager
+def isolated_startup_state(folder):
+    """Keep launcher-unit fixtures away from real per-user credential/runtime state."""
+    with (patch.object(launcher, "default_state_dir", return_value=Path(folder)),
+          patch.object(launcher, "default_user_data_dir", return_value=Path(folder)),
+          patch.object(launcher, "get_app_state_dir", return_value=Path(folder)),
+          patch.object(launcher, "default_hub_runtime_path", return_value=Path(folder) / "runtime.json"),
+          patch.object(launcher, "apply_tab_settings"),
+          patch.object(launcher, "write_hub_runtime"),
+          patch.object(launcher, "clear_hub_runtime"),
+          patch("open_computeruse.full_access_tokens.FullAccessTokenStore") as token_store):
+        yield token_store
+
+
 class StartupTests(TestCase):
     def test_missing_local_confirmation_never_creates_state_or_listens(self):
         with (patch.object(launcher, "unelevated_operator", return_value=True),
@@ -121,12 +135,16 @@ class StartupTests(TestCase):
               patch.object(launcher, "WindowsObserver", return_value=startup_observer()),
               patch.object(launcher, "confirm", return_value=True),
               patch.object(launcher, "make_state_directory", return_value=Path(folder)),
+              isolated_startup_state(folder) as token_store,
               patch.object(launcher, "Controls") as controls,
               patch.object(launcher, "StopHotkey") as hotkey,
+              patch.object(launcher, "create_app"),
               patch.object(launcher, "listen") as listener):
             hotkey.return_value.start.return_value = False
+            controls.return_value.stopped.is_set.return_value = False
             self.assertEqual(launcher.serve_full_access(None), launcher.EMERGENCY_HOTKEY_UNAVAILABLE_EXIT)
             controls.return_value.stop.assert_called_once()
+            token_store.return_value.ensure_tokens.assert_not_called()
             listener.assert_not_called()
             hotkey.return_value.close.assert_called_once()
             controls.return_value.shutdown.assert_called_once()
@@ -140,6 +158,7 @@ class StartupTests(TestCase):
               patch.object(launcher, "WindowsObserver", return_value=startup_observer()),
               patch.object(launcher, "confirm", return_value=True),
               patch.object(launcher, "make_state_directory", return_value=Path(folder)),
+              isolated_startup_state(folder) as token_store,
               patch.object(launcher, "Controls") as controls,
               patch.object(launcher, "StopHotkey") as hotkey,
               patch.object(launcher, "create_app"),
@@ -148,8 +167,12 @@ class StartupTests(TestCase):
               patch.object(launcher.uvicorn, "Server") as server,
               patch("builtins.print") as output):
             hotkey.return_value.start.return_value = True
+            def sign_after_hotkey():
+                hotkey.return_value.start.assert_called_once()
+            token_store.return_value.ensure_tokens.side_effect = sign_after_hotkey
             controls.return_value.stopped.is_set.return_value = False
             self.assertEqual(launcher.serve_full_access(None), 0)
+            token_store.return_value.ensure_tokens.assert_called_once()
             self.assertEqual(hotkey.call_args.kwargs, {
                 "modifiers": 0x4000, "virtual_key": 0x1B,
                 "label": approval.FULL_ACCESS_STOP_HOTKEY_LABEL,
@@ -195,6 +218,7 @@ class StartupTests(TestCase):
               patch.object(launcher, "WindowsObserver", return_value=startup_observer()),
               patch.object(launcher, "confirm", return_value=True) as confirm,
               patch.object(launcher, "make_state_directory", return_value=Path(folder)),
+              isolated_startup_state(folder) as token_store,
               patch.object(launcher, "Controls") as controls,
               patch.object(launcher, "StopHotkey") as hotkey,
               patch.object(launcher, "create_app"),
@@ -203,8 +227,12 @@ class StartupTests(TestCase):
               patch.object(launcher.uvicorn, "Server") as server,
               patch("builtins.print") as output):
             hotkey.return_value.start.return_value = True
+            def sign_after_hotkey():
+                hotkey.return_value.start.assert_called_once()
+            token_store.return_value.ensure_tokens.side_effect = sign_after_hotkey
             controls.return_value.stopped.is_set.return_value = False
             self.assertEqual(launcher.serve_full_access(None), 0)
+            token_store.return_value.ensure_tokens.assert_called_once()
             self.assertIn("非隔离提权 Shell", confirm.call_args.args[2])
             self.assertIn("默认每条命令单次风险确认", confirm.call_args.args[2])
             self.assertIn("明确保存并匹配的未过期控制台 L3 Shell 预授权", confirm.call_args.args[2])

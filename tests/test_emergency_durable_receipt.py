@@ -1,19 +1,23 @@
 """Emergency receipt tests: synthetic state and ASGI only, no live service."""
 import asyncio
+from contextlib import ExitStack
+import io
 import json
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from starlette.applications import Starlette
+from open_computeruse import __main__ as launcher
 from open_computeruse.core import Controls
 from open_computeruse.full_access import FullAccess
 from open_computeruse.full_access_tokens import FullAccessTokenStore, TokenStorageError, RemoteSwitchConflict
 from open_computeruse.oauth import OAuthServer, OAuthEndpoints, OAuthClient, MCP_SCOPE, _write_oauth_private_bytes
-from open_computeruse.server import BearerGate
+from open_computeruse.server import BearerGate, _admin_emergency_stop_receipt, _mcp_emergency_stop_receipt
 from open_computeruse.state import LocalState
 
 
@@ -26,12 +30,15 @@ def fake_controls(store=None):
     c._emergency_stop_listeners = []
     c._emergency_durable_listeners = {}
     c._emergency_durable_results = {}
+    c._emergency_expected_durable = set()
+    c._emergency_released = c._emergency_canceled = 0
     c._emergency_finish_lock = threading.Lock()
     c._emergency_cleanup_started = c._emergency_cleanup_ok = False
     c.tab_bridge = c.shell = c.browser = c.loop = None
     c.desktop = SimpleNamespace(authorizations=SimpleNamespace(
         lock=threading.RLock(), task_grants={"fixture":1}, grants={"fixture":1}))
-    c.hub = SimpleNamespace(set_emergency_stopped=Mock())
+    c.hub = SimpleNamespace(set_emergency_stopped=Mock(return_value=0),summary=Mock(return_value={"lock_count":0}))
+    c.tunnel_extension_status=Mock(return_value={})
     c._confirm_worker_job_cleanup = Mock(return_value=True)
     c.tailscale_funnel = SimpleNamespace(stop=Mock())
     c.set_active_public_url = Mock()
@@ -101,8 +108,23 @@ class DurableReceiptTests(unittest.TestCase):
                 release.set();t.join()
             self.assertTrue(c.stop()["ok"])
 
+    def test_expected_unregistered_listener_never_confirms_and_late_registration_retries(self):
+        c=fake_controls()
+        c.expect_emergency_durable("oauth_revoke");c.expect_emergency_durable("remote_close")
+        receipt=c.stop()
+        self.assertFalse(receipt["durable_confirmed"])
+        self.assertEqual(receipt["durable_outcomes"],{"oauth_revoke":"pending","remote_close":"pending"})
+        first,second=Mock(),Mock()
+        c.add_emergency_durable_listener("oauth_revoke",first)
+        self.assertFalse(c.emergency_stop_receipt()["durable_confirmed"])
+        c.add_emergency_durable_listener("remote_close",second)
+        self.assertTrue(c.emergency_stop_receipt()["durable_confirmed"])
+        first.assert_called_once();second.assert_called_once()
+
     def test_duplicate_while_writer_running_reports_pending(self):
         c=fake_controls()
+        c.hub.set_emergency_stopped.return_value=3
+        c.dispatcher.stop_all.return_value=2
         entered,release=threading.Event(),threading.Event()
         def blocked():
             entered.set()
@@ -118,6 +140,10 @@ class DurableReceiptTests(unittest.TestCase):
         finally:
             release.set();t.join()
         self.assertTrue(results[0]["ok"])
+        self.assertEqual((results[0]["released"],results[0]["canceled"]),(3,2))
+        c.stop()
+        c.hub.set_emergency_stopped.assert_called_once()
+        c.dispatcher.stop_all.assert_called_once()
 
 
 class OAuthDurableTests(unittest.TestCase):
@@ -198,6 +224,35 @@ class OAuthDurableTests(unittest.TestCase):
         self.assertIsNone(old.authenticate_bearer(self.bearer(pair)))
         self.assertTrue(c.stop()["restart_safe"])
         self.assert_revoked(self.make(),pair,"old")
+
+    def test_cleanup_file_not_found_after_initial_read_is_failure(self):
+        from open_computeruse.oauth import read_private_bytes
+        for filename in ("access.json","full.dpapi"):
+            for operation in ("write","readback"):
+                with self.subTest(file=filename,operation=operation):
+                    old=self.make();self.issue(old,"old")
+                    c=fake_controls();c.add_emergency_durable_listener("oauth_revoke",old.revoke_all_sessions)
+                    reads=0
+                    def read(path):
+                        nonlocal reads
+                        if path.name==filename:
+                            reads+=1
+                            if reads==2 and operation=="readback":raise FileNotFoundError("fixture vanished")
+                        return read_private_bytes(path)
+                    def write(path,data):
+                        if path.name==filename and operation=="write":raise FileNotFoundError("fixture write vanished")
+                        return _write_oauth_private_bytes(path,data)
+                    with patch("open_computeruse.oauth._write_oauth_private_bytes",side_effect=write),patch("open_computeruse.oauth.read_private_bytes",side_effect=read):
+                        receipt=c.stop()
+                    self.assertFalse(receipt["durable_confirmed"])
+                    self.assertTrue(c.stop()["durable_confirmed"])
+
+    def test_initially_missing_oauth_stores_are_valid_empty(self):
+        old=self.make()
+        self.assertFalse((self.root/"access.json").exists())
+        self.assertFalse((self.root/"full.dpapi").exists())
+        old.revoke_all_sessions()
+        self.assertTrue(old._emergency_veto_path.is_file())
 
     def test_marker_or_cleanup_failure_never_reports_durable_success(self):
         for failing_name in ("access.json.full-stop.json","access.json","full.dpapi"):
@@ -289,3 +344,138 @@ class DisconnectTests(unittest.IsolatedAsyncioTestCase):
             # A newly constructed store before durable close still sees old disk
             # state, demonstrating precisely why the receipt warns not to restart.
             self.assertTrue(FullAccessTokenStore(root,use_os_keychain=False).is_remote_allowed()[0])
+
+
+class StartupAndLauncherTests(unittest.TestCase):
+    def test_hotkey_callback_inside_start_has_both_handlers_and_never_listens(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            root=Path(directory)
+            store=FullAccessTokenStore(root,use_os_keychain=False)
+            store.ensure_tokens();store.set_remote_switch(True,auto_close_hours=1)
+            c=fake_controls(store);c._emergency_expected_durable={"oauth_revoke"};c.shutdown=Mock()
+            oauth=Mock()
+            def create(*args,**kwargs):
+                c.add_emergency_durable_listener("oauth_revoke",oauth)
+                c.add_emergency_durable_listener("remote_close",store.emergency_close)
+                return object()
+            def hotkey_factory(callback,**kwargs):
+                def start():
+                    self.assertEqual(set(c._emergency_durable_listeners),{"oauth_revoke","remote_close"})
+                    callback()  # deterministic Esc before start() returns to launcher
+                    return True
+                return SimpleNamespace(start=start,close=Mock(),label="fixture")
+            patches={"operator_token_accepted":True,"unelevated_operator":True,"confirm":True,
+                     "WindowsObserver":SimpleNamespace(is_interactive=lambda:True,local_control_console=lambda:400),
+                     "load_settings":{"data_roots":[]},"get_app_state_dir":root,"default_state_dir":root,
+                     "default_user_data_dir":root,"make_state_directory":root,"Controls":c,
+                     "apply_tab_settings":None,"default_hub_runtime_path":root/"runtime.json",
+                     "clear_hub_runtime":None}
+            for name,value in patches.items():stack.enter_context(patch.object(launcher,name,return_value=value))
+            stack.enter_context(patch.object(launcher.sys.stdin,"isatty",return_value=True))
+            stack.enter_context(patch.object(launcher.sys.stdout,"isatty",return_value=True))
+            stack.enter_context(patch("open_computeruse.full_access_tokens.FullAccessTokenStore",return_value=store))
+            stack.enter_context(patch.object(launcher,"create_app",side_effect=create))
+            stack.enter_context(patch.object(launcher,"StopHotkey",side_effect=hotkey_factory))
+            listen=stack.enter_context(patch.object(launcher,"listen"))
+            dialog=stack.enter_context(patch.object(launcher,"show_full_access_credential"))
+            with patch.object(store,"ensure_tokens",wraps=store.ensure_tokens) as issue:
+                with self.assertRaisesRegex(ValueError,"cancelled before listening"):
+                    launcher.serve_full_access(None)
+                issue.assert_not_called()
+            listen.assert_not_called();dialog.assert_not_called();oauth.assert_called_once()
+            self.assertTrue(c.emergency_stop_receipt()["durable_confirmed"])
+            self.assertFalse(FullAccessTokenStore(root,use_os_keychain=False).is_remote_allowed()[0])
+
+    def test_launcher_stop_retry_and_eof_stays_stopped_until_confirmed(self):
+        for pipe in ("STOP\nSTOP\n",""):
+            with self.subTest(pipe=pipe):
+                c=fake_controls()
+                retry=Mock(side_effect=[OSError("fixture failure"),None])
+                c.add_emergency_durable_listener("remote_close",retry)
+                server=SimpleNamespace(should_exit=False)
+                def wait(_):
+                    self.assertTrue(c.stopped.is_set());self.assertFalse(server.should_exit)
+                with patch.object(launcher.sys,"stdin",io.StringIO(pipe)),patch.object(launcher.sys,"stderr",io.StringIO()) as err,patch.object(launcher.time,"sleep",side_effect=wait):
+                    launcher.watch_launcher_input(server,c)
+                    self.assertIn("Do not restart",err.getvalue())
+                self.assertTrue(server.should_exit);self.assertTrue(c.emergency_stop_receipt()["durable_confirmed"])
+                self.assertEqual(retry.call_count,2)
+
+    def test_audit_failure_cannot_suppress_hotkey_warning(self):
+        c=fake_controls();c.add_emergency_durable_listener("oauth_revoke",Mock(side_effect=OSError("fixture")))
+        state=SimpleNamespace(audit=Mock(side_effect=OSError("audit fixture")))
+        with patch.object(launcher.sys,"stderr",io.StringIO()) as err:
+            receipt=launcher.record_local_emergency_stop(c,state)
+            self.assertIn("Do not restart",err.getvalue());self.assertIn("audit write failed",err.getvalue())
+        self.assertFalse(receipt["audit_confirmed"]);self.assertFalse(receipt["restart_safe"])
+
+
+    def test_shutdown_wait_is_bounded_and_warns_if_still_unconfirmed(self):
+        c=fake_controls();entered,release=threading.Event(),threading.Event()
+        def blocked():
+            entered.set();release.wait(3)
+        c.add_emergency_durable_listener("oauth_revoke",blocked)
+        try:
+            with patch.object(launcher.sys,"stderr",io.StringIO()) as err:
+                started=time.monotonic()
+                self.assertFalse(launcher._confirm_stopped_before_shutdown(c,timeout=.05))
+                self.assertLess(time.monotonic()-started,.5)
+                self.assertTrue(entered.is_set())
+                self.assertIn("Do not restart",err.getvalue())
+        finally:
+            release.set()
+        self.assertTrue(launcher._confirm_stopped_before_shutdown(c,timeout=1))
+
+    def test_no_signing_if_latch_arrives_during_in_memory_generation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);store=FullAccessTokenStore(root,use_os_keychain=False)
+            from open_computeruse.full_access_tokens import _issue_raw_token
+            def issue(scope):
+                token=_issue_raw_token(scope);store.latch_emergency_close();return token
+            with patch("open_computeruse.full_access_tokens._issue_raw_token",side_effect=issue):
+                with self.assertRaises(TokenStorageError):store.ensure_tokens()
+            self.assertFalse(store.secrets_path.exists());self.assertFalse(store.meta_path.exists())
+            store.emergency_close()
+            self.assertIsNone(FullAccessTokenStore(root,use_os_keychain=False).get_token("local_http"))
+
+
+class PublicReceiptStructureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_actual_admin_wrapper_concurrent_retry_no_duplicate_mutation(self):
+        c=fake_controls();c.hub.set_emergency_stopped.return_value=1;c.dispatcher.stop_all.return_value=2
+        entered,release=threading.Event(),threading.Event()
+        def durable():
+            entered.set();release.wait(3)
+        c.add_emergency_durable_listener("oauth_revoke",durable)
+        state=SimpleNamespace(audit=Mock(side_effect=OSError("fixture audit")))
+        gate=BearerGate(Starlette(),Starlette(),"fixture",["localhost:1234"],[],lambda *_:None,
+            hub_local_token="fixture-admin",admin_emergency_stop_handler=lambda:_admin_emergency_stop_receipt(c,state),
+            admin_emergency_latch_handler=c.latch_stop)
+        scope={"type":"http","method":"POST","path":"/_hub/admin/emergency-stop","client":("127.0.0.1",10),
+               "headers":[(b"host",b"localhost:1234"),(b"authorization",b"Bearer fixture-admin")]}
+        async def call():
+            sent=[]
+            async def receive():return {"type":"http.disconnect"}
+            async def send(message):sent.append(message)
+            await gate(scope,receive,send)
+            return sent[0]["status"],json.loads(sent[1]["body"])
+        task=asyncio.create_task(call())
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait,2))
+            code,receipt=await call()
+            self.assertEqual(code,503);self.assertFalse(receipt["durable_confirmed"])
+            self.assertFalse(receipt["audit_confirmed"])
+        finally:release.set()
+        await task
+        code,receipt=await call()
+        self.assertEqual(code,503);self.assertTrue(receipt["durable_confirmed"])
+        self.assertFalse(receipt["audit_confirmed"])
+        self.assertEqual((receipt["released"],receipt["canceled"]),(1,2))
+        c.hub.set_emergency_stopped.assert_called_once();c.dispatcher.stop_all.assert_called_once()
+
+    async def test_mcp_structured_failure_survives_audit_and_summary_errors(self):
+        c=fake_controls();c.add_emergency_durable_listener("oauth_revoke",Mock(side_effect=OSError("fixture")))
+        state=SimpleNamespace(audit=Mock(side_effect=OSError("audit fixture")))
+        result=await _mcp_emergency_stop_receipt(c,state,Mock(side_effect=OSError("summary fixture")))
+        self.assertTrue(result["stopped"]);self.assertFalse(result["ok"])
+        self.assertFalse(result["restart_safe"]);self.assertFalse(result["audit_confirmed"])
+        self.assertIsNone(result["coordination"])

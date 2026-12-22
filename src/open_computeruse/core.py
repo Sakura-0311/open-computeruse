@@ -122,7 +122,10 @@ class Controls:
         self._public_url_listener = None
         self._emergency_stop_listeners: list = [self.gemini_subagents.emergency_stop]
         self._emergency_durable_listeners: dict = {}
+        self._emergency_expected_durable = {"oauth_revoke"} if full_access is not None else set()
         self._emergency_durable_results: dict = {}
+        self._emergency_released = 0
+        self._emergency_canceled = 0
         self._emergency_finish_lock = threading.Lock()
         self._emergency_cleanup_started = False
         self._emergency_cleanup_ok = False
@@ -366,13 +369,16 @@ class Controls:
 
     def emergency_stop_receipt(self) -> dict:
         outcomes = {name: (self._emergency_durable_results.get(name, "pending")
-                           if name in self._emergency_durable_listeners else "not_required")
+                           if name in self._emergency_expected_durable or name in self._emergency_durable_listeners
+                           else "not_required")
                     for name in ("oauth_revoke", "remote_close")}
         durable = all(value in {"confirmed", "not_required"} for value in outcomes.values())
         return {"local_stopped": self.stopped.is_set(),
                 "local_stop_handlers_completed": self._emergency_cleanup_ok,
                 "durable_confirmed": durable,
                 "durable_outcomes": outcomes,
+                "released": self._emergency_released,
+                "canceled": self._emergency_canceled,
                 "restart_safe": durable,
                 "retry_stop_before_restart": not durable,
                 "error": None if durable else "emergency_stop_persistence_unconfirmed",
@@ -405,13 +411,16 @@ class Controls:
                         self.desktop.authorizations.task_grants.clear()
                         self.desktop.authorizations.grants.clear()
                 cleanup(clear_grants)
-                cleanup(lambda: self.hub.set_emergency_stopped(True))
+                def release_coordination():
+                    self._emergency_released = self.hub.set_emergency_stopped(True)
+                cleanup(release_coordination)
                 cleanup(self._confirm_worker_job_cleanup)
                 for listener in list(self._emergency_stop_listeners):
                     cleanup(listener)
                 cleanup(lambda: self.tailscale_funnel.stop(on_public_url=self.set_active_public_url))
                 def cancel_dispatches():
                     killed = self.dispatcher.stop_all(reason="emergency_stop")
+                    self._emergency_canceled = killed
                     if killed:
                         with suppress(OSError):
                             self.state.audit("hub_dispatch_emergency_stop", "L0", "success", 0, detail=f"killed={killed}")
@@ -443,10 +452,18 @@ class Controls:
     def add_emergency_stop_listener(self, listener) -> None:
         self._emergency_stop_listeners.append(listener)
 
-    def add_emergency_durable_listener(self, name: str, listener) -> None:
-        if name not in {"oauth_revoke", "remote_close"} or name in self._emergency_durable_listeners:
+    def expect_emergency_durable(self, name: str) -> None:
+        if name not in {"oauth_revoke", "remote_close"}:
             raise ValueError("Invalid emergency durable listener")
+        self._emergency_expected_durable.add(name)
+
+    def add_emergency_durable_listener(self, name: str, listener) -> None:
+        if name in self._emergency_durable_listeners:
+            raise ValueError("Invalid emergency durable listener")
+        self.expect_emergency_durable(name)
         self._emergency_durable_listeners[name] = listener
+        if self.stopped.is_set():
+            self.stop()  # A late participant is never falsely considered complete.
 
     def set_active_public_url(self, public_base_url: str | None, *, from_funnel: bool = False) -> dict[str, Any]:
         self._active_public_base_url = public_base_url
