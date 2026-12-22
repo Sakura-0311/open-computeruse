@@ -71,6 +71,26 @@ def point_roi(
     )
 
 
+def _small_png_roi(image, roi):
+    """Avoid converting unrelated pixels only for a bounded, small PNG ROI.
+
+    Preserve the old full-frame conversion for unsupported modes/coordinates:
+    notably palette index zero can map to a non-black color, so cropping an
+    out-of-bounds P image *before* conversion changes padding semantics.
+    """
+    left, top, right, bottom = roi
+    width, height = image.size
+    return (image.format == "PNG" and image.mode in {"RGB", "RGBA", "P", "L", "LA", "1"}
+            and all(type(value) is int for value in roi)
+            and 0 <= left < right <= width and 0 <= top < bottom <= height
+            and 4 * (right - left) * (bottom - top) <= width * height)
+
+
+def _crop_gray(image, roi):
+    with image.crop(roi) as region:
+        return region.convert("L")
+
+
 def roi_changed(
     before_png: bytes, after_png: bytes, roi: tuple[int, int, int, int], *,
     diff_threshold: int = DEFAULT_DIFF_THRESHOLD, changed_pixel_ratio: float = DEFAULT_CHANGED_PIXEL_RATIO,
@@ -88,10 +108,17 @@ def roi_changed(
     with Image.open(BytesIO(before_png)) as before_image, Image.open(BytesIO(after_png)) as after_image:
         if before_image.size != after_image.size:
             return True
-        with before_image.convert("L") as before_gray, after_image.convert("L") as after_gray:
-            with before_gray.crop(roi) as before_crop, after_gray.crop(roi) as after_crop:
+        if _small_png_roi(before_image, roi) and _small_png_roi(after_image, roi):
+            with _crop_gray(before_image, roi) as before_crop, _crop_gray(after_image, roi) as after_crop:
                 with ImageChops.difference(before_crop, after_crop) as diff:
                     histogram = diff.histogram()
+        else:
+            # Preserve the legacy conversion order, padding and errors on every
+            # other path, including unsupported formats, modes and coordinates.
+            with before_image.convert("L") as before_gray, after_image.convert("L") as after_gray:
+                with before_gray.crop(roi) as before_crop, after_gray.crop(roi) as after_crop:
+                    with ImageChops.difference(before_crop, after_crop) as diff:
+                        histogram = diff.histogram()
     total_pixels = (right - left) * (bottom - top)
     if total_pixels <= 0:
         return True
