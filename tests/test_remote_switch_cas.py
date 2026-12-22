@@ -86,6 +86,20 @@ s.set_remote_switch(False)
                     store.set_remote_switch(True, expected_generation=initial["remote_generation"], expected_allowed=False)
                 with self.assertRaises(TokenStorageError): store.ensure_tokens()
 
+    def test_fresh_close_then_ensure_and_rotated_preview_mismatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FullAccessTokenStore(Path(directory), use_os_keychain=False)
+            store.set_remote_switch(False)
+            self.assertTrue(store.secrets_path.is_file())
+            store.ensure_tokens()
+            snapshot = store.status()
+            previous = store.meta_path.read_bytes()
+            store.rotate("public_tunnel")
+            store.meta_path.write_bytes(previous)  # emulate failed second durable write
+            with self.assertRaises(TokenStorageError):
+                store.set_remote_switch(True, expected_generation=snapshot["remote_generation"], expected_allowed=False)
+            with self.assertRaises(TokenStorageError): store.ensure_tokens()
+
     def test_initial_store_identity_is_distinct(self):
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
             left = FullAccessTokenStore(Path(a), use_os_keychain=False)

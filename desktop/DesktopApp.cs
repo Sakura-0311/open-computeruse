@@ -1767,7 +1767,7 @@ namespace OpenComputerUseDesktop
             installButton.Visibility = Visibility.Collapsed;
             installLogButton.Visibility = Visibility.Collapsed;
             var state = fullAccess.Mode;
-            var externalListener = state == FullAccessMode.Idle && fullAccess.IsPortListening;
+            var externalListener = (state == FullAccessMode.Idle || state == FullAccessMode.Faulted) && fullAccess.IsPortListening;
             var portUnknown = fullAccess.PortStatusApplicable && (state == FullAccessMode.Idle || state == FullAccessMode.Faulted || state == FullAccessMode.Running) && !fullAccess.PortStatusKnown;
             bool localReady = (state == FullAccessMode.Running || externalListener) && fullAccess.PortStatusKnown && fullAccess.IsPortListening;
             if (state == FullAccessMode.Running)

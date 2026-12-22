@@ -67,6 +67,11 @@ class Fixture {
         Check((bool)enabled.Invoke(null,after),"fresh Ego enable rejected");
         save.Invoke(null,new object[]{pref,false,false,"stale"});
         Check(!(bool)enabled.Invoke(null,after),"unconditional Ego close rejected");
+        var guarded=ego.GetMethod("SaveWithGuard",BindingFlags.Static|BindingFlags.NonPublic);
+        int guardCalls=0; bool lateConflict=false;
+        try { guarded.Invoke(null,new object[]{pref,true,true,after[2],new Func<bool>(()=>++guardCalls==1)}); }
+        catch(TargetInvocationException e){lateConflict=e.InnerException is InvalidOperationException;}
+        Check(lateConflict && guardCalls==2 && !(bool)enabled.Invoke(null,after),"obsolete intent committed after temporary write");
         Console.WriteLine("PASS Ego cross-process CAS");
         guard=controller.GetMethod("AcceptPortObservation",BindingFlags.Static|BindingFlags.NonPublic);
         modeType=assembly.GetType("OpenComputerUseDesktop.FullAccessMode");

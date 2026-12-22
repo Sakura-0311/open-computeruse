@@ -377,6 +377,7 @@ namespace OpenComputerUseDesktop
             }
             using (AcquireMetaLock())
             {
+                bool freshClose = !enabled && IsMissing(SecretsPath()) && IsMissing(MetaPath());
                 var secrets = ReadSecretsOffline(strict: compare);
                 var meta = ReadMetaOffline(strict: compare);
                 if (compare)
@@ -404,6 +405,11 @@ namespace OpenComputerUseDesktop
                 else
                 {
                     meta["remote_expires_at"] = null;
+                }
+                if (freshClose)
+                {
+                    foreach (var scope in new[] { "local_http", "public_tunnel" }) EnsureScopeMeta(meta, scope);
+                    WriteSecretsOffline(secrets);
                 }
                 WriteMetaOffline(meta);
                 return ParseSnapshot(meta, secrets);
@@ -514,6 +520,17 @@ namespace OpenComputerUseDesktop
                 if (item == null || !item.TryGetValue("active", out active) || !(active is bool) ||
                     (bool)active != (token != null) || token != null && (token.Length < 24 ||
                     !token.StartsWith(scope == "local_http" ? "gcu-fal." : "gcu-fap.", StringComparison.Ordinal))) throw new InvalidDataException();
+                object preview;
+                if (!item.TryGetValue("preview", out preview) || !(preview is string) || !String.Equals((string)preview, Mask(token), StringComparison.Ordinal)) throw new InvalidDataException();
+                foreach (var field in new[] { "created_at", "rotated_at", "revoked_at" })
+                {
+                    object stamp;
+                    if (!item.TryGetValue(field, out stamp)) throw new InvalidDataException();
+                    if (stamp != null) StrictNumber(stamp);
+                }
+                bool issued = item["created_at"] != null || item["rotated_at"] != null;
+                if (token != null && (!issued || item["revoked_at"] != null) || token == null && issued && item["revoked_at"] == null)
+                    throw new InvalidDataException();
             }
             ValidateRemoteSnapshot(meta);
             ParseSnapshot(meta, secrets);

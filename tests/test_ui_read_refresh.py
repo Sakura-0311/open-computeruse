@@ -129,8 +129,9 @@ class Fixture {
         var meta = Path.Combine(dir, "full-access-tokens-meta.json");
         File.WriteAllBytes(secrets, ProtectedData.Protect(Encoding.UTF8.GetBytes("{\"local_http\":null,\"public_tunnel\":null}"), null, DataProtectionScope.CurrentUser));
         MustFail();
-        string prefix = "{\"schema_version\":1,\"remote_enabled\":false,\"auto_close_hours\":8,\"scopes\":{\"local_http\":{";
-        string suffix = "},\"public_tunnel\":{\"active\":false}}}";
+        string history = "\"preview\":\"\",\"created_at\":null,\"rotated_at\":null,\"revoked_at\":null,";
+        string prefix = "{\"schema_version\":1,\"remote_enabled\":false,\"auto_close_hours\":8,\"scopes\":{\"local_http\":{" + history;
+        string suffix = "},\"public_tunnel\":{" + history + "\"active\":false}}}";
         File.WriteAllText(meta, prefix + "\"active\":true" + suffix); MustFail();
         File.WriteAllText(meta, prefix + "\"active\":false,\"last_used_at\":253402300800" + suffix); MustFail();
         File.WriteAllText(meta, prefix + "\"active\":false" + suffix);
@@ -138,7 +139,7 @@ class Fixture {
         if (snap.RemoteEnabled || snap.LocalHttp.Active || snap.PublicTunnel.Active) throw new Exception("wrong valid snapshot");
         var generation = new String('a', 32);
         var expiry = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600;
-        string valid = "{\"schema_version\":1,\"remote_enabled\":true,\"auto_close_hours\":8,\"remote_generation\":\"" + generation + "\",\"remote_auto_close_mode\":\"timed\",\"remote_expires_at\":" + expiry + ",\"scopes\":{\"local_http\":{\"active\":false},\"public_tunnel\":{\"active\":false}}}";
+        string valid = "{\"schema_version\":1,\"remote_enabled\":true,\"auto_close_hours\":8,\"remote_generation\":\"" + generation + "\",\"remote_auto_close_mode\":\"timed\",\"remote_expires_at\":" + expiry + ",\"scopes\":{\"local_http\":{" + history + "\"active\":false},\"public_tunnel\":{" + history + "\"active\":false}}}";
         foreach (var bad in new [] { valid.Replace("timed", "broken"), valid.Replace(expiry.ToString(), "true"),
             valid.Replace(generation, "invalid"), valid.Replace("\"auto_close_hours\":8", "\"auto_close_hours\":\"8\"") }) {
             File.WriteAllText(meta,bad); MustFail();
@@ -161,6 +162,18 @@ class Fixture {
         if (snap.RemoteAllowed) throw new Exception("remote unexpectedly enabled");
         snap = FullAccessTokenClient.SetRemoteSwitchCas(true, 8, false, snap.RemoteGeneration, false);
         if (!snap.RemoteAllowed) throw new Exception("fresh enable rejected");
+        string fresh = Path.Combine(dir, "fresh-close");
+        Directory.CreateDirectory(fresh);
+        Environment.SetEnvironmentVariable("OCU_TEST_STATE", fresh);
+        FullAccessTokenClient.SetRemoteSwitchCas(false, 8, false, null, false);
+        var issued = FullAccessTokenClient.EnsureAndLoadStatus(true);
+        if (!issued.LocalHttp.Active || !issued.PublicTunnel.Active) throw new Exception("fresh close left a partial pair");
+        string freshMeta = Path.Combine(fresh, "full-access-tokens-meta.json");
+        var oldMeta = File.ReadAllText(freshMeta);
+        var rotated = FullAccessTokenClient.Rotate("local_http");
+        if (rotated.LocalHttp.Preview == issued.LocalHttp.Preview) throw new Exception("fixture preview collision; rerun");
+        File.WriteAllText(freshMeta,oldMeta);
+        MustFail();
         Console.WriteLine("PASS strict synthetic token snapshots and offline cross-process CAS");
     }
 }

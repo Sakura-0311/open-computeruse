@@ -138,6 +138,8 @@ namespace OpenComputerUseDesktop
                     var json = new JavaScriptSerializer().Serialize(new { schema = 1, enabled = enabled,
                         risk_acknowledged = enabled && acknowledged, generation = Guid.NewGuid().ToString("D") });
                     File.WriteAllText(tmp, json + "\n", new UTF8Encoding(false));
+                    // Linearize the confirmed enable immediately before the atomic replacement, under the writer lock.
+                    if (enabled && !stillCurrent()) throw new PreferenceConflictException();
                     if (File.Exists(path)) File.Replace(tmp, path, null);
                     else File.Move(tmp, path);
                 }
@@ -306,6 +308,7 @@ namespace OpenComputerUseDesktop
                 {
                     egoFeedbackKey = "settings.reconfirm";
                     feedback.Text = I18n.T(egoFeedbackKey);
+                    RenderUnknownEgo(); RefreshEgoBackend(true);
                     return;
                 }
                 if (egoStatusRefresh != null) egoStatusRefresh.Invalidate();

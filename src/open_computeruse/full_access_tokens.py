@@ -699,7 +699,16 @@ class FullAccessTokenStore:
                 token = tokens[scope]
                 if (not isinstance(entry, dict) or type(entry.get("active")) is not bool
                         or token is not None and (not isinstance(token, str) or not token.startswith(TOKEN_PREFIX[scope]) or len(token) < 24)
-                        or entry["active"] != (token is not None)):
+                        or entry["active"] != (token is not None)
+                        or entry.get("preview") != _mask_token(token)):
+                    raise TokenStorageError()
+                for field in ("created_at", "rotated_at", "revoked_at"):
+                    value = entry.get(field)
+                    if field not in entry or value is not None and (type(value) not in (int, float) or not math.isfinite(value)):
+                        raise TokenStorageError()
+                issued = entry["created_at"] is not None or entry["rotated_at"] is not None
+                if (token is not None and (not issued or entry["revoked_at"] is not None)
+                        or token is None and issued and entry["revoked_at"] is None):
                     raise TokenStorageError()
             return meta
         except Exception as exc:
@@ -889,6 +898,10 @@ class FullAccessTokenStore:
             else:
                 self._meta["remote_expires_at"] = None
                 self._audit("full_access_remote_switch", "success", detail="enabled=false")
+            if not enabled and not self._native_storage and self._missing_file(self.meta_path) and self._missing_file(self.secrets_path):
+                # Fresh-store close must leave a complete, empty pair. Do not
+                # repair any partial pre-existing state by inventing credentials.
+                self._write_secrets({scope: None for scope in VALID_TOKEN_SCOPES})
             self._write_meta(self._meta)
             return self.status(now=now)
 
