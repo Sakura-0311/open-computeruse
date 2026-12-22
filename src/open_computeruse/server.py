@@ -831,7 +831,7 @@ class BearerGate:
                 while True:
                     event = await receive()
                     if event["type"] != "http.request":
-                        break
+                        return  # Incomplete/disconnected admin command never mutates state.
                     b = event.get("body", b"")
                     total_cd += len(b)
                     if total_cd > 4096:
@@ -900,7 +900,7 @@ class BearerGate:
                 while True:
                     event = await receive()
                     if event["type"] != "http.request":
-                        break
+                        return  # A disconnected request cannot clear the active URL.
                     body = event.get("body", b"")
                     total += len(body)
                     if total > 8192:

@@ -1,7 +1,105 @@
 """Atomically publish local secrets with only the owner allowed to read them."""
 import os
+import secrets
+import stat
 import tempfile
 from pathlib import Path
+
+
+def _check_private_stat(info) -> None:
+    if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_uid != os.geteuid() or info.st_nlink != 1):
+        raise PermissionError("Unsafe private credential file; secure or rotate it before retrying")
+
+
+def _check_private_directory(info) -> None:
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022):
+        raise PermissionError("Unsafe private credential directory; owner-only writes required")
+
+
+def _open_parent(path: Path) -> int:
+    # Anchor path operations to a verified owner-controlled directory handle;
+    # never follow a final directory symlink or open an attacker-owned directory.
+    parent = path.parent
+    named = parent.lstat()
+    _check_private_directory(named)
+    fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        opened = os.fstat(fd)
+        _check_private_directory(opened)
+        if (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino):
+            raise PermissionError("Private credential directory changed during open")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def read_private_bytes(path: Path, *, limit: int | None = None) -> bytes:
+    """Never read a POSIX credential through a link or with unsafe permissions."""
+    if os.name == "nt":
+        with path.open("rb") as stream:
+            return stream.read() if limit is None else stream.read(limit)
+    parent_fd = _open_parent(path)
+    try:
+        named = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
+        _check_private_stat(named)
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(path.name, flags, dir_fd=parent_fd), "rb") as stream:
+            actual = os.fstat(stream.fileno())
+            _check_private_stat(actual)
+            if (named.st_dev, named.st_ino) != (actual.st_dev, actual.st_ino):
+                raise PermissionError("Private credential changed during open")
+            return stream.read() if limit is None else stream.read(limit)
+    finally:
+        os.close(parent_fd)
+
+
+def write_private_bytes_posix(path: Path, data: bytes, *, replace: bool) -> None:
+    """Publish restrictive credentials from birth, atomically and directory-relative."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    parent_fd = _open_parent(path)
+    pending = f".{path.name}.{secrets.token_hex(16)}.tmp"
+    created = False
+    try:
+        try:
+            existing = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            _check_private_stat(existing)
+            if not replace:
+                return
+        fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd)
+        created = True
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if replace:
+            os.replace(pending, path.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        else:
+            try:
+                os.link(pending, path.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
+            except FileExistsError:
+                pass
+        # File publication survives restart, and no temporary inode is left behind.
+    finally:
+        try:
+            if created:
+                try:
+                    os.unlink(pending, dir_fd=parent_fd)
+                except FileNotFoundError:
+                    pass
+                os.fsync(parent_fd)
+        finally:
+            os.close(parent_fd)
+
+
+def create_private_bytes(path: Path, data: bytes) -> None:
+    """Publish a new POSIX credential atomically, never replacing a winner."""
+    write_private_bytes_posix(path, data, replace=False)
 
 
 def restrict_to_user(path: Path) -> None:

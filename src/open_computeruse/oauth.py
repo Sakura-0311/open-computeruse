@@ -28,6 +28,7 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 from .state_migration import LEGACY_POLICY_DIR_NAME
 from .endpoint import ENDPOINT
 from .platform_compat import get_app_state_dir
+from .private_files import read_private_bytes, write_private_bytes_posix
 from .state import LocalState, dpapi
 from .desktop_auth import ClientScope
 from .cimd_transport import CIMD_TIMEOUT_SECONDS, fetch_cimd_document, parse_cimd_url
@@ -120,26 +121,36 @@ def default_user_data_dir() -> Path:
 
 def default_oauth_clients_path() -> Path:
     """Return a fixed absolute path for persisted DCR client registrations."""
-    return (default_user_data_dir() / "oauth-clients.json").resolve()
+    return default_user_data_dir() / "oauth-clients.json"
 
 
 def default_oauth_access_tokens_path() -> Path:
     """Return a fixed absolute path for persisted SHA-256 hashed access tokens."""
-    return (default_user_data_dir() / "oauth-access-tokens.json").resolve()
+    return default_user_data_dir() / "oauth-access-tokens.json"
 
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
     """Atomically write bytes to path using a temp file and os.replace."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.parent / f".{path.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     try:
-        with tmp.open("xb") as handle:
+        with os.fdopen(fd, "wb") as handle:
+            if os.name != "nt":
+                os.fchmod(handle.fileno(), 0o600)
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def _write_oauth_private_bytes(path: Path, data: bytes) -> None:
+    if os.name != "nt":
+        write_private_bytes_posix(path, data, replace=True)
+    else:
+        _atomic_write_bytes(path, data)
 
 
 def _describe_uri_diff(expected: str, actual: str) -> str:
@@ -457,14 +468,14 @@ class OAuthServer:
         self.access_mode = access_mode
         self.persist_tokens = persist_tokens and state is not None
         self.persist_access_tokens = persist_access_tokens
-        self._clients_path = (clients_path or default_oauth_clients_path()).resolve()
+        self._clients_path = Path(os.path.abspath(clients_path or default_oauth_clients_path()))
         if access_tokens_path is not None:
-            self._access_tokens_path = access_tokens_path.resolve()
+            self._access_tokens_path = Path(os.path.abspath(access_tokens_path))
         elif clients_path is not None:
-            self._access_tokens_path = (self._clients_path.parent / "oauth-access-tokens.json").resolve()
+            self._access_tokens_path = self._clients_path.parent / "oauth-access-tokens.json"
         else:
             self._access_tokens_path = default_oauth_access_tokens_path()
-        self._refresh_tokens_path = refresh_tokens_path.resolve() if refresh_tokens_path is not None else None
+        self._refresh_tokens_path = Path(os.path.abspath(refresh_tokens_path)) if refresh_tokens_path is not None else None
         self.cimd_fetcher = cimd_fetcher or default_cimd_fetcher
         self.on_pending_code = on_pending_code
         self._stopped = False
@@ -1485,7 +1496,7 @@ class OAuthServer:
             ]
             payload = {"schema_version": 1, "clients": items}
             raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
-            _atomic_write_bytes(self._clients_path, raw)
+            _write_oauth_private_bytes(self._clients_path, raw)
             return True
         except OSError as exc:
             _logger.warning("[OAuth] 保存 DCR 客户端持久化文件失败 (%s): %s", self._clients_path, exc)
@@ -1498,11 +1509,11 @@ class OAuthServer:
         if self._clients_path == default_oauth_clients_path():
             local_app_data = os.environ.get("LOCALAPPDATA")
             base = Path(local_app_data) if local_app_data else (Path.home() / "AppData" / "Local")
-            legacy_global = (base / LEGACY_POLICY_DIR_NAME / "oauth-clients.json").resolve()
+            legacy_global = base / LEGACY_POLICY_DIR_NAME / "oauth-clients.json"
             if legacy_global.is_file() and legacy_global != self._clients_path:
                 sources.append(legacy_global)
             if self.state is not None:
-                legacy_state = (self.state.folder / "oauth-clients.json").resolve()
+                legacy_state = self.state.folder / "oauth-clients.json"
                 if legacy_state.is_file() and legacy_state != self._clients_path:
                     sources.append(legacy_state)
         if not sources:
@@ -1510,7 +1521,7 @@ class OAuthServer:
         migrated = False
         for src in sources:
             try:
-                data = json.loads(src.read_text(encoding="utf-8"))
+                data = json.loads(read_private_bytes(src).decode("utf-8"))
                 items = data.get("clients", []) if isinstance(data, dict) else []
                 if not isinstance(items, list):
                     continue
@@ -1610,7 +1621,7 @@ class OAuthServer:
             merged: OrderedDict[str, AccessTokenRecord] = OrderedDict()
             if self._access_tokens_path.is_file():
                 try:
-                    existing_data = json.loads(self._access_tokens_path.read_text(encoding="utf-8"))
+                    existing_data = json.loads(read_private_bytes(self._access_tokens_path).decode("utf-8"))
                     existing_items = existing_data.get("tokens", []) if isinstance(existing_data, dict) else []
                     if isinstance(existing_items, list):
                         for item in existing_items:
@@ -1646,7 +1657,7 @@ class OAuthServer:
             ]
             payload = {"schema_version": 1, "tokens": items}
             raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
-            _atomic_write_bytes(self._access_tokens_path, raw)
+            _write_oauth_private_bytes(self._access_tokens_path, raw)
         except OSError as exc:
             _logger.warning("[OAuth] 保存 access_token 哈希持久化文件失败 (%s): %s", self._access_tokens_path, exc)
 
@@ -1655,7 +1666,7 @@ class OAuthServer:
             return
         needs_prune = False
         try:
-            data = json.loads(self._access_tokens_path.read_text(encoding="utf-8"))
+            data = json.loads(read_private_bytes(self._access_tokens_path).decode("utf-8"))
             items = data.get("tokens", []) if isinstance(data, dict) else []
             if not isinstance(items, list):
                 return
@@ -1753,7 +1764,7 @@ class OAuthServer:
                 if rec.expires_at > now
             ]
             raw = json.dumps(items).encode("utf-8")
-            _atomic_write_bytes(path, dpapi(raw, protect=True))
+            _write_oauth_private_bytes(path, dpapi(raw, protect=True))
         except OSError:
             pass
 
@@ -1762,7 +1773,7 @@ class OAuthServer:
         if path is None or not path.is_file():
             return
         try:
-            items = json.loads(dpapi(path.read_bytes(), protect=False).decode("utf-8"))
+            items = json.loads(dpapi(read_private_bytes(path), protect=False).decode("utf-8"))
             now = time.time()
             for item in items:
                 # Legacy items predate the field and were safe-mode only.

@@ -1,0 +1,97 @@
+"""Synthetic-only checks for credential publishing and incomplete admin commands."""
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from starlette.applications import Starlette
+from open_computeruse.oauth import _atomic_write_bytes, _write_oauth_private_bytes
+from open_computeruse.private_files import create_private_bytes, read_private_bytes
+from open_computeruse.server import BearerGate
+from open_computeruse.state import LocalState
+
+
+class IncompleteAdminTests(unittest.IsolatedAsyncioTestCase):
+    async def test_disconnected_commands_never_commit(self):
+        calls = []
+        async def custom(action, body):
+            calls.append((action, body))
+            return 200, {"ok": True}
+        def public(url):
+            calls.append(("public", url))
+            return {"ok": True}
+        gate = BearerGate(Starlette(), Starlette(), "fixture-mcp", ["localhost:1234"], [], lambda *_: None,
+                          hub_local_token="fixture-admin", admin_custom_domain_handler=custom,
+                          admin_public_url_handler=public)
+        async def call(path, messages):
+            sent = []
+            messages = iter(messages)
+            async def receive(): return next(messages)
+            async def send(message): sent.append(message)
+            await gate({"type": "http", "method": "POST", "path": "/_hub/admin/" + path,
+                        "headers": [(b"host", b"localhost:1234"), (b"authorization", b"Bearer fixture-admin")],
+                        "client": ("127.0.0.1", 10), "query_string": b""}, receive, send)
+            return sent
+        for route in ("custom-domain/disable", "custom-domain/configure", "custom-domain/probe", "public-url"):
+            for partial in ([], [{"type": "http.request", "body": b"{}", "more_body": True}]):
+                self.assertEqual(await call(route, partial + [{"type": "http.disconnect"}]), [])
+                self.assertEqual(calls, [])
+        # A complete empty object still expresses disable/clear on these routes.
+        for route in ("custom-domain/disable", "public-url"):
+            sent = await call(route, [{"type": "http.request", "body": b"{}", "more_body": False}])
+            self.assertEqual(sent[0]["status"], 200)
+        self.assertEqual(calls, [("disable", {}), ("public", None)])
+
+
+class PrivateCredentialTests(unittest.TestCase):
+    def test_atomic_writer_asks_for_0600_at_creation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "synthetic-token.json"
+            actual = os.open
+            calls = []
+            def check(name, flags, mode=0o777, **kwargs):
+                if Path(name).parent == path.parent or str(name).startswith(f".{path.name}."):
+                    calls.append((flags, mode))
+                return actual(name, flags, mode, **kwargs)
+            with patch("open_computeruse.oauth.os.open", side_effect=check):
+                _atomic_write_bytes(path, b'{"fixture":true}')
+            self.assertEqual(path.read_bytes(), b'{"fixture":true}')
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][1], 0o600)
+            self.assertTrue(calls[0][0] & os.O_EXCL)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+    @unittest.skipIf(os.name == "nt", "requires native POSIX file permissions")
+    def test_native_posix_create_no_replace_and_refuse_unsafe_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture"
+            create_private_bytes(path, b"first")
+            create_private_bytes(path, b"second")
+            self.assertEqual(read_private_bytes(path), b"first")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            link = path.with_name("alias")
+            link.symlink_to(path)
+            with self.assertRaises(PermissionError): read_private_bytes(link)
+            link.unlink()
+            os.link(path, link)
+            with self.assertRaises(PermissionError): read_private_bytes(path)
+            link.unlink()
+            path.chmod(0o644)
+            with self.assertRaises(PermissionError): read_private_bytes(path)
+            state = LocalState(Path(directory))
+            token = state.provision_client_token("spark-web")
+            self.assertEqual(state.client_token("spark-web"), token)
+            state.client_token_path("spark-web").chmod(0o644)
+            self.assertIsNone(state.client_token("spark-web"))
+            with self.assertRaises(ValueError): state.provision_client_token("spark-web")
+            with self.assertRaises(PermissionError): _write_oauth_private_bytes(path, b"replacement")
+            self.assertEqual(path.read_bytes(), b"first")
+            insecure = Path(directory) / "insecure"
+            insecure.mkdir(mode=0o777)
+            insecure.chmod(0o777)
+            with self.assertRaises(PermissionError): create_private_bytes(insecure / "token", b"fixture")
+            alias = Path(directory) / "parent-link"
+            alias.symlink_to(insecure, target_is_directory=True)
+            with self.assertRaises(PermissionError): create_private_bytes(alias / "token", b"fixture")

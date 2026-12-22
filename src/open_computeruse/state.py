@@ -13,6 +13,7 @@ import tomllib
 from types import MappingProxyType
 
 from .phase_timing import PHASES
+from .private_files import create_private_bytes, read_private_bytes
 
 _AUDIT_DETAIL = re.compile(r"[a-z0-9.,\-_ ]{1,200}")
 TRANSPORT_TRACE_LINE_BYTES = 1024
@@ -83,6 +84,11 @@ class LocalState:
 
     def initialize(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
+        if os.name != "nt":
+            if not self.token_path.exists():
+                create_private_bytes(self.token_path, dpapi(secrets.token_urlsafe(32).encode("ascii"), protect=True))
+            self.token()  # Fail closed on unsafe existing credentials.
+            return
         if self.token_path.exists():
             return
         temporary = self.folder / f"token-{secrets.token_hex(8)}.tmp"
@@ -97,7 +103,7 @@ class LocalState:
             temporary.unlink(missing_ok=True)
 
     def token(self) -> str:
-        return dpapi(self.token_path.read_bytes(), protect=False).decode("ascii")
+        return dpapi(read_private_bytes(self.token_path), protect=False).decode("ascii")
 
     def client_token_path(self, client: str) -> Path:
         if client not in CLIENT_CREDENTIALS:
@@ -106,8 +112,7 @@ class LocalState:
 
     def client_token(self, client: str) -> str | None:
         try:
-            with self.client_token_path(client).open("rb") as source:
-                value = source.read(2049)
+            value = read_private_bytes(self.client_token_path(client), limit=2049)
             if not 1 <= len(value) <= 2048:
                 return None
             decoded = dpapi(value, protect=False).decode("ascii")
@@ -118,6 +123,13 @@ class LocalState:
     def provision_client_token(self, client: str) -> str:
         path = self.client_token_path(client)
         self.folder.mkdir(parents=True, exist_ok=True)
+        if os.name != "nt":
+            if not path.exists():
+                create_private_bytes(path, dpapi(secrets.token_urlsafe(32).encode("ascii"), protect=True))
+            value = self.client_token(client)
+            if value is None:
+                raise ValueError("Local MCP client credential cannot be read.")
+            return value
         if not path.exists():
             temporary = self.folder / f"credential-{secrets.token_hex(8)}.tmp"
             temporary.write_bytes(dpapi(secrets.token_urlsafe(32).encode("ascii"), protect=True))
