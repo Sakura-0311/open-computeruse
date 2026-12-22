@@ -78,7 +78,9 @@ namespace OpenComputerUseDesktop
         public static Task<string> ProbeAsync(string kind,string exe,string sha,CancellationToken cancellation)
         {return ProbeAsync(kind,exe,sha,null,null,cancellation);}
         public static Task<string> ProbeAsync(string kind,string exe,string sha,string nodeExe,string nodeSha,CancellationToken cancellation)
-        {return RunAsync(kind,exe,sha,nodeExe,nodeSha,null,null,cancellation,()=>true);}
+        {return ProbeAsync(kind,exe,sha,nodeExe,nodeSha,cancellation,()=>true);}
+        public static Task<string> ProbeAsync(string kind,string exe,string sha,string nodeExe,string nodeSha,CancellationToken cancellation,Func<bool> allowed)
+        {if(allowed==null)throw Bad("invalid route guard");return RunAsync(kind,exe,sha,nodeExe,nodeSha,null,null,cancellation,allowed);}
         public static Task<string> PlanAsync(string kind,string exe,string sha,string instructions,string prompt,CancellationToken cancellation,Func<bool> allowed)
         {return PlanAsync(kind,exe,sha,null,null,instructions,prompt,cancellation,allowed);}
         public static Task<string> PlanAsync(string kind,string exe,string sha,string nodeExe,string nodeSha,string instructions,string prompt,CancellationToken cancellation,Func<bool> allowed)

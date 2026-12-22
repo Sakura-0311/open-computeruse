@@ -560,7 +560,7 @@ namespace OpenComputerUseDesktop
                     try
                     {
                         if (!PlannerSettings.AcpLocalAllowed(settings) || !await Task.Run(() => settings.FullAcpValid(), linked.Token).ConfigureAwait(false)) throw new OperationCanceledException();
-                        await AcpAgentClient.ProbeAsync(settings.AcpKind, settings.AcpExecutable, settings.AcpSha, settings.AcpNodeExecutable, settings.AcpNodeSha, linked.Token).ConfigureAwait(false);
+                        await AcpAgentClient.ProbeAsync(settings.AcpKind, settings.AcpExecutable, settings.AcpSha, settings.AcpNodeExecutable, settings.AcpNodeSha, linked.Token, () => PlannerSettings.AcpLocalAllowed(settings)).ConfigureAwait(false);
                         linked.Token.ThrowIfCancellationRequested();
                         if (!PlannerSettings.AcpLocalAllowed(settings) || !settings.FullAcpValid()) throw new OperationCanceledException();
                         result.Ok = true; result.StatusCode = 200; result.MessageKey = "model_connection.acp_probe_ok";

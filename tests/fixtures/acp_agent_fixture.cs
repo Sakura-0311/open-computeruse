@@ -112,6 +112,10 @@ internal static class AcpFixture
             Check(!AcpAgentClient.ValidRoute("gemini",good,sha),"wrong provider filename accepted");
             Check(AcpAgentClient.Fingerprint(Path.Combine(Environment.SystemDirectory,"cmd.exe"))==null,"shell accepted");
             Check(AcpAgentClient.ProbeAsync("custom",good,sha,CancellationToken.None).GetAwaiter().GetResult()=="ACP protocol 1","probe");
+            bool deniedProbe=false;try{AcpAgentClient.ProbeAsync("custom",good,sha,null,null,CancellationToken.None,()=>false).GetAwaiter().GetResult();}catch{deniedProbe=true;}Check(deniedProbe,"revoked probe started");
+            int probeGate=1;using(var timer=new Timer(_=>Interlocked.Exchange(ref probeGate,0),null,100,Timeout.Infinite)){
+                bool denied=false;try{AcpAgentClient.ProbeAsync("custom",good,sha,null,null,CancellationToken.None,()=>Volatile.Read(ref probeGate)==1).GetAwaiter().GetResult();}catch{denied=true;}Check(denied,"in-flight probe returned after revoke");
+            }
             Check(Plan(good,CancellationToken.None,()=>true)=="hello world","stream output");Console.WriteLine("PASS native protocol, profile environment and text only");
             foreach(string scenario in new[]{"probe-before","probe-after","probe-both","probe-wrongbefore","probe-wrongafter","probe-toolbefore","probe-toolafter","probe-malformed","probe-textafter"}){
                 string f=at(scenario);bool passed=false;try{passed=AcpAgentClient.ProbeAsync("custom",f,AcpAgentClient.Fingerprint(f),CancellationToken.None).GetAwaiter().GetResult()=="ACP protocol 1";}catch{}
