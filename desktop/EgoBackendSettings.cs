@@ -5,6 +5,8 @@ using System.IO;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
@@ -112,6 +114,9 @@ namespace OpenComputerUseDesktop
         internal sealed class PreferenceConflictException : InvalidOperationException { }
 
         internal static void Save(string path, bool enabled, bool acknowledged, string expectedGeneration)
+        { SaveWithGuard(path, enabled, acknowledged, expectedGeneration, () => true); }
+
+        internal static void SaveWithGuard(string path, bool enabled, bool acknowledged, string expectedGeneration, Func<bool> stillCurrent)
         {
             if (String.IsNullOrWhiteSpace(path) || (enabled && !acknowledged)) throw new InvalidOperationException();
             var dir = Path.GetDirectoryName(path);
@@ -124,7 +129,7 @@ namespace OpenComputerUseDesktop
                 {
                     string liveGeneration;
                     Enabled(path, true, out liveGeneration);
-                    if (!String.Equals(expectedGeneration, liveGeneration, StringComparison.Ordinal))
+                    if (!stillCurrent() || !String.Equals(expectedGeneration, liveGeneration, StringComparison.Ordinal))
                         throw new PreferenceConflictException();
                 }
                 var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -150,6 +155,8 @@ namespace OpenComputerUseDesktop
         private string egoPreferenceGeneration;
         private long egoLastApplied;
         private bool egoStatusKnown;
+        private long egoMutationEpoch;
+        private int egoMutationPending;
         private LatestReadRefresh<EgoDisplaySnapshot> egoStatusRefresh;
         private sealed class EgoDisplaySnapshot
         {
@@ -193,7 +200,7 @@ namespace OpenComputerUseDesktop
 
         private void RefreshEgoBackend(bool force)
         {
-            if (!egoControlsReady || closing) return;
+            if (!egoControlsReady || closing || egoMutationPending != 0) return;
             var root = runtime.Root;
             var full = FullAccess;
             var key = (full ? "full:" : "safe:") + (root ?? "");
@@ -284,7 +291,7 @@ namespace OpenComputerUseDesktop
                 RefreshEgoBackend(true);
                 return;
             }
-            var confirmed = enable && EgoBackendPreference.DetectRuntime() == "available" &&
+            var confirmed = enable &&
                 MessageBox.Show(window, I18n.T("ego.warning"), I18n.T("ego.external"),
                     MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
             if (enable && !confirmed) { RefreshEgoBackend(true); return; }
@@ -295,30 +302,52 @@ namespace OpenComputerUseDesktop
                     !String.Equals(EgoBackendPreference.ResolvePath(root, full), path, StringComparison.Ordinal))
                     return;
                 if (enable && (egoStatusRefresh.Generation != generation || !egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency ||
-                    !String.Equals(preferenceGeneration, egoPreferenceGeneration, StringComparison.Ordinal) ||
-                    EgoBackendPreference.DetectRuntime() != "available"))
+                    !String.Equals(preferenceGeneration, egoPreferenceGeneration, StringComparison.Ordinal)))
                 {
                     egoFeedbackKey = "settings.reconfirm";
                     feedback.Text = I18n.T(egoFeedbackKey);
                     return;
                 }
                 if (egoStatusRefresh != null) egoStatusRefresh.Invalidate();
-                EgoBackendPreference.Save(path, enable, confirmed, preferenceGeneration);
-                egoFeedbackKey = EgoBackendPreference.Enabled(path) == enable ? (enable ? "ego.enabled_feedback" : "ego.disabled_feedback") : "ego.failed";
-                feedback.Text = I18n.T(egoFeedbackKey);
-            }
-            catch (EgoBackendPreference.PreferenceConflictException)
-            {
-                egoFeedbackKey = "settings.reconfirm";
-                feedback.Text = I18n.T(egoFeedbackKey);
+                var confirmedObservation = egoLastApplied;
+                var intent = Interlocked.Increment(ref egoMutationEpoch);
+                egoMutationPending++;
+                RenderUnknownEgo();
+                Task.Run(() =>
+                {
+                    string result;
+                    try
+                    {
+                        if (enable && (Interlocked.Read(ref egoMutationEpoch) != intent || EgoBackendPreference.DetectRuntime() != "available"))
+                            throw new EgoBackendPreference.PreferenceConflictException();
+                        EgoBackendPreference.SaveWithGuard(path, enable, confirmed, preferenceGeneration,
+                            () => Interlocked.Read(ref egoMutationEpoch) == intent &&
+                                Stopwatch.GetTimestamp() - confirmedObservation <= 5 * Stopwatch.Frequency);
+                        result = EgoBackendPreference.Enabled(path) == enable ? (enable ? "ego.enabled_feedback" : "ego.disabled_feedback") : "ego.failed";
+                    }
+                    catch (EgoBackendPreference.PreferenceConflictException) { result = "settings.reconfirm"; }
+                    catch (Exception) { result = "ego.failed"; }
+                    try { window.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        egoMutationPending--;
+                        if (closing || FullAccess != full || !String.Equals(runtime.Root, root, StringComparison.Ordinal)) return;
+                        if (Interlocked.Read(ref egoMutationEpoch) == intent)
+                        {
+                            egoFeedbackKey = result;
+                            Find<TextBlock>("EgoFeedback").Text = I18n.T(result);
+                        }
+                        if (egoMutationPending == 0) RefreshEgoBackend(true);
+                    })); }
+                    catch (InvalidOperationException) { }
+                });
             }
             catch (Exception error)
             {
                 if (!ApprovalScopeSettingsStore.IsSettingsError(error)) throw;
                 egoFeedbackKey = "ego.failed";
                 feedback.Text = I18n.T(egoFeedbackKey);
+                RefreshEgoBackend(true);
             }
-            finally { RefreshEgoBackend(true); }
         }
     }
 }

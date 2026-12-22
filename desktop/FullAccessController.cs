@@ -282,9 +282,10 @@ namespace OpenComputerUseDesktop
                 SetState(FullAccessMode.Faulted, "elevated");
                 return;
             }
-            if (PortInUse())
+            var launchPort = ProbePortListening();
+            if (launchPort != false)
             {
-                SetState(FullAccessMode.Faulted, "port-busy");
+                SetState(FullAccessMode.Faulted, launchPort == true ? "port-busy" : "port-unknown");
                 return;
             }
 

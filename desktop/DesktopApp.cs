@@ -665,6 +665,7 @@ namespace OpenComputerUseDesktop
                 connectorTimer.Stop();
                 coordinationTimer.Stop();
                 if (tokenStatusRefresh != null) tokenStatusRefresh.Dispose();
+                Interlocked.Increment(ref egoMutationEpoch);
                 if (egoStatusRefresh != null) egoStatusRefresh.Dispose();
                 oauthCountdownTimer.Stop();
                 CloseOAuthConsentWindow();
@@ -1017,7 +1018,7 @@ namespace OpenComputerUseDesktop
         {
             if (target == mode || closing)
                 return;
-            if (tabBusy)
+            if (tabBusy || egoMutationPending != 0)
             {
                 Find<TextBlock>("ModeStatus").Text = I18n.T("tabs.wait_settings");
                 Find<TextBlock>("ModeStatus").Foreground = AmberInk;
@@ -1051,6 +1052,7 @@ namespace OpenComputerUseDesktop
                 }
             }
             if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
+            Interlocked.Increment(ref egoMutationEpoch);
             if (egoStatusRefresh != null) egoStatusRefresh.Invalidate();
             tokenStatusKnown = false;
             egoStatusKnown = false;
@@ -1766,7 +1768,7 @@ namespace OpenComputerUseDesktop
             installLogButton.Visibility = Visibility.Collapsed;
             var state = fullAccess.Mode;
             var externalListener = state == FullAccessMode.Idle && fullAccess.IsPortListening;
-            var portUnknown = fullAccess.PortStatusApplicable && (state == FullAccessMode.Idle || state == FullAccessMode.Running) && !fullAccess.PortStatusKnown;
+            var portUnknown = fullAccess.PortStatusApplicable && (state == FullAccessMode.Idle || state == FullAccessMode.Faulted || state == FullAccessMode.Running) && !fullAccess.PortStatusKnown;
             bool localReady = (state == FullAccessMode.Running || externalListener) && fullAccess.PortStatusKnown && fullAccess.IsPortListening;
             if (state == FullAccessMode.Running)
             {
@@ -2273,6 +2275,7 @@ namespace OpenComputerUseDesktop
                 case "missing-config": return I18n.T("explain.full_missing_config");
                 case "elevated": return I18n.T("explain.full_elevated");
                 case "port-busy": return I18n.F("explain.full_port_busy", fullAccess.LocalAddress);
+                case "port-unknown": return I18n.T("state.checking");
                 case "start-failed": return I18n.T("explain.full_start_failed");
                 case "gates": return I18n.T("explain.full_gates");
                 case "emergency-hotkey-unavailable": return I18n.T("explain.full_emergency_hotkey");

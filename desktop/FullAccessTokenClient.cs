@@ -79,7 +79,7 @@ namespace OpenComputerUseDesktop
                 if (cipher.Length == 0) { if (strict) throw new InvalidDataException(); return res; }
                 plain = ProtectedData.Unprotect(cipher, null, DataProtectionScope.CurrentUser);
                 var dict = new JavaScriptSerializer().DeserializeObject(Encoding.UTF8.GetString(plain)) as Dictionary<string, object>;
-                if (strict && dict == null) throw new InvalidDataException();
+                if (strict && (dict == null || !dict.ContainsKey("local_http") || !dict.ContainsKey("public_tunnel"))) throw new InvalidDataException();
                 if (dict != null)
                 {
                     object lv, pv;
@@ -229,7 +229,20 @@ namespace OpenComputerUseDesktop
                 if (!firstIssue) ValidateReadSnapshot(meta, secrets);
                 // A refresh after an uncertain request is read-only, including token creation.
                 if (!ensure) return ParseSnapshot(meta, secrets);
+                if (!firstIssue)
+                {
+                    foreach (var scope in new[] { "local_http", "public_tunnel" })
+                    {
+                        var history = EnsureScopeMeta(meta, scope);
+                        if (!history.ContainsKey("created_at") || !history.ContainsKey("rotated_at") || !history.ContainsKey("revoked_at") ||
+                            Equals(history["active"], false) && history["revoked_at"] == null &&
+                            (history["created_at"] != null || history["rotated_at"] != null)) throw new InvalidDataException();
+                    }
+                }
                 bool changed = false;
+                object remoteGeneration;
+                if ((!meta.TryGetValue("remote_generation", out remoteGeneration) || remoteGeneration == null) && Equals(meta["remote_enabled"], false))
+                { meta["remote_generation"] = Guid.NewGuid().ToString("N"); changed = true; }
                 double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 foreach (string scope in new string[] { "local_http", "public_tunnel" })
                 {
@@ -348,7 +361,7 @@ namespace OpenComputerUseDesktop
             bool permanent = autoCloseHours == 0;
             if (enabled && permanent && !confirmPermanent)
                 throw new InvalidOperationException("Permanent remote access requires explicit confirmation.");
-            if (compare && !ValidRemoteGeneration(expectedGeneration)) throw new InvalidDataException();
+            if (compare && (expectedGeneration == null || !ValidRemoteGeneration(expectedGeneration))) throw new InvalidDataException();
             var fields = new Dictionary<string, object> { { "enabled", enabled }, { "auto_close_hours", autoCloseHours },
                 { "confirm_permanent", confirmPermanent } };
             if (compare) { fields["expected_generation"] = expectedGeneration; fields["expected_allowed"] = expectedAllowed; }
@@ -497,8 +510,10 @@ namespace OpenComputerUseDesktop
                 object entry, active;
                 if (!scopes.TryGetValue(scope, out entry)) throw new InvalidDataException();
                 var item = entry as Dictionary<string, object>;
+                var token = secrets[scope];
                 if (item == null || !item.TryGetValue("active", out active) || !(active is bool) ||
-                    (bool)active != !String.IsNullOrEmpty(secrets[scope])) throw new InvalidDataException();
+                    (bool)active != (token != null) || token != null && (token.Length < 24 ||
+                    !token.StartsWith(scope == "local_http" ? "gcu-fal." : "gcu-fap.", StringComparison.Ordinal))) throw new InvalidDataException();
             }
             ValidateRemoteSnapshot(meta);
             ParseSnapshot(meta, secrets);

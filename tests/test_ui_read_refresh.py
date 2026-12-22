@@ -184,8 +184,8 @@ class Fixture {
         self.assertIn("if (!TokenStatusFresh() && !explicitClose)", app)
         self.assertIn("remoteAccessSwitchToggle.IsEnabled = false", app)
         self.assertIn("egoStatusRefresh.Refresh(() =>", ego)
-        self.assertIn("EgoBackendPreference.Save(path, enable, confirmed, preferenceGeneration)", ego)
-        self.assertIn("EgoBackendPreference.DetectRuntime() == \"available\"", ego)
+        self.assertIn("EgoBackendPreference.SaveWithGuard(path, enable, confirmed, preferenceGeneration", ego)
+        self.assertIn("EgoBackendPreference.DetectRuntime() != \"available\"", ego)
         for locale in (ROOT / "desktop/locales").glob("*.json"):
             data = json.loads(locale.read_text(encoding="utf-8-sig"))
             self.assertTrue(data["tokens.status_unknown"])

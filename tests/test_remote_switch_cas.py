@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from open_computeruse.full_access_tokens import FullAccessTokenStore, RemoteSwitchConflict
+from open_computeruse.full_access_tokens import FullAccessTokenStore, RemoteSwitchConflict, TokenStorageError
 
 
 class RemoteSwitchCasTests(unittest.TestCase):
@@ -45,7 +45,7 @@ s.set_remote_switch(False)
                 with self.subTest(generation=generation, allowed=allowed), self.assertRaises(ValueError):
                     store.set_remote_switch(True, expected_generation=generation, expected_allowed=allowed)
             initial = store.set_remote_switch(True, auto_close_hours=1,
-                expected_generation=None, expected_allowed=False)
+                expected_generation=store.status()["remote_generation"], expected_allowed=False)
             now[0] += 3601
             with self.assertRaises(RemoteSwitchConflict):
                 store.set_remote_switch(True, auto_close_hours=1,
@@ -65,9 +65,34 @@ s.set_remote_switch(False)
                 with self.subTest(name=name):
                     corrupt = dict(data, **{name: bad})
                     meta.write_text(json.dumps(corrupt), encoding="utf-8")
-                    with self.assertRaises(RemoteSwitchConflict):
+                    with self.assertRaises((RemoteSwitchConflict, TokenStorageError)):
                         store.set_remote_switch(True, expected_generation=initial["remote_generation"], expected_allowed=False)
                     self.assertEqual(json.loads(meta.read_text(encoding="utf-8")), corrupt)
+
+    def test_corrupt_or_partial_pair_cannot_enable_or_reissue(self):
+        for damage in ("missing_secrets", "bad_secrets", "missing_meta", "missing_scope"):
+            with self.subTest(damage=damage), tempfile.TemporaryDirectory() as directory:
+                store = FullAccessTokenStore(Path(directory), use_os_keychain=False)
+                store.ensure_tokens()
+                initial = store.status()
+                if damage == "missing_secrets": store.secrets_path.unlink()
+                elif damage == "bad_secrets": store.secrets_path.write_bytes(b"invalid")
+                elif damage == "missing_meta": store.meta_path.unlink()
+                else:
+                    meta = json.loads(store.meta_path.read_text(encoding="utf-8"))
+                    del meta["scopes"]["public_tunnel"]
+                    store.meta_path.write_text(json.dumps(meta), encoding="utf-8")
+                with self.assertRaises(TokenStorageError):
+                    store.set_remote_switch(True, expected_generation=initial["remote_generation"], expected_allowed=False)
+                with self.assertRaises(TokenStorageError): store.ensure_tokens()
+
+    def test_initial_store_identity_is_distinct(self):
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            left = FullAccessTokenStore(Path(a), use_os_keychain=False)
+            right = FullAccessTokenStore(Path(b), use_os_keychain=False)
+            left.ensure_tokens(); right.ensure_tokens()
+            with self.assertRaises(RemoteSwitchConflict):
+                right.set_remote_switch(True, expected_generation=left.status()["remote_generation"], expected_allowed=False)
 
     def test_protocol_no_silent_downgrade(self):
         root = Path(__file__).resolve().parents[1]
@@ -97,8 +122,13 @@ class RemoteSwitchProtocolTests(unittest.IsolatedAsyncioTestCase):
                 await gate._http({"type": "http", "method": "POST", "path": "/_hub/admin/tokens/" + action,
                     "headers": headers, "client": ("127.0.0.1", 123), "query_string": b""}, receive, send)
                 return sent[0]["status"]
+            partial = iter([{"type": "http.request", "body": json.dumps({"enabled": True}).encode(), "more_body": True}, {"type": "http.disconnect"}])
+            async def partial_receive(): return next(partial)
+            async def ignore_send(message): pass
+            await gate._http({"type": "http", "method": "POST", "path": "/_hub/admin/tokens/remote-switch", "headers": [(b"host", b"localhost:1234"), (b"authorization", b"Bearer fixture-admin")], "client": ("127.0.0.1", 123), "query_string": b""}, partial_receive, ignore_send)
+            self.assertFalse(store.status()["remote_allowed"])
             self.assertEqual(await call("remote-switch-cas", {"enabled": True}), 400)
-            init = {"enabled": True, "expected_generation": None, "expected_allowed": False}
+            init = {"enabled": True, "expected_generation": store.status()["remote_generation"], "expected_allowed": False}
             self.assertIn(await call("remote-switch-cas", init, credential="wrong"), (401, 403))
             self.assertIn(await call("remote-switch-cas", init, forwarded=True), (401, 403))
             self.assertEqual(await call("remote-switch-cas", init), 200)

@@ -875,7 +875,7 @@ class BearerGate:
                 while True:
                     event = await receive()
                     if event["type"] != "http.request":
-                        break
+                        return  # incomplete body/disconnect never performs a mutation
                     b = event.get("body", b"")
                     total_tok += len(b)
                     if total_tok > 4096:

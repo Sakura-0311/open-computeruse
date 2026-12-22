@@ -669,6 +669,52 @@ class FullAccessTokenStore:
                 self._meta["scopes"][scope]["active"] = bool(tok)
                 self._meta["scopes"][scope]["preview"] = _mask_token(tok) if tok else ""
 
+    def _strict_file_pair(self):
+        """Validate the actual durable pair, before the lenient reload can normalize it."""
+        try:
+            meta = json.loads(self.meta_path.read_text(encoding="utf-8"))
+            blob = self.secrets_path.read_bytes()
+            tokens = json.loads(_unprotect_secret_bytes(blob).decode("utf-8"))
+            if (not isinstance(meta, dict) or type(meta.get("schema_version")) is not int
+                    or meta["schema_version"] != 1 or not isinstance(tokens, dict)
+                    or not isinstance(meta.get("scopes"), dict)):
+                raise TokenStorageError()
+            generation = meta.get("remote_generation")
+            hours = meta.get("auto_close_hours")
+            if (type(meta.get("remote_enabled")) is not bool or type(hours) not in (int, float)
+                    or not math.isfinite(hours) or not 0 <= hours <= MAX_AUTO_CLOSE_HOURS
+                    or generation is not None and (not isinstance(generation, str) or not re.fullmatch(r"[0-9a-f]{32}", generation))
+                    or meta["remote_enabled"] and generation is None):
+                raise TokenStorageError()
+            expiry = meta.get("remote_expires_at")
+            if expiry is not None and (type(expiry) not in (int, float) or not math.isfinite(expiry)
+                    or not 0 <= expiry <= 253402300799):
+                raise TokenStorageError()
+            if meta["remote_enabled"] and not (hours == 0 and meta.get("remote_auto_close_mode") == "permanent"
+                    and meta.get("remote_permanent_confirmed") is True and expiry is None
+                    or hours > 0 and meta.get("remote_auto_close_mode") == "timed" and expiry is not None):
+                raise TokenStorageError()
+            for scope in VALID_TOKEN_SCOPES:
+                entry = meta["scopes"].get(scope)
+                token = tokens[scope]
+                if (not isinstance(entry, dict) or type(entry.get("active")) is not bool
+                        or token is not None and (not isinstance(token, str) or not token.startswith(TOKEN_PREFIX[scope]) or len(token) < 24)
+                        or entry["active"] != (token is not None)):
+                    raise TokenStorageError()
+            return meta
+        except Exception as exc:
+            raise TokenStorageError() from exc
+
+    @staticmethod
+    def _missing_file(path):
+        try:
+            path.stat()
+            return False
+        except FileNotFoundError:
+            return True
+        except OSError as exc:
+            raise TokenStorageError() from exc
+
     def ensure_tokens(self) -> dict[str, str]:
         """Generate scoped long-lived tokens once (if never issued yet, not after explicit revoke)."""
         with self._lock, self._disk_lock():
@@ -684,7 +730,19 @@ class FullAccessTokenStore:
                 if targets:
                     self._keychain_transaction("issue", targets, now)
                 return {scope: tok for scope, tok in self._tokens.items() if tok}
+            first_issue = self._missing_file(self.meta_path) and self._missing_file(self.secrets_path)
+            if not first_issue:
+                durable = self._strict_file_pair()
+                for scope in VALID_TOKEN_SCOPES:
+                    history = durable["scopes"][scope]
+                    if any(key not in history for key in ("created_at", "rotated_at", "revoked_at")):
+                        raise TokenStorageError()
+                    if not history["active"] and history["revoked_at"] is None and (history["created_at"] is not None or history["rotated_at"] is not None):
+                        raise TokenStorageError()
             changed = False
+            if self._meta.get("remote_generation") is None and self._meta.get("remote_enabled") is False:
+                self._meta["remote_generation"] = secrets.token_hex(16)
+                changed = True
             for scope in VALID_TOKEN_SCOPES:
                 smeta = self._meta["scopes"][scope]
                 if not self._tokens.get(scope) and smeta.get("revoked_at") is None:
@@ -771,13 +829,15 @@ class FullAccessTokenStore:
             if enabled and (expected_generation is not _NO_REMOTE_EXPECTATION or
                             expected_allowed is not _NO_REMOTE_EXPECTATION):
                 if (type(expected_allowed) is not bool or
-                        not (expected_generation is None or isinstance(expected_generation, str)
+                        not (isinstance(expected_generation, str)
                              and re.fullmatch(r"[0-9a-f]{32}", expected_generation))):
                     raise ValueError("invalid_remote_expectation")
                 # _read_meta is intentionally lenient for legacy callers. A CAS
                 # must not mistake corrupt/missing storage for an initial null epoch.
                 try:
-                    raw_meta = json.loads(self.meta_path.read_text(encoding="utf-8"))
+                    if self._native_storage:
+                        raise TokenStorageError()  # Windows file-pair CAS only; no claim for Keychain
+                    raw_meta = self._strict_file_pair()
                     if (not isinstance(raw_meta, dict) or type(raw_meta.get("schema_version")) is not int
                             or raw_meta["schema_version"] != 1
                             or type(raw_meta.get("remote_enabled")) is not bool

@@ -13,6 +13,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Threading;
 using OpenComputerUseDesktop;
 class Fixture {
@@ -72,6 +73,17 @@ class Fixture {
         ui=Dispatcher.CurrentDispatcher;
         var timer=new DispatcherTimer(DispatcherPriority.Normal){Interval=TimeSpan.FromMilliseconds(20)};
         timer.Tick+=(s,e)=>ticks++;timer.Start();
+        int startTicks=ticks;
+        Task waiting;
+        using(var held=new FileStream(pref+".lock",FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.ReadWrite)){
+          held.Lock(0,1);
+          waiting=Task.Run(()=>save.Invoke(null,new object[]{pref,false,false,"ignored"}));
+          Pump(()=>ticks-startTicks>=10,1000);
+          Check(!waiting.IsCompleted,"contended preference lock bypassed");
+          held.Unlock(0,1);
+        }
+        Pump(()=>waiting.IsCompleted,2000);Check(!waiting.IsFaulted,"contended disable failed");
+        Console.WriteLine("PASS preference contention dispatcher pulses="+(ticks-startTicks));
         var gate=new LatestReadRefresh<bool?>(a=>ui.BeginInvoke(DispatcherPriority.Background,a),TimeSpan.FromSeconds(2));
         owner=new object();mode=Mode("Launching");var first=owner;
         var watch=Stopwatch.StartNew();Request(gate,true);
@@ -105,7 +117,7 @@ class PortProbeTests(unittest.TestCase):
         start = code.split("internal void Start()", 1)[1].split("private void Sample", 1)[0]
         sample = code.split("private void Sample()", 1)[1].split("private int SafeExitCode", 1)[0]
         apply = code.split("private void ApplyPortObservation", 1)[1].split("private static bool Elevated", 1)[0]
-        self.assertIn("if (PortInUse())", start)
+        self.assertIn("if (launchPort != false)", start)
         self.assertIn("GetActiveTcpListeners()", code)
         self.assertNotIn("PortInUse()", sample)
         self.assertIn("RefreshPortListeningAsync()", sample)
@@ -139,4 +151,5 @@ class PortProbeTests(unittest.TestCase):
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             self.assertIn("PASS port lifecycle",result.stdout)
             self.assertIn("PASS Ego cross-process CAS",result.stdout)
+            self.assertIn("PASS preference contention dispatcher pulses",result.stdout)
             print(result.stdout.strip())
