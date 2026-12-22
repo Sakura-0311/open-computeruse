@@ -15,6 +15,7 @@ import secrets
 import stat
 
 from .input_devices import ActionRejected
+from .remote_commit import remote_commit_guard
 from .local_tools import _close_file, _drive_type, _open_delete, _set_file_info, _verify_opened_path
 from .windows import _kernel, _winapi
 
@@ -189,7 +190,7 @@ class FullAccessFiles:
             raise ActionRejected("The path is outside the configured data scope.", code="FILE_PATH_DENIED")
         return path
 
-    def run(self, operation: str, value: str, destination: str | None, text: str | None, check, confirm, *, expected_before=None) -> dict:
+    def run(self, operation: str, value: str, destination: str | None, text: str | None, check, confirm, *, expected_before=None, commit_guard=None) -> dict:
         check()
         if (operation not in {"list", "read", "write", "mkdir", "move", "delete"}
                 or (text is not None) != (operation == "write")
@@ -226,12 +227,17 @@ class FullAccessFiles:
                 if info.st_size > TEXT_BYTES:
                     raise ActionRejected("The text file exceeds 256 KiB.", code="FILE_SIZE_LIMIT")
                 return {"kind": "text", "size": len(data), "text": content}
+        guard = commit_guard or remote_commit_guard
         if operation == "write":
-            return self._write(path, text, check, expected_before=expected_before) if expected_before is not None else self._write(path, text, check)
+            options = {} if expected_before is None else {"expected_before": expected_before}
+            if commit_guard is not None:
+                options["commit_guard"] = commit_guard
+            return self._write(path, text, check, **options)
         if operation == "mkdir":
             with self._directories(path.parent):
                 check()
-                path.mkdir()
+                with guard():
+                    path.mkdir()
             return {"created": True}
         if operation == "move":
             target = self._path(destination, change_tree=True)
@@ -242,11 +248,12 @@ class FullAccessFiles:
                 if info.st_dev != volume.st_dev:
                     raise ActionRejected("Move requires paths on the same local volume.", code="FILE_PATH_DENIED")
                 check()
-                _rename(handle, target)
+                with guard():
+                    _rename(handle, target)
             return {"moved": True}
-        return self._delete(path, check, confirm)
+        return self._delete(path, check, confirm, commit_guard=guard)
 
-    def _write(self, path: Path, text: str, check, *, expected_before=None) -> dict:
+    def _write(self, path: Path, text: str, check, *, expected_before=None, commit_guard=None) -> dict:
         data = text.encode("utf-8")
         if len(data) > TEXT_BYTES:
             raise ActionRejected("The text exceeds 256 KiB.", code="FILE_SIZE_LIMIT")
@@ -270,10 +277,10 @@ class FullAccessFiles:
                     staged.flush()
                     if not _flush(handle):
                         raise ct.WinError(ct.get_last_error())
-                if expected_before is None:
-                    self._publish(temporary, staged_id, data, path, original, check)
-                else:
-                    self._publish(temporary, staged_id, data, path, original, check, expected_before=expected_before)
+                options = {} if expected_before is None else {"expected_before": expected_before}
+                if commit_guard is not None:
+                    options["commit_guard"] = commit_guard
+                self._publish(temporary, staged_id, data, path, original, check, **options)
                 staged_id = None
             finally:
                 if staged_id is not None:
@@ -281,8 +288,9 @@ class FullAccessFiles:
         return {"bytes": len(data)}
 
     @staticmethod
-    def _publish(temporary: Path, staged_id: tuple, data: bytes, path: Path, original, check, *, expected_before=None) -> None:
-        with _open(temporary, _READ) as (_, source, staged):
+    def _publish(temporary: Path, staged_id: tuple, data: bytes, path: Path, original, check, *, expected_before=None, commit_guard=None) -> None:
+        with ExitStack() as pins:
+            _, source, staged = pins.enter_context(_open(temporary, _READ))
             # The write timestamp may change when the writer closes on FAT.
             if ((staged.st_dev, staged.st_ino) != staged_id or staged.st_size != len(data)
                     or source.read(len(data)) != data):
@@ -290,32 +298,39 @@ class FullAccessFiles:
             flags = _MOVEFILE_WRITE_THROUGH
             check()
             if original is not None:
-                with _open(path, _READ) as (_, target, info):
-                    if _fingerprint(original) != _fingerprint(info):
-                        raise ActionRejected("The overwrite target changed before verification.", code="FILE_PATH_DENIED")
-                    current = target.read(TEXT_BYTES + 1)
-                    if info.st_size > TEXT_BYTES or _text(current, path) is None:
-                        raise ActionRejected("The existing file is not bounded UTF-8 text.", code="FILE_BINARY_DENIED")
-                    if expected_before is not None and (
-                        _fingerprint(info), sha256(current).hexdigest()
-                    ) != expected_before:
-                        raise ActionRejected("The edit target content changed since the recovery snapshot.", code="FILE_PATH_DENIED")
-                    check()
+                _, target, info = pins.enter_context(_open(path, _READ))
+                if _fingerprint(original) != _fingerprint(info):
+                    raise ActionRejected("The overwrite target changed before verification.", code="FILE_PATH_DENIED")
+                current = target.read(TEXT_BYTES + 1)
+                if info.st_size > TEXT_BYTES or _text(current, path) is None:
+                    raise ActionRejected("The existing file is not bounded UTF-8 text.", code="FILE_BINARY_DENIED")
+                if expected_before is not None and (
+                    _fingerprint(info), sha256(current).hexdigest()
+                ) != expected_before:
+                    raise ActionRejected("The edit target content changed since the recovery snapshot.", code="FILE_PATH_DENIED")
+                check()
                 flags |= _MOVEFILE_REPLACE_EXISTING
-        # Close both file handles for portable rename. The directory chain
-        # remains pinned, and no callback runs before this path-based operation.
-        if not _move_file(str(temporary), str(path), flags):
-            raise ct.WinError(ct.get_last_error())
+            # Enter the guard while both verified handles remain pinned. Close
+            # only inside it, immediately before portable rename. No approval,
+            # callback or prolonged IO may occur after the pins are released.
+            with (commit_guard or remote_commit_guard)():
+                pins.close()
+                if not _move_file(str(temporary), str(path), flags):
+                    raise ct.WinError(ct.get_last_error())
 
-    def _delete(self, path: Path, check, confirm) -> dict:
-        with (self._directories(path.parent),
-              _open(path, _DELETE | _ATTRIBUTES, directory=True) as (handle, _, info)):
+    def _delete(self, path: Path, check, confirm, *, commit_guard=None) -> dict:
+        with self._directories(path.parent), ExitStack() as target_pin:
+            handle, _, info = target_pin.enter_context(_open(path, _DELETE | _ATTRIBUTES, directory=True))
             check()
             started = confirm(path, "空目录" if stat.S_ISDIR(info.st_mode) else "文件")
             check()
             if not started:
                 raise ActionRejected("The local deletion confirmation expired.", code="FILE_DELETE_EXPIRED")
-            _mark_deleted(handle)
+            # Windows delete disposition takes effect when the handle closes.
+            # Keep the original admission through both mark and close.
+            with (commit_guard or remote_commit_guard)():
+                _mark_deleted(handle)
+                target_pin.close()
         return {"deleted": True}
 
 

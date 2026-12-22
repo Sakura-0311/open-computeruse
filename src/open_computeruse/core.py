@@ -1411,7 +1411,9 @@ class Controls:
             self.desktop._authorize_scope("file_read" if reading else "file_write", operation, path,
                                           destination or operation, session=task, boundary=boundary,
                                           risk="L1" if reading else "L2")
-        return self.full_files.run(operation, path, destination, text, lambda: self._check_full_task(task), confirm_delete)
+        principal = self.desktop.transport
+        return self.full_files.run(operation, path, destination, text, lambda: self._check_full_task(task), confirm_delete,
+                                   commit_guard=lambda: self.remote_epoch_commit_guard(principal))
 
     def browser_url(self, lease: str, url: str) -> dict[str, Any]:
         from .browser import browser_origin

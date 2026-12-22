@@ -803,25 +803,29 @@ class GeminiSubagentManager:
                                 stream.write(before)
                                 stream.flush()
                                 os.fsync(stream.fileno())
-                            with _open(target, _READ) as (_, stream, _):
+                            with ExitStack() as target_pin:
+                                _, stream, _ = target_pin.enter_context(_open(target, _READ))
                                 if _sha256_bytes(stream.read()) != after:
                                     raise ValueError("Rollback target changed during rollback.")
                                 if verify_owner is not None:
                                     verify_owner()
-                            with remote_commit_guard():
-                                os.replace(tmp, target)
+                                with remote_commit_guard():
+                                    target_pin.close()
+                                    os.replace(tmp, target)
                         finally:
                             tmp.unlink(missing_ok=True)
                         restored.append(str(target))
                     else:
                         try:
-                            with _open(target, _READ | _DELETE) as (handle, stream, _):
+                            with ExitStack() as target_pin:
+                                handle, stream, _ = target_pin.enter_context(_open(target, _READ | _DELETE))
                                 if _sha256_bytes(stream.read()) != after:
                                     raise ValueError("Rollback target changed during rollback.")
                                 if verify_owner is not None:
                                     verify_owner()
                                 with remote_commit_guard():
                                     _mark_deleted(handle)
+                                    target_pin.close()
                         except FileNotFoundError:
                             continue
                         deleted.append(str(target))
