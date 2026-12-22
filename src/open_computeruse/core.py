@@ -4,7 +4,7 @@ import asyncio
 from contextvars import copy_context
 import base64
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
 from hashlib import sha256
@@ -241,6 +241,28 @@ class Controls:
 
     def _private_worker_window(self, pid: int) -> bool:
         return self._worker_job.contains(pid) or bool(self.shell and self.shell.contains(pid))
+
+    @contextmanager
+    def remote_epoch_commit_guard(self, principal: DesktopTransport):
+        """Resource lock -> token-store lock; callers verify credentials before entry.
+
+        Covers only a short local mutation/commit. Do not acquire another
+        store/coordination/OAuth lock, wait for approval, or perform network IO
+        inside it. Local/safe/stdio callers retain their existing behavior.
+        """
+        if not isinstance(principal, ClientScope) or not principal.label.endswith("public_tunnel"):
+            yield
+            return
+        from .full_access_tokens import TokenStorageError
+        if self.full_access_tokens is None or self.stopped.is_set():
+            raise RemoteEpochRevoked("Public full-access admission was revoked or expired.")
+        try:
+            with self.full_access_tokens.remote_epoch_commit_guard(principal.remote_epoch):
+                if self.stopped.is_set():
+                    raise RemoteEpochRevoked("Public full-access admission was revoked or expired.")
+                yield
+        except TokenStorageError as error:
+            raise RemoteEpochRevoked("Remote admission cannot be verified.") from error
 
     def verify_client(self, client: ClientScope) -> None:
         from .full_access_tokens import TokenStorageError

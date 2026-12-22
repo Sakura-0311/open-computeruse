@@ -19,7 +19,7 @@ import threading
 import time
 from typing import Any, Callable, Literal
 
-from .desktop_auth import ClientScope
+from .desktop_auth import ClientScope, RemoteEpochRevoked
 from .oauth import _atomic_write_bytes
 from .state import dpapi
 from .macos_keychain import KeychainUnavailable, native_keychain
@@ -1063,6 +1063,20 @@ class FullAccessTokenStore:
             if self._emergency_closed.is_set() or not isinstance(expected, str) or expected != current:
                 return False, "remote_access_epoch_changed"
             return True, ""
+
+    @contextmanager
+    def remote_epoch_commit_guard(self, expected: str | None):
+        """Serialize a bounded local commit with switch changes.
+
+        Caller owns its resource/transaction lock first. Never call other
+        stores, OAuth, user interaction or network while this guard is held.
+        """
+        if self._emergency_closed.is_set():
+            raise RemoteEpochRevoked("Public full-access admission was revoked or expired.")
+        with self._locked_store():
+            if not self.validate_remote_epoch(expected)[0]:
+                raise RemoteEpochRevoked("Public full-access admission was revoked or expired.")
+            yield
 
     @staticmethod
     def _principal(scope: TokenScope, credential: str, instance: str | None, remote_epoch: str | None = None) -> ClientScope:
