@@ -42,6 +42,7 @@ namespace OpenComputerUseDesktop
         private bool everListened;
         private bool exitCleanupPending;
         private bool restartBlocked;
+        private volatile bool stopUnconfirmed;
         private bool tunnelSupervisorAttempted;
         private bool tunnelRestartPending;
         private int tunnelRestartGeneration;
@@ -359,6 +360,7 @@ namespace OpenComputerUseDesktop
             }
 
             stopRequested = false;
+            stopUnconfirmed = false;
             everListened = false;
             tunnelSupervisorAttempted = false;
             tunnelRestartPending = false;
@@ -394,7 +396,8 @@ namespace OpenComputerUseDesktop
             if (exited)
             {
                 var code = SafeExitCode();
-                if (code == 25 || code == 26) restartBlocked = true;
+                if (code == 25 || code == 26 || stopUnconfirmed || (stopRequested && code != 0))
+                    restartBlocked = true;
                 current = null;
                 InvalidatePortObservation();
                 poll.Stop();
@@ -757,11 +760,11 @@ namespace OpenComputerUseDesktop
             return Task.Run(() => RequestStop(process));
         }
 
-        private static void RequestStop(Process process)
+        private void RequestStop(Process process)
         {
             var pid = 0;
             try { pid = process.Id; }
-            catch (InvalidOperationException) { return; }
+            catch (InvalidOperationException) { stopUnconfirmed = true; return; }
 
             // Ctrl+C lets the backend unwind its own shutdown path (hotkey release and
             // worker teardown) instead of being terminated mid-flight.
@@ -782,10 +785,15 @@ namespace OpenComputerUseDesktop
             try
             {
                 if (!process.WaitForExit(StopTimeoutMilliseconds))
+                {
+                    // Mark the outcome before attempting forced cleanup, so the
+                    // polling thread cannot mistake the resulting exit for a clean stop.
+                    stopUnconfirmed = true;
                     KillTree(pid);
+                }
             }
-            catch (InvalidOperationException) { }
-            catch (System.ComponentModel.Win32Exception) { }
+            catch (InvalidOperationException) { stopUnconfirmed = true; }
+            catch (System.ComponentModel.Win32Exception) { stopUnconfirmed = true; }
         }
 
         private static void KillTree(int pid)

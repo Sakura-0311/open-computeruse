@@ -31,7 +31,10 @@ class DefensiveReleaseGuards(unittest.TestCase):
 
     def test_full_controller_keeps_fault_and_receives_exit(self):
         text = source("FullAccessController.cs")
-        self.assertIn("if (code == 25 || code == 26) restartBlocked = true;", text)
+        self.assertIn("code == 25 || code == 26 || stopUnconfirmed || (stopRequested && code != 0)", text)
+        self.assertIn("private volatile bool stopUnconfirmed;", text)
+        stop = text.split("private void RequestStop(", 1)[1].split("private static void KillTree(", 1)[0]
+        self.assertLess(stop.index("stopUnconfirmed = true;", stop.index("WaitForExit")), stop.index("KillTree(pid);"))
         self.assertIn("requested && !restartBlocked ? FullAccessMode.Idle", text)
         self.assertIn("return !restartBlocked && endpoint", text)
         self.assertIn("code != 25 && code != 26", source("FullAccessShim.cs"))
