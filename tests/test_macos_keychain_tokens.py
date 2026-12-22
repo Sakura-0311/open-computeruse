@@ -50,6 +50,35 @@ class MacOSTokenStorageTests(unittest.TestCase):
     def store(self, **kwargs):
         return FullAccessTokenStore(self.state, audit_fn=lambda *a, **k: self.audit.append((a,k)), **kwargs)
 
+    def test_explicit_recovery_marker_blocks_native_issue_and_scoped_auth(self):
+        a = self.store()
+        tokens = a.ensure_tokens()
+        a.set_remote_switch(True, auto_close_hours=8)
+        principals = {scope: a.authenticate(("Bearer "+token).encode(), scope, instance="fixture")[0]
+                      for scope, token in tokens.items()}
+        raw = json.loads(a.meta_path.read_text(encoding="utf-8"))
+        raw["credential_recovery_required"] = True
+        a.meta_path.write_text(json.dumps(raw), encoding="utf-8")
+        b = self.store()
+        writes = self.fake.writes
+        for store in (a, b):
+            with self.assertRaises(TokenStorageError):
+                store.ensure_tokens()
+            self.assertFalse(store.status()["remote_allowed"])
+            for scope, token in tokens.items():
+                self.assertIsNone(store.get_token(scope))
+                self.assertFalse(store.validate_principal(principals[scope], instance="fixture"))
+                for ingress in tokens:
+                    self.assertEqual(store.authenticate(("Bearer "+token).encode(), ingress),
+                                     (None, "token_storage_unavailable"))
+        self.assertEqual(self.fake.writes, writes)
+        b.set_remote_switch(False)
+        b.revoke("both")
+        c = self.store()
+        self.assertTrue(c.status()["credential_recovery_required"])
+        with self.assertRaises(TokenStorageError):
+            c.ensure_tokens()
+
     def test_fresh_issue_rotate_restart_domain_isolation_and_no_plaintext(self):
         a = self.store()
         first = a.ensure_tokens()

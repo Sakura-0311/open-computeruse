@@ -104,6 +104,125 @@ class FullAccessTokenStoreTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("full_access_remote_switch", events)
             self.assertIn("full_access_remote_auto_closed", events)
 
+    def test_recovery_veto_both_scoped_credentials_and_preexisting_principals(self):
+        for damage in ("marker", "unknown-marker", "missing-meta", "corrupt-meta"):
+            with self.subTest(damage=damage), TemporaryDirectory() as tmp:
+                state = Path(tmp)
+                store = FullAccessTokenStore(state, use_os_keychain=False)
+                tokens = store.ensure_tokens()
+                store.set_remote_switch(True, auto_close_hours=8)
+                bearers = {scope: ("Bearer " + token).encode() for scope, token in tokens.items()}
+                principals = {scope: store.authenticate(bearer, scope, instance="fixture")[0]
+                              for scope, bearer in bearers.items()}
+                self.assertTrue(all(principals.values()))
+                if damage == "missing-meta":
+                    store.meta_path.unlink()
+                elif damage == "corrupt-meta":
+                    store.meta_path.write_bytes(b"{invalid\xff")
+                else:
+                    raw = json.loads(store.meta_path.read_text(encoding="utf-8"))
+                    raw["credential_recovery_required"] = True if damage == "marker" else "unknown"
+                    store.meta_path.write_text(json.dumps(raw), encoding="utf-8")
+                fresh = FullAccessTokenStore(state, use_os_keychain=False)
+                for reader in (store, fresh):
+                    snapshot = reader.status()
+                    self.assertTrue(snapshot["credential_recovery_required"])
+                    self.assertFalse(snapshot["remote_allowed"])
+                    # Actual raw tokens may remain stored for explicit revocation;
+                    # the status history is not an authorization decision.
+                    self.assertTrue(all(snapshot["scopes"][scope]["active"] for scope in tokens))
+                    for scope in tokens:
+                        self.assertIsNone(reader.get_token(scope))
+                        self.assertFalse(reader.validate_principal(principals[scope], instance="fixture"))
+                        for ingress in tokens:
+                            self.assertEqual(reader.authenticate(bearers[scope], ingress, instance="fixture"),
+                                             (None, "token_storage_unavailable"))
+                    self.assertEqual(reader.authenticate(b"Bearer unrelated-legacy-or-oauth", "local_http"), (None, None))
+                    with self.assertRaises(TokenStorageError):
+                        reader.ensure_tokens()
+                # A separately started process sees the same veto, not a stale cache.
+                check = '''
+import json, sys
+from pathlib import Path
+from open_computeruse.full_access_tokens import FullAccessTokenStore
+from open_computeruse.desktop_auth import ClientScope
+s = FullAccessTokenStore(Path(sys.argv[1]), use_os_keychain=False)
+for scope, row in json.load(sys.stdin).items():
+    p = ClientScope(row["label"], row["generation"], "fixture")
+    assert s.get_token(scope) is None
+    assert not s.validate_principal(p, instance="fixture")
+    for ingress in ("local_http", "public_tunnel"):
+        assert s.authenticate(("Bearer "+row["token"]).encode(), ingress)[1] == "token_storage_unavailable"
+'''
+                import sys
+                data = {scope: {"label": principal.label, "generation": principal.generation,
+                                "token": tokens[scope]} for scope, principal in principals.items()}
+                child = subprocess.run([sys.executable, "-B", "-c", check, tmp], input=json.dumps(data),
+                                       text=True, capture_output=True, timeout=10)
+                self.assertEqual(child.returncode, 0, child.stderr)
+                fresh.set_remote_switch(False)
+                fresh.revoke("both")
+                reopened = FullAccessTokenStore(state, use_os_keychain=False)
+                self.assertTrue(reopened.status()["credential_recovery_required"])
+                self.assertFalse(reopened.status()["remote_allowed"])
+                self.assertTrue(all(not row["active"] for row in reopened.status()["scopes"].values()))
+                with self.assertRaises(TokenStorageError):
+                    reopened.ensure_tokens()
+
+    async def test_recovery_scoped_http_no_fallback_and_pre_dispatch(self):
+        from starlette.applications import Starlette
+        from starlette.responses import Response
+        from unittest.mock import MagicMock
+        with TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            store = FullAccessTokenStore(state, use_os_keychain=False)
+            tokens = store.ensure_tokens()
+            activation = FullAccess.issue()
+            old = store.authenticate(("Bearer "+tokens["local_http"]).encode(), "local_http",
+                                     instance=activation.instance)[0]
+            gate = BearerGate(Starlette(), Starlette(), "synthetic", ["localhost:1234"], [],
+                              lambda *_: None, full_access=activation, full_access_tokens=store)
+            seen = []
+            async def app(scope, receive, send):
+                seen.append(scope)
+                await Response(status_code=204)(scope, receive, send)
+            gate.app = gate.google_app = app
+            raw = json.loads(store.meta_path.read_text(encoding="utf-8"))
+            raw["credential_recovery_required"] = True
+            store.meta_path.write_text(json.dumps(raw), encoding="utf-8")
+            oauth = MagicMock()
+            oauth.handles_path.return_value = False
+            oauth.authenticate_bearer.return_value = None
+            gate.oauth = oauth
+            base = [(b"host", b"localhost:1234"), (b"accept", b"application/json, text/event-stream")]
+            sent = []
+            async def send(message): sent.append(message)
+            async def receive():
+                return {"type": "http.request", "body": b'{"jsonrpc":"2.0","id":23,"method":"tools/list"}'}
+            def request(token):
+                return {"type": "http", "method": "POST", "path": "/mcp",
+                        "headers": base + [(b"authorization", ("Bearer "+token).encode())],
+                        "client": ("127.0.0.1", 1234)}
+            with patch.object(FullAccess, "authenticate", wraps=activation.authenticate) as legacy:
+                for token in tokens.values():
+                    sent.clear()
+                    await gate._http(request(token), receive, send)
+                    self.assertEqual(sent[0]["status"], 503)
+                legacy.assert_not_called()
+                oauth.authenticate_bearer.assert_not_called()
+                sent.clear()
+                await gate._dispatch(app, old, None, None, request(tokens["local_http"]), receive, send)
+                self.assertEqual(sent[0]["status"], 401)
+                self.assertEqual(seen, [])
+                sent.clear()
+                await gate._http(request("independent-oauth-probe"), receive, send)
+                oauth.authenticate_bearer.assert_called_once()
+                legacy.assert_called_once()
+            # A genuine independent local legacy activation remains valid.
+            sent.clear()
+            await gate._http(request(activation.local_credential()), receive, send)
+            self.assertEqual(sent[0]["status"], 204)
+
     def test_remote_duration_confirmation_and_external_changes(self):
         with TemporaryDirectory() as tmp:
             now = [1_700_000_000.0]

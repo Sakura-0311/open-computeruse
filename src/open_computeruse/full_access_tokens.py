@@ -776,6 +776,8 @@ class FullAccessTokenStore:
             if self._emergency_closed.is_set():
                 raise TokenStorageError()
             self.reload()
+            if self._meta.get("credential_recovery_required", False) is not False:
+                raise TokenStorageError()
             now = self._clock()
             if self._native_storage:
                 if self._binding is None or self._pending is None or not self._keychain_read_ok:
@@ -834,6 +836,8 @@ class FullAccessTokenStore:
             raise ValueError(f"Unsupported token scope: {scope!r}")
         with self._locked_store():
             self.reload()
+            if self._meta.get("credential_recovery_required", False) is not False:
+                return None
             return self._tokens.get(scope)
 
     def _persist_recovery_veto_before_secret_write(self):
@@ -1094,6 +1098,10 @@ class FullAccessTokenStore:
             return False
         with self._locked_store():
             self._refresh_meta()
+            # A damaged pair may retain raw tokens solely so explicit revoke
+            # can erase them. They must not authorize pending operations.
+            if self._meta.get("credential_recovery_required", False) is not False:
+                return False
             if scope == "public_tunnel":
                 if not self.validate_remote_epoch(principal.remote_epoch)[0]:
                     return False
@@ -1123,6 +1131,16 @@ class FullAccessTokenStore:
             return None, "remote_access_disabled"
         with self._locked_store():
             self._refresh_meta()
+            if self._meta.get("credential_recovery_required", False) is not False:
+                # Reserve both scoped prefixes even on the wrong ingress.
+                # The explicit denial prevents legacy/OAuth fallback for a
+                # damaged scoped credential; unrelated local bearers retain
+                # their independent authorization mechanism.
+                if any(presented.startswith(b"Bearer " + prefix.encode("ascii")) for prefix in TOKEN_PREFIX.values()):
+                    return None, "token_storage_unavailable"
+                if request_scope == "public_tunnel":
+                    return None, "remote_access_disabled"
+                return None, None
             epoch = None
             if request_scope == "public_tunnel":
                 epoch, reason = self.admit_remote_epoch(now=now)
