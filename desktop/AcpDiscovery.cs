@@ -102,9 +102,9 @@ namespace OpenComputerUseDesktop
         private static bool QuickNative(string path,bool node)
         {
             try {
-                if(!Fixed(path,false)||!AcpAgentClient.NativePath(path,node))return false;
+                if(!Fixed(path,false))return false;
                 using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
-                    return f.Length>=64&&f.Length<=1073741824L&&f.ReadByte()==0x4d&&f.ReadByte()==0x5a;
+                    return f.Length>=64&&f.Length<=1073741824L&&f.ReadByte()==0x4d&&f.ReadByte()==0x5a&&AcpAgentClient.NativePath(path,node);
             }catch{return false;}
         }
         private static bool QuickEntry(string path)
@@ -178,7 +178,7 @@ namespace OpenComputerUseDesktop
         {
             cancellation.ThrowIfCancellationRequested();
             if(kind==null||getEnvironment==null||!Names.ContainsKey(kind))return new List<Candidate>();
-            return Find(kind,new Scan(getEnvironment,cancellation));
+            var result=Find(kind,new Scan(getEnvironment,cancellation)); cancellation.ThrowIfCancellationRequested();return result;
         }
         internal static List<Candidate> FindAll(CancellationToken cancellation)
         {return FindAll(Environment.GetEnvironmentVariable,cancellation);}
@@ -191,7 +191,7 @@ namespace OpenComputerUseDesktop
             // At most 16 candidates per kind and 176 overall; each category
             // gets its own budget rather than starving later kinds.
             foreach(string kind in Kinds){cancellation.ThrowIfCancellationRequested();results.AddRange(Find(kind,scan));}
-            return results;
+            cancellation.ThrowIfCancellationRequested();return results;
         }
         private static List<Candidate> Find(string kind,Scan scan)
         {
