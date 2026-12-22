@@ -511,6 +511,7 @@
   "tokens.remote_expired_status": "Chiuso alla scadenza · connessioni pubbliche rifiutate",
   "tokens.remote_off_status": "DISATTIVO · connessioni pubbliche rifiutate anche con token valido",
   "tokens.explicit_close": "Disattiva accesso remoto",
+  "tokens.storage_unissued": "Non inizializzato; aggiorna per emettere i token",
   "tokens.storage_recovery_required": "L’archivio delle credenziali deve essere riparato. L’accesso remoto è disabilitato.",
   "tokens.status_unknown": "Stato sconosciuto; aggiornamento",
   "tokens.state_active": "Attivo",

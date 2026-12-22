@@ -2803,10 +2803,15 @@ namespace OpenComputerUseDesktop
                 closingSidekickForExit = true;
                 bool retired = false;
                 try { retired = await StopSidekickAsync(); }
+                catch (Exception) { retired = false; }
                 finally { closingSidekickForExit = false; }
                 if (retired) window.Dispatcher.BeginInvoke(new Action(window.Close));
                 else
                 {
+                    // A failed retirement cancels the exit, not the normal
+                    // close-to-tray behavior of later title-bar closes.
+                    explicitExitRequested = false;
+                    closeApproved = false;
                     window.Show();
                     MessageBox.Show(window, I18n.T("capsule.stop_unconfirmed"), I18n.T("sidekick.master_switch"),
                         MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -4524,7 +4529,7 @@ namespace OpenComputerUseDesktop
                 // Explicit, potentially mutating ensure stays on the original path.
                 tokenStatusRefresh.Invalidate();
                 try { var observed = Stopwatch.GetTimestamp(); ApplyTokensSnapshot(FullAccessTokenClient.EnsureAndLoadStatus(true), observed); }
-                catch (Exception) { RenderUnknownTokens(); }
+                catch (Exception) { RenderUnknownTokens(); RefreshFullAccessTokensUi(false); }
                 return;
             }
             if (!TokenStatusFresh())
@@ -4548,6 +4553,7 @@ namespace OpenComputerUseDesktop
                 remoteAccessSwitchToggle.IsChecked = null;
                 remoteAccessSwitchToggle.IsEnabled = false;
                 remoteAccessHoursCombo.IsEnabled = false;
+                SetTokenActionButtons(false, false, false, false, tokenRecoveryRequired);
                 remoteAccessStatusText.Text = I18n.T(tokenRecoveryRequired ? "tokens.storage_recovery_required" : "tokens.status_unknown");
                 remoteAccessStatusText.Foreground = SemanticFg(SemanticTone.Warn);
                 ApplySemanticPill(localTokenBadge, null, localTokenBadgeText, I18n.T("tokens.status_unknown"), SemanticTone.Warn);
@@ -4558,11 +4564,29 @@ namespace OpenComputerUseDesktop
             finally { suppressRemoteSwitchEvents = false; }
         }
 
+        private void SetTokenActionButtons(bool known, bool localActive, bool tunnelActive, bool allowRotate, bool allowRevoke)
+        {
+            localTokenCopyButton.IsEnabled = known && localActive;
+            tunnelTokenCopyButton.IsEnabled = known && tunnelActive;
+            localTokenRotateButton.IsEnabled = tunnelTokenRotateButton.IsEnabled = known && allowRotate;
+            localTokenRevokeButton.IsEnabled = allowRevoke && (!known || localActive);
+            tunnelTokenRevokeButton.IsEnabled = allowRevoke && (!known || tunnelActive);
+        }
+
         private void ApplyTokensSnapshot(FullAccessTokensSnapshot snap, long observed)
         {
             if (snap != null && snap.CredentialRecoveryRequired)
             { tokenRecoveryRequired = true; RenderUnknownTokens(); return; }
             if (snap == null || Stopwatch.GetTimestamp() - observed > 5 * Stopwatch.Frequency) { RenderUnknownTokens(); return; }
+            if (snap.CredentialsUnissued)
+            {
+                tokenRecoveryRequired = false;
+                RenderUnknownTokens();
+                remoteAccessStatusText.Text = I18n.T("tokens.storage_unissued");
+                ApplySemanticPill(localTokenBadge, null, localTokenBadgeText, I18n.T("tokens.storage_unissued"), SemanticTone.Neutral);
+                ApplySemanticPill(tunnelTokenBadge, null, tunnelTokenBadgeText, I18n.T("tokens.storage_unissued"), SemanticTone.Neutral);
+                return;
+            }
             tokenStatusKnown = false;
             suppressRemoteSwitchEvents = true;
             try
@@ -4604,6 +4628,7 @@ namespace OpenComputerUseDesktop
                 RenderScopedTokenRow(snap.LocalHttp, localTokenBadge, localTokenBadgeText, localTokenPreview, localTokenAudit);
                 RenderScopedTokenRow(snap.PublicTunnel, tunnelTokenBadge, tunnelTokenBadgeText, tunnelTokenPreview, tunnelTokenAudit);
                 tokenRecoveryRequired = false;
+                SetTokenActionButtons(true, snap.LocalHttp.Active, snap.PublicTunnel.Active, true, true);
                 tokenRemoteGeneration = snap.RemoteGeneration;
                 tokenRemoteAllowed = snap.RemoteAllowed;
                 tokenStatusLastApplied = observed; tokenStatusKnown = true;
@@ -4700,10 +4725,13 @@ namespace OpenComputerUseDesktop
 
         private void HandleTokenCopy(string scope)
         {
+            if (closing || !FullAccess || !TokenStatusFresh()) return;
             string tok = FullAccessTokenClient.GetActiveToken(scope);
             if (string.IsNullOrEmpty(tok))
             {
-                ShowTokensFeedback(I18n.T("tokens.copy_missing"), SemanticTone.Error);
+                RenderUnknownTokens();
+                RefreshFullAccessTokensUi(false);
+                ShowTokensFeedback(I18n.T("tokens.status_unknown"), SemanticTone.Error);
                 return;
             }
             try
@@ -4719,7 +4747,7 @@ namespace OpenComputerUseDesktop
 
         private void HandleTokenRotate(string scope)
         {
-            if (closing || !FullAccess) return;
+            if (closing || !FullAccess || !TokenStatusFresh()) return;
             var generation = tokenStatusRefresh.Generation;
             string label = scope == "local_http" ? I18n.T("tokens.local_title") : I18n.T("tokens.tunnel_title");
             var ans = MessageBox.Show(
@@ -4729,8 +4757,13 @@ namespace OpenComputerUseDesktop
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question,
                 MessageBoxResult.No);
-            if (ans != MessageBoxResult.Yes || closing || !FullAccess || tokenStatusRefresh.Generation != generation)
+            if (ans != MessageBoxResult.Yes || closing || !FullAccess) return;
+            if (tokenStatusRefresh.Generation != generation || !TokenStatusFresh())
+            {
+                ShowTokensFeedback(I18n.T("settings.reconfirm"), SemanticTone.Warn);
+                RefreshFullAccessTokensUi(false);
                 return;
+            }
 
             try
             {
@@ -4738,6 +4771,11 @@ namespace OpenComputerUseDesktop
                 var observed = Stopwatch.GetTimestamp();
                 var snap = FullAccessTokenClient.Rotate(scope);
                 ApplyTokensSnapshot(snap, observed);
+                if (snap == null || snap.CredentialRecoveryRequired)
+                {
+                    ShowTokensFeedback(I18n.T("tokens.storage_recovery_required"), SemanticTone.Warn);
+                    return;
+                }
             }
             catch (Exception)
             {
@@ -4776,6 +4814,11 @@ namespace OpenComputerUseDesktop
                     if (syncAns == MessageBoxResult.Yes)
                     {
                         string newTok = FullAccessTokenClient.GetActiveToken("local_http");
+                        if (string.IsNullOrEmpty(newTok))
+                        {
+                            ShowLocalAgentFeedback(I18n.T("tokens.status_unknown"), SemanticTone.Warn);
+                            return;
+                        }
                         var results = LocalAgentConnector.SyncHttpAgentsAfterRotation(
                             httpAgents, newTok, LocalAgentConnector.DefaultHttpUrl, LocalAgentConnector.DefaultBackupDir());
                         RenderLocalAgentRows();
@@ -4787,7 +4830,7 @@ namespace OpenComputerUseDesktop
 
         private void HandleTokenRevoke(string scope)
         {
-            if (closing || !FullAccess) return;
+            if (closing || !FullAccess || (!TokenStatusFresh() && !tokenRecoveryRequired)) return;
             var generation = tokenStatusRefresh.Generation;
             string label = scope == "local_http" ? I18n.T("tokens.local_title") : I18n.T("tokens.tunnel_title");
             var ans = MessageBox.Show(
@@ -4872,21 +4915,58 @@ namespace OpenComputerUseDesktop
                 noteTb.Text = isHttp ? I18n.T("agent.note_http") : I18n.T("agent.note_stdio");
         }
 
+        private string ReadAgentHttpToken(bool ensure)
+        {
+            try
+            {
+                if (ensure) FullAccessTokenClient.EnsureAndLoadStatus();
+                var token = FullAccessTokenClient.GetActiveToken("local_http");
+                if (string.IsNullOrEmpty(token))
+                    ShowAgentHttpTokenUnavailable();
+                return token;
+            }
+            catch (Exception)
+            {
+                // Never let malformed credentials escape the Dispatcher event.
+                // Never disclose raw exception details or retry a write.
+                ShowAgentHttpTokenUnavailable();
+                return null;
+            }
+        }
+
+        private void ShowAgentHttpTokenUnavailable()
+        {
+            var key = "tokens.status_unknown";
+            try
+            {
+                var snapshot = FullAccessTokenClient.EnsureAndLoadStatus(false);
+                if (snapshot.CredentialRecoveryRequired) key = "tokens.storage_recovery_required";
+                else if (snapshot.CredentialsUnissued) key = "tokens.storage_unissued";
+                else if (!snapshot.LocalHttp.Active) key = "agent.http_token_missing";
+            }
+            catch (Exception) { }
+            ShowLocalAgentFeedback(I18n.T(key), SemanticTone.Error);
+            if (FullAccess && !closing)
+            {
+                if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
+                RenderUnknownTokens();
+                RefreshFullAccessTokensUi(false);
+            }
+        }
+
         private void CopyDoubaoConnection()
         {
             try
             {
-                FullAccessTokenClient.EnsureAndLoadStatus();
-                string token = FullAccessTokenClient.GetActiveToken("local_http");
+                string token = ReadAgentHttpToken(true);
                 if (string.IsNullOrEmpty(token))
                 {
-                    ShowLocalAgentFeedback(I18n.T("agent.http_token_missing"), SemanticTone.Error);
                     return;
                 }
                 SetPrivateClipboardText(LocalAgentConnector.DefaultHttpUrl + "\r\nAuthorization: Bearer " + token);
                 ShowLocalAgentFeedback(I18n.T("agent.doubao_copied"), SemanticTone.Ok);
             }
-            catch (Exception ex) { ShowLocalAgentFeedback(ex.Message, SemanticTone.Error); }
+            catch (Exception) { ShowLocalAgentFeedback(I18n.T("tokens.status_unknown"), SemanticTone.Error); }
         }
 
         private void RefreshLocalAgents(bool rescan)
@@ -5066,11 +5146,9 @@ namespace OpenComputerUseDesktop
             {
                 if (transport == LocalAgentTransport.LocalHttp)
                 {
-                    FullAccessTokenClient.EnsureAndLoadStatus();
-                    localToken = FullAccessTokenClient.GetActiveToken("local_http");
+                    localToken = ReadAgentHttpToken(true);
                     if (string.IsNullOrEmpty(localToken))
                     {
-                        ShowLocalAgentFeedback(I18n.T("agent.http_token_missing"), SemanticTone.Error);
                         RenderLocalAgentRows();
                         return;
                     }
@@ -5102,6 +5180,16 @@ namespace OpenComputerUseDesktop
                 MessageBoxResult.No);
             if (ans != MessageBoxResult.Yes)
             {
+                RenderLocalAgentRows();
+                return;
+            }
+
+            // Recheck after the nested confirmation loop: a simultaneous
+            // revoke, rotation or recovery veto invalidates the captured token.
+            if (enable && transport == LocalAgentTransport.LocalHttp &&
+                !String.Equals(localToken, ReadAgentHttpToken(false), StringComparison.Ordinal))
+            {
+                ShowLocalAgentFeedback(I18n.T("tokens.status_unknown"), SemanticTone.Warn);
                 RenderLocalAgentRows();
                 return;
             }
@@ -5140,8 +5228,16 @@ namespace OpenComputerUseDesktop
                 ? agent.DetectedTransport
                 : selectedAgentTransport;
             string localToken = probeTransport == LocalAgentTransport.LocalHttp
-                ? FullAccessTokenClient.GetActiveToken("local_http")
+                ? ReadAgentHttpToken(false)
                 : null;
+            if (probeTransport == LocalAgentTransport.LocalHttp && string.IsNullOrEmpty(localToken))
+            {
+                agentTestingIds[agent.Id] = false;
+                agent.VerifiedConnected = false;
+                LocalAgentConnector.RefreshAgentConfigState(agent);
+                RenderLocalAgentRows();
+                return;
+            }
             var result = await LocalAgentConnector.TestConnectionAsync(agent, probeTransport, localToken, LocalAgentConnector.DefaultHttpUrl);
             agentTestingIds[agent.Id] = false;
             if (result.Ok)

@@ -27,6 +27,7 @@ namespace OpenComputerUseDesktop
         public bool RemotePermanent;
         public string RemoteGeneration;
         public bool CredentialRecoveryRequired;
+        public bool CredentialsUnissued;
         public ScopedTokenInfo LocalHttp = new ScopedTokenInfo();
         public ScopedTokenInfo PublicTunnel = new ScopedTokenInfo();
     }
@@ -224,21 +225,37 @@ namespace OpenComputerUseDesktop
             {
                 // Only completely absent storage represents first issue. A corrupt
                 // or partially present pair cannot silently resurrect a revoked token.
-                bool firstIssue = ensure && IsMissing(SecretsPath()) && IsMissing(MetaPath());
-                object recovery;
-                if (!ensure)
+                bool firstIssue = IsMissing(SecretsPath()) && IsMissing(MetaPath());
+                if (firstIssue && !ensure)
+                    return new FullAccessTokensSnapshot { CredentialsUnissued = true };
+                Dictionary<string, object> meta;
+                Dictionary<string, string> secrets;
+                try
                 {
-                    var rawMeta = ReadMetaOffline(strict: false);
-                    if (rawMeta.TryGetValue("credential_recovery_required", out recovery) && !Equals(recovery, false))
-                        return ParseSnapshot(rawMeta, null);
+                    // Read-only observation distinguishes an unissued pair, a
+                    // durable veto and detectable corruption. It never repairs.
+                    object recovery;
+                    if (!ensure)
+                    {
+                        var rawMeta = ReadMetaOffline(strict: false);
+                        if (rawMeta.TryGetValue("credential_recovery_required", out recovery) && !Equals(recovery, false))
+                            return ParseSnapshot(rawMeta, null);
+                    }
+                    meta = ReadMetaOffline(strict: !firstIssue);
+                    secrets = ReadSecretsOffline(strict: !firstIssue);
+                    if (!firstIssue) ValidateReadSnapshot(meta, secrets);
                 }
-                var meta = ReadMetaOffline(strict: !firstIssue);
-                // A read may show the explicit durable veto without exposing
-                // any credential or trusting the damaged pair. Ensure still fails.
-                if (!ensure && meta.TryGetValue("credential_recovery_required", out recovery) && !Equals(recovery, false))
-                    return ParseSnapshot(meta, null);
-                var secrets = ReadSecretsOffline(strict: !firstIssue);
-                if (!firstIssue) ValidateReadSnapshot(meta, secrets);
+                catch (Exception error)
+                {
+                    // An inaccessible or locked store is unknown, not a fresh
+                    // install. Only known parse/decryption/partial-file errors
+                    // are classified as requiring recovery.
+                    if (!ensure && (error is InvalidDataException || error is CryptographicException ||
+                        error is ArgumentException || error is InvalidOperationException ||
+                        error is FileNotFoundException || error is DirectoryNotFoundException))
+                        return new FullAccessTokensSnapshot { CredentialRecoveryRequired = true };
+                    throw;
+                }
                 // A refresh after an uncertain request is read-only, including token creation.
                 if (!ensure) return ParseSnapshot(meta, secrets);
                 if (!firstIssue)
@@ -285,13 +302,14 @@ namespace OpenComputerUseDesktop
             {
                 using (AcquireMetaLock())
                 {
-                    var secrets = ReadSecretsOffline();
-                    string val;
-                    return secrets.TryGetValue(scope, out val) ? val : null;
+                    if (scope != "local_http" && scope != "public_tunnel") return null;
+                    var meta = ReadMetaOffline(strict: true);
+                    var secrets = ReadSecretsOffline(strict: true);
+                    ValidateReadSnapshot(meta, secrets);
+                    return secrets[scope];
                 }
             }
-            catch (IOException) { return null; }
-            catch (UnauthorizedAccessException) { return null; }
+            catch (Exception) { return null; } // no credential export on any uncertain read
         }
 
         private static void PreserveRecoveryVeto(Dictionary<string, object> meta, bool fresh)

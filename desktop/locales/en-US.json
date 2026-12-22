@@ -511,6 +511,7 @@
   "tokens.remote_expired_status": "Auto-closed after expiry · public connections denied",
   "tokens.remote_off_status": "OFF · public connections denied even with valid token",
   "tokens.explicit_close": "Turn remote access off",
+  "tokens.storage_unissued": "Not initialized; refresh to issue tokens",
   "tokens.storage_recovery_required": "Credential storage needs repair. Remote access is disabled.",
   "tokens.status_unknown": "Status unknown; refreshing",
   "tokens.state_active": "Active",

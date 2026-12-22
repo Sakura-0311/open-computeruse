@@ -125,14 +125,30 @@ class Fixture {
         catch (Exception) { return; }
         throw new Exception("invalid snapshot accepted");
     }
+    static void Child(string action) {
+        using (var child = Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName, action) { UseShellExecute=false, CreateNoWindow=true })) {
+            if (!child.WaitForExit(5000) || child.ExitCode != 0) throw new Exception("isolated child failed: "+action);
+        }
+    }
     static void Main(string[] args) {
-        if (args.Length != 0 && args[0] == "close") {
-            FullAccessTokenClient.SetRemoteSwitchCas(false, 8, false, "ignored", true); return;
+        if (args.Length != 0) {
+            if (args[0] == "close") FullAccessTokenClient.SetRemoteSwitchCas(false, 8, false, "ignored", true);
+            else if (args[0] == "revoke-local") FullAccessTokenClient.Revoke("local_http");
+            else if (args[0] == "export-denied") {
+                if (FullAccessTokenClient.GetActiveToken("local_http")!=null || FullAccessTokenClient.GetActiveToken("public_tunnel")!=null)
+                    throw new Exception("restarted reader exposed a token");
+                if (!FullAccessTokenClient.EnsureAndLoadStatus(false).CredentialRecoveryRequired) throw new Exception("restarted reader lost recovery state");
+            }
+            else throw new Exception("unknown child action");
+            return;
         }
         var dir = AppPaths.GetUserDataDir();
-        MustFail();
         var secrets = Path.Combine(dir, "full-access-tokens.dpapi");
         var meta = Path.Combine(dir, "full-access-tokens-meta.json");
+        var freshStatus=FullAccessTokenClient.EnsureAndLoadStatus(false);
+        if (!freshStatus.CredentialsUnissued || freshStatus.CredentialRecoveryRequired || freshStatus.RemoteAllowed ||
+            File.Exists(secrets) || File.Exists(meta) || FullAccessTokenClient.GetActiveToken("local_http")!=null)
+            throw new Exception("first issue read was mistaken for corruption or issued credentials");
         File.WriteAllBytes(secrets, ProtectedData.Protect(Encoding.UTF8.GetBytes("{\"local_http\":null,\"public_tunnel\":null}"), null, DataProtectionScope.CurrentUser));
         MustFail();
         string history = "\"preview\":\"\",\"created_at\":null,\"rotated_at\":null,\"revoked_at\":null,";
@@ -176,10 +192,49 @@ class Fixture {
         if (!issued.LocalHttp.Active || !issued.PublicTunnel.Active) throw new Exception("fresh close left a partial pair");
         string freshMeta = Path.Combine(fresh, "full-access-tokens-meta.json");
         var oldMeta = File.ReadAllText(freshMeta);
+        var active=FullAccessTokenClient.GetActiveToken("local_http");
+        if (String.IsNullOrEmpty(active) || FullAccessTokenClient.GetActiveToken("public_tunnel")==null) throw new Exception("valid pair export rejected");
+        var integrityMeta = new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(oldMeta);
+        integrityMeta["credential_recovery_required"]=true;
+        File.WriteAllText(freshMeta,new JavaScriptSerializer().Serialize(integrityMeta));
+        if (FullAccessTokenClient.GetActiveToken("local_http")!=null || FullAccessTokenClient.GetActiveToken("public_tunnel")!=null)
+            throw new Exception("durable recovery veto did not block credential export");
+        Child("export-denied"); // fresh process must also fail closed
+        var issuedFile=Path.Combine(fresh,"full-access-tokens.dpapi");
+        var issuedBytes=File.ReadAllBytes(issuedFile);
+        File.WriteAllText(freshMeta,oldMeta);
+        File.WriteAllBytes(issuedFile,new byte[]{1,2,3});
+        if (FullAccessTokenClient.GetActiveToken("local_http")!=null || FullAccessTokenClient.GetActiveToken("public_tunnel")!=null ||
+            !FullAccessTokenClient.EnsureAndLoadStatus(false).CredentialRecoveryRequired)
+            throw new Exception("corrupt DPAPI pair did not fail closed");
+        if (File.ReadAllBytes(issuedFile).Length!=3 || File.ReadAllText(freshMeta)!=oldMeta)
+            throw new Exception("read-only damage classification modified state");
+        Child("export-denied");
+        File.WriteAllBytes(issuedFile,issuedBytes);
+        File.WriteAllText(freshMeta,"not valid JSON");
+        if (FullAccessTokenClient.GetActiveToken("local_http")!=null || !FullAccessTokenClient.EnsureAndLoadStatus(false).CredentialRecoveryRequired)
+            throw new Exception("malformed metadata did not block export");
+        File.Delete(freshMeta);
+        if (FullAccessTokenClient.GetActiveToken("local_http")!=null || !FullAccessTokenClient.EnsureAndLoadStatus(false).CredentialRecoveryRequired)
+            throw new Exception("partial pair did not block export");
+        File.WriteAllText(freshMeta,oldMeta);
         var rotated = FullAccessTokenClient.Rotate("local_http");
         if (rotated.LocalHttp.Preview == issued.LocalHttp.Preview) throw new Exception("fixture preview collision; rerun");
         File.WriteAllText(freshMeta,oldMeta);
         MustFail();
+        if (FullAccessTokenClient.GetActiveToken("local_http")!=null || FullAccessTokenClient.GetActiveToken("public_tunnel")!=null)
+            throw new Exception("different mask/history did not block both scopes");
+        string race = Path.Combine(dir, "confirmation-race"); Directory.CreateDirectory(race);
+        Environment.SetEnvironmentVariable("OCU_TEST_STATE", race);
+        FullAccessTokenClient.EnsureAndLoadStatus(true);
+        var preConfirm=FullAccessTokenClient.GetActiveToken("local_http");
+        if (String.IsNullOrEmpty(preConfirm)) throw new Exception("fixture failed to read pre-confirm token");
+        Child("revoke-local");
+        var postConfirm=FullAccessTokenClient.GetActiveToken("local_http");
+        if (postConfirm!=null || String.Equals(preConfirm,postConfirm,StringComparison.Ordinal))
+            throw new Exception("confirmed stale revoked token would pass UI recheck");
+        if (FullAccessTokenClient.GetActiveToken("public_tunnel")==null)
+            throw new Exception("valid unrevoked scope incorrectly disabled");
         string revoked = Path.Combine(dir, "revoked-close"); Directory.CreateDirectory(revoked);
         Environment.SetEnvironmentVariable("OCU_TEST_STATE", revoked);
         FullAccessTokenClient.EnsureAndLoadStatus(true);
@@ -235,6 +290,30 @@ class Fixture {
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertIn("PASS strict synthetic token snapshots", run.stdout)
 
+    def test_credential_export_and_exit_ui_fail_closed_wiring(self):
+        app = (ROOT / "desktop/DesktopApp.cs").read_text(encoding="utf-8")
+        client = (ROOT / "desktop/FullAccessTokenClient.cs").read_text(encoding="utf-8")
+        read = client.split("internal static string GetActiveToken", 1)[1].split("private static void PreserveRecoveryVeto", 1)[0]
+        self.assertIn("ReadMetaOffline(strict: true)", read)
+        self.assertIn("ReadSecretsOffline(strict: true)", read)
+        self.assertLess(read.index("ValidateReadSnapshot(meta, secrets)"), read.index("return secrets[scope]"))
+        self.assertIn("catch (Exception) { return null; }", read)
+        unknown = app.split("private void RenderUnknownTokens()", 1)[1].split("private void ApplyTokensSnapshot", 1)[0]
+        self.assertIn("SetTokenActionButtons(false, false, false, false, tokenRecoveryRequired)", unknown)
+        self.assertIn("localTokenCopyButton.IsEnabled = known && localActive", unknown)
+        self.assertIn("localTokenRotateButton.IsEnabled = tunnelTokenRotateButton.IsEnabled = known && allowRotate", unknown)
+        toggle = app.split("private void HandleAgentToggle", 1)[1].split("private async void HandleAgentTestConnection", 1)[0]
+        self.assertNotIn("EnsureAndLoadStatus", toggle)
+        self.assertIn("ReadAgentHttpToken(true)", toggle)
+        self.assertLess(toggle.index("ReadAgentHttpToken(false)"), toggle.index("LocalAgentConnector.EnableAgent"))
+        helper = app.split("private string ReadAgentHttpToken", 1)[1].split("private void CopyDoubaoConnection", 1)[0]
+        self.assertIn("catch (Exception)", helper)
+        self.assertIn("snapshot.CredentialRecoveryRequired", helper)
+        close = app.split("if (retired) window.Dispatcher.BeginInvoke", 1)[1].split("var safeIdle", 1)[0]
+        self.assertIn("explicitExitRequested = false;", close)
+        self.assertIn("closeApproved = false;", close)
+        self.assertLess(close.index("closeApproved = false;"), close.index("MessageBox.Show"))
+
     def test_display_only_wiring_and_locales(self):
         app = (ROOT / "desktop/DesktopApp.cs").read_text(encoding="utf-8-sig")
         ego = (ROOT / "desktop/EgoBackendSettings.cs").read_text(encoding="utf-8-sig")
@@ -253,6 +332,7 @@ class Fixture {
             self.assertTrue(data["settings.reconfirm"])
             self.assertTrue(data["ego.exit_disable_failed"])
             self.assertTrue(data["tokens.storage_recovery_required"])
+            self.assertTrue(data["tokens.storage_unissued"])
 
 
 if __name__ == "__main__":
