@@ -17,6 +17,9 @@ class Fixture(ScopedActions):
     def __init__(self, reusable):
         self._approval_lock = Lock()
         self._request = SimpleNamespace(operation="synthetic", receipts=[])
+        # Synthetic, already-validated ordinary local HTTP SDK session.
+        # The source text remains the fixture's display-only override below.
+        self.transport = "fixture-local-http-session"
         self.resolved = []
         def resolve(scope, session, prompt, *_):
             self.resolved.append((scope, session))
