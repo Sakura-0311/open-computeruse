@@ -17,6 +17,9 @@ namespace OpenComputerUseDesktop
     {
         internal const int MaxBytes = 128 * 1024, MaxRules = 256;
         internal static readonly string[] Actions = { "observe", "click", "input", "file_read", "file_write", "command", "launch", "drag", "navigate", "window", "clipboard", "file_delete", "clipboard_read", "clipboard_write", "browser_download" };
+        // Keep the legacy clipboard key readable/revocable, but not selectable:
+        // every new clipboard action has a distinct read/write authorization.
+        internal static readonly string[] SelectableActions = Array.FindAll(Actions, action => action != "clipboard");
         internal static readonly string[] SafeSources = { "sidekick", "local_stdio", "spark-web", "gemini-windows" };
         internal static readonly string[] FullSources = { "full-access-local_http", "full-access-public_tunnel", "full-access-oauth-local_http", "full-access-oauth-public_tunnel" };
         internal static readonly string[] Risks = { "L1", "L2", "L3" };
@@ -64,7 +67,7 @@ namespace OpenComputerUseDesktop
             if (!enabled || !Contains(full ? FullSources : SafeSources, source) || !Contains(Risks, risk) || !Contains(Durations, duration) ||
                 (RequiresRiskAcknowledgment(risk) && !acknowledged) || actions == null) return false;
             var unique = new HashSet<string>(StringComparer.Ordinal);
-            foreach (string action in actions) if (!Contains(Actions, action) || !unique.Add(action)) return false;
+            foreach (string action in actions) if (!Contains(SelectableActions, action) || !unique.Add(action)) return false;
             return unique.Count > 0;
         }
         private static long? Expiry(string duration, long created)
@@ -146,22 +149,30 @@ namespace OpenComputerUseDesktop
             try { if (plain.Length > MaxBytes) throw new InvalidDataException(); return Parse(Utf8.GetString(plain)); }
             finally { Array.Clear(plain, 0, plain.Length); }
         }
-        internal bool MasterEnabled()
+        internal enum MasterState { Disabled, Enabled, RevocationPending }
+        internal bool MasterEnabled() { return MasterStatus() == MasterState.Enabled; }
+        internal MasterState MasterStatus()
         {
             CheckFolder(folder);
             // Legacy scope store is separately owned by the existing approval manager.
             // Strictly require its actual enabled boolean, never trust UI checkbox state.
             var encrypted = ReadBounded(Path.Combine(folder, "scope-grants.dpapi"), 4 * 1024 * 1024);
-            if (encrypted == null) return false;
+            if (encrypted == null) return MasterState.Disabled;
             var plain = ProtectedData.Unprotect(encrypted, null, DataProtectionScope.CurrentUser);
             try
             {
                 if (plain.Length > 4 * 1024 * 1024) throw new InvalidDataException();
                 var state = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024, RecursionLimit = 20 }.DeserializeObject(Utf8.GetString(plain)) as Dictionary<string, object>;
-                object enabled, revision, grants, launch, sidekick;
-                return state != null && state.TryGetValue("enabled", out enabled) && Object.Equals(enabled, true) && state.TryGetValue("revision", out revision) && revision is string && state.TryGetValue("grants", out grants) && grants is System.Collections.IList &&
+                object enabled = null, revision, grants, launch, sidekick, pending;
+                bool valid = state != null && state.TryGetValue("enabled", out enabled) && enabled is bool && state.TryGetValue("revision", out revision) && revision is string && state.TryGetValue("grants", out grants) && grants is System.Collections.IList &&
                     (!state.TryGetValue("allow_remembered_launch", out launch) || launch is bool) &&
-                    (!state.TryGetValue("allow_trusted_sidekick", out sidekick) || sidekick is bool);
+                    (!state.TryGetValue("allow_trusted_sidekick", out sidekick) || sidekick is bool) &&
+                    (!state.TryGetValue("console_revoke_pending", out pending) || pending is bool);
+                if (!valid) return MasterState.Disabled;
+                // The Python revocation barrier is authoritative even when the
+                // legacy master remains checked after an interrupted clear.
+                return state.TryGetValue("console_revoke_pending", out pending) && Object.Equals(pending, true)
+                    ? MasterState.RevocationPending : Object.Equals(enabled, true) ? MasterState.Enabled : MasterState.Disabled;
             }
             finally { Array.Clear(plain, 0, plain.Length); }
         }
@@ -170,7 +181,7 @@ namespace OpenComputerUseDesktop
             var selected = actions == null ? null : new List<string>(actions);
             if (!ValidDraft(true, full, source, selected, risk, duration, acknowledged)) throw new InvalidDataException("Invalid authorization draft");
             return Mutate(revision, state => {
-                if (!MasterEnabled()) throw new InvalidOperationException("Scope store is disabled");
+                if (!MasterEnabled()) throw new InvalidOperationException("Scope store is disabled or revocation is pending");
                 var now = Now();
                 foreach (var action in selected)
                 {

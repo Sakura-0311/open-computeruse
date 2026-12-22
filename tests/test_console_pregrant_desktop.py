@@ -20,7 +20,7 @@ using OpenComputerUseDesktop;
 class Fixture {
   static void Check(bool b,string why){if(!b)throw new Exception(why);}
   static void Reject(Action operation,string why){try{operation();}catch(InvalidDataException){return;}catch(IOException){return;}catch(InvalidOperationException){return;}catch(ArgumentException){return;}catch(CryptographicException){return;}throw new Exception(why);}
-  static void Master(string folder,bool enabled){Directory.CreateDirectory(folder);File.WriteAllBytes(Path.Combine(folder,"scope-grants.dpapi"),ProtectedData.Protect(Encoding.UTF8.GetBytes("{\"enabled\":"+(enabled?"true":"false")+",\"revision\":\"fixture\",\"grants\":[]}"),null,DataProtectionScope.CurrentUser));}
+  static void Master(string folder,bool enabled,string pending=null){Directory.CreateDirectory(folder);File.WriteAllBytes(Path.Combine(folder,"scope-grants.dpapi"),ProtectedData.Protect(Encoding.UTF8.GetBytes("{\"enabled\":"+(enabled?"true":"false")+",\"revision\":\"fixture\",\"grants\":[]" +(pending==null?"":",\"console_revoke_pending\":"+pending)+"}"),null,DataProtectionScope.CurrentUser));}
   static int Main(string[] args){try{Run(args);return 0;}catch(Exception ex){Console.Error.WriteLine(ex);return 1;}}
   static void Run(string[] args){
     string safe=args[0],full=args[1];Directory.CreateDirectory(safe);Directory.CreateDirectory(full);
@@ -29,10 +29,27 @@ class Fixture {
     Reject(()=>s.Save(init.revision,"sidekick",new[]{"observe"},"L1","30d",false),"save without master");
     Master(safe,true);Check(s.MasterEnabled()&&!f.MasterEnabled(),"separate master");
     Check(!ConsolePregrantStore.ValidDraft(true,false,"sidekick",new[]{"command"},"L3","30d",false),"high risk starts unchecked");
+    Check(Array.IndexOf(ConsolePregrantStore.SelectableActions,"clipboard")<0,"generic clipboard must not be presented");
+    Check(!ConsolePregrantStore.ValidDraft(true,false,"sidekick",new[]{"clipboard"},"L3","30d",true),"generic clipboard draft accepted");
+    Check(ConsolePregrantStore.ValidDraft(true,false,"sidekick",new[]{"clipboard_read","clipboard_write"},"L3","30d",true),"distinct clipboard rules rejected");
     Check(!ConsolePregrantStore.ValidDraft(true,false,"full-access-public_tunnel",new[]{"observe"},"L1","30d",true),"cross-mode source denied");
     var first=s.Save(init.revision,"sidekick",new[]{"observe","click"},"L2","30d",false);
     Check(first.rules.Count==2&&first.revision.Length==32&&first.rules[0].expires==first.rules[0].created+30L*86400,"multi action and exact expiry");
     Check(s.Read().revision==first.revision&&f.Read().rules.Count==0,"DPAPI roundtrip and full isolation");
+    // Same persisted state left by the Python interrupted-clear revocation barrier.
+    Master(safe,true,"true");
+    Check(!s.MasterEnabled()&&s.MasterStatus()==ConsolePregrantStore.MasterState.RevocationPending,"interrupted clear must block console save even with enabled=true");
+    Reject(()=>s.Save(first.revision,"sidekick",new[]{"input"},"L1","7d",false),"pending clear allowed save");
+    Check(s.Read().revision==first.revision&&s.Read().rules.Count==2,"pending clear modified rules");
+    Master(safe,false,"true");
+    Check(!s.MasterEnabled()&&s.MasterStatus()==ConsolePregrantStore.MasterState.RevocationPending,"interrupted disable must be visible as pending");
+    Reject(()=>s.Save(first.revision,"sidekick",new[]{"input"},"L1","7d",false),"pending disable allowed save");
+    Master(safe,true,"1");
+    Check(!s.MasterEnabled(),"malformed revocation barrier allowed save");
+    Reject(()=>s.Save(first.revision,"sidekick",new[]{"input"},"L1","7d",false),"malformed pending clear allowed save");
+    Master(safe,true,"false");
+    Check(s.MasterEnabled()&&s.MasterStatus()==ConsolePregrantStore.MasterState.Enabled,"cleared barrier must restore saving");
+    Reject(()=>s.Save(first.revision,"sidekick",new[]{"clipboard"},"L3","forever",true),"generic clipboard writer accepted");
     Check(!Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(safe,"console-pregrants.dpapi"))).Contains("sidekick"),"DPAPI ciphertext");
     Reject(()=>s.Save(init.revision,"sidekick",new[]{"input"},"L1","7d",false),"stale save accepted");
     Reject(()=>s.Save(first.revision,"sidekick",new[]{"command"},"L3","forever",false),"unacknowledged L3");
@@ -68,12 +85,16 @@ class ConsolePregrantDesktopTests(unittest.TestCase):
         self.assertIn('store.GrantsForMode(operation, id, fullMode)',source)
         self.assertIn('list.Children.Add(BuildPregrantCard())',source)
         self.assertIn('AutomationProperties.SetLabeledBy(control, label)',source)
-        self.assertIn('preState = null; UpdatePreDraft()',source)
+        self.assertIn('preState = null; preMasterState = ConsolePregrantStore.MasterState.Disabled; UpdatePreDraft()',source)
+        self.assertIn('preMasterState == ConsolePregrantStore.MasterState.Enabled && ConsolePregrantStore.ValidDraft',source)
+        self.assertIn('preMasterState == ConsolePregrantStore.MasterState.RevocationPending ? Pre("pending")',source)
+        self.assertIn('ConsolePregrantStore.SelectableActions',source)
         keys=None
         for file in (ROOT/'desktop/locales').glob('*.json'):
             locale=json.loads(file.read_text(encoding='utf-8-sig'))
             current={k for k in locale if k.startswith('grants.pre_')}
-            self.assertGreaterEqual(len(current),31)
+            self.assertGreaterEqual(len(current),32)
+            self.assertIn('grants.pre_pending',current)
             self.assertTrue(all(locale[k] and locale[k]!=k for k in current))
             if keys is None: keys=current
             self.assertEqual(keys,current)

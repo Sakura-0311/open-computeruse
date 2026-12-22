@@ -27,6 +27,7 @@ namespace OpenComputerUseDesktop
         private readonly StackPanel preRows = new StackPanel();
         private Button preSave;
         private bool preLoading, preBusy;
+        private ConsolePregrantStore.MasterState preMasterState;
         private bool FullPreMode { get { return preMode.SelectedIndex == 1; } }
         private static string Pre(string key) { return T("pre_" + key); }
 
@@ -210,7 +211,7 @@ namespace OpenComputerUseDesktop
             preMode.ItemsSource = new[] { Pre("mode_safe"), Pre("mode_full") }; preMode.SelectedIndex = 0;
             AddPreField(panel, Pre("mode"), preMode);
             AddPreField(panel, Pre("source"), preSource);
-            foreach (string action in ConsolePregrantStore.Actions)
+            foreach (string action in ConsolePregrantStore.SelectableActions)
                 preActions.Items.Add(new ListBoxItem { Content = T(action), Tag = action });
             AddPreField(panel, Pre("actions"), preActions);
             preRisk.ItemsSource = new[] { Pre("risk_l1"), Pre("risk_l2"), Pre("risk_l3") }; preRisk.SelectedIndex = 0;
@@ -226,7 +227,7 @@ namespace OpenComputerUseDesktop
             PopulatePreSources(); preLoading = false;
             preMode.SelectionChanged += delegate {
                 if (preLoading) return;
-                preLoading = true; preState = null; preStore = null; enabled.IsChecked = null;
+                preLoading = true; preState = null; preStore = null; preMasterState = ConsolePregrantStore.MasterState.Disabled; enabled.IsChecked = null;
                 PopulatePreSources(); preActions.UnselectAll(); preRisk.SelectedIndex = 0; preDuration.SelectedIndex = 1; preAck.IsChecked = false;
                 preRows.Children.Clear(); preLoading = false; UpdatePreDraft(); LoadEntries("list", null);
             };
@@ -264,13 +265,13 @@ namespace OpenComputerUseDesktop
         {
             if (preSave == null) return;
             preAck.Visibility = ConsolePregrantStore.RequiresRiskAcknowledgment(SelectedPreRisk()) ? Visibility.Visible : Visibility.Collapsed;
-            preSave.IsEnabled = !preBusy && preState != null && ConsolePregrantStore.ValidDraft(enabled.IsChecked == true, FullPreMode, SelectedPreSource(), SelectedPreActions(), SelectedPreRisk(), SelectedPreDuration(), preAck.IsChecked == true);
+            preSave.IsEnabled = !preBusy && preState != null && preMasterState == ConsolePregrantStore.MasterState.Enabled && ConsolePregrantStore.ValidDraft(enabled.IsChecked == true, FullPreMode, SelectedPreSource(), SelectedPreActions(), SelectedPreRisk(), SelectedPreDuration(), preAck.IsChecked == true);
         }
         private void RenderPregrants(ConsolePregrantStore.State state, string status)
         {
             preState = state; preRows.Children.Clear();
-            if (state == null) { preStatus.Text = Pre("error"); UpdatePreDraft(); return; }
-            preStatus.Text = status ?? Pre(enabled.IsChecked == true ? "ready" : "inactive");
+            if (state == null) { preStatus.Text = Pre(preMasterState == ConsolePregrantStore.MasterState.RevocationPending ? "pending" : "error"); UpdatePreDraft(); return; }
+            preStatus.Text = preMasterState == ConsolePregrantStore.MasterState.RevocationPending ? Pre("pending") : status ?? Pre(preMasterState == ConsolePregrantStore.MasterState.Enabled ? "ready" : "inactive");
             if (state.rules.Count == 0) preRows.Children.Add(Line(Pre("empty"), 12));
             foreach (var rule in state.rules)
             {
@@ -291,7 +292,7 @@ namespace OpenComputerUseDesktop
         {
             if (preBusy || preStore == null || preState == null || !preSave.IsEnabled) return;
             var selectedStore = preStore; var revision = preState.revision; var source = SelectedPreSource(); var actions = SelectedPreActions(); var risk = SelectedPreRisk(); var duration = SelectedPreDuration(); bool ack = preAck.IsChecked == true;
-            if (!ConsolePregrantStore.ValidDraft(enabled.IsChecked == true, FullPreMode, source, actions, risk, duration, ack)) return;
+            if (preMasterState != ConsolePregrantStore.MasterState.Enabled || !ConsolePregrantStore.ValidDraft(enabled.IsChecked == true, FullPreMode, source, actions, risk, duration, ack)) return;
             preBusy = true; page.IsEnabled = false; UpdatePreDraft();
             try
             {
@@ -300,7 +301,8 @@ namespace OpenComputerUseDesktop
                 {
                     var state = await Task.Run(() => selectedStore.Save(revision, source, actions, risk, duration, ack));
                     preLoading = true; preActions.UnselectAll(); preAck.IsChecked = false; preLoading = false;
-                    RenderPregrants(state, Pre("saved"));
+                    preMasterState = await Task.Run(() => selectedStore.MasterStatus());
+                    RenderPregrants(state, Pre(preMasterState == ConsolePregrantStore.MasterState.Enabled ? "saved" : "stale"));
                 }
                 catch { failed = true; }
                 if (failed) await ReloadPregrantAfterError(selectedStore);
@@ -325,9 +327,9 @@ namespace OpenComputerUseDesktop
             preAck.IsChecked = false;
             try
             {
+                preMasterState = await Task.Run(() => selectedStore.MasterStatus());
                 var state = await Task.Run(() => selectedStore.Read());
-                bool actual = await Task.Run(() => selectedStore.MasterEnabled());
-                if (enabled.IsChecked != actual) enabled.IsChecked = null; // clear stale master display; require Refresh.
+                if (preMasterState != ConsolePregrantStore.MasterState.RevocationPending && enabled.IsChecked != (preMasterState == ConsolePregrantStore.MasterState.Enabled)) enabled.IsChecked = null; // clear stale master display; require Refresh.
                 RenderPregrants(state, Pre("stale"));
             }
             catch { RenderPregrants(null, null); }
@@ -460,6 +462,9 @@ namespace OpenComputerUseDesktop
         {
             rows.Children.Clear();
             enabled.IsChecked = (bool)data["enabled"];
+            object pending;
+            if (data.TryGetValue("console_revoke_pending", out pending) && Object.Equals(pending, true))
+                preMasterState = ConsolePregrantStore.MasterState.RevocationPending;
             RenderRememberedLaunch(data);
             RenderTrustedSidekick(data);
             bool scopedEnabled = enabled.IsChecked == true;
@@ -478,7 +483,7 @@ namespace OpenComputerUseDesktop
         {
             page.IsEnabled = false;
             bool fullMode = FullPreMode;
-            preState = null; UpdatePreDraft();
+            preState = null; preMasterState = ConsolePregrantStore.MasterState.Disabled; UpdatePreDraft();
             notice.Visibility = Visibility.Visible;
             notice.Text = "…";
             try
@@ -488,7 +493,7 @@ namespace OpenComputerUseDesktop
                 {
                     var data = await Task.Run(() => store.GrantsForMode(operation, id, fullMode));
                     RenderEntries(data);
-                    try { preStore = ConsolePregrantStore.ForMode(fullMode); auditPath.Text = Path.Combine(fullMode ? AppPaths.GetFullAccessDataDir() : AppPaths.GetUserDataDir(), "scope-grants.jsonl"); RenderPregrants(await Task.Run(() => preStore.Read()), null); }
+                    try { preStore = ConsolePregrantStore.ForMode(fullMode); auditPath.Text = Path.Combine(fullMode ? AppPaths.GetFullAccessDataDir() : AppPaths.GetUserDataDir(), "scope-grants.jsonl"); preMasterState = await Task.Run(() => preStore.MasterStatus()); RenderPregrants(await Task.Run(() => preStore.Read()), null); }
                     catch { RenderPregrants(null, null); }
                 }
                 catch (Exception) { failed = true; }
@@ -496,15 +501,18 @@ namespace OpenComputerUseDesktop
                 {
                     bool reloaded = false;
                     if (operation == "enable_remembered_launch" || operation == "disable_remembered_launch" ||
-                        operation == "enable_trusted_sidekick" || operation == "disable_trusted_sidekick")
+                        operation == "enable_trusted_sidekick" || operation == "disable_trusted_sidekick" ||
+                        operation == "clear" || operation == "disable")
                     {
                         // An enable can be declined at the native risk prompt.
                         // A failed disable must not be shown as successful.
+                        // An interrupted clear may have committed its revocation barrier.
+                        // Reload it so the user sees the recovery instructions immediately.
                         try
                         {
                             var actual = await Task.Run(() => store.GrantsForMode("list", null, fullMode));
                             RenderEntries(actual);
-                            try { preStore = ConsolePregrantStore.ForMode(fullMode); RenderPregrants(await Task.Run(() => preStore.Read()), null); } catch { RenderPregrants(null, null); }
+                            try { preStore = ConsolePregrantStore.ForMode(fullMode); preMasterState = await Task.Run(() => preStore.MasterStatus()); RenderPregrants(await Task.Run(() => preStore.Read()), null); } catch { RenderPregrants(null, null); }
                             reloaded = true;
                         }
                         catch (Exception) { }
