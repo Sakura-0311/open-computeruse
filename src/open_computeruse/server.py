@@ -49,6 +49,7 @@ from .gemini_compat import google_compatibility, is_google_client
 from .full_access import FullAccess
 from .full_access_tokens import RemoteSwitchConflict, TokenStorageError
 from .full_access_files import TEXT_BYTES
+from .request_body import RequestBodyError, buffer_request_body
 from .custom_domain import (
     load_custom_domain_config,
     log_custom_domain_event,
@@ -369,7 +370,8 @@ class BearerGate:
                  admin_tokens_handler=None, text_steps=None,
                  full_access_tokens=None,
                  transport_security: TransportSecuritySettings | None = None,
-                 default_public_mcp_url: str | None = None):
+                 default_public_mcp_url: str | None = None,
+                 max_request_body_size: int | None = None):
         self.app = app
         self.google_app = google_app
         self.oauth = oauth
@@ -410,6 +412,8 @@ class BearerGate:
         self.transport_security = transport_security
         self.default_public_mcp_url = default_public_mcp_url or (oauth.endpoints.public_mcp_url if oauth is not None else None)
         self.full_access = full_access
+        self.max_request_body_size = (max_request_body_size if max_request_body_size is not None
+                                      else 6 * TEXT_BYTES + 16384 if full_access is not None else 65536)
         self.client_credentials = client_credentials
         self.client_sessions: dict[str, ClientScope] = {}
         self.coordination_sessions: dict[str, str] = {}
@@ -551,6 +555,11 @@ class BearerGate:
                     await self._http(scope, receive, send_once)
                 return
             await self._http(scope, receive, send_once)
+        except RequestBodyError as exc:
+            if response_started:
+                raise
+            if exc.status_code is not None:
+                await JSONResponse({"error": exc.code}, status_code=exc.status_code)(scope, receive, send)
         except TokenStorageError:
             if response_started:
                 # The response is already in flight; never send a second start.
@@ -1109,29 +1118,8 @@ class BearerGate:
                 if not lock.locked() and not getattr(lock, "_waiters", None):
                     self._id_locks.pop(key, None)
 
-    @staticmethod
-    async def _buffer_request_body(receive):
-        chunks: list[bytes] = []
-        while True:
-            message = await receive()
-            if message["type"] != "http.request":
-                return b"".join(chunks), receive
-            chunks.append(message.get("body", b""))
-            if not message.get("more_body", False):
-                break
-        body = b"".join(chunks)
-        delivered = False
-
-        async def replay():
-            nonlocal delivered
-            if not delivered:
-                delivered = True
-                return {"type": "http.request", "body": body, "more_body": False}
-            # Hand the rest back to uvicorn so the SSE layer still sees real
-            # client disconnects instead of a synthetic early hang-up.
-            return await receive()
-
-        return body, replay
+    async def _buffer_request_body(self, receive):
+        return await buffer_request_body(receive, limit=self.max_request_body_size)
 
     @staticmethod
     def _duplicate_id_key(headers: Headers, body: bytes) -> tuple[tuple[str, str], Any] | None:
@@ -4533,6 +4521,7 @@ def create_app(
         full_access_tokens=full_access_tokens,
         transport_security=security,
         default_public_mcp_url=resolved_public_url,
+        max_request_body_size=body_limit,
     )
     controls.set_public_url_listener(gate.set_active_public_url)
     if public_url is None:
