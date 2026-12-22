@@ -14,6 +14,22 @@ namespace OpenComputerUseDesktop
     internal sealed class GrantsWindow : Window
     {
         private readonly ApprovalScopeSettingsStore store;
+        private ConsolePregrantStore preStore;
+        private ConsolePregrantStore.State preState;
+        private readonly ComboBox preMode = new ComboBox { MinHeight = 32 };
+        private readonly ComboBox preSource = new ComboBox { MinHeight = 32 };
+        private readonly ListBox preActions = new ListBox { SelectionMode = SelectionMode.Multiple, MaxHeight = 152 };
+        private readonly ComboBox preRisk = new ComboBox { MinHeight = 32 };
+        private readonly ComboBox preDuration = new ComboBox { MinHeight = 32 };
+        private readonly CheckBox preAck = new CheckBox { IsChecked = false };
+        private readonly TextBlock preStatus = Line("", 13), preModeStatus = Line("", 13);
+        private readonly TextBox auditPath = Copyable("", 11);
+        private readonly StackPanel preRows = new StackPanel();
+        private Button preSave;
+        private bool preLoading, preBusy;
+        private bool FullPreMode { get { return preMode.SelectedIndex == 1; } }
+        private static string Pre(string key) { return T("pre_" + key); }
+
         private readonly StackPanel rows = new StackPanel();
         private readonly TextBlock notice = Line("", 13);
         private readonly TextBlock count = Line("", 13);
@@ -91,6 +107,7 @@ namespace OpenComputerUseDesktop
             title.FontWeight = FontWeights.SemiBold;
             heading.Children.Add(title);
             heading.Children.Add(Line("Open Computer Use  /  DPAPI", 12));
+            heading.Children.Add(preModeStatus);
             var switchBox = new StackPanel();
             var switchRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 8) };
             mode.Margin = new Thickness(0);
@@ -135,13 +152,15 @@ namespace OpenComputerUseDesktop
             var audit = Line(T("audit"), 12);
             audit.FontWeight = FontWeights.SemiBold;
             footer.Children.Add(audit);
-            footer.Children.Add(Copyable(Path.Combine(AppPaths.GetUserDataDir(), "scope-grants.jsonl"), 11));
+            footer.Children.Add(auditPath);
             DockPanel.SetDock(footer, Dock.Bottom);
             page.Children.Add(footer);
 
             // Keep the extra risk card in the scrollable portion; it must not
             // push the list and its revoke buttons outside small viewports.
             var list = new StackPanel();
+            list.Children.Add(BuildPregrantCard());
+            list.Children.Add(Line(Pre("legacy"), 13));
             var launchBox = new StackPanel();
             rememberedLaunch.Content = Line(T("launch_optin"), 14);
             rememberedLaunch.VerticalAlignment = VerticalAlignment.Center;
@@ -174,6 +193,144 @@ namespace OpenComputerUseDesktop
             DesignSystem.Apply(this);
             DesignSystem.NormalizeForm(page);
             Loaded += delegate { LoadEntries("list", null); };
+        }
+
+        private static void AddPreField(StackPanel panel, string text, Control control)
+        {
+            var label = Line(text, 13); label.FontWeight = FontWeights.SemiBold;
+            panel.Children.Add(label); AutomationProperties.SetLabeledBy(control, label);
+            control.Margin = new Thickness(0, 3, 0, 8); panel.Children.Add(control);
+        }
+        private Border BuildPregrantCard()
+        {
+            preLoading = true;
+            var panel = new StackPanel(); var title = Line(Pre("title"), 19); title.FontWeight = FontWeights.SemiBold;
+            panel.Children.Add(title); panel.Children.Add(Line(Pre("help"), 13));
+            panel.Children.Add(Line(Pre("boundary"), 12));
+            preMode.ItemsSource = new[] { Pre("mode_safe"), Pre("mode_full") }; preMode.SelectedIndex = 0;
+            AddPreField(panel, Pre("mode"), preMode);
+            AddPreField(panel, Pre("source"), preSource);
+            foreach (string action in ConsolePregrantStore.Actions)
+                preActions.Items.Add(new ListBoxItem { Content = T(action), Tag = action });
+            AddPreField(panel, Pre("actions"), preActions);
+            preRisk.ItemsSource = new[] { Pre("risk_l1"), Pre("risk_l2"), Pre("risk_l3") }; preRisk.SelectedIndex = 0;
+            AddPreField(panel, Pre("risk"), preRisk);
+            preDuration.ItemsSource = new[] { T("7d"), T("30d"), T("forever") }; preDuration.SelectedIndex = 1;
+            AddPreField(panel, Pre("duration"), preDuration);
+            preAck.Content = Line(Pre("ack"), 13); preAck.VerticalContentAlignment = VerticalAlignment.Center;
+            AutomationProperties.SetName(preAck, Pre("ack")); preAck.Margin = new Thickness(0, 5, 0, 8);
+            panel.Children.Add(preAck);
+            preSave = Command(Pre("save")); preSave.HorizontalAlignment = HorizontalAlignment.Left; preSave.Click += SavePregrant;
+            panel.Children.Add(preSave); preStatus.Foreground = Ink("#805514"); panel.Children.Add(preStatus);
+            var rules = Line(Pre("rules"), 15); rules.FontWeight = FontWeights.SemiBold; panel.Children.Add(rules); panel.Children.Add(preRows);
+            PopulatePreSources(); preLoading = false;
+            preMode.SelectionChanged += delegate {
+                if (preLoading) return;
+                preLoading = true; preState = null; preStore = null; enabled.IsChecked = null;
+                PopulatePreSources(); preActions.UnselectAll(); preRisk.SelectedIndex = 0; preDuration.SelectedIndex = 1; preAck.IsChecked = false;
+                preRows.Children.Clear(); preLoading = false; UpdatePreDraft(); LoadEntries("list", null);
+            };
+            preSource.SelectionChanged += delegate { PreDraftChanged(); };
+            preActions.SelectionChanged += delegate { PreDraftChanged(); };
+            preRisk.SelectionChanged += delegate { PreDraftChanged(); };
+            preDuration.SelectionChanged += delegate { PreDraftChanged(); };
+            preAck.Click += delegate { UpdatePreDraft(); };
+            UpdatePreDraft(); return Card(panel, "#FFFDF6", new Thickness(0, 0, 2, 10));
+        }
+        private void PopulatePreSources()
+        {
+            var names = new List<string>();
+            foreach (string source in FullPreMode ? ConsolePregrantStore.FullSources : ConsolePregrantStore.SafeSources) names.Add(Pre("source_" + source));
+            preSource.ItemsSource = names; preSource.SelectedIndex = -1;
+            preModeStatus.Text = Pre("selected_mode") + "  " + Pre(FullPreMode ? "mode_full" : "mode_safe");
+        }
+        private void PreDraftChanged()
+        {
+            if (preLoading) return;
+            preAck.IsChecked = false; UpdatePreDraft();
+        }
+        private string SelectedPreSource()
+        {
+            var sources = FullPreMode ? ConsolePregrantStore.FullSources : ConsolePregrantStore.SafeSources;
+            return preSource.SelectedIndex >= 0 && preSource.SelectedIndex < sources.Length ? sources[preSource.SelectedIndex] : null;
+        }
+        private List<string> SelectedPreActions()
+        {
+            var actions = new List<string>(); foreach (ListBoxItem item in preActions.SelectedItems) actions.Add((string)item.Tag); return actions;
+        }
+        private string SelectedPreRisk() { return preRisk.SelectedIndex >= 0 ? ConsolePregrantStore.Risks[preRisk.SelectedIndex] : null; }
+        private string SelectedPreDuration() { return preDuration.SelectedIndex >= 0 ? ConsolePregrantStore.Durations[preDuration.SelectedIndex] : null; }
+        private void UpdatePreDraft()
+        {
+            if (preSave == null) return;
+            preAck.Visibility = ConsolePregrantStore.RequiresRiskAcknowledgment(SelectedPreRisk()) ? Visibility.Visible : Visibility.Collapsed;
+            preSave.IsEnabled = !preBusy && preState != null && ConsolePregrantStore.ValidDraft(enabled.IsChecked == true, FullPreMode, SelectedPreSource(), SelectedPreActions(), SelectedPreRisk(), SelectedPreDuration(), preAck.IsChecked == true);
+        }
+        private void RenderPregrants(ConsolePregrantStore.State state, string status)
+        {
+            preState = state; preRows.Children.Clear();
+            if (state == null) { preStatus.Text = Pre("error"); UpdatePreDraft(); return; }
+            preStatus.Text = status ?? Pre(enabled.IsChecked == true ? "ready" : "inactive");
+            if (state.rules.Count == 0) preRows.Children.Add(Line(Pre("empty"), 12));
+            foreach (var rule in state.rules)
+            {
+                var body = new StackPanel(); var line = new DockPanel { LastChildFill = true };
+                var revoke = Command(I18n.T("tokens.revoke"), true); DockPanel.SetDock(revoke, Dock.Right); line.Children.Add(revoke);
+                var id = rule.id; var revision = state.revision;
+                revoke.Click += delegate { RevokePregrant(revision, id); };
+                var action = Line(T(rule.action), 14); action.FontWeight = FontWeights.SemiBold; line.Children.Add(action); body.Children.Add(line);
+                body.Children.Add(Line(Pre("source") + ": " + Pre("source_" + rule.source) + "  ·  " + rule.max_risk, 12));
+                var expiry = rule.expires.HasValue ? Local(rule.expires.Value).ToString("g") : T("forever");
+                bool expired = rule.expires.HasValue && rule.expires.Value <= ConsolePregrantStore.Now();
+                body.Children.Add(Line(T(rule.duration) + "  ·  " + expiry + (expired ? "  ·  " + T("expired") : ""), 12));
+                preRows.Children.Add(Card(body, "#FFFFFF", new Thickness(0, 4, 0, 3)));
+            }
+            UpdatePreDraft();
+        }
+        private async void SavePregrant(object sender, RoutedEventArgs e)
+        {
+            if (preBusy || preStore == null || preState == null || !preSave.IsEnabled) return;
+            var selectedStore = preStore; var revision = preState.revision; var source = SelectedPreSource(); var actions = SelectedPreActions(); var risk = SelectedPreRisk(); var duration = SelectedPreDuration(); bool ack = preAck.IsChecked == true;
+            if (!ConsolePregrantStore.ValidDraft(enabled.IsChecked == true, FullPreMode, source, actions, risk, duration, ack)) return;
+            preBusy = true; page.IsEnabled = false; UpdatePreDraft();
+            try
+            {
+                bool failed = false;
+                try
+                {
+                    var state = await Task.Run(() => selectedStore.Save(revision, source, actions, risk, duration, ack));
+                    preLoading = true; preActions.UnselectAll(); preAck.IsChecked = false; preLoading = false;
+                    RenderPregrants(state, Pre("saved"));
+                }
+                catch { failed = true; }
+                if (failed) await ReloadPregrantAfterError(selectedStore);
+            }
+            finally { preBusy = false; page.IsEnabled = true; UpdatePreDraft(); }
+        }
+        private async void RevokePregrant(string revision, string id)
+        {
+            if (preBusy || preStore == null || preState == null) return;
+            var selectedStore = preStore; preBusy = true; page.IsEnabled = false; UpdatePreDraft();
+            try
+            {
+                bool failed = false;
+                try { var state = await Task.Run(() => selectedStore.Revoke(revision, id)); RenderPregrants(state, Pre("revoked")); }
+                catch { failed = true; }
+                if (failed) await ReloadPregrantAfterError(selectedStore);
+            }
+            finally { preBusy = false; page.IsEnabled = true; UpdatePreDraft(); }
+        }
+        private async Task ReloadPregrantAfterError(ConsolePregrantStore selectedStore)
+        {
+            preAck.IsChecked = false;
+            try
+            {
+                var state = await Task.Run(() => selectedStore.Read());
+                bool actual = await Task.Run(() => selectedStore.MasterEnabled());
+                if (enabled.IsChecked != actual) enabled.IsChecked = null; // clear stale master display; require Refresh.
+                RenderPregrants(state, Pre("stale"));
+            }
+            catch { RenderPregrants(null, null); }
         }
 
         private static DateTime Local(object seconds)
@@ -320,6 +477,8 @@ namespace OpenComputerUseDesktop
         private async void LoadEntries(string operation, string id)
         {
             page.IsEnabled = false;
+            bool fullMode = FullPreMode;
+            preState = null; UpdatePreDraft();
             notice.Visibility = Visibility.Visible;
             notice.Text = "…";
             try
@@ -327,8 +486,10 @@ namespace OpenComputerUseDesktop
                 bool failed = false;
                 try
                 {
-                    var data = await Task.Run(() => store.Grants(operation, id));
+                    var data = await Task.Run(() => store.GrantsForMode(operation, id, fullMode));
                     RenderEntries(data);
+                    try { preStore = ConsolePregrantStore.ForMode(fullMode); auditPath.Text = Path.Combine(fullMode ? AppPaths.GetFullAccessDataDir() : AppPaths.GetUserDataDir(), "scope-grants.jsonl"); RenderPregrants(await Task.Run(() => preStore.Read()), null); }
+                    catch { RenderPregrants(null, null); }
                 }
                 catch (Exception) { failed = true; }
                 if (failed)
@@ -341,8 +502,9 @@ namespace OpenComputerUseDesktop
                         // A failed disable must not be shown as successful.
                         try
                         {
-                            var actual = await Task.Run(() => store.Grants("list", null));
+                            var actual = await Task.Run(() => store.GrantsForMode("list", null, fullMode));
                             RenderEntries(actual);
+                            try { preStore = ConsolePregrantStore.ForMode(fullMode); RenderPregrants(await Task.Run(() => preStore.Read()), null); } catch { RenderPregrants(null, null); }
                             reloaded = true;
                         }
                         catch (Exception) { }
@@ -353,6 +515,7 @@ namespace OpenComputerUseDesktop
                         RenderRememberedLaunch(null);
                         RenderTrustedSidekick(null);
                         rows.Children.Clear();
+                        RenderPregrants(null, null);
                         count.Text = "";
                         mode.Text = "—";
                         modeBadge.Background = Surface("#E8EDE9");
@@ -361,7 +524,7 @@ namespace OpenComputerUseDesktop
                     notice.Visibility = Visibility.Visible;
                 }
             }
-            finally { page.IsEnabled = true; }
+            finally { page.IsEnabled = true; UpdatePreDraft(); }
         }
     }
 }
