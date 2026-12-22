@@ -42,7 +42,7 @@ def planner_client(runtime):
         rpc("initialize",{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"isolated-fake-agent","version":"1"}})
         rpc("notifications/initialized",{},True)
         names={x["name"] for x in rpc("tools/list",{})["tools"]}
-        assert names=={"connect_bar","request_step","wait_for_step","propose_step"}
+        assert names=={"connect_bar","disconnect_bar","request_step","wait_for_step","propose_step"}
         yield tool
     finally:
         if proc.stdin: proc.stdin.close()
@@ -84,4 +84,17 @@ class RealPairingBridgeTests(unittest.TestCase):
                     self.assertEqual(owner("propose_step",snapshot="fixture-1",candidate={"element_ref":"r1"})["state"],"observed")
                     self.assertEqual(owner("propose_step",snapshot="fixture-1",candidate={"element_ref":"r1"})["state"],"expired")
                     self.assertIn("collect",received); self.assertIn("receipt",received)
+                    # Bar-initiated second frame: no agent request and no automatic execution.
+                    second=SimpleNamespace(busy=False,view={"controls":[{"element_ref":"r1"}]},snapshot="fixture-2",candidate=None,collected=False,interrupted=lambda:False,response={"state":"observed"})
+                    self.assertTrue(planners.lookup(pairing["code"]).bind(second,"Bar only")); server.frame=second
+                    self.assertEqual(owner("wait_for_step")["snapshot"],"fixture-2")
+                    self.assertEqual(owner("propose_step",snapshot="fixture-1",candidate={"element_ref":"r1"})["state"],"expired")
+                    self.assertEqual(owner("propose_step",snapshot="fixture-2",candidate={"element_ref":"r1"})["state"],"observed")
+                    self.assertEqual(owner("disconnect_bar")["state"],"revoked")
+                    self.assertEqual(owner("request_step",instruction="Late")["state"],"unpaired")
+                    replacement=owner("connect_bar")
+                    self.assertNotEqual(replacement["code"],pairing["code"])
+                    self.assertEqual(planners.handle("inbox",{"code":pairing["code"]})["state"],"unpaired")
+                # Both real stdio adapters closed cleanly; lifespan revokes their active pairing.
+                self.assertIsNone(planners.lookup(replacement["code"]))
             finally: server.shutdown(); server.server_close(); worker.join(5)

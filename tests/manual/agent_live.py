@@ -37,7 +37,7 @@ def stdio(runtime):
         rpc("initialize", dict(protocolVersion="2025-03-26", capabilities={}, clientInfo=dict(name="test", version="1")))
         rpc("notifications/initialized", {}, True)
         assert {x["name"] for x in rpc("tools/list", {})["tools"]} == {
-            "connect_bar", "request_step", "wait_for_step", "propose_step"}
+            "connect_bar", "disconnect_bar", "request_step", "wait_for_step", "propose_step"}
         yield tool
     finally:
         p.stdin.close()
