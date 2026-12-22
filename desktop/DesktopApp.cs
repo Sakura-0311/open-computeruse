@@ -2821,8 +2821,7 @@ namespace OpenComputerUseDesktop
                 }
                 return;
             }
-            var safeIdle = runtime.Mode == LauncherMode.Idle || runtime.Mode == LauncherMode.Faulted;
-            if (closeApproved || (safeIdle && !fullAccess.IsRunning))
+            if (closeApproved || (runtime.OwnedStopConfirmed && fullAccess.OwnedStopConfirmed && !tailscaleExtensionActive))
             {
                 DisposeTrayIcon();
                 return;
@@ -2831,25 +2830,50 @@ namespace OpenComputerUseDesktop
             if (closing)
                 return;
             closing = true;
-            DisposeTrayIcon();
             UpdateView();
-            if (tailscaleExtensionActive)
+            bool confirmed = false;
+            try
             {
-                await Task.Run(delegate
+                if (tailscaleExtensionActive)
                 {
-                    try
+                    await Task.Run(delegate
                     {
-                        Dictionary<string, object> ignored;
-                        int ignoredStatus;
-                        TryCallTunnelExtensionEndpoint("/_hub/admin/tunnel-extension/stop?keep_config=1", "POST", out ignoredStatus, out ignored);
+                        try
+                        {
+                            Dictionary<string, object> ignored;
+                            int ignoredStatus;
+                            TryCallTunnelExtensionEndpoint("/_hub/admin/tunnel-extension/stop?keep_config=1", "POST", out ignoredStatus, out ignored);
+                        }
+                        catch { }
+                    });
+                }
+                // Await each owned controller's stop, including pending cleanup.
+                // Serialize signals; a timeout must never silently approve exit.
+                var safeStop = runtime.StopAsync();
+                if (await Task.WhenAny(safeStop, Task.Delay(25000)) == safeStop)
+                {
+                    await safeStop;
+                    var fullStop = fullAccess.StopAsync();
+                    if (await Task.WhenAny(fullStop, Task.Delay(45000)) == fullStop)
+                    {
+                        await fullStop;
+                        confirmed = runtime.OwnedStopConfirmed && fullAccess.OwnedStopConfirmed;
                     }
-                    catch { }
-                });
+                }
             }
-            if (!safeIdle)
-                await runtime.StopAsync();
-            if (fullAccess.IsRunning)
-                await fullAccess.StopAsync();
+            catch (Exception) { confirmed = false; }
+
+            if (!confirmed)
+            {
+                closing = false;
+                explicitExitRequested = false;
+                closeApproved = false;
+                window.Show();
+                UpdateView();
+                MessageBox.Show(window, I18n.T("explain.controller_stop_unconfirmed"), I18n.T("tray.exit"),
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             closeApproved = true;
             window.Close();
         }

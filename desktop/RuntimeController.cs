@@ -105,6 +105,11 @@ namespace OpenComputerUseDesktop
         public bool ProxyConfigured { get; private set; }
         public event EventHandler Changed;
 
+        internal bool OwnedStopConfirmed
+        {
+            get { return current == null && !restartPending && !restartBlocked; }
+        }
+
         public bool CanToggleControl
         {
             get

@@ -155,6 +155,7 @@
   "explain.safe_gateway_check": "Public endpoint unavailable. Check network or remote gateway status.",
   "explain.safe_backend_timeout": "Local service startup timed out. Check {0} and retry.",
   "explain.safe_job_failed": "Windows could not create process cleanup protection. Reopen from desktop.",
+  "explain.controller_stop_unconfirmed": "Shutdown of an owned controller could not be confirmed. The application will stay open. Check shutdown status before trying to exit again.",
   "explain.emergency_restart_blocked": "Restart blocked for safety. Verify emergency shutdown and credential storage before restarting.",
   "explain.safe_shutdown_timeout": "Shutdown timed out. Close the window and retry.",
   "explain.safe_default": "MCP failed to start. Check local configuration and retry.",

@@ -155,6 +155,7 @@
   "explain.safe_gateway_check": "Öffentlicher Endpunkt nicht erreichbar. Netzwerk/Gateway prüfen.",
   "explain.safe_backend_timeout": "Zeitüberschreitung beim lokalen Start. Prüfen Sie {0}.",
   "explain.safe_job_failed": "Windows-Prozessschutz fehlgeschlagen. Neu vom Desktop starten.",
+  "explain.controller_stop_unconfirmed": "Das Beenden eines eigenen Controllers konnte nicht bestätigt werden. Die Anwendung bleibt geöffnet. Prüfen Sie den Stoppstatus, bevor Sie erneut versuchen, die Anwendung zu beenden.",
   "explain.emergency_restart_blocked": "Neustart aus Sicherheitsgründen blockiert. Vor dem Neustart Not-Aus und Anmeldedatenspeicher prüfen.",
   "explain.safe_shutdown_timeout": "Abschaltung dauerte zu lange. Fenster schließen und neu versuchen.",
   "explain.safe_default": "MCP konnte nicht gestartet werden. Konfiguration prüfen.",

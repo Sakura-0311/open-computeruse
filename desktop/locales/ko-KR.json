@@ -155,6 +155,7 @@
   "explain.safe_gateway_check": "공용 엔드포인트를 사용할 수 없습니다. 네트워크나 게이트웨이를 확인하세요.",
   "explain.safe_backend_timeout": "로컬 서비스 시작 시간이 초과되었습니다. {0}을(를) 확인하세요.",
   "explain.safe_job_failed": "Windows 프로세스 정리 보호를 설정하지 못했습니다. 바탕화면에서 다시 여세요.",
+  "explain.controller_stop_unconfirmed": "관리 중인 컨트롤러의 종료를 확인하지 못했습니다. 앱은 열린 상태로 유지됩니다. 다시 종료하기 전에 중지 상태를 확인하세요.",
   "explain.emergency_restart_blocked": "안전을 위해 재시작을 차단했습니다. 다시 시작하기 전에 긴급 정지와 자격 증명 저장 상태를 확인하세요.",
   "explain.safe_shutdown_timeout": "종료 확인 시간이 초과되었습니다. 창을 닫고 다시 시도하세요.",
   "explain.safe_default": "MCP를 시작하지 못했습니다. 로컬 설정을 확인하세요.",

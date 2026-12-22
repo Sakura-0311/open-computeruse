@@ -37,10 +37,13 @@ namespace OpenComputerUseDesktop
         private readonly object tunnelSync = new object();
         private Process current;
         private Process tunnelSupervisor;
+        private Process tunnelStopOwner;
         private bool disposed;
         private bool stopRequested;
         private bool everListened;
         private bool exitCleanupPending;
+        private Task exitCleanupTask = Task.FromResult<object>(null);
+        private Task stopTask;
         private bool restartBlocked;
         private volatile bool stopUnconfirmed;
         private bool tunnelSupervisorAttempted;
@@ -129,6 +132,11 @@ namespace OpenComputerUseDesktop
         internal bool IsRunning
         {
             get { return Mode == FullAccessMode.Launching || Mode == FullAccessMode.Running || Mode == FullAccessMode.Stopping; }
+        }
+
+        internal bool OwnedStopConfirmed
+        {
+            get { return current == null && !exitCleanupPending && (stopTask == null || stopTask.IsCompleted) && !restartBlocked && !stopUnconfirmed; }
         }
 
         // The full backend has no trusted task-idle signal. A live owned
@@ -360,6 +368,7 @@ namespace OpenComputerUseDesktop
             }
 
             stopRequested = false;
+            stopTask = null;
             stopUnconfirmed = false;
             everListened = false;
             tunnelSupervisorAttempted = false;
@@ -412,14 +421,20 @@ namespace OpenComputerUseDesktop
                 TunnelPhase = "";
                 TunnelReason = "";
                 TunnelReconnectAttempt = 0;
+                var completion = new TaskCompletionSource<object>();
+                exitCleanupTask = completion.Task;
                 SetState(FullAccessMode.Stopping, "");
                 Task.Run((Action)delegate
                 {
-                    StopTunnelSupervisor();
+                    try { StopTunnelSupervisor(); }
+                    catch (Exception) { stopUnconfirmed = true; }
                     dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(delegate
                     {
                         exitCleanupPending = false;
-                        SetState(requested && !restartBlocked ? FullAccessMode.Idle : FullAccessMode.Faulted, reason);
+                        restartBlocked |= stopUnconfirmed;
+                        SetState(requested && !restartBlocked ? FullAccessMode.Idle : FullAccessMode.Faulted,
+                            restartBlocked ? "emergency-restart-blocked" : reason);
+                        completion.TrySetResult(null);
                     }));
                 });
                 return;
@@ -621,6 +636,9 @@ namespace OpenComputerUseDesktop
         {
             lock (tunnelSync)
             {
+                // Once the stop worker takes ownership, it alone waits and disposes.
+                if (tunnelStopOwner == source)
+                    return;
                 if (tunnelSupervisor == source)
                     tunnelSupervisor = null;
             }
@@ -701,6 +719,7 @@ namespace OpenComputerUseDesktop
             {
                 process = tunnelSupervisor;
                 tunnelSupervisor = null;
+                if (process != null) tunnelStopOwner = process;
             }
             if (process == null)
                 return;
@@ -718,17 +737,28 @@ namespace OpenComputerUseDesktop
                     try
                     {
                         if (!process.WaitForExit(StopTimeoutMilliseconds))
+                        {
+                            stopUnconfirmed = true;
                             KillTree(process.Id);
+                        }
+                        else if (process.ExitCode != 0)
+                            stopUnconfirmed = true;
                     }
-                    catch (InvalidOperationException) { }
-                    catch (System.ComponentModel.Win32Exception) { }
+                    catch (InvalidOperationException) { stopUnconfirmed = true; }
+                    catch (System.ComponentModel.Win32Exception) { stopUnconfirmed = true; }
                 }
+                else if (process.ExitCode != 0)
+                    stopUnconfirmed = true;
             }
-            catch (InvalidOperationException) { }
+            catch (InvalidOperationException) { stopUnconfirmed = true; }
             finally
             {
                 try { process.Dispose(); }
                 catch (Exception) { }
+                lock (tunnelSync)
+                {
+                    if (tunnelStopOwner == process) tunnelStopOwner = null;
+                }
             }
         }
 
@@ -737,8 +767,10 @@ namespace OpenComputerUseDesktop
             dispatcher.VerifyAccess();
             var process = current;
             InvalidatePortObservation();
+            if (stopTask != null) return stopTask;
             if (process == null)
             {
+                if (exitCleanupPending) return exitCleanupTask;
                 poll.Stop();
                 if (restartBlocked)
                     SetState(FullAccessMode.Faulted, "emergency-restart-blocked");
@@ -757,7 +789,17 @@ namespace OpenComputerUseDesktop
             ProxyConfigured = false;
             TunnelReconnectAttempt = 0;
             SetState(FullAccessMode.Stopping, "");
-            return Task.Run(() => RequestStop(process));
+            stopTask = StopOwnedProcessAsync(process);
+            return stopTask;
+        }
+
+        private async Task StopOwnedProcessAsync(Process process)
+        {
+            await Task.Run(() => RequestStop(process));
+            // A process signal is not confirmation of dispatcher-observed exit
+            // and completion of the separately owned supervisor's cleanup.
+            if (current == process) Sample();
+            await exitCleanupTask;
         }
 
         private void RequestStop(Process process)

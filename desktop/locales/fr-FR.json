@@ -155,6 +155,7 @@
   "explain.safe_gateway_check": "Entrée publique indisponible. Vérifiez le réseau ou la passerelle.",
   "explain.safe_backend_timeout": "Délai dépassé au démarrage local. Vérifiez {0}.",
   "explain.safe_job_failed": "Windows n'a pas pu créer la protection de nettoyage. Rouvrez depuis le bureau.",
+  "explain.controller_stop_unconfirmed": "L’arrêt d’un contrôleur géré n’a pas pu être confirmé. L’application restera ouverte. Vérifiez l’état de l’arrêt avant de retenter de quitter.",
   "explain.emergency_restart_blocked": "Redémarrage bloqué par sécurité. Vérifiez l’arrêt d’urgence et le stockage des identifiants avant de redémarrer.",
   "explain.safe_shutdown_timeout": "Délai d'arrêt dépassé. Fermez la fenêtre et réessayez.",
   "explain.safe_default": "Échec du démarrage MCP. Vérifiez la configuration.",

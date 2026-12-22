@@ -155,6 +155,7 @@
   "explain.safe_gateway_check": "Endpoint pubblico non disponibile. Verifica rete o gateway.",
   "explain.safe_backend_timeout": "Timeout avvio servizio locale. Controlla {0}.",
   "explain.safe_job_failed": "Protezione processi Windows non creata. Riapri dal desktop.",
+  "explain.controller_stop_unconfirmed": "Non è stato possibile confermare l’arresto di un controller gestito. L’applicazione rimarrà aperta. Verifica lo stato dell’arresto prima di tentare nuovamente di uscire.",
   "explain.emergency_restart_blocked": "Riavvio bloccato per sicurezza. Verifica l’arresto di emergenza e la conservazione delle credenziali prima di riavviare.",
   "explain.safe_shutdown_timeout": "Timeout arresto. Chiudi la finestra e riprova.",
   "explain.safe_default": "Impossibile avviare MCP. Verifica la configurazione.",
