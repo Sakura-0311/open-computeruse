@@ -6,7 +6,9 @@ Python now uses `open_computeruse`. The old import `gemini_computer_use` forward
 
 **Let Gemini operate your Windows desktop — file navigation, app control, UI interaction and QA testing, through one MCP endpoint.**
 
-**Also available for macOS (Beta) — see Downloads below.**
+**Windows is the primary platform; macOS is Beta.**
+
+An independent project by Sakura-0311.
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Sakura-0311/open-computeruse)](https://github.com/Sakura-0311/open-computeruse/releases/latest)
@@ -30,12 +32,14 @@ Windows v3.4.0 adds [local agent connections](docs/local-agents-v3.4.0.md) for 1
 
 Windows v4.0.0 improves background console responsiveness, remote generation and emergency-stop safeguards, and bounded image processing. Pillow remains the default; the native PNG and large-frame experiments are default off. macOS remains Beta; synthetic tests are not real desktop or provider acceptance.
 
+**Candidate status:** v4.0.0 links below identify intended release assets, not proof of publication or acceptance. The original Windows executable committed at `7bb6dbb` predates subsequent defensive source changes and is not the latest candidate. Its prior build or test results cannot validate newer source. Physical desktop, mixed-DPI, human takeover, and real provider integration require separate acceptance.
+
 Windows v3.9.0 adds opt-in experimental ACP native and Node entrypoint connections, and revocable one-step MCP pairing. Compatible installed Agents can reuse their supported local login; ACP is not a sandbox and no real vendor support is inferred from protocol fixtures. [Agent compatibility and risks](docs/agent-compatibility-roadmap-3.9-4.0.md).
 The local ACP route can now discover candidate installed CLI/known Node entrypoints and fill a unique path without launching or authorizing an Agent. Multiple or missing candidates remain an explicit choice; detection is not connection verification.
 
 Windows v3.8.0 reorganizes Sidekick into a compact capsule visible in ordinary idle screenshots, with protected task execution, adds a keyless paired Agent connection with explicit API alternatives, opt-in experimental Codex and dsh-Sidekick (DSH Host) native connections, and locked/default choices, and moves detailed controls into nine Settings pages. [3.8.0 Windows guide](docs/sidekick-v3.8.0.md). The previous 3.7.1 browser and custom-domain features remain available.
 
-**Sidekick is our open recreation of the Skydive experience.** We studied Skydive's interaction model — a floating capsule you talk to, live subtitles that answer back, visible task progress, and instant interrupt/takeover — and rebuilt it openly as Sidekick （伴行）: voice or text in, the agent works on your real desktop, and you can stop it or take over at any moment. Sidekick is an independent implementation by this project, not affiliated with or endorsed by Skydive; the planning model and speech route are yours to choose (local model, your own API key, or a paired Agent), and nothing is sent anywhere by default.
+**Sidekick is an independent, open-source recreation inspired by the Skydive experience.** Its interaction model — a floating capsule you talk to, live subtitles that answer back, visible task progress, and instant interrupt/takeover — is recreated openly as Sidekick （伴行）: voice or text in, the agent works on your real desktop, and you can stop it or take over at any moment. Sidekick is an independent implementation by this project, not affiliated with or endorsed by Skydive; the planning model and speech route are yours to choose (local model, your own API key, or a paired Agent), and nothing is sent anywhere by default.
 
 The console now defaults plugin and plugin Full Access off. Environment setup prepares Native Host and launches the bundled offline installation guide when installation is needed. Stable Windows Chrome/Edge do not accept their internal extensions manager as a normal launch argument, so copy the shown address into the browser address bar, load the unpacked extension and refresh the console. User confirmation and separate per-site grants are required. The optional [experimental EgoLite probe](docs/egolite-optional-v3.7.1.md) is off by default; the fixed synthetic test-page read and cleanup were live-verified on Windows, not general browser operations.
 

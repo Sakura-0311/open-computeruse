@@ -7,7 +7,9 @@ Python 包已改为 `open_computeruse`。旧名 `gemini_computer_use` 会转发�
 **Let Gemini operate your Windows desktop — file navigation, app control, UI interaction and QA testing, through one MCP endpoint.**
 **让 Gemini 通过一个 MCP 入口操控你的 Windows 桌面：文件、应用、界面交互与自动化测试。**
 
-**Also available for macOS (Beta) — see Downloads below. / 另有 macOS Beta 版，见下方下载区。**
+**Windows 为主要支持平台；macOS 为 Beta。**
+
+本项目由 Sakura-0311 独立开发。
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Sakura-0311/open-computeruse)](https://github.com/Sakura-0311/open-computeruse/releases/latest)
@@ -25,12 +27,14 @@ Windows v3.4.0 的[本地 Agent 连接](docs/local-agents-v3.4.0.md)新增 15 �
 
 Windows v4.0.0 改进控制台后台响应、远程代次、急停门禁和有界图像处理。Pillow 仍为默认编码器，原生 PNG 与大帧实验默认关闭。macOS 仍为 Beta；合成测试不等于真实桌面或模型验收。
 
+**候选版状态：** 下方 v4.0.0 链接为预定发行资产路径，不代表已发布或已验收。原 Windows 可执行文件提交于 `7bb6dbb`，早于后续防御性源码修改，并非最新候选；旧构建或旧测试结果不能用于确认新版源码。实体桌面、混合 DPI、真人接管及真实模型接入均需独立验收。
+
 Windows v3.9.0 新增主动启用的实验性 ACP 通用接入（原生程序或 Node 入口双指纹），加强可撤销的 MCP 单步配对。支持的本机登录可复用；ACP 不是沙箱，合成协议测试不代表真实厂商模型任务已验。[Agent 兼容范围与风险](docs/agent-compatibility-roadmap-3.9-4.0.md)。
 伴行原生 ACP 新增本地入口自动检测与单候选路径带入；多候选主动选择、未找到可手选。检测不启动 Agent、不自动授权，也不代表连接已验证。
 
 Windows v3.8.0 重做伴行胶囊框、支持共享规划模型连接及默认／锁定优先级，并将控制台详细设置归入九个独立菜单页。[3.8.0 Windows 指南](docs/sidekick-v3.8.0.md)。原 3.7.1 浏览器及自有域名功能仍保留。
 
-**伴行（Sidekick）是我们对 Skydive 体验的开源复刻。** 我们研究了 Skydive 的交互方式——悬浮胶囊直接说话、字幕实时回话、任务进度看得见、随时打断或接管——并把它开放地重做成了伴行：语音或文字下指令，Agent 在你的真实桌面上干活，你随时能停、能接管。伴行是本项目的独立实现，与 Skydive 无隶属或背书关系；规划模型与语音路线由你自己选（本地模型、自带 API key 或配对 Agent），默认不向任何地方外发。
+**伴行（Sidekick）是受 Skydive 体验启发的独立开源复刻。** 参考这种交互方式——悬浮胶囊直接说话、字幕实时回话、任务进度看得见、随时打断或接管——伴行将这些体验重新实现为：语音或文字下指令，Agent 在你的真实桌面上干活，你随时能停、能接管。伴行是本项目的独立实现，与 Skydive 无隶属或背书关系；规划模型与语音路线由你自己选（本地模型、自带 API key 或配对 Agent），默认不向任何地方外发。
 
 控制台插件及插件完全访问默认关闭；环境配置自动准备 Native Host，缺少安装时在所选浏览器打开本地安装指引。Windows 稳定版 Chrome/Edge 不接受通过启动参数直接打开内部扩展管理页，用户复制指引中的地址至浏览器地址栏、加载已解压扩展并刷新检测，仍须确认安装及逐站点授权。可选的 [EgoLite 实验探针](docs/egolite-optional-v3.7.1.md) 默认关闭，Windows 固定合成测试页的读取与清理已真机验收，不属于通用浏览器后端。
 
