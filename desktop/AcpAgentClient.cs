@@ -121,7 +121,7 @@ namespace OpenComputerUseDesktop
         private static JavaScriptSerializer Serializer(){return new JavaScriptSerializer{MaxJsonLength=MaxFrame,RecursionLimit=16};}
         // JavaScriptSerializer is permissive. Validate strict RFC JSON grammar
         // and decoded duplicate member names before letting it deserialize.
-        private sealed class StrictJson
+        internal sealed class StrictJson
         {
             private readonly string raw;private int offset;
             public StrictJson(string value){raw=value;}
