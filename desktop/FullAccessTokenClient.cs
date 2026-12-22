@@ -210,18 +210,25 @@ namespace OpenComputerUseDesktop
             return (Dictionary<string, object>)entryObj;
         }
 
+        private static bool IsMissing(string path)
+        {
+            try { File.GetAttributes(path); return false; }
+            catch (FileNotFoundException) { return true; }
+            catch (DirectoryNotFoundException) { return true; }
+        }
+
         internal static FullAccessTokensSnapshot EnsureAndLoadStatus(bool ensure = true)
         {
             using (AcquireMetaLock())
             {
-                var secrets = ReadSecretsOffline(strict: !ensure);
-                var meta = ReadMetaOffline(strict: !ensure);
+                // Only completely absent storage represents first issue. A corrupt
+                // or partially present pair cannot silently resurrect a revoked token.
+                bool firstIssue = ensure && IsMissing(SecretsPath()) && IsMissing(MetaPath());
+                var secrets = ReadSecretsOffline(strict: !firstIssue);
+                var meta = ReadMetaOffline(strict: !firstIssue);
+                if (!firstIssue) ValidateReadSnapshot(meta, secrets);
                 // A refresh after an uncertain request is read-only, including token creation.
-                if (!ensure)
-                {
-                    ValidateReadSnapshot(meta, secrets);
-                    return ParseSnapshot(meta, secrets);
-                }
+                if (!ensure) return ParseSnapshot(meta, secrets);
                 bool changed = false;
                 double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 foreach (string scope in new string[] { "local_http", "public_tunnel" })
@@ -443,7 +450,20 @@ namespace OpenComputerUseDesktop
                 var src = (root.TryGetValue("full_access_tokens", out inner) && inner is Dictionary<string, object>)
                     ? (Dictionary<string, object>)inner
                     : root;
-                return ParseSnapshot(src, null);
+                ValidateRemoteSnapshot(src);
+                object scopes;
+                if (!src.TryGetValue("scopes", out scopes) || !(scopes is Dictionary<string, object>)) throw new InvalidDataException();
+                foreach (var scope in new[] { "local_http", "public_tunnel" })
+                {
+                    object entry, active;
+                    if (!((Dictionary<string, object>)scopes).TryGetValue(scope, out entry) || !(entry is Dictionary<string, object>) ||
+                        !((Dictionary<string, object>)entry).TryGetValue("active", out active) || !(active is bool)) throw new InvalidDataException();
+                }
+                var snapshot = ParseSnapshot(src, null);
+                object allowed;
+                if (!src.TryGetValue("remote_allowed", out allowed) || !(allowed is bool) || snapshot.RemoteAllowed != (bool)allowed)
+                    throw new InvalidDataException();
+                return snapshot;
             }
             catch (Exception) { return null; }
         }
@@ -475,6 +495,14 @@ namespace OpenComputerUseDesktop
                 if (item == null || !item.TryGetValue("active", out active) || !(active is bool) ||
                     (bool)active != !String.IsNullOrEmpty(secrets[scope])) throw new InvalidDataException();
             }
+            ValidateRemoteSnapshot(meta);
+            ParseSnapshot(meta, secrets);
+        }
+
+        private static void ValidateRemoteSnapshot(Dictionary<string, object> meta)
+        {
+            object raw;
+            if (!meta.TryGetValue("remote_enabled", out raw) || !(raw is bool)) throw new InvalidDataException();
             if (!meta.TryGetValue("auto_close_hours", out raw)) throw new InvalidDataException();
             double hours = StrictNumber(raw);
             if (hours < 0 || hours > 720) throw new InvalidDataException();
@@ -492,8 +520,6 @@ namespace OpenComputerUseDesktop
                 if (generation == null || !(hours == 0 && Equals(mode, "permanent") && Equals(confirmed, true) && !expires.HasValue ||
                     hours > 0 && Equals(mode, "timed") && expires.HasValue)) throw new InvalidDataException();
             }
-            // Parse validates optional audit fields and the exact display predicate as well.
-            ParseSnapshot(meta, secrets);
         }
 
         private static FullAccessTokensSnapshot ParseSnapshot(Dictionary<string, object> meta, Dictionary<string, string> secrets)

@@ -4011,6 +4011,41 @@ def create_stdio_server(state: LocalState, controls: Controls) -> MCPServer:
     return mcp
 
 
+def _admin_token_action(full_access_tokens, action: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    if full_access_tokens is None:
+        return 404, {"ok": False, "error": "tokens_not_enabled"}
+    if action == "status":
+        return 200, {"ok": True, "full_access_tokens": full_access_tokens.status()}
+    if action == "rotate":
+        req_scope = str(body.get("scope") or "both").strip()
+        if req_scope not in {"local_http", "public_tunnel", "both"}:
+            return 400, {"ok": False, "error": "invalid_scope"}
+        return 200, {"ok": True, "full_access_tokens": full_access_tokens.rotate(req_scope)}
+    if action == "revoke":
+        req_scope = str(body.get("scope") or "both").strip()
+        if req_scope not in {"local_http", "public_tunnel", "both"}:
+            return 400, {"ok": False, "error": "invalid_scope"}
+        return 200, {"ok": True, "full_access_tokens": full_access_tokens.revoke(req_scope)}
+    if action in {"remote-switch", "remote-switch-cas"}:
+        try:
+            expectation = {}
+            if action == "remote-switch-cas" and body.get("enabled") is True:
+                if "expected_generation" not in body or "expected_allowed" not in body:
+                    raise ValueError("missing_remote_expectation")
+                expectation = {"expected_generation": body["expected_generation"],
+                               "expected_allowed": body["expected_allowed"]}
+            snapshot = full_access_tokens.set_remote_switch(
+                body.get("enabled", False), auto_close_hours=body.get("auto_close_hours"),
+                confirm_permanent=body.get("confirm_permanent") is True, **expectation,
+            )
+        except RemoteSwitchConflict:
+            return 409, {"ok": False, "error": "remote_switch_changed"}
+        except (ValueError, TypeError, OverflowError):
+            return 400, {"ok": False, "error": "invalid_remote_switch_or_permanent_confirmation"}
+        return 200, {"ok": True, "full_access_tokens": snapshot}
+    return 404, {"ok": False, "error": "unknown_action"}
+
+
 def create_app(
     state: LocalState,
     controls: Controls,
@@ -4121,44 +4156,10 @@ def create_app(
 
     def admin_tokens(action: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         try:
-            return _admin_tokens(action, body)
+            return _admin_token_action(full_access_tokens, action, body)
         except TokenStorageError:
             # Do not report a successful mutation after incomplete durable storage.
             return 503, {"ok": False, "error": "token_storage_unavailable"}
-
-    def _admin_tokens(action: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        if full_access_tokens is None:
-            return 404, {"ok": False, "error": "tokens_not_enabled"}
-        if action == "status":
-            return 200, {"ok": True, "full_access_tokens": full_access_tokens.status()}
-        if action == "rotate":
-            req_scope = str(body.get("scope") or "both").strip()
-            if req_scope not in {"local_http", "public_tunnel", "both"}:
-                return 400, {"ok": False, "error": "invalid_scope"}
-            return 200, {"ok": True, "full_access_tokens": full_access_tokens.rotate(req_scope)}
-        if action == "revoke":
-            req_scope = str(body.get("scope") or "both").strip()
-            if req_scope not in {"local_http", "public_tunnel", "both"}:
-                return 400, {"ok": False, "error": "invalid_scope"}
-            return 200, {"ok": True, "full_access_tokens": full_access_tokens.revoke(req_scope)}
-        if action in {"remote-switch", "remote-switch-cas"}:
-            try:
-                expectation = {}
-                if action == "remote-switch-cas" and body.get("enabled") is True:
-                    if "expected_generation" not in body or "expected_allowed" not in body:
-                        raise ValueError("missing_remote_expectation")
-                    expectation = {"expected_generation": body["expected_generation"],
-                                   "expected_allowed": body["expected_allowed"]}
-                snapshot = full_access_tokens.set_remote_switch(
-                    body.get("enabled", False), auto_close_hours=body.get("auto_close_hours"),
-                    confirm_permanent=body.get("confirm_permanent") is True, **expectation,
-                )
-            except RemoteSwitchConflict:
-                return 409, {"ok": False, "error": "remote_switch_changed"}
-            except (ValueError, TypeError, OverflowError):
-                return 400, {"ok": False, "error": "invalid_remote_switch_or_permanent_confirmation"}
-            return 200, {"ok": True, "full_access_tokens": snapshot}
-        return 404, {"ok": False, "error": "unknown_action"}
 
     def admin_release_locks() -> dict[str, Any]:
         released = controls.hub.release_all_locks()

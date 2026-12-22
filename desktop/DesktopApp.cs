@@ -1819,7 +1819,13 @@ namespace OpenComputerUseDesktop
                         detail = (TunnelRecoverySettings.Diagnostic(fullAccess.TunnelReason) ?? Explain(fullAccess.TunnelReason)) + TunnelRecoverySettings.ProxyHint(fullAccess.TunnelReason, fullAccess.ProxyConfigured) + TunnelRecoverySettings.BackupHint(fullAccess.FallbackFailureReason) + " " + I18n.T("tunnel.wait_recovery");
                     else if (effectiveTunnel == FullAccessTunnelState.Reconnecting && TunnelRecoverySettings.Diagnostic(fullAccess.TunnelReason) != null)
                         detail = TunnelRecoverySettings.Diagnostic(fullAccess.TunnelReason) + TunnelRecoverySettings.ProxyHint(fullAccess.TunnelReason, fullAccess.ProxyConfigured);
-                    badgeColor = "#7A4A16"; dotColor = "#FFE1B0"; signal = 1; break;
+                    if (!localReady)
+                    {
+                        detail = I18n.T(portUnknown ? "state.checking" : "state.not_running");
+                        badgeColor = "#6E441A"; dotColor = "#FFC46B"; signal = 0.4;
+                    }
+                    else { badgeColor = "#7A4A16"; dotColor = "#FFE1B0"; signal = 1; }
+                    break;
                 case FullAccessMode.Stopping:
                     stateText = I18n.T("state.ending"); detail = I18n.T("detail.full_stopping");
                     badgeColor = "#5A3A20"; dotColor = "#D9B48A"; signal = 0.15; break;

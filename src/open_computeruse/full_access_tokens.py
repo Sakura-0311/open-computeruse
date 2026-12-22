@@ -783,7 +783,21 @@ class FullAccessTokenStore:
                             or type(raw_meta.get("remote_enabled")) is not bool
                             or raw_meta.get("remote_generation") != expected_generation):
                         raise RemoteSwitchConflict("remote_switch_changed")
-                except (OSError, json.JSONDecodeError, UnicodeError) as exc:
+                    raw_hours = raw_meta.get("auto_close_hours")
+                    raw_expiry = raw_meta.get("remote_expires_at")
+                    if (type(raw_hours) not in (int, float) or not math.isfinite(raw_hours)
+                            or not 0 <= raw_hours <= MAX_AUTO_CLOSE_HOURS
+                            or raw_expiry is not None and (type(raw_expiry) not in (int, float)
+                                or not math.isfinite(raw_expiry) or not 0 <= raw_expiry <= 253402300799
+                                or raw_expiry - now > MAX_AUTO_CLOSE_HOURS * 3600 + 60)):
+                        raise RemoteSwitchConflict("remote_switch_changed")
+                    if raw_meta["remote_enabled"] and (expected_generation is None or not (
+                            raw_hours == 0 and raw_meta.get("remote_auto_close_mode") == "permanent"
+                            and raw_meta.get("remote_permanent_confirmed") is True and raw_expiry is None
+                            or raw_hours > 0 and raw_meta.get("remote_auto_close_mode") == "timed"
+                            and raw_expiry is not None)):
+                        raise RemoteSwitchConflict("remote_switch_changed")
+                except (OSError, json.JSONDecodeError, UnicodeError, OverflowError) as exc:
                     raise RemoteSwitchConflict("remote_switch_changed") from exc
                 self.reload()  # force the persisted generation, not just a cached fingerprint
                 current_allowed, _ = self.is_remote_allowed(now=now)

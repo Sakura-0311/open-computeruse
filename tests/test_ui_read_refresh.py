@@ -142,6 +142,10 @@ class Fixture {
         foreach (var bad in new [] { valid.Replace("timed", "broken"), valid.Replace(expiry.ToString(), "true"),
             valid.Replace(generation, "invalid"), valid.Replace("\"auto_close_hours\":8", "\"auto_close_hours\":\"8\"") }) {
             File.WriteAllText(meta,bad); MustFail();
+            bool ensureRejected=false;
+            try { FullAccessTokenClient.EnsureAndLoadStatus(true); }
+            catch (InvalidDataException) { ensureRejected=true; }
+            if (!ensureRejected || File.ReadAllText(meta)!=bad) throw new Exception("ensure silently repaired invalid storage");
         }
         File.WriteAllText(meta, valid);
         snap = FullAccessTokenClient.EnsureAndLoadStatus(false);
