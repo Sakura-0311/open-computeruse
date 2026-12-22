@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+from types import SimpleNamespace
 import json
 from pathlib import Path
 import subprocess
@@ -25,6 +26,7 @@ from open_computeruse.macos_backend import (
     pixel_to_logical_point,
     prune_ax_tree,
     recognize_text_from_image_bytes,
+    run_vision_ocr_self_test,
     rect_logical_to_pixels,
     sanitize_ax_node,
     vision_bbox_to_pixel_rect,
@@ -182,6 +184,8 @@ def test_screencapture_cleanup_and_macos15_fallback(tmp_path: Path) -> None:
         patch("open_computeruse.macos_backend.is_macos", return_value=True),
         patch("open_computeruse.macos_backend.check_macos_permissions", return_value=granted),
         patch.object(backend, "window_info", return_value={"hwnd": 101, "rect": [0, 0, 200, 100], "scale_factor": 2.0}),
+        patch.object(backend, "_uniform_scale", return_value=2.0),
+        patch.object(backend, "_require_capture_context"),
         patch("open_computeruse.macos_backend.tempfile.mkdtemp", side_effect=real_mkdtemp),
         patch(
             "open_computeruse.macos_backend.subprocess.run",
@@ -194,6 +198,38 @@ def test_screencapture_cleanup_and_macos15_fallback(tmp_path: Path) -> None:
 
     # Temp dir was cleaned up in finally: even when capture failed and Quartz lacked CGWindowListCreateImage
     assert created_dirs and not created_dirs[0].exists()
+
+
+def test_screenshot_security_checks_before_capture_and_before_release(tmp_path: Path) -> None:
+    backend = MacOSBackend()
+    permitted = TccPermissionStatus(screen_recording=True, accessibility=True, automation=True)
+    win = {"hwnd": 101, "rect": [0, 0, 200, 100], "scale_factor": 2.0}
+    reject = MacOSPermissionError("sensitive_window", "protected or unverified")
+    with (patch("open_computeruse.macos_backend.is_macos", return_value=True),
+          patch("open_computeruse.macos_backend.check_macos_permissions", return_value=permitted),
+          patch.object(backend, "window_info", return_value=win),
+          patch.object(backend, "_uniform_scale", return_value=2.0),
+          patch.object(backend, "_require_capture_context", side_effect=reject),
+          patch("open_computeruse.macos_backend.subprocess.run") as capture):
+        with pytest.raises(MacOSPermissionError, match="protected or unverified"):
+            backend.screenshot(101)
+        capture.assert_not_called()
+
+    created_dirs = []
+    def fake_capture(argv, **_):
+        Image.new("RGB", (200, 100)).save(argv[-1])
+        return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+    with (patch("open_computeruse.macos_backend.is_macos", return_value=True),
+          patch("open_computeruse.macos_backend.check_macos_permissions", return_value=permitted),
+          patch.object(backend, "window_info", return_value=win),
+          patch.object(backend, "_uniform_scale", return_value=2.0),
+          patch.object(backend, "_require_capture_context", side_effect=[None, reject]) as guard,
+          patch("open_computeruse.macos_backend.tempfile.mkdtemp", side_effect=tempfile_dir_tracker(tmp_path, created_dirs)),
+          patch("open_computeruse.macos_backend.subprocess.run", side_effect=fake_capture)):
+        with pytest.raises(MacOSPermissionError, match="protected or unverified"):
+            backend.screenshot(101)
+        assert guard.call_count == 2
+        assert created_dirs and not created_dirs[0].exists()
 
 
 def tempfile_dir_tracker(base: Path, out: list[Path]):
@@ -248,6 +284,8 @@ def test_mac_doctor_report_and_cli_exit_zero(capsys: pytest.CaptureFixture[str],
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Real Apple Vision / TCC checks require macOS")
 def test_macos_live_vision_ocr_and_permissions_non_crashing() -> None:
+    report = run_vision_ocr_self_test()
+    assert report["ok"], report
     status = check_macos_permissions()
     assert isinstance(status, TccPermissionStatus)
 
@@ -267,7 +305,7 @@ def test_macos_live_vision_ocr_and_permissions_non_crashing() -> None:
     img = Image.new("RGB", (720, 220), color=(255, 255, 255))
     draw = ImageDraw.Draw(img)
     en_font = cjk_font or ImageFont.load_default()
-    draw.text((30, 35), "GEMINI MCP PHASE 2 TEST", fill=(0, 0, 0), font=en_font)
+    draw.text((30, 35), "OPEN COMPUTER USE 2026", fill=(0, 0, 0), font=en_font)
     if cjk_font is not None:
         draw.text((30, 110), "跨平台测试成功", fill=(0, 0, 0), font=cjk_font)
 
@@ -277,15 +315,139 @@ def test_macos_live_vision_ocr_and_permissions_non_crashing() -> None:
 
     assert result["engine"] == "apple_vision"
     recognized = result["text"].upper()
-    assert "GEMINI" in recognized
-    assert "PHASE" in recognized
-    assert result["lines"]
+    assert "OPEN COMPUTER USE" in " ".join(recognized.split())
+    assert result["coordinate_space"] == "image_pixels"
+    assert result["words"] == result["lines"]
+    assert result["words"]
     for item in result["lines"]:
         l, t, r, b = item["rect"]
         assert 0 <= l < r <= 720
         assert 0 <= t < b <= 220
     if cjk_font is not None:
         assert any(ch in result["text"] for ch in ("跨", "平", "台", "测", "试", "成", "功"))
+
+
+def test_mac_doctor_fixture_checks_the_text_actually_rendered() -> None:
+    with patch("open_computeruse.macos_backend.is_macos", return_value=True):
+        for text, expected in (("OPEN COMPUTER USE 2026", True), ("GEMINI MCP 2026", False)):
+            with patch("open_computeruse.macos_backend.recognize_text_from_image_bytes",
+                       return_value={"text": text, "lines": []}):
+                assert run_vision_ocr_self_test()["ok"] is expected
+
+
+class _AXFixture:
+    kAXValueCGPointType = 1
+    kAXValueCGSizeType = 2
+
+    def __init__(self, windows):
+        self.app = {"AXWindows": windows, "AXRole": "AXApplication"}
+        self.reads = []
+
+    def AXUIElementCreateApplication(self, pid):
+        return self.app
+
+    def AXUIElementCopyAttributeValue(self, node, attr, ignored):
+        self.reads.append((node, attr))
+        return (0, node[attr]) if attr in node else (-25205, None)
+
+    @staticmethod
+    def AXUIElementGetPid(node, ignored):
+        return 0, node.get("fixture_pid", 42)
+
+    @staticmethod
+    def AXValueGetValue(value, typ, ignored):
+        return True, value
+
+
+def _ax_fixture_window(title="A", x=10, children=None):
+    return {"AXRole": "AXWindow", "AXTitle": title,
+            "AXPosition": SimpleNamespace(x=x, y=20),
+            "AXSize": SimpleNamespace(width=100, height=80),
+            "AXChildren": list(children or []), "AXEnabled": True}
+
+
+def _window_fixture_info():
+    return {"hwnd": 7, "pid": 42, "title": "A", "logical_rect": [10, 20, 110, 100],
+            "rect": [20, 40, 220, 200], "scale_factor": 2.0, "foreground": True}
+
+
+def test_mac_scoped_ax_contract_secure_descendants_and_unverified_visibility():
+    backend = MacOSBackend()
+    secure = {"AXRole": "AXTextField", "AXSubrole": "AXSecureTextField", "AXTitle": "secret",
+              "AXValue": "secret", "AXChildren": [{"AXRole": "AXButton", "AXTitle": "secret child"}]}
+    other = _ax_fixture_window("B", children=[{"AXRole": "AXButton", "AXTitle": "other-window"}])
+    ax = _AXFixture([_ax_fixture_window(children=[secure]), other])
+    with (patch.object(backend, "_require_ax", return_value=ax),
+          patch.object(backend, "window_info", return_value=_window_fixture_info()),
+          patch.object(backend, "_uniform_scale", return_value=2.0)):
+        state = backend.inspect_state(7, include_offscreen=True, include_document_text=False, cancelled=lambda: None)
+        assert state["password_protected"] is True
+        assert state["truncated"] is False
+        assert state["focused_element"] is state["document_text"] is state["selected_text"] is None
+        assert len(state["elements"]) == 2
+        assert state["elements"][1]["password"] and state["elements"][1]["name"] == ""
+        assert not any(node is secure and attr in {"AXValue", "AXTitle", "AXChildren", "AXIdentifier"} for node, attr in ax.reads)
+        assert "other-window" not in str(state) and "secret" not in str(state)
+        assert backend.find_exact(7, "secret") == {"elements": [], "truncated": True}
+        with pytest.raises(MacOSPermissionError, match="interrupted"):
+            backend.inspect_ui(7, cancelled=lambda: True)
+        with pytest.raises(MacOSPermissionError, match="security context"):
+            backend._require_capture_context(7, _window_fixture_info())
+        capped = backend.inspect_ui(7, max_nodes=1, include_offscreen=True)
+        assert capped["truncated"]
+
+
+def test_mac_find_exact_only_verified_visible_elements():
+    backend = MacOSBackend()
+    element = {"AXRole": "AXButton", "AXTitle": "Go", "AXIdentifier": "g", "AXEnabled": True,
+               "AXHidden": False, "AXPosition": SimpleNamespace(x=20, y=30),
+               "AXSize": SimpleNamespace(width=15, height=12)}
+    root = _ax_fixture_window(children=[element])
+    ax = _AXFixture([root])
+    ax.app["AXFocusedWindow"] = root
+    with (patch.object(backend, "_require_ax", return_value=ax),
+          patch.object(backend, "window_info", return_value=_window_fixture_info()),
+          patch.object(backend, "_uniform_scale", return_value=2.0)):
+        found = backend.find_exact(7, "Go", "g", control_type="AXButton")
+        assert len(found["elements"]) == 1 and not found["truncated"]
+        assert found["elements"][0]["rect"] == [40, 60, 70, 84]
+        assert found["elements"][0]["runtime_id"] == []
+        element.pop("AXHidden")
+        assert backend.find_exact(7, "Go") == {"elements": [], "truncated": True}
+        element["fixture_pid"] = 99
+        ax.reads.clear()
+        observed = backend.inspect_ui(7, include_offscreen=True)
+        assert observed["truncated"] and len(observed["elements"]) == 1
+        assert not any(node is element for node, attr in ax.reads)
+
+
+def test_mac_ax_ambiguous_or_missing_root_and_cancelled_ocr_fail_closed():
+    backend = MacOSBackend()
+    with (patch.object(backend, "_require_ax", return_value=_AXFixture([_ax_fixture_window(), _ax_fixture_window()])),
+          patch.object(backend, "window_info", return_value=_window_fixture_info())):
+        with pytest.raises(MacOSPermissionError, match="uniquely matched"):
+            backend.inspect_ui(7)
+    with patch("open_computeruse.macos_backend.recognize_text_from_image_bytes") as recognize:
+        with pytest.raises(MacOSPermissionError, match="interrupted"):
+            backend.ocr_image(b"not used", cancelled=lambda: True)
+        recognize.assert_not_called()
+        recognize.return_value = {"words": [{"text": "test", "rect": [0, 0, 1, 1]}], "coordinate_space": "image_pixels"}
+        assert backend.ocr_image(b"fixture")["coordinate_space"] == "image_pixels"
+
+
+def test_mac_foreground_never_guesses_or_fabricates_identity_and_mixed_dpi_rejected():
+    backend = MacOSBackend()
+    with patch.object(backend, "list_windows", return_value=[{"foreground": False, "hwnd": 1}]):
+        assert backend.foreground_window() is None
+        assert backend.foreground_window(require_complete_identity=True) is None
+    with patch.object(backend, "list_windows", return_value=[_window_fixture_info()]):
+        assert backend.foreground_window()["hwnd"] == 7
+        assert backend.foreground_window(require_complete_identity=True) is None
+    screens = [SimpleNamespace(backingScaleFactor=lambda: 1.0), SimpleNamespace(backingScaleFactor=lambda: 2.0)]
+    appkit = SimpleNamespace(NSScreen=SimpleNamespace(screens=lambda: screens))
+    with patch("open_computeruse.macos_backend.is_macos", return_value=True), patch.dict(sys.modules, {"AppKit": appkit}):
+        with pytest.raises(MacOSPermissionError, match="Mixed-DPI"):
+            backend._uniform_scale()
 
 
 def test_macos_phase3_swiftpm_bundle_and_workflows_layout() -> None:

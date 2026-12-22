@@ -6,6 +6,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from io import BytesIO
 import logging
+import math
 import os
 from pathlib import Path
 import platform
@@ -233,7 +234,7 @@ def sanitize_ax_node(node: dict[str, Any]) -> dict[str, Any]:
     if is_secure_ax_node(cleaned):
         cleaned["password"] = True
         cleaned["redacted"] = True
-        for key in ("value", "AXValue", "text"):
+        for key in ("value", "AXValue", "text", "name", "title", "AXTitle", "automation_id", "AXIdentifier"):
             if key in cleaned:
                 cleaned[key] = ""
     else:
@@ -255,6 +256,9 @@ def prune_ax_tree(
         count += 1
         sanitized = sanitize_ax_node(node)
         raw_children = node.get("children") or []
+        if is_secure_ax_node(sanitized):
+            sanitized["children"] = []
+            return sanitized
         if depth >= max_depth or count >= max_nodes or not isinstance(raw_children, list):
             sanitized["children"] = []
             if raw_children:
@@ -273,26 +277,37 @@ def prune_ax_tree(
     return _walk(root, 0)
 
 
+def _check_cancelled(cancelled: Any = None) -> None:
+    # Desktop passes either a bool-returning interruption predicate or a
+    # raising require_running callback. Never swallow either rejection.
+    if cancelled is not None and cancelled():
+        raise MacOSPermissionError("operation_cancelled", "macOS observation was interrupted.")
+
+
 def recognize_text_from_image_bytes(
     image_bytes: bytes,
     *,
     languages: tuple[str, ...] = ("zh-Hans", "en-US"),
     region: list[int] | None = None,
+    cancelled: Any = None,
 ) -> dict[str, Any]:
     """Run macOS Vision VNRecognizeTextRequest directly on encoded PNG/JPEG image bytes."""
     if not is_macos():
         raise RuntimeError("Vision OCR is only available on macOS.")
+    _check_cancelled(cancelled)
     started = time.monotonic()
     Image, _, _ = _load_pillow()
     with Image.open(BytesIO(image_bytes)) as img:
         working = img
         offset_x, offset_y = 0, 0
-        if region is not None and len(region) == 4:
-            l, t, r, b = [int(v) for v in region]
-            l = max(0, min(img.width, l))
-            t = max(0, min(img.height, t))
-            r = max(l + 1, min(img.width, r))
-            b = max(t + 1, min(img.height, b))
+        source_size = [img.width, img.height]
+        if region is not None:
+            if (not isinstance(region, (list, tuple)) or len(region) != 4
+                    or any(type(v) is not int for v in region)):
+                raise MacOSPermissionError("invalid_ocr_region", "Use a valid in-image pixel rectangle.")
+            l, t, r, b = region
+            if not (0 <= l < r <= img.width and 0 <= t < b <= img.height):
+                raise MacOSPermissionError("invalid_ocr_region", "OCR region is outside the captured image.")
             working = img.crop((l, t, r, b))
             offset_x, offset_y = l, t
         buf = BytesIO()
@@ -324,13 +339,16 @@ def recognize_text_from_image_bytes(
             request.setRecognitionLanguages_(list(languages))
 
     handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(cg_image, None)
+    _check_cancelled(cancelled)
     ok, err = handler.performRequests_error_([request], None)
+    _check_cancelled(cancelled)
     if not ok:
         raise RuntimeError(f"Vision OCR failed: {err}")
 
     items: list[dict[str, Any]] = []
     lines: list[str] = []
     for obs in request.results() or []:
+        _check_cancelled(cancelled)
         cands = obs.topCandidates_(1)
         if not cands:
             continue
@@ -355,11 +373,17 @@ def recognize_text_from_image_bytes(
         })
         lines.append(text)
 
+    _check_cancelled(cancelled)
     return {
         "engine": "apple_vision",
         "text": "\n".join(lines),
         "lines": items,
-        "image_size": [img_w, img_h],
+        # Vision may return multi-word line observations; do not claim
+        # individual word bounding boxes. Desktop consumes this shared field.
+        "words": items,
+        "coordinate_space": "image_pixels",
+        **({"image_region": list(region)} if region is not None else {}),
+        "image_size": source_size,
         "elapsed_ms": round((time.monotonic() - started) * 1000, 2),
     }
 
@@ -382,7 +406,7 @@ def run_vision_ocr_self_test() -> dict[str, Any]:
     started = time.monotonic()
     try:
         Image, ImageDraw, _ = _load_pillow()
-        img = Image.new("RGB", (480, 120), color=(255, 255, 255))
+        img = Image.new("RGB", (720, 160), color=(255, 255, 255))
         draw = ImageDraw.Draw(img)
         font = _find_macos_test_font(30)
         draw.text((24, 34), "OPEN COMPUTER USE 2026", fill=(0, 0, 0), font=font)
@@ -391,7 +415,7 @@ def run_vision_ocr_self_test() -> dict[str, Any]:
         res = recognize_text_from_image_bytes(buf.getvalue())
         recognized = res.get("text", "")
         return {
-            "ok": "GEMINI" in recognized.upper(),
+            "ok": "OPEN COMPUTER USE" in " ".join(recognized.upper().split()),
             "recognized_preview": recognized.replace("\n", " | ")[:80],
             "line_count": len(res.get("lines", [])),
             "elapsed_ms": res.get("elapsed_ms", round((time.monotonic() - started) * 1000, 2)),
@@ -593,6 +617,20 @@ class MacOSBackend:
             pass
         return 1.0
 
+    def _uniform_scale(self) -> float:
+        """Only a verified uniform physical/logical mapping is supported."""
+        if not is_macos():
+            raise MacOSPermissionError("displays_unavailable", "macOS display geometry is unavailable.")
+        try:
+            import AppKit
+            screens = list(AppKit.NSScreen.screens() or [])
+            scales = [float(screen.backingScaleFactor()) for screen in screens]
+            if not scales or any(not math.isfinite(v) or v <= 0 or v != scales[0] for v in scales):
+                raise ValueError("mixed or unknown scale")
+            return scales[0]
+        except Exception as error:
+            raise MacOSPermissionError("displays_unavailable", "Mixed-DPI or unknown macOS display geometry is unsupported.") from error
+
     def is_interactive(self) -> bool:
         if not is_macos():
             return False
@@ -610,6 +648,7 @@ class MacOSBackend:
         scale = self.primary_scale_factor()
         if is_macos():
             try:
+                scale = self._uniform_scale()
                 import AppKit  # type: ignore[import-not-found]
 
                 screens = list(AppKit.NSScreen.screens() or [])
@@ -650,12 +689,18 @@ class MacOSBackend:
                         "virtual_rect": v_rect,
                         "monitors": monitors,
                         "scale_factor": scale,
+                        "geometry_verified": True,
+                        "displays": [], "interactive": False,
                     }
                     if include_dpi:
                         result["dpi"] = round(96 * scale)
                     return result
             except Exception:
-                pass
+                result = {"virtual_rect": [], "monitors": [], "scale_factor": None,
+                          "geometry_verified": False, "displays": [], "interactive": False}
+                if include_dpi:
+                    result["dpi"] = None
+                return result
         fallback = {"virtual_rect": [0, 0, 1920, 1080], "monitors": [{"index": 0, "rect": [0, 0, 1920, 1080], "primary": True}], "scale_factor": scale}
         if include_dpi:
             fallback["dpi"] = round(96 * scale)
@@ -667,7 +712,10 @@ class MacOSBackend:
         import AppKit  # type: ignore[import-not-found]
         import Quartz  # type: ignore[import-not-found]
 
-        scale = self.primary_scale_factor()
+        try:
+            scale = self._uniform_scale()
+        except MacOSPermissionError:
+            return []  # no uncertain coordinates or target grants
         opts = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
         raw_windows = Quartz.CGWindowListCopyWindowInfo(opts, Quartz.kCGNullWindowID) or []
         front_app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
@@ -711,12 +759,14 @@ class MacOSBackend:
             })
         return windows
 
-    def foreground_window(self) -> dict[str, Any] | None:
-        windows = self.list_windows()
-        for win in windows:
-            if win.get("foreground"):
-                return win
-        return windows[0] if windows else None
+    def foreground_window(self, *, require_complete_identity: bool = False) -> dict[str, Any] | None:
+        # Native process creation/foreground-window identity has not yet been
+        # bound to Desktop's Windows-specific complete identity contract.
+        # Refusal preserves the authorization gate, rather than filling in
+        # invented thread/class/start identifiers or returning a background window.
+        if require_complete_identity:
+            return None
+        return next((win for win in self.list_windows() if win.get("foreground") is True), None)
 
     def window_info(self, window_id: int) -> dict[str, Any] | None:
         for win in self.list_windows():
@@ -732,28 +782,9 @@ class MacOSBackend:
         return None
 
     def focus_window(self, window_id: int, *, expected: dict[str, Any] | None = None) -> bool:
-        if not is_macos():
-            return False
-        win = self.window_info(window_id)
-        if win is None:
-            return False
-        import AppKit  # type: ignore[import-not-found]
-
-        pid = int(win["pid"])
-        app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
-        if app is None:
-            return False
-        ignore_other = getattr(AppKit, "NSApplicationActivateIgnoringOtherApps", 1 << 1)
-        activated = bool(app.activateWithOptions_(ignore_other))
-        if check_macos_permissions().accessibility:
-            with suppress(Exception):
-                import ApplicationServices  # type: ignore[import-not-found]
-
-                ax_app = ApplicationServices.AXUIElementCreateApplication(pid)
-                err, ax_windows = ApplicationServices.AXUIElementCopyAttributeValue(ax_app, "AXWindows", None)
-                if err == 0 and ax_windows:
-                    ApplicationServices.AXUIElementSetAttributeValue(ax_windows[0], "AXMain", True)
-        return activated
+        # Activation of an application is not proof of the requested CG/AX
+        # window. Do not raise its first AXWindow until identity is verifiable.
+        return False
 
     def application_identity(self, window: dict[str, Any], *, fingerprint: bool = True) -> tuple[str, str] | None:
         proc = str(window.get("process") or window.get("bundle_id") or "")
@@ -775,8 +806,13 @@ class MacOSBackend:
                 settings_url=MACOS_SCREEN_CAPTURE_SETTINGS_URL,
             )
         win = self.window_info(window_id)
-        rect = win["rect"] if win else [0, 0, 0, 0]
-        scale = float(win.get("scale_factor", self.primary_scale_factor())) if win else self.primary_scale_factor()
+        if win is None:
+            raise MacOSPermissionError("window_unavailable", "The macOS capture target cannot be verified.")
+        scale = self._uniform_scale()
+        if win.get("scale_factor") != scale:
+            raise MacOSPermissionError("displays_unavailable", "The macOS display scale changed.")
+        rect = win["rect"]
+        self._require_capture_context(window_id, win)
 
         png_bytes: bytes | None = None
         tmp_dir = tempfile.mkdtemp(prefix="gcu-mac-cap-")
@@ -825,6 +861,7 @@ class MacOSBackend:
         if not png_bytes:
             raise RuntimeError(f"Failed to capture macOS window {window_id}.")
 
+        self._require_capture_context(window_id, win)
         Image, _, _ = _load_pillow()
         with Image.open(BytesIO(png_bytes)) as img:
             w_px, h_px = img.size
@@ -850,7 +887,10 @@ class MacOSBackend:
         region: list[int] | None = None,
         cancelled: Any = None,
     ) -> dict[str, Any]:
-        return recognize_text_from_image_bytes(image_bytes, region=region)
+        _check_cancelled(cancelled)
+        result = recognize_text_from_image_bytes(image_bytes, region=region, cancelled=cancelled)
+        _check_cancelled(cancelled)
+        return result
 
     def ocr_window(
         self,
@@ -859,7 +899,9 @@ class MacOSBackend:
         region: list[int] | None = None,
         cancelled: Any = None,
     ) -> dict[str, Any]:
+        _check_cancelled(cancelled)
         png_bytes, metadata = self.screenshot(window_id)
+        _check_cancelled(cancelled)
         result = self.ocr_image(png_bytes, metadata, region=region, cancelled=cancelled)
         if "capture" not in result:
             result = {**result, "capture": metadata}
@@ -881,74 +923,175 @@ class MacOSBackend:
         err, val = ax_mod.AXUIElementCopyAttributeValue(elem, attr, None)
         return val if err == 0 else None
 
+    def _ax_checked(self, ax_mod: Any, elem: Any, attr: str, *, optional: bool = False) -> Any:
+        err, value = ax_mod.AXUIElementCopyAttributeValue(elem, attr, None)
+        if err == 0:
+            return value
+        if optional and err in (-25205, -25212):  # attribute unsupported/no value
+            return None
+        raise MacOSPermissionError("uia_unavailable", "macOS accessibility state could not be verified.")
+
+    def _ax_geometry(self, ax_mod: Any, elem: Any) -> list[float]:
+        try:
+            position = self._ax_checked(ax_mod, elem, "AXPosition")
+            size = self._ax_checked(ax_mod, elem, "AXSize")
+            ok_pos, point = ax_mod.AXValueGetValue(position, ax_mod.kAXValueCGPointType, None)
+            ok_size, dimensions = ax_mod.AXValueGetValue(size, ax_mod.kAXValueCGSizeType, None)
+            if not ok_pos or not ok_size:
+                raise ValueError("invalid AX geometry")
+            x, y, w, h = float(point.x), float(point.y), float(dimensions.width), float(dimensions.height)
+            if not all(math.isfinite(v) for v in (x, y, w, h)) or w <= 0 or h <= 0:
+                raise ValueError("invalid AX geometry")
+            return [x, y, x + w, y + h]
+        except Exception as error:
+            raise MacOSPermissionError("uia_unavailable", "macOS accessibility geometry could not be verified.") from error
+
+    @staticmethod
+    def _ax_pid_matches(ax_mod: Any, elem: Any, pid: int) -> bool:
+        try:
+            err, actual_pid = ax_mod.AXUIElementGetPid(elem, None)
+            return err == 0 and int(actual_pid) == int(pid)
+        except Exception:
+            return False
+
+    def _ax_window(self, ax_mod: Any, win: dict[str, Any]) -> Any:
+        app = ax_mod.AXUIElementCreateApplication(int(win["pid"]))
+        candidates = self._ax_checked(ax_mod, app, "AXWindows") or []
+        if len(candidates) > 100:
+            raise MacOSPermissionError("uia_unavailable", "The macOS accessibility window list is too large.")
+        target = win.get("logical_rect")
+        if not isinstance(target, (tuple, list)) or len(target) != 4 or not win.get("title"):
+            raise MacOSPermissionError("window_unavailable", "The accessibility window identity is incomplete.")
+        found = []
+        for candidate in candidates:
+            if not self._ax_pid_matches(ax_mod, candidate, win["pid"]):
+                raise MacOSPermissionError("uia_unavailable", "A macOS accessibility window has unverified process identity.")
+            if self._ax_checked(ax_mod, candidate, "AXRole") != "AXWindow":
+                continue
+            if self._ax_checked(ax_mod, candidate, "AXTitle", optional=True) != win["title"]:
+                continue
+            geometry = self._ax_geometry(ax_mod, candidate)
+            if all(abs(float(a) - float(b)) <= 1 for a, b in zip(geometry, target)):
+                found.append(candidate)
+        if len(found) != 1:
+            raise MacOSPermissionError("window_unavailable", "The accessibility window could not be uniquely matched.")
+        return found[0]
+
     def _ax_element_to_dict(self, ax_mod: Any, elem: Any, scale: float) -> dict[str, Any]:
-        role = str(self._ax_attr(ax_mod, elem, "AXRole") or "")
-        subrole = str(self._ax_attr(ax_mod, elem, "AXSubrole") or "")
+        role = self._ax_checked(ax_mod, elem, "AXRole")
+        if not isinstance(role, str) or not role:
+            raise MacOSPermissionError("uia_unavailable", "The accessibility role could not be verified.")
+        subrole = str(self._ax_checked(ax_mod, elem, "AXSubrole", optional=True) or "")
+        password = role.casefold() == "axsecuretextfield" or subrole.casefold() == "axsecuretextfield"
+        # Do not read title, identifier, value or descendants of secure nodes.
+        if password:
+            return {"role": role, "subrole": subrole, "control_type": role, "name": "",
+                    "automation_id": "", "enabled": False, "offscreen": True,
+                    "runtime_id": [], "password": True, "redacted": True}
         title = str(self._ax_attr(ax_mod, elem, "AXTitle") or self._ax_attr(ax_mod, elem, "AXDescription") or "")
         ident = str(self._ax_attr(ax_mod, elem, "AXIdentifier") or "")
-        enabled_val = self._ax_attr(ax_mod, elem, "AXEnabled")
-        is_password = role.casefold() == "axsecuretextfield" or subrole.casefold() == "axsecuretextfield"
-        is_editable = (not is_password) and role in {
-            "AXTextField", "AXTextArea", "AXComboBox", "AXSearchField",
-        }
-        node: dict[str, Any] = {
-            "role": role,
-            "subrole": subrole,
-            "control_type": role,
-            "name": title,
-            "automation_id": ident,
-            "enabled": True if enabled_val is None else bool(enabled_val),
-            "offscreen": False,
-            "editable": is_editable,
-            "runtime_id": [abs(hash((role, subrole, title, ident))) & 0x7FFFFFFF],
-            "password": is_password,
-        }
-        if not node["password"]:
-            raw_val = self._ax_attr(ax_mod, elem, "AXValue")
-            if raw_val is not None:
-                node["value"] = str(raw_val)[:200]
-        else:
-            node["value"] = ""
-            node["redacted"] = True
-        return node
+        enabled = self._ax_attr(ax_mod, elem, "AXEnabled")
+        # Do not produce fake runtime identities or pretend unchecked elements
+        # are visible/actionable. AX coordinates are not yet an input target.
+        return {"role": role, "subrole": subrole, "control_type": role, "name": title[:256],
+                "automation_id": ident[:128], "enabled": enabled is True,
+                "offscreen": True, "runtime_id": [], "password": False,
+                "editable": False}
 
-    def inspect_ui(
-        self,
-        window_id: int,
-        max_nodes: int = 250,
-        max_depth: int = 6,
-        *,
-        include_offscreen: bool = False,
-    ) -> dict[str, Any]:
+    def _inspect_target(self, window_id: int, max_nodes: int, max_depth: int,
+                        include_offscreen: bool, cancelled: Any = None) -> dict[str, Any]:
+        if (type(max_nodes) is not int or not 1 <= max_nodes <= 300
+                or type(max_depth) is not int or not 0 <= max_depth <= 18
+                or type(include_offscreen) is not bool):
+            raise MacOSPermissionError("invalid_ui_limit", "Use 1 to 300 UI nodes and a depth of 0 to 18.")
+        _check_cancelled(cancelled)
         ax_mod = self._require_ax()
         win = self.window_info(window_id)
         if win is None:
-            return {"nodes": [], "password_protected": False}
-        scale = float(win.get("scale_factor", 1.0))
-        ax_app = ax_mod.AXUIElementCreateApplication(int(win["pid"]))
-        seen = 0
-
-        def _read_tree(elem: Any, depth: int) -> dict[str, Any]:
-            nonlocal seen
-            seen += 1
+            raise MacOSPermissionError("window_unavailable", "The macOS target window cannot be verified.")
+        root = self._ax_window(ax_mod, win)
+        scale = self._uniform_scale()
+        if win.get("scale_factor") != scale:
+            raise MacOSPermissionError("displays_unavailable", "The macOS display scale changed.")
+        elements: list[dict[str, Any]] = []
+        app = ax_mod.AXUIElementCreateApplication(int(win["pid"]))
+        focused_window = self._ax_attr(ax_mod, app, "AXFocusedWindow")
+        root_visible = win.get("foreground") is True and focused_window is not None and focused_window == root
+        pending = [(root, 0, None, root_visible)]
+        truncated = False
+        visited = 0
+        protected = False
+        deadline = time.monotonic() + 3
+        while pending and visited < max_nodes and time.monotonic() < deadline:
+            _check_cancelled(cancelled)
+            elem, depth, parent, ancestor_visible = pending.pop()
+            visited += 1
+            if not self._ax_pid_matches(ax_mod, elem, win["pid"]):
+                truncated = True
+                continue
             node = self._ax_element_to_dict(ax_mod, elem, scale)
-            children_raw = self._ax_attr(ax_mod, elem, "AXChildren") or []
-            if depth < max_depth and seen < max_nodes and children_raw:
-                kids: list[dict[str, Any]] = []
-                for child in children_raw:
-                    if seen >= max_nodes:
-                        break
-                    kids.append(_read_tree(child, depth + 1))
-                node["children"] = kids
+            if node["password"]:
+                protected = True
+            # Only a known focused AX window and a bounded, explicitly
+            # non-hidden descendant can establish visible observation.
+            visible = False
+            if ancestor_visible and not node["password"]:
+                try:
+                    geom = self._ax_geometry(ax_mod, elem)
+                    l, t, r, b = win["logical_rect"]
+                    visible = ((depth == 0 or self._ax_checked(ax_mod, elem, "AXHidden", optional=True) is False)
+                               and l <= geom[0] < geom[2] <= r and t <= geom[1] < geom[3] <= b)
+                    if visible:
+                        node["rect"] = rect_logical_to_pixels(geom[0], geom[1], geom[2] - geom[0], geom[3] - geom[1], scale)
+                except MacOSPermissionError:
+                    pass
+            node["offscreen"] = not visible
+            node["visibility_verified"] = visible
+            if include_offscreen or visible:
+                node.update(index=len(elements), parent_index=parent, depth=depth, pid=win["pid"])
+                parent = len(elements)
+                elements.append(node)
             else:
-                node["children"] = []
-            return node
+                truncated = True
+            if node["password"]:
+                continue
+            children = self._ax_checked(ax_mod, elem, "AXChildren", optional=True) or []
+            if children and depth >= max_depth:
+                truncated = True
+            elif children:
+                remaining = max_nodes - visited - len(pending)
+                if len(children) > remaining:
+                    truncated = True
+                pending.extend((child, depth + 1, parent, visible) for child in reversed(children[:max(0, remaining)]))
+        _check_cancelled(cancelled)
+        after_focus = self._ax_attr(ax_mod, app, "AXFocusedWindow")
+        if (self.window_info(window_id) != win or self._uniform_scale() != scale
+                or (root_visible and after_focus != focused_window)):
+            raise MacOSPermissionError("window_changed", "The macOS target changed while inspected.")
+        return {"elements": elements, "truncated": bool(pending) or truncated, "password_protected": protected}
 
-        raw_tree = _read_tree(ax_app, 0)
-        return prune_ax_tree(raw_tree, max_depth=max_depth, max_nodes=max_nodes)
+    def inspect_ui(self, window_id: int, max_nodes: int = 250, max_depth: int = 6, *,
+                   include_offscreen: bool = False, cancelled: Any = None) -> dict[str, Any]:
+        return self._inspect_target(window_id, max_nodes, max_depth, include_offscreen, cancelled)
 
-    def inspect_state(self, window_id: int, max_nodes: int = 250, max_depth: int = 6, **_: Any) -> dict[str, Any]:
-        return self.inspect_ui(window_id, max_nodes=max_nodes, max_depth=max_depth)
+    def inspect_state(self, window_id: int, max_nodes: int = 250, max_depth: int = 6, *,
+                      include_offscreen: bool = False, cancelled: Any = None,
+                      include_document_text: bool = True) -> dict[str, Any]:
+        tree = self.inspect_ui(window_id, max_nodes=max_nodes, max_depth=max_depth,
+                               include_offscreen=include_offscreen, cancelled=cancelled)
+        return {**tree, "focused_element": None, "document_text": None, "selected_text": None}
+
+    def _require_capture_context(self, window_id: int, expected: dict[str, Any]) -> None:
+        # No screenshots when AX inspection cannot disprove a protected field.
+        # This is a conservative gate, not OS-level secure surface masking.
+        tree = self._inspect_target(window_id, 300, 18, True)
+        if tree["truncated"] or tree["password_protected"] or self.window_info(window_id) != expected:
+            raise MacOSPermissionError("sensitive_window", "The macOS capture security context could not be verified.")
+        # Background captures lack a trustworthy scoped focus, so refuse them
+        # instead of relying on another window's focused element.
+        focus = self.focused_element(window_id)
+        if focus is None or is_secure_ax_node(focus):
+            raise MacOSPermissionError("sensitive_window", "The macOS capture focus is protected or unverified.")
 
     def elements_at_point(self, window_id: int, x_px: int, y_px: int) -> list[dict[str, Any]]:
         ax_mod = self._require_ax()
@@ -956,11 +1099,13 @@ class MacOSBackend:
         if win is None:
             return []
         scale = float(win.get("scale_factor", 1.0))
-        x_pt, y_pt = pixel_to_logical_point(x_px, y_px, scale)
-        ax_app = ax_mod.AXUIElementCreateApplication(int(win["pid"]))
-        err, elem = ax_mod.AXUIElementCopyElementAtPosition(ax_app, x_pt, y_pt, None)
-        if err != 0 or elem is None:
-            return []
+        x_pt, y_pt = pixel_to_logical_point(x_px, y_px, self._uniform_scale())
+        root = self._ax_window(ax_mod, win)
+        err, elem = ax_mod.AXUIElementCopyElementAtPosition(root, x_pt, y_pt, None)
+        if err != 0 or elem is None or not self._ax_pid_matches(ax_mod, elem, win["pid"]):
+            raise MacOSPermissionError("uia_unavailable", "The macOS point target is unverified.")
+        if self._ax_attr(ax_mod, elem, "AXWindow") != root:
+            raise MacOSPermissionError("uia_unavailable", "The macOS point target is outside the approved window.")
         return [sanitize_ax_node(self._ax_element_to_dict(ax_mod, elem, scale))]
 
     def focused_element(self, window_id: int, *, readback: bool = False) -> dict[str, Any] | None:
@@ -971,7 +1116,11 @@ class MacOSBackend:
         scale = float(win.get("scale_factor", 1.0))
         ax_app = ax_mod.AXUIElementCreateApplication(int(win["pid"]))
         focused = self._ax_attr(ax_mod, ax_app, "AXFocusedUIElement")
-        if focused is None:
+        if focused is None or not self._ax_pid_matches(ax_mod, focused, win["pid"]):
+            return None
+        root = self._ax_window(ax_mod, win)
+        focused_window = self._ax_attr(ax_mod, focused, "AXWindow")
+        if focused_window is None or focused_window != root:
             return None
         node = sanitize_ax_node(self._ax_element_to_dict(ax_mod, focused, scale))
         if not readback and "value" in node:
@@ -980,10 +1129,10 @@ class MacOSBackend:
 
     def reject_protected_focus(self, window_id: int) -> None:
         focused = self.focused_element(window_id, readback=False)
-        if is_secure_ax_node(focused):
+        if focused is None or is_secure_ax_node(focused):
             raise MacOSPermissionError(
                 "sensitive_window",
-                "Focused element is a protected AXSecureTextField; reading or injecting input is prohibited.",
+                "Focused element is protected or unverified; reading or injecting input is prohibited.",
             )
 
     def send_click(self, x_px: int, y_px: int, *, button: str = "left", count: int = 1) -> None:
@@ -992,7 +1141,7 @@ class MacOSBackend:
         self._require_ax()
         import Quartz  # type: ignore[import-not-found]
 
-        scale = self.primary_scale_factor()
+        scale = self._uniform_scale()
         x_pt, y_pt = pixel_to_logical_point(x_px, y_px, scale)
         btn = button.lower()
         if btn == "right":
@@ -1016,7 +1165,7 @@ class MacOSBackend:
         self._require_ax()
         import Quartz  # type: ignore[import-not-found]
 
-        scale = self.primary_scale_factor()
+        scale = self._uniform_scale()
         start_pt = pixel_to_logical_point(*points_px[0], scale)
         down_ev = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseDown, start_pt, Quartz.kCGMouseButtonLeft)
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, down_ev)
@@ -1035,7 +1184,7 @@ class MacOSBackend:
         self._require_ax()
         import Quartz  # type: ignore[import-not-found]
 
-        scale = self.primary_scale_factor()
+        scale = self._uniform_scale()
         x_pt, y_pt = pixel_to_logical_point(x_px, y_px, scale)
         move_ev = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventMouseMoved, (x_pt, y_pt), Quartz.kCGMouseButtonLeft)
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, move_ev)
@@ -1084,8 +1233,18 @@ class MacOSBackend:
     def focused_chrome_address(self, window_id: int) -> tuple[dict[str, Any], str] | None:
         return None
 
-    def find_exact(self, window_id: int, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        return {"matches": []}
+    def find_exact(self, window_id: int, name: str | None = None, automation_id: str | None = None, *,
+                   top_level_only: bool = False, control_type: str | None = None) -> dict[str, Any]:
+        if not name and not automation_id and control_type is None:
+            raise MacOSPermissionError("invalid_ui_selector", "Supply an exact accessibility selector.")
+        tree = self.inspect_ui(window_id, max_nodes=300, max_depth=18, include_offscreen=False)
+        matches = [node for node in tree["elements"] if not node["password"] and node["enabled"]
+                   and not node["offscreen"] and (not name or node["name"] == name)
+                   and (not automation_id or node["automation_id"] == automation_id)
+                   and (control_type is None or node["control_type"] == control_type)]
+        # A miss is not proof of absence if visibility or traversal was
+        # incomplete, or if result bounds were exceeded.
+        return {"elements": matches[:16], "truncated": tree["truncated"] or len(matches) > 16}
 
     def focus_element(self, window_id: int, runtime_id: Any) -> bool:
         return False
