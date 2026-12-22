@@ -1,0 +1,112 @@
+"""Synthetic STA Dispatcher benchmark; never starts OCU or reads authorization state."""
+from pathlib import Path
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+CSC = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+HARNESS = r'''
+using System;
+using System.Diagnostics;
+using System.Threading;
+using System.Windows.Threading;
+using OpenComputerUseDesktop;
+class Fixture {
+    static Dispatcher ui;
+    static int ticks, loads, running, maxRunning, failures, applied;
+    static string value;
+    static void Check(bool condition,string reason){if(!condition)throw new Exception(reason);}
+    static void PumpUntil(Func<bool> condition,int timeout){
+        var watch=Stopwatch.StartNew();
+        var frame=new DispatcherFrame();
+        var timer=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(10)};
+        timer.Tick+=(s,e)=>{if(condition()||watch.ElapsedMilliseconds>timeout)frame.Continue=false;};
+        timer.Start();Dispatcher.PushFrame(frame);timer.Stop();
+        Check(condition(),"fixture deadline");
+    }
+    static string Load(string result,int delay){
+        Interlocked.Increment(ref loads);int live=Interlocked.Increment(ref running);
+        if(live>maxRunning)maxRunning=live;
+        try{Thread.Sleep(delay);return result;}finally{Interlocked.Decrement(ref running);}
+    }
+    static void Apply(string v){Check(ui.CheckAccess(),"not on dispatcher");applied++;value=v;}
+    static void Failed(){Check(ui.CheckAccess(),"not on dispatcher");failures++;}
+    [STAThread]
+    static int Main(){
+        try {
+            ui=Dispatcher.CurrentDispatcher;
+            var pulse=new DispatcherTimer(DispatcherPriority.Normal){Interval=TimeSpan.FromMilliseconds(20)};
+            pulse.Tick+=(s,e)=>ticks++;pulse.Start();
+            var gate=new LatestReadRefresh<string>(a=>ui.BeginInvoke(DispatcherPriority.Background,a),TimeSpan.FromSeconds(5));
+            var watch=Stopwatch.StartNew();
+            gate.Refresh(()=>Load("safe-old",350),Apply,Failed);
+            for(int i=0;i<100;i++)gate.Refresh(()=>Load("duplicate",350),Apply,Failed);
+            gate.Invalidate();gate.Refresh(()=>Load("full-old",350),Apply,Failed);
+            gate.Invalidate();gate.Refresh(()=>Load("safe-new",2000),Apply,Failed);
+            for(int i=0;i<100;i++)gate.Refresh(()=>Load("safe-new",2000),Apply,Failed);
+            Check(watch.ElapsedMilliseconds<200,"dispatcher request blocked");
+            PumpUntil(()=>applied==1,5500);
+            Check(value=="safe-new"&&loads==2&&maxRunning==1&&failures==0,"stale/mode-crossing or duplicate read");
+            Check(ticks>=35,"dispatcher failed to pulse during 2s read");
+            Console.WriteLine("pulse="+ticks+" loads="+loads+" maxRunning="+maxRunning);
+            gate.Refresh(()=>{throw new InvalidOperationException("synthetic read error");},Apply,Failed);
+            PumpUntil(()=>failures==1,1500);Check(applied==1,"error applied value");
+            gate.Refresh(()=>Load("after-close",350),Apply,Failed);
+            gate.Invalidate();gate.Refresh(()=>Load("never-start",350),Apply,Failed);
+            gate.Dispose();
+            PumpUntil(()=>!gate.IsRunning,1800);
+            Check(applied==1&&failures==1&&running==0&&loads==3,"close applied stale or started queued load");
+            var stale=new LatestReadRefresh<string>(a=>ui.BeginInvoke(DispatcherPriority.Background,a),TimeSpan.FromMilliseconds(100));
+            stale.Refresh(()=>Load("expired",350),Apply,Failed);
+            PumpUntil(()=>failures==2,1500);stale.Dispose();pulse.Stop();
+            Check(applied==1&&running==0&&maxRunning==1,"expired snapshot applied");
+            Console.WriteLine("PASS generation, error, close, stale and dispatcher responsiveness");
+            return 0;
+        } catch(Exception e){Console.Error.WriteLine(e);return 1;}
+    }
+}
+'''
+
+
+class UiReadRefreshTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt" and CSC.exists(), "Windows WPF dispatcher")
+    def test_synthetic_dispatcher_delays_and_generation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            fixture = folder / "Fixture.cs"
+            exe = folder / "Fixture.exe"
+            fixture.write_text(HARNESS, encoding="utf-8")
+            # WPF Dispatcher uses its normal message pump but no Window/application.
+            built = subprocess.run(
+                [str(CSC), "/nologo", "/target:exe", "/langversion:5", "/platform:x64",
+                 f"/out:{exe}", f"/reference:{CSC.parent / 'WPF/WindowsBase.dll'}",
+                 str(ROOT / "desktop/LatestReadRefresh.cs"), str(fixture)],
+                capture_output=True, text=True, errors="replace", timeout=30,
+            )
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True, errors="replace", timeout=15)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("PASS generation", run.stdout)
+            print(run.stdout.strip())
+
+    def test_display_only_wiring_and_locales(self):
+        app = (ROOT / "desktop/DesktopApp.cs").read_text(encoding="utf-8-sig")
+        ego = (ROOT / "desktop/EgoBackendSettings.cs").read_text(encoding="utf-8-sig")
+        self.assertIn("tokenStatusRefresh.Refresh(() => FullAccessTokenClient.EnsureAndLoadStatus(false)", app)
+        self.assertIn("FullAccessTokenClient.EnsureAndLoadStatus(true)", app)
+        self.assertIn("if (tokenStatusRefresh != null) tokenStatusRefresh.Dispose()", app)
+        self.assertIn("if (!TokenStatusFresh() && enable)", app)
+        self.assertIn("egoStatusRefresh.Refresh(() =>", ego)
+        self.assertIn("EgoBackendPreference.Save(path, enable, confirmed)", ego)
+        self.assertIn("EgoBackendPreference.DetectRuntime() == \"available\"", ego)
+        for locale in (ROOT / "desktop/locales").glob("*.json"):
+            data = json.loads(locale.read_text(encoding="utf-8-sig"))
+            self.assertTrue(data["tokens.status_unknown"])
+            self.assertTrue(data["ego.status_unknown"])
+
+
+if __name__ == "__main__":
+    unittest.main()

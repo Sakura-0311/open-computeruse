@@ -25,21 +25,25 @@ namespace OpenComputerUseDesktop
                 specified.Trim(), "ego-backend.json");
         }
 
-        internal static bool Enabled(string path)
+        internal static bool Enabled(string path, bool strict = false)
         {
             try
             {
-                if (String.IsNullOrEmpty(path) || !File.Exists(path)) return false;
+                if (String.IsNullOrEmpty(path) || (!strict && !File.Exists(path))) return false;
                 var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
-                object schema, enabled, risk, generation;
+                object schema, enabled = null, risk = null, generation;
                 Guid parsed;
-                return data != null && data.TryGetValue("schema", out schema) && schema is int && (int)schema == 1 &&
-                    data.TryGetValue("enabled", out enabled) && enabled is bool && (bool)enabled &&
-                    data.TryGetValue("risk_acknowledged", out risk) && risk is bool && (bool)risk &&
+                bool valid = data != null && data.TryGetValue("schema", out schema) && schema is int && (int)schema == 1 &&
+                    data.TryGetValue("enabled", out enabled) && enabled is bool &&
+                    data.TryGetValue("risk_acknowledged", out risk) && risk is bool &&
                     data.TryGetValue("generation", out generation) && generation is string &&
                     Guid.TryParse((string)generation, out parsed) && parsed != Guid.Empty;
+                if (strict && (!valid || (Equals(enabled, true) && !Equals(risk, true)))) throw new InvalidDataException();
+                return valid && Equals(enabled, true) && Equals(risk, true);
             }
-            catch (Exception ex) { if (!ApprovalScopeSettingsStore.IsSettingsError(ex)) throw; return false; }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
+            catch (Exception ex) { if (strict || !ApprovalScopeSettingsStore.IsSettingsError(ex)) throw; return false; }
         }
 
         // Detection is advisory only: the backend independently verifies the executable signature.
@@ -106,8 +110,16 @@ namespace OpenComputerUseDesktop
     {
         private bool egoControlsUpdating;
         private bool egoControlsReady;
-        private string egoLastPath;
+        private string egoLastKey;
         private DateTime egoLastRefresh;
+        private long egoLastApplied;
+        private bool egoStatusKnown;
+        private LatestReadRefresh<EgoDisplaySnapshot> egoStatusRefresh;
+        private sealed class EgoDisplaySnapshot
+        {
+            internal string Path, Detection;
+            internal bool Active;
+        }
         private string egoFeedbackKey;
 
         private void InitializeEgoBackend()
@@ -145,37 +157,87 @@ namespace OpenComputerUseDesktop
 
         private void RefreshEgoBackend(bool force)
         {
-            if (!egoControlsReady) return;
-            var path = EgoBackendPreference.ResolvePath(runtime.Root, FullAccess);
-            var samePath = String.Equals(egoLastPath, path, StringComparison.Ordinal);
-            if (!force && samePath && DateTime.UtcNow < egoLastRefresh.AddSeconds(5)) return;
-            if (!samePath) egoFeedbackKey = null;
-            if (!samePath) Find<TextBlock>("EgoFeedback").Text = "";
-            egoLastPath = path;
+            if (!egoControlsReady || closing) return;
+            var root = runtime.Root;
+            var full = FullAccess;
+            var key = (full ? "full:" : "safe:") + (root ?? "");
+            if (egoStatusRefresh == null)
+                egoStatusRefresh = new LatestReadRefresh<EgoDisplaySnapshot>(work =>
+                    window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, work), TimeSpan.FromSeconds(5));
+            var sameKey = String.Equals(egoLastKey, key, StringComparison.Ordinal);
+            if (!sameKey)
+            {
+                egoFeedbackKey = null;
+                Find<TextBlock>("EgoFeedback").Text = "";
+            }
+            if (force || !sameKey)
+            {
+                egoStatusRefresh.Invalidate();
+                RenderUnknownEgo();
+            }
+            if (!egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 10 * Stopwatch.Frequency)
+                RenderUnknownEgo();
+            if (!force && sameKey && DateTime.UtcNow < egoLastRefresh.AddSeconds(5)) return;
+            egoLastKey = key;
             egoLastRefresh = DateTime.UtcNow;
-            var detection = EgoBackendPreference.DetectRuntime();
-            var installed = detection == "available";
-            var active = EgoBackendPreference.Enabled(path);
+            egoStatusRefresh.Refresh(() =>
+            {
+                var path = EgoBackendPreference.ResolvePath(root, full);
+                return new EgoDisplaySnapshot { Path = path, Detection = EgoBackendPreference.DetectRuntime(),
+                    Active = EgoBackendPreference.Enabled(path, strict: true) };
+            }, snapshot =>
+            {
+                if (closing || FullAccess != full || !String.Equals(runtime.Root, root, StringComparison.Ordinal)) return;
+                RenderEgoSnapshot(snapshot);
+            }, () =>
+            {
+                if (!closing && FullAccess == full && String.Equals(runtime.Root, root, StringComparison.Ordinal)) RenderUnknownEgo();
+            });
+        }
+
+        private void RenderUnknownEgo()
+        {
+            egoStatusKnown = false;
+            egoControlsUpdating = true;
+            try
+            {
+                Find<ComboBoxItem>("EgoExternalOption").IsEnabled = false;
+                Find<ComboBox>("EgoBackend").IsEnabled = true; // Built-in/off remains available; external enable does not.
+                Find<ComboBox>("EgoBackend").SelectedIndex = -1;
+                Find<TextBlock>("EgoStatus").Text = I18n.T("ego.status_unknown");
+            }
+            finally { egoControlsUpdating = false; }
+        }
+
+        private void RenderEgoSnapshot(EgoDisplaySnapshot snapshot)
+        {
+            egoStatusKnown = true; egoLastApplied = Stopwatch.GetTimestamp();
+            var installed = snapshot.Detection == "available";
             egoControlsUpdating = true;
             try
             {
                 Find<ComboBoxItem>("EgoExternalOption").IsEnabled = installed;
-                Find<ComboBox>("EgoBackend").IsEnabled = !String.IsNullOrWhiteSpace(path);
-                Find<ComboBox>("EgoBackend").SelectedIndex = active ? 1 : 0;
-                Find<TextBlock>("EgoStatus").Text = I18n.T(active ?
+                Find<ComboBox>("EgoBackend").IsEnabled = !String.IsNullOrWhiteSpace(snapshot.Path);
+                Find<ComboBox>("EgoBackend").SelectedIndex = snapshot.Active ? 1 : 0;
+                Find<TextBlock>("EgoStatus").Text = I18n.T(snapshot.Active ?
                     (installed ? "ego.active" : "ego.unavailable_active") :
-                    (installed ? "ego.available" : "ego." + detection));
-                if (active && detection != "missing" && !installed)
-                    Find<TextBlock>("EgoStatus").Text += " " + I18n.T("ego." + detection);
+                    (installed ? "ego.available" : "ego." + snapshot.Detection));
+                if (snapshot.Active && snapshot.Detection != "missing" && !installed)
+                    Find<TextBlock>("EgoStatus").Text += " " + I18n.T("ego." + snapshot.Detection);
             }
             finally { egoControlsUpdating = false; }
         }
 
         private void OnEgoBackendChanged()
         {
-            if (egoControlsUpdating || !egoControlsReady) return;
+            if (egoControlsUpdating || !egoControlsReady || Find<ComboBox>("EgoBackend").SelectedIndex < 0) return;
             var path = EgoBackendPreference.ResolvePath(runtime.Root, FullAccess);
             var enable = Find<ComboBox>("EgoBackend").SelectedIndex == 1;
+            if (enable && (!egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 10 * Stopwatch.Frequency))
+            {
+                RefreshEgoBackend(true);
+                return;
+            }
             var confirmed = enable && EgoBackendPreference.DetectRuntime() == "available" &&
                 MessageBox.Show(window, I18n.T("ego.warning"), I18n.T("ego.external"),
                     MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
@@ -183,6 +245,7 @@ namespace OpenComputerUseDesktop
             var feedback = Find<TextBlock>("EgoFeedback");
             try
             {
+                if (egoStatusRefresh != null) egoStatusRefresh.Invalidate();
                 EgoBackendPreference.Save(path, enable, confirmed);
                 egoFeedbackKey = EgoBackendPreference.Enabled(path) == enable ? (enable ? "ego.enabled_feedback" : "ego.disabled_feedback") : "ego.failed";
                 feedback.Text = I18n.T(egoFeedbackKey);

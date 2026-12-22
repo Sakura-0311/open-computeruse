@@ -61,7 +61,7 @@ namespace OpenComputerUseDesktop
             return token.Length >= 4 ? "••••" + token.Substring(token.Length - 4) : "••••";
         }
 
-        private static Dictionary<string, string> ReadSecretsOffline()
+        private static Dictionary<string, string> ReadSecretsOffline(bool strict = false)
         {
             var res = new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -69,23 +69,29 @@ namespace OpenComputerUseDesktop
                 { "public_tunnel", null }
             };
             string path = SecretsPath();
-            if (!File.Exists(path))
+            if (!strict && !File.Exists(path))
                 return res;
             byte[] plain = null;
             try
             {
                 byte[] cipher = File.ReadAllBytes(path);
-                if (cipher.Length == 0) return res;
+                if (cipher.Length == 0) { if (strict) throw new InvalidDataException(); return res; }
                 plain = ProtectedData.Unprotect(cipher, null, DataProtectionScope.CurrentUser);
                 var dict = new JavaScriptSerializer().DeserializeObject(Encoding.UTF8.GetString(plain)) as Dictionary<string, object>;
+                if (strict && dict == null) throw new InvalidDataException();
                 if (dict != null)
                 {
                     object lv, pv;
+                    if (strict && ((dict.TryGetValue("local_http", out lv) && lv != null && !(lv is string)) ||
+                        (dict.TryGetValue("public_tunnel", out pv) && pv != null && !(pv is string))))
+                        throw new InvalidDataException();
                     if (dict.TryGetValue("local_http", out lv) && lv is string) res["local_http"] = (string)lv;
                     if (dict.TryGetValue("public_tunnel", out pv) && pv is string) res["public_tunnel"] = (string)pv;
                 }
             }
-            catch (Exception) { }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+            catch (Exception) { if (strict) throw; }
             finally { if (plain != null) Array.Clear(plain, 0, plain.Length); }
             return res;
         }
@@ -121,17 +127,27 @@ namespace OpenComputerUseDesktop
             catch { stream.Dispose(); throw; }
         }
 
-        private static Dictionary<string, object> ReadMetaOffline()
+        private static Dictionary<string, object> ReadMetaOffline(bool strict = false)
         {
             string path = MetaPath();
-            if (File.Exists(path))
+            if (strict || File.Exists(path))
             {
                 try
                 {
                     var d = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
-                    if (d != null) return d;
+                    if (d != null)
+                    {
+                        object enabled, scopes;
+                        if (strict && (!d.TryGetValue("remote_enabled", out enabled) || !(enabled is bool) ||
+                            !d.TryGetValue("scopes", out scopes) || !(scopes is Dictionary<string, object>)))
+                            throw new InvalidDataException();
+                        return d;
+                    }
+                    if (strict) throw new InvalidDataException();
                 }
-                catch (Exception) { }
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+                catch (Exception) { if (strict) throw; }
             }
             return new Dictionary<string, object>
             {
@@ -197,8 +213,8 @@ namespace OpenComputerUseDesktop
         {
             using (AcquireMetaLock())
             {
-                var secrets = ReadSecretsOffline();
-                var meta = ReadMetaOffline();
+                var secrets = ReadSecretsOffline(strict: !ensure);
+                var meta = ReadMetaOffline(strict: !ensure);
                 // A refresh after an uncertain request is read-only, including token creation.
                 if (!ensure) return ParseSnapshot(meta, secrets);
                 bool changed = false;

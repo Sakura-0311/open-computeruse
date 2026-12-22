@@ -1,7 +1,8 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
+using System.Diagnostics;
 using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -260,6 +261,10 @@ namespace OpenComputerUseDesktop
         private readonly Button cancelAllDispatchesButton;
         private bool swarmPaused;
         private readonly DispatcherTimer coordinationTimer;
+        private LatestReadRefresh<FullAccessTokensSnapshot> tokenStatusRefresh;
+        private long tokenStatusLastApplied;
+        private bool tokenStatusKnown;
+        private bool tokenStatusMode;
         private readonly DispatcherTimer oauthCountdownTimer;
         private readonly TextBlock tailscaleTitle;
         private readonly TextBlock tailscaleStatus;
@@ -656,6 +661,8 @@ namespace OpenComputerUseDesktop
                 feedbackTimer.Stop();
                 connectorTimer.Stop();
                 coordinationTimer.Stop();
+                if (tokenStatusRefresh != null) tokenStatusRefresh.Dispose();
+                if (egoStatusRefresh != null) egoStatusRefresh.Dispose();
                 oauthCountdownTimer.Stop();
                 CloseOAuthConsentWindow();
                 fullAccessTunnelTimer.Stop();
@@ -1018,6 +1025,9 @@ namespace OpenComputerUseDesktop
                 Find<TextBlock>("ModeStatus").Foreground = AmberInk;
                 return;
             }
+            if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
+            if (egoStatusRefresh != null) egoStatusRefresh.Invalidate();
+            tokenStatusKnown = false;
             mode = target;
             if (modeStore != null)
             {
@@ -4426,27 +4436,64 @@ namespace OpenComputerUseDesktop
 
         private void RefreshFullAccessTokensUi(bool ensure)
         {
-            if (fullAccessTokensCard == null)
+            if (fullAccessTokensCard == null || closing) return;
+            if (tokenStatusRefresh == null)
+                tokenStatusRefresh = new LatestReadRefresh<FullAccessTokensSnapshot>(work =>
+                    window.Dispatcher.BeginInvoke(DispatcherPriority.Background, work), TimeSpan.FromSeconds(5));
+            if (tokenStatusMode != FullAccess)
+            {
+                tokenStatusMode = FullAccess;
+                tokenStatusRefresh.Invalidate();
+                tokenStatusKnown = false;
+            }
+            if (!FullAccess) return;
+            if (ensure)
+            {
+                // Explicit, potentially mutating ensure stays on the original path.
+                tokenStatusRefresh.Invalidate();
+                try { ApplyTokensSnapshot(FullAccessTokenClient.EnsureAndLoadStatus(true)); }
+                catch (Exception) { RenderUnknownTokens(); }
                 return;
+            }
+            if (!TokenStatusFresh())
+                RenderUnknownTokens();
+            tokenStatusRefresh.Refresh(() => FullAccessTokenClient.EnsureAndLoadStatus(false),
+                snapshot => { if (FullAccess && !closing) ApplyTokensSnapshot(snapshot); },
+                () => { if (FullAccess && !closing) RenderUnknownTokens(); });
+        }
+
+        private bool TokenStatusFresh()
+        {
+            return tokenStatusKnown && Stopwatch.GetTimestamp() - tokenStatusLastApplied <= 5 * Stopwatch.Frequency;
+        }
+
+        private void RenderUnknownTokens()
+        {
+            tokenStatusKnown = false;
+            suppressRemoteSwitchEvents = true;
             try
             {
-                var snap = FullAccessTokenClient.EnsureAndLoadStatus(ensure);
-                ApplyTokensSnapshot(snap);
+                remoteAccessSwitchToggle.IsChecked = null;
+                remoteAccessHoursCombo.IsEnabled = false;
+                remoteAccessStatusText.Text = I18n.T("tokens.status_unknown");
+                remoteAccessStatusText.Foreground = SemanticFg(SemanticTone.Warn);
+                ApplySemanticPill(localTokenBadge, null, localTokenBadgeText, I18n.T("tokens.status_unknown"), SemanticTone.Warn);
+                ApplySemanticPill(tunnelTokenBadge, null, tunnelTokenBadgeText, I18n.T("tokens.status_unknown"), SemanticTone.Warn);
+                localTokenPreview.Text = tunnelTokenPreview.Text = "—";
+                localTokenAudit.Text = tunnelTokenAudit.Text = "—";
             }
-            catch (Exception)
-            {
-                ShowTokensFeedback(I18n.T("connector.tool_unknown"), SemanticTone.Error);
-                ShowRemoteFeedback(I18n.T("connector.tool_unknown"), SemanticTone.Error);
-            }
+            finally { suppressRemoteSwitchEvents = false; }
         }
 
         private void ApplyTokensSnapshot(FullAccessTokensSnapshot snap)
         {
-            if (snap == null) return;
+            if (snap == null) { RenderUnknownTokens(); return; }
+            tokenStatusKnown = true; tokenStatusLastApplied = Stopwatch.GetTimestamp();
             suppressRemoteSwitchEvents = true;
             try
             {
                 remoteAccessSwitchToggle.IsChecked = snap.RemoteEnabled && snap.RemoteAllowed;
+                remoteAccessHoursCombo.IsEnabled = true;
                 foreach (var entry in remoteAccessHoursCombo.Items)
                 {
                     var option = entry as ComboBoxItem;
@@ -4516,6 +4563,13 @@ namespace OpenComputerUseDesktop
         {
             if (suppressRemoteSwitchEvents)
                 return;
+            if (!TokenStatusFresh() && enable)
+            {
+                // A stale/unknown visual state can never trigger remote enable.
+                RenderUnknownTokens();
+                RefreshFullAccessTokensUi(false);
+                return;
+            }
             double hours = SelectedAutoCloseHours();
             if (enable)
             {
@@ -4528,12 +4582,14 @@ namespace OpenComputerUseDesktop
                     MessageBoxResult.No);
                 if (ans != MessageBoxResult.Yes)
                 {
+                    RenderUnknownTokens();
                     RefreshFullAccessTokensUi(false);
                     return;
                 }
             }
             try
             {
+                if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
                 var snap = FullAccessTokenClient.SetRemoteSwitch(enable, hours, enable && hours == 0);
                 ApplyTokensSnapshot(snap);
                 ShowRemoteFeedback(enable ? (hours == 0 ? I18n.T("tokens.remote_permanent_status") : I18n.F("tokens.remote_enabled_msg", hours.ToString("0.#"))) : I18n.T("tokens.remote_disabled_msg"),
@@ -4541,6 +4597,7 @@ namespace OpenComputerUseDesktop
             }
             catch (Exception)
             {
+                RenderUnknownTokens();
                 RefreshFullAccessTokensUi(false);
                 ShowRemoteFeedback(I18n.T("connector.tool_unknown"), SemanticTone.Error);
             }
@@ -4580,12 +4637,14 @@ namespace OpenComputerUseDesktop
 
             try
             {
+                if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
                 var snap = FullAccessTokenClient.Rotate(scope);
                 ApplyTokensSnapshot(snap);
             }
             catch (Exception)
             {
                 // A sent request may have completed despite a timeout. Refresh only; never retry it.
+                RenderUnknownTokens();
                 RefreshFullAccessTokensUi(false);
                 ShowTokensFeedback(I18n.T("connector.tool_unknown"), SemanticTone.Error);
                 return;
@@ -4643,11 +4702,13 @@ namespace OpenComputerUseDesktop
 
             try
             {
+                if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
                 var snap = FullAccessTokenClient.Revoke(scope);
                 ApplyTokensSnapshot(snap);
             }
             catch (Exception)
             {
+                RenderUnknownTokens();
                 RefreshFullAccessTokensUi(false);
                 ShowTokensFeedback(I18n.T("connector.tool_unknown"), SemanticTone.Error);
                 return;
