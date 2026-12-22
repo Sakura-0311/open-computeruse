@@ -16,6 +16,15 @@ internal static class AcpFixture
     private static Json R(){return J.Deserialize<Json>(Console.ReadLine());}
     private static void Result(int id,Json r){W(O("jsonrpc","2.0","id",id,"result",r));}
     private static void Update(string sid,string kind,string text){W(O("jsonrpc","2.0","method","session/update","params",O("sessionId",sid,"update",O("sessionUpdate",kind,"content",O("type","text","text",text)))));}
+    private static void Metadata(string sid,string kind){
+        Json update=O("sessionUpdate",kind);
+        if(kind=="available_commands_update")update.Add("availableCommands",new object[]{O("name","discard","description","never execute")});
+        else if(kind=="current_mode_update")update.Add("currentModeId","default");
+        else if(kind=="config_option_update")update.Add("configOptions",new object[]{O("id","model","name","Model","type","select")});
+        else if(kind=="session_info_update")update.Add("title","Synthetic advisory only");
+        else if(kind=="plan")update.Add("entries",new object[]{O("content","never used as answer","priority","low","status","pending")});
+        W(O("jsonrpc","2.0","method","session/update","params",O("sessionId",sid,"update",update)));
+    }
     private static void Check(bool b,string what){if(!b)throw new Exception(what);}
     private static int Agent(string mode,string[] args){
         Console.InputEncoding=new UTF8Encoding(false);Console.OutputEncoding=new UTF8Encoding(false);
@@ -36,15 +45,25 @@ internal static class AcpFixture
         var session=R();Check((string)session["method"]=="session/new","session");
         var p=(Json)session["params"];Check(((System.Collections.IList)p["mcpServers"]).Count==0,"MCP unexpectedly advertised");
         Check((string)p["cwd"]==Environment.CurrentDirectory&&Directory.GetFileSystemEntries(Environment.CurrentDirectory).Length==0,"not isolated");
-        Result(2,O("sessionId","fixture-session"));string line=Console.ReadLine();if(line==null)return 0;
+        if(mode=="probe-before"||mode=="probe-both"||mode=="plan-before")Metadata("fixture-session","available_commands_update");
+        if(mode=="probe-wrongbefore")Metadata("different-session","plan");
+        if(mode=="probe-toolbefore")Update("fixture-session","tool_call","denied");
+        if(mode=="probe-malformed")Update("fixture-session","available_commands_update","missing array");
+        Result(2,O("sessionId","fixture-session"));
+        if(mode=="probe-after"||mode=="probe-both"){Thread.Sleep(40);Metadata("fixture-session","current_mode_update");Metadata("fixture-session","session_info_update");}
+        if(mode=="probe-wrongafter"){Thread.Sleep(40);Metadata("different-session","plan");}
+        if(mode=="probe-toolafter"){Thread.Sleep(40);Update("fixture-session","tool_call","denied");}
+        if(mode=="probe-textafter"){Thread.Sleep(40);Update("fixture-session","agent_message_chunk","forbidden text");}
+        string line=Console.ReadLine();if(line==null)return 0;
         var prompt=J.Deserialize<Json>(line);if((string)prompt["method"]=="session/cancel")return 0;
+        if(mode.StartsWith("probe-",StringComparison.Ordinal)){Update("fixture-session","tool_call","probe unexpectedly prompted");return 0;}
         Check((string)prompt["method"]=="session/prompt","prompt");var prm=(Json)prompt["params"];Check((string)prm["sessionId"]=="fixture-session","session mismatch");
         var parts=(System.Collections.IList)prm["prompt"];Check(parts.Count==1&&(string)((Json)parts[0])["type"]=="text","not plain text");
         Check((string)((Json)parts[0])["text"]=="instruction\n\nfixture request","wrong text");
         if(mode=="tool") {W(O("jsonrpc","2.0","id",10,"method","session/request_permission","params",O("sessionId","fixture-session")));var deny=R();Check((string)((Json)((Json)deny["result"])["outcome"])["outcome"]=="cancelled","permission not cancelled");return 0;}
         if(mode=="fs"){W(O("jsonrpc","2.0","id",10,"method","fs/read_text_file","params",O("path","secret")));var deny=R();Check((int)((Json)deny["error"])["code"]==-32601,"file read not denied");return 0;}
-        if(mode=="activity"){Update("fixture-session","available_commands_update","discard");Update("fixture-session","tool_call","invalid");return 0;}
-        if(mode=="wrongmetadata"){Update("wrong-session","plan","discard");return 0;}
+        if(mode=="activity"){Metadata("fixture-session","available_commands_update");Update("fixture-session","tool_call","invalid");return 0;}
+        if(mode=="wrongmetadata"){Metadata("wrong-session","plan");return 0;}
         if(mode=="wrong"){Update("wrong-session","agent_message_chunk","invalid");return 0;}
         if(mode=="duplicate"){Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":3,\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}");return 0;}
         if(mode=="late"){
@@ -62,7 +81,7 @@ internal static class AcpFixture
             Update("fixture-session","agent_message_chunk",child.Id.ToString());Result(3,O("stopReason","end_turn"));Thread.Sleep(20000);return 0;
         }
         foreach(string advisory in new[]{"available_commands_update","current_mode_update","config_option_update","session_info_update","plan"})
-            W(O("jsonrpc","2.0","method","session/update","params",O("sessionId","fixture-session","update",O("sessionUpdate",advisory,"commands",new object[]{O("name","not-to-be-executed","description","discard")},"entries",new object[]{O("content","not user answer")}))));
+            Metadata("fixture-session",advisory);
         Update("fixture-session","agent_thought_chunk","not returned");Update("fixture-session","agent_message_chunk","hello ");Update("fixture-session","agent_message_chunk","world");Result(3,O("stopReason","end_turn"));Console.ReadLine();return 0;
     }
     private static string Plan(string path,CancellationToken ct,Func<bool> allowed){return AcpAgentClient.PlanAsync("custom",path,AcpAgentClient.Fingerprint(path),"instruction","fixture request",ct,allowed).GetAwaiter().GetResult();}
@@ -94,6 +113,13 @@ internal static class AcpFixture
             Check(AcpAgentClient.Fingerprint(Path.Combine(Environment.SystemDirectory,"cmd.exe"))==null,"shell accepted");
             Check(AcpAgentClient.ProbeAsync("custom",good,sha,CancellationToken.None).GetAwaiter().GetResult()=="ACP protocol 1","probe");
             Check(Plan(good,CancellationToken.None,()=>true)=="hello world","stream output");Console.WriteLine("PASS native protocol, profile environment and text only");
+            foreach(string scenario in new[]{"probe-before","probe-after","probe-both","probe-wrongbefore","probe-wrongafter","probe-toolbefore","probe-toolafter","probe-malformed","probe-textafter"}){
+                string f=at(scenario);bool passed=false;try{passed=AcpAgentClient.ProbeAsync("custom",f,AcpAgentClient.Fingerprint(f),CancellationToken.None).GetAwaiter().GetResult()=="ACP protocol 1";}catch{}
+                bool expected=scenario=="probe-before"||scenario=="probe-after"||scenario=="probe-both";
+                Check(passed==expected,"probe advisory scenario "+scenario);
+            }
+            Check(Plan(at("plan-before"),CancellationToken.None,()=>true)=="hello world","plan creation advisory");
+            Console.WriteLine("PASS exact-session creation and probe advisory only, wrong session and activity rejected");
             foreach(var preset in new[]{new[]{"cline","cline"},new[]{"cursor","cursor-agent"}}){string f=at(preset[1]);Check(AcpAgentClient.PlanAsync(preset[0],f,AcpAgentClient.Fingerprint(f),"instruction","fixture request",CancellationToken.None,()=>true).GetAwaiter().GetResult()=="hello world","preset "+preset[0]);}
             foreach(string scenario in new[]{"grok-valid","grok-missing","grok-duplicate"}){
                 string f=Path.Combine(dir,scenario,"grok.exe");bool passed=false;

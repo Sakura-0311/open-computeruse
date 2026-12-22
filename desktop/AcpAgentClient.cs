@@ -95,6 +95,26 @@ namespace OpenComputerUseDesktop
         private static object Get(Json d,string key){object value;return d!=null&&d.TryGetValue(key,out value)?value:null;}
         private static Json Map(object o){var d=o as Json;if(d==null)throw Bad("invalid object");return d;}
         private static string Str(Json d,string k){var s=Get(d,k) as string;if(s==null)throw Bad("invalid string");return s;}
+        private static string SessionKey(Json d){string sid=Str(d,"sessionId");if(sid.Length==0||sid.Length>256||Regex.IsMatch(sid,@"[\x00-\x1f\x7f]"))throw Bad("invalid session id");return sid;}
+        private static bool Advisory(Json update){
+            string type=Str(update,"sessionUpdate");
+            // Data-only fields are never passed to the planner or invoked. Validate
+            // the basic ACP shape to avoid accepting malformed notifications.
+            if(type=="current_mode_update"){if(String.IsNullOrEmpty(Str(update,"currentModeId")))throw Bad("invalid advisory metadata");return true;}
+            if(type=="session_info_update"){
+                foreach(string key in new[]{"title","updatedAt"})if(update.ContainsKey(key)&&Get(update,key)!=null&&!(Get(update,key) is string))throw Bad("invalid advisory metadata");
+                return true;
+            }
+            string listKey=type=="available_commands_update"?"availableCommands":type=="config_option_update"?"configOptions":type=="plan"?"entries":null;
+            if(listKey==null)return false;
+            var entries=Get(update,listKey) as System.Collections.IList;if(entries==null||entries.Count>256)throw Bad("invalid advisory metadata");
+            foreach(var item in entries){var entry=Map(item);
+                if(type=="available_commands_update"){Str(entry,"name");Str(entry,"description");}
+                else if(type=="config_option_update"){Str(entry,"id");Str(entry,"name");Str(entry,"type");}
+                else{Str(entry,"content");Str(entry,"priority");Str(entry,"status");}
+            }
+            return true;
+        }
         private static bool ValidId(object o){return o is int||(o is string&&((string)o).Length>0&&((string)o).Length<=128);}
         private static JavaScriptSerializer Serializer(){return new JavaScriptSerializer{MaxJsonLength=MaxFrame,RecursionLimit=16};}
         // JavaScriptSerializer is permissive. Validate strict RFC JSON grammar
@@ -166,9 +186,9 @@ namespace OpenComputerUseDesktop
                                     session.Call(4,"authenticate",Obj("methodId","cached_token"),null,null);
                                 }
                                 var created=session.Call(2,"session/new",Obj("cwd",work,"mcpServers",new object[0]),null,null);
-                                string sid=Str(created,"sessionId");if(sid.Length==0||sid.Length>256||Regex.IsMatch(sid,@"[\x00-\x1f\x7f]"))throw Bad("invalid session id");
+                                string sid=SessionKey(created);
                                 session.SessionId=sid;
-                                if(probe){session.Check();session.Retire();return "ACP protocol 1";}
+                                if(probe){session.Check();session.Retire(true);return "ACP protocol 1";}
                                 var text=new StringBuilder();
                                 var ended=session.Call(3,"session/prompt",Obj("sessionId",sid,"prompt",new object[]{Obj("type","text","text",instructions+"\n\n"+prompt)}),sid,text);
                                 if(Str(ended,"stopReason")!="end_turn"||text.Length==0)throw Bad("incomplete planner response");
@@ -208,12 +228,15 @@ namespace OpenComputerUseDesktop
             private int ReadByte(){if(inputAt==inputEnd){inputEnd=child.Out.Read(inputBuffer,0,inputBuffer.Length);inputAt=0;if(inputEnd==0)return -1;}return inputBuffer[inputAt++];}
             private Json Read(){Check();using(var m=new MemoryStream()){
                 int v;while((v=ReadByte())>=0&&v!=10){if(m.Length>=MaxFrame||++total>MaxTotal)throw Bad("oversized response");m.WriteByte((byte)v);}
-                if(v<0)throw Bad("agent closed transport");if(++frames>512)throw Bad("too many frames");
+                if(v<0)throw Bad("agent closed transport");return Decode(m);
+            }}
+            private Json Decode(MemoryStream m){if(++frames>512)throw Bad("too many frames");
                 string raw=Utf8.GetString(m.ToArray());if(raw.EndsWith("\r",StringComparison.Ordinal))raw=raw.Substring(0,raw.Length-1);
                 new StrictJson(raw).Validate();var d=Map(Serializer().DeserializeObject(raw));if(Str(d,"jsonrpc")!="2.0")throw Bad("invalid protocol frame");return d;
-            }}
+            }
             public Json Call(int id,string method,Json args,string sid,StringBuilder text){
                 Send(Obj("jsonrpc","2.0","id",id,"method",method,"params",args));
+                string provisional=null;
                 while(true){var d=Read();object requestId=Get(d,"id");
                     if(d.ContainsKey("method")){
                         string m=Str(d,"method");
@@ -225,25 +248,51 @@ namespace OpenComputerUseDesktop
                             else Send(Obj("jsonrpc","2.0","id",requestId,"error",Obj("code",-32601,"message","Client method unavailable")));
                             throw Bad("agent requested client activity");
                         }
-                        if(m!="session/update"||sid==null||text==null)throw Bad("unexpected agent activity");
-                        var p=Map(Get(d,"params"));if(Str(p,"sessionId")!=sid)throw Bad("session mismatch");
-                        var update=Map(Get(p,"update"));string type=Str(update,"sessionUpdate");
-                        // ACP advisory metadata is bounded JSON data for the exact session.
-                        // Never use these fields as instructions, invoke commands or
-                        // carry them into the model answer. Tool updates remain denied.
-                        if(type=="available_commands_update"||type=="current_mode_update"||type=="config_option_update"
-                            ||type=="session_info_update"||type=="plan")continue;
+                        if(m!="session/update")throw Bad("unexpected agent activity");
+                        var p=Map(Get(d,"params"));string observed=SessionKey(p);var update=Map(Get(p,"update"));string type=Str(update,"sessionUpdate");
+                        if(method=="session/new"&&sid==null){
+                            if(!Advisory(update))throw Bad("unexpected session creation activity");
+                            if(provisional!=null&&provisional!=observed)throw Bad("session mismatch");
+                            provisional=observed;continue;
+                        }
+                        if(sid==null||text==null||observed!=sid)throw Bad("session mismatch");
+                        if(Advisory(update))continue;
                         if(type!="agent_message_chunk"&&type!="agent_thought_chunk")throw Bad("agent attempted tool or unsupported activity");
                         var content=Map(Get(update,"content"));if(Str(content,"type")!="text")throw Bad("non-text agent content");
                         string chunk=Str(content,"text");if(type=="agent_message_chunk"){if(text.Length+chunk.Length>MaxText)throw Bad("planner output too large");text.Append(chunk);}continue;
                     }
                     if(d.Count!=3||!(requestId is int)||(int)requestId!=id||!d.ContainsKey("result")||d.ContainsKey("error"))throw Bad("unexpected or failed response");
-                    return Map(d["result"]);
+                    var result=Map(d["result"]);
+                    if(method=="session/new"&&provisional!=null&&SessionKey(result)!=provisional)throw Bad("session mismatch");
+                    return result;
                 }
             }
-            public void Retire(){Abort();if(!child.Retired)throw Bad("agent retirement unconfirmed");
+            private void DrainProbeAdvisories(int graceMs,bool retired){
+                // Peek the pipe before reading: a partial/late frame must never
+                // block probe retirement or bypass the normal frame/output caps.
+                var clock=Stopwatch.StartNew();using(var frame=new MemoryStream()){
+                    while(true){
+                        if(!retired)Check();
+                        if(inputAt==inputEnd){int available=child.AvailableOutput();
+                            if(available==0){if(clock.ElapsedMilliseconds>=graceMs)break;Thread.Sleep(10);continue;}
+                            inputEnd=child.Out.Read(inputBuffer,0,Math.Min(available,inputBuffer.Length));inputAt=0;
+                            if(inputEnd==0)throw Bad("unexpected agent output retirement");
+                        }
+                        int v=inputBuffer[inputAt++];
+                        if(v==10){var d=Decode(frame);frame.SetLength(0);frame.Position=0;
+                            if(d.Count!=3||d.ContainsKey("id")||Str(d,"method")!="session/update")throw Bad("late agent activity after probe");
+                            var p=Map(Get(d,"params"));if(SessionKey(p)!=SessionId||!Advisory(Map(Get(p,"update"))))throw Bad("late agent activity after probe");
+                        }else{if(frame.Length>=MaxFrame||++total>MaxTotal)throw Bad("oversized response");frame.WriteByte((byte)v);}
+                    }
+                    if(frame.Length!=0)throw Bad("incomplete advisory frame");
+                }
+            }
+            public void Retire(bool probe=false){
+                if(probe)DrainProbeAdvisories(250,false);
+                Abort();if(!child.Retired)throw Bad("agent retirement unconfirmed");
                 if(!stderr.Wait(1000)||Volatile.Read(ref stderrExceeded)!=0)throw Bad("agent stderr limit or retirement unconfirmed");
-                if(inputAt!=inputEnd||child.PendingOutput())throw Bad("late agent activity after response");
+                if(probe)DrainProbeAdvisories(0,true);
+                else if(inputAt!=inputEnd||child.AvailableOutput()!=0)throw Bad("late agent activity after response");
                 token.ThrowIfCancellationRequested();if(!allowed())throw new OperationCanceledException("ACP route revoked");}
             public void Dispose(){
                 Abort();poll.Dispose();registration.Dispose();try{stderr.Wait(1000);}catch{}
@@ -338,8 +387,8 @@ namespace OpenComputerUseDesktop
                     foreach(var d in dirs)CloseHandle(d);
                 }
             }
-            public bool PendingOutput(){uint available;if(PeekNamedPipe(Out.SafeFileHandle,IntPtr.Zero,0,IntPtr.Zero,out available,IntPtr.Zero))return available!=0;
-                int error=Marshal.GetLastWin32Error();if(error==109||error==232)return false;throw Bad("output retirement unconfirmed");}
+            public int AvailableOutput(){uint available;if(PeekNamedPipe(Out.SafeFileHandle,IntPtr.Zero,0,IntPtr.Zero,out available,IntPtr.Zero))return (int)Math.Min(available,(uint)Int32.MaxValue);
+                int error=Marshal.GetLastWin32Error();if(error==109||error==232)return 0;throw Bad("output retirement unconfirmed");}
             public void Kill(){lock(sync){if(job!=IntPtr.Zero){try{bool requested=TerminateJobObject(job,1);var watch=Stopwatch.StartNew();do{Accounting info;if(!QueryInformationJobObject(job,1,out info,(uint)Marshal.SizeOf(typeof(Accounting)),IntPtr.Zero))break;if(info.activeProcesses==0&&process!=IntPtr.Zero&&WaitForSingleObject(process,0)==0){retired=true;break;}if(!requested)break;Thread.Sleep(20);}while(watch.ElapsedMilliseconds<2000);}finally{Close(ref job);}}}}
             public void Dispose(){Kill();lock(sync){Close(ref process);}try{if(In!=null)In.Dispose();}catch{}try{if(Out!=null)Out.Dispose();}catch{}try{if(Err!=null)Err.Dispose();}catch{}try{if(entryImage!=null)entryImage.Dispose();}catch{}foreach(var h in entryParents)CloseHandle(h);entryParents.Clear();}
         }
