@@ -1070,7 +1070,7 @@
                                     <StackPanel>
 
                                         <StackPanel Margin="0,0,12,0">
-                                            <CheckBox x:Name="RemoteAccessSwitchToggle" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
+                                            <CheckBox x:Name="RemoteAccessSwitchToggle" IsEnabled="False" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
                                                       AutomationProperties.Name="远程访问总开关">
                                                 <TextBlock x:Name="RemoteAccessSwitchLabel" Text="远程访问总开关（公网隧道放行）" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Ink}" TextWrapping="Wrap"/>
                                             </CheckBox>
@@ -1089,6 +1089,7 @@
                                             <ComboBoxItem Content="30 days" Tag="720"/>
                                             <ComboBoxItem Content="Permanent" Tag="0"/>
                                         </ComboBox>
+                                        <Button x:Name="RemoteAccessExplicitClose" HorizontalAlignment="Left" Margin="0,8,0,0" Content="Turn remote access off"/>
                                         <TextBlock x:Name="RemoteFeedback" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,8,0,0" FontSize="12"/>
                                     </StackPanel>
                                 </Border>

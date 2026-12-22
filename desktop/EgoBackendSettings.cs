@@ -27,11 +27,17 @@ namespace OpenComputerUseDesktop
 
         internal static bool Enabled(string path, bool strict = false)
         {
+            string generation;
+            return Enabled(path, strict, out generation);
+        }
+        internal static bool Enabled(string path, bool strict, out string preferenceGeneration)
+        {
+            preferenceGeneration = null;
             try
             {
                 if (String.IsNullOrEmpty(path) || (!strict && !File.Exists(path))) return false;
                 var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
-                object schema, enabled = null, risk = null, generation;
+                object schema, enabled = null, risk = null, generation = null;
                 Guid parsed;
                 bool valid = data != null && data.TryGetValue("schema", out schema) && schema is int && (int)schema == 1 &&
                     data.TryGetValue("enabled", out enabled) && enabled is bool &&
@@ -39,6 +45,7 @@ namespace OpenComputerUseDesktop
                     data.TryGetValue("generation", out generation) && generation is string &&
                     Guid.TryParse((string)generation, out parsed) && parsed != Guid.Empty;
                 if (strict && (!valid || (Equals(enabled, true) && !Equals(risk, true)))) throw new InvalidDataException();
+                if (valid) preferenceGeneration = Guid.Parse((string)generation).ToString("D");
                 return valid && Equals(enabled, true) && Equals(risk, true);
             }
             catch (FileNotFoundException) { return false; }
@@ -111,13 +118,14 @@ namespace OpenComputerUseDesktop
         private bool egoControlsUpdating;
         private bool egoControlsReady;
         private string egoLastKey;
-        private DateTime egoLastRefresh;
+        private long egoLastRefresh;
+        private string egoPreferenceGeneration;
         private long egoLastApplied;
         private bool egoStatusKnown;
         private LatestReadRefresh<EgoDisplaySnapshot> egoStatusRefresh;
         private sealed class EgoDisplaySnapshot
         {
-            internal string Path, Detection;
+            internal string Path, Detection, Generation;
             internal bool Active;
         }
         private string egoFeedbackKey;
@@ -175,20 +183,22 @@ namespace OpenComputerUseDesktop
                 egoStatusRefresh.Invalidate();
                 RenderUnknownEgo();
             }
-            if (!egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 10 * Stopwatch.Frequency)
+            if (!egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency)
                 RenderUnknownEgo();
-            if (!force && sameKey && DateTime.UtcNow < egoLastRefresh.AddSeconds(5)) return;
+            if (!force && sameKey && Stopwatch.GetTimestamp() - egoLastRefresh < 5 * Stopwatch.Frequency) return;
             egoLastKey = key;
-            egoLastRefresh = DateTime.UtcNow;
+            egoLastRefresh = Stopwatch.GetTimestamp();
             egoStatusRefresh.Refresh(() =>
             {
                 var path = EgoBackendPreference.ResolvePath(root, full);
+                string generation;
+                bool active = EgoBackendPreference.Enabled(path, true, out generation);
                 return new EgoDisplaySnapshot { Path = path, Detection = EgoBackendPreference.DetectRuntime(),
-                    Active = EgoBackendPreference.Enabled(path, strict: true) };
+                    Active = active, Generation = generation };
             }, snapshot =>
             {
                 if (closing || FullAccess != full || !String.Equals(runtime.Root, root, StringComparison.Ordinal)) return;
-                RenderEgoSnapshot(snapshot);
+                RenderEgoSnapshot(snapshot, egoStatusRefresh.LastObservation);
             }, () =>
             {
                 if (!closing && FullAccess == full && String.Equals(runtime.Root, root, StringComparison.Ordinal)) RenderUnknownEgo();
@@ -209,9 +219,11 @@ namespace OpenComputerUseDesktop
             finally { egoControlsUpdating = false; }
         }
 
-        private void RenderEgoSnapshot(EgoDisplaySnapshot snapshot)
+        private void RenderEgoSnapshot(EgoDisplaySnapshot snapshot, long observed)
         {
-            egoStatusKnown = true; egoLastApplied = Stopwatch.GetTimestamp();
+            if (snapshot == null || Stopwatch.GetTimestamp() - observed > 5 * Stopwatch.Frequency)
+            { RenderUnknownEgo(); return; }
+            egoStatusKnown = false;
             var installed = snapshot.Detection == "available";
             egoControlsUpdating = true;
             try
@@ -224,16 +236,20 @@ namespace OpenComputerUseDesktop
                     (installed ? "ego.available" : "ego." + snapshot.Detection));
                 if (snapshot.Active && snapshot.Detection != "missing" && !installed)
                     Find<TextBlock>("EgoStatus").Text += " " + I18n.T("ego." + snapshot.Detection);
+                egoPreferenceGeneration = snapshot.Generation; egoLastApplied = observed; egoStatusKnown = true;
             }
             finally { egoControlsUpdating = false; }
         }
 
         private void OnEgoBackendChanged()
         {
-            if (egoControlsUpdating || !egoControlsReady || Find<ComboBox>("EgoBackend").SelectedIndex < 0) return;
-            var path = EgoBackendPreference.ResolvePath(runtime.Root, FullAccess);
+            if (closing || egoControlsUpdating || !egoControlsReady || Find<ComboBox>("EgoBackend").SelectedIndex < 0) return;
+            var root = runtime.Root; var full = FullAccess;
+            var path = EgoBackendPreference.ResolvePath(root, full);
+            var generation = egoStatusRefresh.Generation;
+            var preferenceGeneration = egoPreferenceGeneration;
             var enable = Find<ComboBox>("EgoBackend").SelectedIndex == 1;
-            if (enable && (!egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 10 * Stopwatch.Frequency))
+            if (enable && (!egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency))
             {
                 RefreshEgoBackend(true);
                 return;
@@ -245,6 +261,17 @@ namespace OpenComputerUseDesktop
             var feedback = Find<TextBlock>("EgoFeedback");
             try
             {
+                if (closing || FullAccess != full || !String.Equals(runtime.Root, root, StringComparison.Ordinal) ||
+                    egoStatusRefresh.Generation != generation || !String.Equals(EgoBackendPreference.ResolvePath(root, full), path, StringComparison.Ordinal))
+                    return;
+                if (enable)
+                {
+                    string liveGeneration;
+                    EgoBackendPreference.Enabled(path, true, out liveGeneration);
+                    if (!egoStatusKnown || Stopwatch.GetTimestamp() - egoLastApplied > 5 * Stopwatch.Frequency ||
+                        !String.Equals(preferenceGeneration, liveGeneration, StringComparison.Ordinal) ||
+                        EgoBackendPreference.DetectRuntime() != "available") return;
+                }
                 if (egoStatusRefresh != null) egoStatusRefresh.Invalidate();
                 EgoBackendPreference.Save(path, enable, confirmed);
                 egoFeedbackKey = EgoBackendPreference.Enabled(path) == enable ? (enable ? "ego.enabled_feedback" : "ego.disabled_feedback") : "ego.failed";

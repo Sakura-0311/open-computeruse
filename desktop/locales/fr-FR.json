@@ -509,6 +509,7 @@
   "tokens.remote_on_status": "ACTIF · fermeture auto dans {0}",
   "tokens.remote_expired_status": "Fermé après expiration · connexions publiques refusées",
   "tokens.remote_off_status": "INACTIF · connexions publiques refusées même avec jeton valide",
+  "tokens.explicit_close": "Désactiver l’accès distant",
   "tokens.status_unknown": "État inconnu ; actualisation",
   "tokens.state_active": "Actif",
   "tokens.state_revoked": "Révoqué",

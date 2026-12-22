@@ -509,6 +509,7 @@
   "tokens.remote_on_status": "켜짐 · {0} 후 자동 종료",
   "tokens.remote_expired_status": "만료로 자동 종료됨 · 공개 연결 거부",
   "tokens.remote_off_status": "꺼짐 · 유효한 토큰이어도 공개 연결 거부",
+  "tokens.explicit_close": "원격 액세스 끄기",
   "tokens.status_unknown": "상태 알 수 없음 · 새로 고치는 중",
   "tokens.state_active": "유효",
   "tokens.state_revoked": "폐기됨",

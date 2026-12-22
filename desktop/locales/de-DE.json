@@ -509,6 +509,7 @@
   "tokens.remote_on_status": "EIN · schließt automatisch in {0}",
   "tokens.remote_expired_status": "Nach Ablauf geschlossen · öffentliche Verbindungen abgelehnt",
   "tokens.remote_off_status": "AUS · öffentliche Verbindungen auch mit gültigem Token abgelehnt",
+  "tokens.explicit_close": "Fernzugriff ausschalten",
   "tokens.status_unknown": "Status unbekannt; wird aktualisiert",
   "tokens.state_active": "Aktiv",
   "tokens.state_revoked": "Widerrufen",

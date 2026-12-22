@@ -509,6 +509,7 @@
   "tokens.remote_on_status": "オン · 残り {0} で自動オフ",
   "tokens.remote_expired_status": "期限切れにより自動オフ · 公開接続を拒否中",
   "tokens.remote_off_status": "オフ · 有効なトークンでも公開接続を拒否",
+  "tokens.explicit_close": "リモートアクセスをオフにする",
   "tokens.status_unknown": "状態不明・更新中",
   "tokens.state_active": "有効",
   "tokens.state_revoked": "失効済み",

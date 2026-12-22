@@ -509,6 +509,7 @@
   "tokens.remote_on_status": "ON · auto-closes in {0}",
   "tokens.remote_expired_status": "Auto-closed after expiry · public connections denied",
   "tokens.remote_off_status": "OFF · public connections denied even with valid token",
+  "tokens.explicit_close": "Turn remote access off",
   "tokens.status_unknown": "Status unknown; refreshing",
   "tokens.state_active": "Active",
   "tokens.state_revoked": "Revoked",

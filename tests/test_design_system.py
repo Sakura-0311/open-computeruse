@@ -79,5 +79,6 @@ class DesignSystemTests(unittest.TestCase):
         client=(ROOT/"FullAccessTokenClient.cs").read_text(encoding="utf-8")
         body=client.split("internal static string GetActiveToken",1)[1].split("internal static ",1)[0]
         self.assertIn("using (AcquireMetaLock())",body)
-        self.assertIn("EnsureAndLoadStatus(ensure)",code)
-        self.assertIn("if (!ensure) return ParseSnapshot(meta, secrets);",client)
+        self.assertIn("EnsureAndLoadStatus(true)",code)
+        self.assertIn("EnsureAndLoadStatus(false)",code)
+        self.assertIn("ValidateReadSnapshot(meta, secrets);",client)

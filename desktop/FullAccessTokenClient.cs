@@ -25,6 +25,7 @@ namespace OpenComputerUseDesktop
         public double AutoCloseHours = 8.0;
         public int RemoteRemainingSeconds;
         public bool RemotePermanent;
+        public string RemoteGeneration;
         public ScopedTokenInfo LocalHttp = new ScopedTokenInfo();
         public ScopedTokenInfo PublicTunnel = new ScopedTokenInfo();
     }
@@ -89,8 +90,8 @@ namespace OpenComputerUseDesktop
                     if (dict.TryGetValue("public_tunnel", out pv) && pv is string) res["public_tunnel"] = (string)pv;
                 }
             }
-            catch (FileNotFoundException) { }
-            catch (DirectoryNotFoundException) { }
+            catch (FileNotFoundException) { if (strict) throw; }
+            catch (DirectoryNotFoundException) { if (strict) throw; }
             catch (Exception) { if (strict) throw; }
             finally { if (plain != null) Array.Clear(plain, 0, plain.Length); }
             return res;
@@ -145,8 +146,8 @@ namespace OpenComputerUseDesktop
                     }
                     if (strict) throw new InvalidDataException();
                 }
-                catch (FileNotFoundException) { }
-                catch (DirectoryNotFoundException) { }
+                catch (FileNotFoundException) { if (strict) throw; }
+                catch (DirectoryNotFoundException) { if (strict) throw; }
                 catch (Exception) { if (strict) throw; }
             }
             return new Dictionary<string, object>
@@ -216,7 +217,11 @@ namespace OpenComputerUseDesktop
                 var secrets = ReadSecretsOffline(strict: !ensure);
                 var meta = ReadMetaOffline(strict: !ensure);
                 // A refresh after an uncertain request is read-only, including token creation.
-                if (!ensure) return ParseSnapshot(meta, secrets);
+                if (!ensure)
+                {
+                    ValidateReadSnapshot(meta, secrets);
+                    return ParseSnapshot(meta, secrets);
+                }
                 bool changed = false;
                 double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 foreach (string scope in new string[] { "local_http", "public_tunnel" })
@@ -418,6 +423,34 @@ namespace OpenComputerUseDesktop
             catch (Exception) { return null; }
         }
 
+        private static void ValidateReadSnapshot(Dictionary<string, object> meta, Dictionary<string, string> secrets)
+        {
+            object raw;
+            if (!meta.TryGetValue("schema_version", out raw) || !Equals(raw, 1)) throw new InvalidDataException();
+            var scopes = meta["scopes"] as Dictionary<string, object>;
+            if (scopes == null) throw new InvalidDataException();
+            foreach (string scope in new[] { "local_http", "public_tunnel" })
+            {
+                object entry, active;
+                if (!scopes.TryGetValue(scope, out entry)) throw new InvalidDataException();
+                var item = entry as Dictionary<string, object>;
+                if (item == null || !item.TryGetValue("active", out active) || !(active is bool) ||
+                    (bool)active != !String.IsNullOrEmpty(secrets[scope])) throw new InvalidDataException();
+            }
+            var snapshot = ParseSnapshot(meta, secrets);
+            if (Double.IsNaN(snapshot.AutoCloseHours) || Double.IsInfinity(snapshot.AutoCloseHours) ||
+                snapshot.AutoCloseHours < 0 || snapshot.AutoCloseHours > 720) throw new InvalidDataException();
+            if (Equals(meta["remote_enabled"], true) && !snapshot.RemoteEnabled &&
+                !String.Equals(snapshot.RemoteReason, "remote_access_expired", StringComparison.Ordinal))
+                throw new InvalidDataException();
+            if (meta.TryGetValue("remote_expires_at", out raw) && raw != null)
+            {
+                double expires = Convert.ToDouble(raw);
+                if (Double.IsNaN(expires) || Double.IsInfinity(expires) || expires < 0 || expires > 253402300799d)
+                    throw new InvalidDataException();
+            }
+        }
+
         private static FullAccessTokensSnapshot ParseSnapshot(Dictionary<string, object> meta, Dictionary<string, string> secrets)
         {
             var snap = new FullAccessTokensSnapshot();
@@ -425,6 +458,7 @@ namespace OpenComputerUseDesktop
             if (meta.TryGetValue("remote_enabled", out v) && v is bool) snap.RemoteEnabled = (bool)v;
             if (meta.TryGetValue("auto_close_hours", out v) && v != null) snap.AutoCloseHours = Convert.ToDouble(v);
             if (meta.TryGetValue("remote_reason", out v) && v is string) snap.RemoteReason = (string)v;
+            if (meta.TryGetValue("remote_generation", out v) && v is string) snap.RemoteGeneration = (string)v;
 
             double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             double? expiresAt = null;
@@ -460,7 +494,13 @@ namespace OpenComputerUseDesktop
             object v;
             if (sm.TryGetValue("active", out v) && v is bool) info.Active = (bool)v;
             if (sm.TryGetValue("preview", out v) && v is string) info.Preview = (string)v;
-            if (sm.TryGetValue("last_used_at", out v) && v != null) info.LastUsedAt = Convert.ToDouble(v);
+            if (sm.TryGetValue("last_used_at", out v) && v != null)
+            {
+                double stamp = Convert.ToDouble(v);
+                if (Double.IsNaN(stamp) || Double.IsInfinity(stamp) || stamp < -62135596800d || stamp > 253402300799d)
+                    throw new InvalidDataException();
+                info.LastUsedAt = stamp;
+            }
             if (sm.TryGetValue("last_source", out v) && v is string) info.LastSource = (string)v;
             if (sm.TryGetValue("last_tool", out v) && v is string) info.LastTool = (string)v;
             if (secrets != null)

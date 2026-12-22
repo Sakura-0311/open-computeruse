@@ -26,6 +26,8 @@ namespace OpenComputerUseDesktop
             maxAgeTicks = (long)(maxAge.TotalSeconds * Stopwatch.Frequency);
         }
         internal bool IsRunning { get { return running; } }
+        internal long Generation { get { return generation; } }
+        internal long LastObservation { get; private set; }
         internal void Invalidate() { generation++; pending = null; }
         internal void Refresh(Func<T> load, Action<T> apply, Action failed)
         {
@@ -62,7 +64,12 @@ namespace OpenComputerUseDesktop
             var replacement = pending; pending = null;
             if (request.Generation == generation)
             {
-                if (ok && Stopwatch.GetTimestamp() - request.Started <= maxAgeTicks) request.Apply(value);
+                if (ok && Stopwatch.GetTimestamp() - request.Started <= maxAgeTicks)
+                {
+                    LastObservation = request.Started;
+                    try { request.Apply(value); }
+                    catch (Exception) { request.Failed(); }
+                }
                 else request.Failed();
             }
             if (replacement != null && replacement.Generation == generation && !running && !disposed) Start(replacement);

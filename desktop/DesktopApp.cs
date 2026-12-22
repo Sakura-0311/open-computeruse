@@ -265,6 +265,7 @@ namespace OpenComputerUseDesktop
         private long tokenStatusLastApplied;
         private bool tokenStatusKnown;
         private bool tokenStatusMode;
+        private string tokenRemoteGeneration;
         private readonly DispatcherTimer oauthCountdownTimer;
         private readonly TextBlock tailscaleTitle;
         private readonly TextBlock tailscaleStatus;
@@ -601,6 +602,7 @@ namespace OpenComputerUseDesktop
             agentTransportHttpButton.Click += delegate { SetAgentTransport(LocalAgentTransport.LocalHttp); };
             tokensRefreshButton.Click += delegate { RefreshFullAccessTokensUi(true); };
             remoteAccessSwitchToggle.Click += delegate { HandleRemoteSwitchToggle(remoteAccessSwitchToggle.IsChecked == true); };
+            Find<Button>("RemoteAccessExplicitClose").Click += delegate { HandleRemoteSwitchToggle(false, true); };
             remoteAccessHoursCombo.SelectionChanged += delegate { if (!suppressRemoteSwitchEvents) HandleRemoteSwitchToggle(remoteAccessSwitchToggle.IsChecked == true); };
             localTokenCopyButton.Click += delegate { HandleTokenCopy("local_http"); };
             localTokenRotateButton.Click += delegate { HandleTokenRotate("local_http"); };
@@ -843,6 +845,7 @@ namespace OpenComputerUseDesktop
             Find<TextBlock>("TokensRefreshLabel").Text = I18n.T("agent.refresh");
             Find<TextBlock>("RemoteAccessSwitchLabel").Text = I18n.T("tokens.remote_switch_label");
             Find<TextBlock>("RemoteAutoCloseLabel").Text = I18n.T("tokens.auto_close_label");
+            Find<Button>("RemoteAccessExplicitClose").Content = I18n.T("tokens.explicit_close");
             AutomationProperties.SetName(remoteAccessSwitchToggle, I18n.T("tokens.remote_switch_label"));
             AutomationProperties.SetName(remoteAccessHoursCombo, I18n.T("tokens.auto_close_label"));
             foreach (var item in remoteAccessHoursCombo.Items)
@@ -1028,6 +1031,9 @@ namespace OpenComputerUseDesktop
             if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
             if (egoStatusRefresh != null) egoStatusRefresh.Invalidate();
             tokenStatusKnown = false;
+            egoStatusKnown = false;
+            RenderUnknownTokens();
+            RenderUnknownEgo();
             mode = target;
             if (modeStore != null)
             {
@@ -4451,14 +4457,14 @@ namespace OpenComputerUseDesktop
             {
                 // Explicit, potentially mutating ensure stays on the original path.
                 tokenStatusRefresh.Invalidate();
-                try { ApplyTokensSnapshot(FullAccessTokenClient.EnsureAndLoadStatus(true)); }
+                try { var observed = Stopwatch.GetTimestamp(); ApplyTokensSnapshot(FullAccessTokenClient.EnsureAndLoadStatus(true), observed); }
                 catch (Exception) { RenderUnknownTokens(); }
                 return;
             }
             if (!TokenStatusFresh())
                 RenderUnknownTokens();
             tokenStatusRefresh.Refresh(() => FullAccessTokenClient.EnsureAndLoadStatus(false),
-                snapshot => { if (FullAccess && !closing) ApplyTokensSnapshot(snapshot); },
+                snapshot => { if (FullAccess && !closing) ApplyTokensSnapshot(snapshot, tokenStatusRefresh.LastObservation); },
                 () => { if (FullAccess && !closing) RenderUnknownTokens(); });
         }
 
@@ -4474,6 +4480,7 @@ namespace OpenComputerUseDesktop
             try
             {
                 remoteAccessSwitchToggle.IsChecked = null;
+                remoteAccessSwitchToggle.IsEnabled = false;
                 remoteAccessHoursCombo.IsEnabled = false;
                 remoteAccessStatusText.Text = I18n.T("tokens.status_unknown");
                 remoteAccessStatusText.Foreground = SemanticFg(SemanticTone.Warn);
@@ -4485,14 +4492,15 @@ namespace OpenComputerUseDesktop
             finally { suppressRemoteSwitchEvents = false; }
         }
 
-        private void ApplyTokensSnapshot(FullAccessTokensSnapshot snap)
+        private void ApplyTokensSnapshot(FullAccessTokensSnapshot snap, long observed)
         {
-            if (snap == null) { RenderUnknownTokens(); return; }
-            tokenStatusKnown = true; tokenStatusLastApplied = Stopwatch.GetTimestamp();
+            if (snap == null || Stopwatch.GetTimestamp() - observed > 5 * Stopwatch.Frequency) { RenderUnknownTokens(); return; }
+            tokenStatusKnown = false;
             suppressRemoteSwitchEvents = true;
             try
             {
                 remoteAccessSwitchToggle.IsChecked = snap.RemoteEnabled && snap.RemoteAllowed;
+                remoteAccessSwitchToggle.IsEnabled = true;
                 remoteAccessHoursCombo.IsEnabled = true;
                 foreach (var entry in remoteAccessHoursCombo.Items)
                 {
@@ -4527,6 +4535,8 @@ namespace OpenComputerUseDesktop
                 }
                 RenderScopedTokenRow(snap.LocalHttp, localTokenBadge, localTokenBadgeText, localTokenPreview, localTokenAudit);
                 RenderScopedTokenRow(snap.PublicTunnel, tunnelTokenBadge, tunnelTokenBadgeText, tunnelTokenPreview, tunnelTokenAudit);
+                tokenRemoteGeneration = snap.RemoteGeneration;
+                tokenStatusLastApplied = observed; tokenStatusKnown = true;
             }
             finally
             {
@@ -4559,18 +4569,20 @@ namespace OpenComputerUseDesktop
             }
         }
 
-        private void HandleRemoteSwitchToggle(bool enable)
+        private void HandleRemoteSwitchToggle(bool enable, bool explicitClose = false)
         {
-            if (suppressRemoteSwitchEvents)
+            if (closing || !FullAccess || suppressRemoteSwitchEvents)
                 return;
-            if (!TokenStatusFresh() && enable)
+            if (!TokenStatusFresh() && !explicitClose)
             {
-                // A stale/unknown visual state can never trigger remote enable.
+                // An ambiguous/stale switch cannot mutate either direction; explicit close remains available.
                 RenderUnknownTokens();
                 RefreshFullAccessTokensUi(false);
                 return;
             }
             double hours = SelectedAutoCloseHours();
+            var generation = tokenStatusRefresh.Generation;
+            var remoteGeneration = tokenRemoteGeneration;
             if (enable)
             {
                 var ans = MessageBox.Show(
@@ -4589,9 +4601,21 @@ namespace OpenComputerUseDesktop
             }
             try
             {
+                if (closing || !FullAccess || tokenStatusRefresh.Generation != generation ||
+                    (!explicitClose && (!TokenStatusFresh() || !String.Equals(remoteGeneration, tokenRemoteGeneration, StringComparison.Ordinal))))
+                {
+                    RenderUnknownTokens(); RefreshFullAccessTokensUi(false); return;
+                }
+                if (enable)
+                {
+                    var current = FullAccessTokenClient.EnsureAndLoadStatus(false);
+                    if (!TokenStatusFresh() || !String.Equals(remoteGeneration, current.RemoteGeneration, StringComparison.Ordinal))
+                    { RenderUnknownTokens(); RefreshFullAccessTokensUi(false); return; }
+                }
                 if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
+                var observed = Stopwatch.GetTimestamp();
                 var snap = FullAccessTokenClient.SetRemoteSwitch(enable, hours, enable && hours == 0);
-                ApplyTokensSnapshot(snap);
+                ApplyTokensSnapshot(snap, observed);
                 ShowRemoteFeedback(enable ? (hours == 0 ? I18n.T("tokens.remote_permanent_status") : I18n.F("tokens.remote_enabled_msg", hours.ToString("0.#"))) : I18n.T("tokens.remote_disabled_msg"),
                     enable ? (hours == 0 ? SemanticTone.Warn : SemanticTone.Ok) : SemanticTone.Neutral);
             }
@@ -4624,6 +4648,8 @@ namespace OpenComputerUseDesktop
 
         private void HandleTokenRotate(string scope)
         {
+            if (closing || !FullAccess) return;
+            var generation = tokenStatusRefresh.Generation;
             string label = scope == "local_http" ? I18n.T("tokens.local_title") : I18n.T("tokens.tunnel_title");
             var ans = MessageBox.Show(
                 window,
@@ -4632,14 +4658,15 @@ namespace OpenComputerUseDesktop
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question,
                 MessageBoxResult.No);
-            if (ans != MessageBoxResult.Yes)
+            if (ans != MessageBoxResult.Yes || closing || !FullAccess || tokenStatusRefresh.Generation != generation)
                 return;
 
             try
             {
                 if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
+                var observed = Stopwatch.GetTimestamp();
                 var snap = FullAccessTokenClient.Rotate(scope);
-                ApplyTokensSnapshot(snap);
+                ApplyTokensSnapshot(snap, observed);
             }
             catch (Exception)
             {
@@ -4689,6 +4716,8 @@ namespace OpenComputerUseDesktop
 
         private void HandleTokenRevoke(string scope)
         {
+            if (closing || !FullAccess) return;
+            var generation = tokenStatusRefresh.Generation;
             string label = scope == "local_http" ? I18n.T("tokens.local_title") : I18n.T("tokens.tunnel_title");
             var ans = MessageBox.Show(
                 window,
@@ -4697,14 +4726,15 @@ namespace OpenComputerUseDesktop
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning,
                 MessageBoxResult.No);
-            if (ans != MessageBoxResult.Yes)
+            if (ans != MessageBoxResult.Yes || closing || !FullAccess || tokenStatusRefresh.Generation != generation)
                 return;
 
             try
             {
                 if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
+                var observed = Stopwatch.GetTimestamp();
                 var snap = FullAccessTokenClient.Revoke(scope);
-                ApplyTokensSnapshot(snap);
+                ApplyTokensSnapshot(snap, observed);
             }
             catch (Exception)
             {

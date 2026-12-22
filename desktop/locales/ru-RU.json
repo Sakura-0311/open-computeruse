@@ -509,6 +509,7 @@
   "tokens.remote_on_status": "ВКЛ · автоотключение через {0}",
   "tokens.remote_expired_status": "Отключено по таймеру · публичные подключения отклоняются",
   "tokens.remote_off_status": "ВЫКЛ · публичные подключения отклоняются даже с верным токеном",
+  "tokens.explicit_close": "Отключить удалённый доступ",
   "tokens.status_unknown": "Статус неизвестен; обновление",
   "tokens.state_active": "Активен",
   "tokens.state_revoked": "Отозван",

@@ -54,14 +54,16 @@ class Fixture {
             Console.WriteLine("pulse="+ticks+" loads="+loads+" maxRunning="+maxRunning);
             gate.Refresh(()=>{throw new InvalidOperationException("synthetic read error");},Apply,Failed);
             PumpUntil(()=>failures==1,1500);Check(applied==1,"error applied value");
+            gate.Refresh(()=> "bad-render", v=>{throw new ArgumentOutOfRangeException();}, Failed);
+            PumpUntil(()=>failures==2,1500);Check(applied==1,"render error applied value");
             gate.Refresh(()=>Load("after-close",350),Apply,Failed);
             gate.Invalidate();gate.Refresh(()=>Load("never-start",350),Apply,Failed);
             gate.Dispose();
             PumpUntil(()=>!gate.IsRunning,1800);
-            Check(applied==1&&failures==1&&running==0&&loads==3,"close applied stale or started queued load");
+            Check(applied==1&&failures==2&&running==0&&loads==3,"close applied stale or started queued load");
             var stale=new LatestReadRefresh<string>(a=>ui.BeginInvoke(DispatcherPriority.Background,a),TimeSpan.FromMilliseconds(100));
             stale.Refresh(()=>Load("expired",350),Apply,Failed);
-            PumpUntil(()=>failures==2,1500);stale.Dispose();pulse.Stop();
+            PumpUntil(()=>failures==3,1500);stale.Dispose();pulse.Stop();
             Check(applied==1&&running==0&&maxRunning==1,"expired snapshot applied");
             Console.WriteLine("PASS generation, error, close, stale and dispatcher responsiveness");
             return 0;
@@ -92,13 +94,66 @@ class UiReadRefreshTests(unittest.TestCase):
             self.assertIn("PASS generation", run.stdout)
             print(run.stdout.strip())
 
+    @unittest.skipUnless(os.name == "nt" and CSC.exists(), "Windows DPAPI fixture")
+    def test_strict_token_read_rejects_missing_inconsistent_and_bad_timestamp(self):
+        # Compiles token reader with an isolated AppPaths stub; no actual OCU state.
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            fixture = folder / "TokenFixture.cs"
+            exe = folder / "TokenFixture.exe"
+            fixture.write_text(r"""
+using System;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using OpenComputerUseDesktop;
+namespace OpenComputerUseDesktop {
+    internal static class AppPaths {
+        internal static string GetUserDataDir() { return Environment.GetEnvironmentVariable("OCU_TEST_STATE"); }
+    }
+}
+class Fixture {
+    static void MustFail() {
+        try { FullAccessTokenClient.EnsureAndLoadStatus(false); }
+        catch (Exception) { return; }
+        throw new Exception("invalid snapshot accepted");
+    }
+    static void Main() {
+        var dir = AppPaths.GetUserDataDir();
+        MustFail();
+        var secrets = Path.Combine(dir, "full-access-tokens.dpapi");
+        var meta = Path.Combine(dir, "full-access-tokens-meta.json");
+        File.WriteAllBytes(secrets, ProtectedData.Protect(Encoding.UTF8.GetBytes("{\"local_http\":null,\"public_tunnel\":null}"), null, DataProtectionScope.CurrentUser));
+        MustFail();
+        string prefix = "{\"schema_version\":1,\"remote_enabled\":false,\"auto_close_hours\":8,\"scopes\":{\"local_http\":{";
+        string suffix = "},\"public_tunnel\":{\"active\":false}}}";
+        File.WriteAllText(meta, prefix + "\"active\":true" + suffix); MustFail();
+        File.WriteAllText(meta, prefix + "\"active\":false,\"last_used_at\":253402300800" + suffix); MustFail();
+        File.WriteAllText(meta, prefix + "\"active\":false" + suffix);
+        var snap = FullAccessTokenClient.EnsureAndLoadStatus(false);
+        if (snap.RemoteEnabled || snap.LocalHttp.Active || snap.PublicTunnel.Active) throw new Exception("wrong valid snapshot");
+        Console.WriteLine("PASS strict synthetic token snapshots");
+    }
+}
+""", encoding="utf-8")
+            built = subprocess.run([str(CSC), "/nologo", "/target:exe", "/langversion:5",
+                "/reference:System.Security.dll", "/reference:System.Web.Extensions.dll",
+                f"/out:{exe}", str(ROOT / "desktop/FullAccessTokenClient.cs"), str(fixture)],
+                capture_output=True, text=True, errors="replace", timeout=30)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            run = subprocess.run([str(exe)], env=dict(os.environ, OCU_TEST_STATE=directory),
+                capture_output=True, text=True, errors="replace", timeout=10)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("PASS strict synthetic token snapshots", run.stdout)
+
     def test_display_only_wiring_and_locales(self):
         app = (ROOT / "desktop/DesktopApp.cs").read_text(encoding="utf-8-sig")
         ego = (ROOT / "desktop/EgoBackendSettings.cs").read_text(encoding="utf-8-sig")
         self.assertIn("tokenStatusRefresh.Refresh(() => FullAccessTokenClient.EnsureAndLoadStatus(false)", app)
         self.assertIn("FullAccessTokenClient.EnsureAndLoadStatus(true)", app)
         self.assertIn("if (tokenStatusRefresh != null) tokenStatusRefresh.Dispose()", app)
-        self.assertIn("if (!TokenStatusFresh() && enable)", app)
+        self.assertIn("if (!TokenStatusFresh() && !explicitClose)", app)
+        self.assertIn("remoteAccessSwitchToggle.IsEnabled = false", app)
         self.assertIn("egoStatusRefresh.Refresh(() =>", ego)
         self.assertIn("EgoBackendPreference.Save(path, enable, confirmed)", ego)
         self.assertIn("EgoBackendPreference.DetectRuntime() == \"available\"", ego)
