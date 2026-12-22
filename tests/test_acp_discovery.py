@@ -47,9 +47,23 @@ class AcpDiscoveryTests(unittest.TestCase):
                 rows = find(kind, a, a, b, ".", "relative", r"\\invalid\share")
                 self.assertEqual(len(rows), 1, (kind, rows))
                 self.assertEqual(rows[0][:4], [kind, str(native), "", "path"])
-                self.assertEqual(len(rows[0][4]), 64)
+                self.assertEqual(rows[0][4:], ["", ""])
             self.assertEqual(find("custom", a), [])
             self.assertEqual(find("unknown", a), [])
+            all_rows = find("all", a, a, b)
+            self.assertEqual({row[0] for row in all_rows}, set(names))
+            # Cancellation before and during a scan must never return partial data.
+            self.assertEqual(find("cancel", a), [["cancelled"]])
+            self.assertEqual(find("cancel-during", a), [["cancelled"]])
+            many = [file(root / ("many-" + str(i)) / "gemini.exe").parent for i in range(20)]
+            self.assertEqual(len(find("gemini", *many)), 16)
+            self.assertEqual(len([row for row in find("all", *many) if row[0]=="gemini"]), 16)
+            # A large synthetic file remains only a candidate: no full hash is
+            # read at discovery or included in the result (pins happen later).
+            big = file(root / "large" / "gemini.exe")
+            with big.open("r+b") as stream:
+                stream.truncate(128 * 1024 * 1024)
+            self.assertEqual(find("gemini", big.parent)[0][4:], ["", ""])
             second = file(b / "gemini.exe")
             rows = find("gemini", a, b, a)
             self.assertEqual([r[1] for r in rows], [str(a / "gemini.exe"), str(second)])
@@ -65,7 +79,7 @@ class AcpDiscoveryTests(unittest.TestCase):
             package({"gemini":"./bundle/gemini.js"})
             row, = find("gemini", prefix, nodes, prefix, nodes)
             self.assertEqual(row[:4], ["gemini", str(app), str(node), "node-package"])
-            self.assertEqual([len(row[4]), len(row[5])], [64,64])
+            self.assertEqual(row[4:], ["", ""])
             other = file(root / "node2" / "node.exe")
             self.assertEqual(len(find("gemini", prefix, nodes, other.parent)), 2)
             for invalid in ("../../../../escape.js", str(outside), "/bundle/gemini.js",

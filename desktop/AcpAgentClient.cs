@@ -44,7 +44,7 @@ namespace OpenComputerUseDesktop
             for(var d=Directory.GetParent(path);d!=null;d=d.Parent)if((d.Attributes&FileAttributes.ReparsePoint)!=0)return false;
             return true;
         }
-        private static bool NativePath(string exe,bool node=false)
+        internal static bool NativePath(string exe,bool node=false)
         {
             if(!FixedPath(exe)||!String.Equals(Path.GetExtension(exe),".exe",StringComparison.OrdinalIgnoreCase))return false;
             string name=Path.GetFileName(exe);var original=FileVersionInfo.GetVersionInfo(exe).OriginalFilename;
@@ -52,7 +52,7 @@ namespace OpenComputerUseDesktop
                 (String.IsNullOrEmpty(original)||String.Equals(Path.GetFileName(original),"node.exe",StringComparison.OrdinalIgnoreCase));
             return !ShellNames.Contains(name)&&(String.IsNullOrEmpty(original)||!ShellNames.Contains(Path.GetFileName(original)));
         }
-        private static bool EntrypointPath(string path)
+        internal static bool EntrypointPath(string path)
         {return FixedPath(path)&&new HashSet<string>(StringComparer.OrdinalIgnoreCase){".js",".mjs",".cjs"}.Contains(Path.GetExtension(path));}
         private static string Hash(FileStream f,bool native=true)
         {
