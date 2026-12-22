@@ -38,6 +38,7 @@ namespace OpenComputerUseDesktop
         private Process current;
         private Process tunnelSupervisor;
         private Process tunnelStopOwner;
+        private bool tunnelExitUnconfirmed;
         private bool disposed;
         private bool stopRequested;
         private bool everListened;
@@ -136,7 +137,7 @@ namespace OpenComputerUseDesktop
 
         internal bool OwnedStopConfirmed
         {
-            get { return current == null && !exitCleanupPending && (stopTask == null || stopTask.IsCompleted) && !restartBlocked && !stopUnconfirmed; }
+            get { return current == null && !exitCleanupPending && (stopTask == null || stopTask.Status == TaskStatus.RanToCompletion) && !restartBlocked && !stopUnconfirmed; }
         }
 
         // The full backend has no trusted task-idle signal. A live owned
@@ -519,7 +520,10 @@ namespace OpenComputerUseDesktop
                     return;
                 }
                 lock (tunnelSync)
+                {
+                    tunnelExitUnconfirmed = false;
                     tunnelSupervisor = process;
+                }
                 UpdateTunnelState("starting", "", TunnelReconnectAttempt, false);
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
@@ -640,7 +644,13 @@ namespace OpenComputerUseDesktop
                 if (tunnelStopOwner == source)
                     return;
                 if (tunnelSupervisor == source)
+                {
+                    // The event callback may retire the process before the stop worker.
+                    // Preserve the exit outcome until a new supervisor replaces it.
+                    try { tunnelExitUnconfirmed = source.ExitCode != 0; }
+                    catch (Exception) { tunnelExitUnconfirmed = true; }
                     tunnelSupervisor = null;
+                }
             }
             try { source.Dispose(); }
             catch (Exception) { }
@@ -717,6 +727,7 @@ namespace OpenComputerUseDesktop
             Process process;
             lock (tunnelSync)
             {
+                stopUnconfirmed |= tunnelExitUnconfirmed;
                 process = tunnelSupervisor;
                 tunnelSupervisor = null;
                 if (process != null) tunnelStopOwner = process;

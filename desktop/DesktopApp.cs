@@ -279,6 +279,7 @@ namespace OpenComputerUseDesktop
         private readonly Button tailscaleCopyButton;
         private readonly TextBlock tailscaleCopyLabel;
         private bool tailscaleExtensionActive;
+        private bool extensionStopUnconfirmed;
         private bool tailscaleActionInProgress;
         private string tailscaleErrorOverride;
         private readonly Button entryModeStandardButton;
@@ -2821,7 +2822,7 @@ namespace OpenComputerUseDesktop
                 }
                 return;
             }
-            if (closeApproved || (runtime.OwnedStopConfirmed && fullAccess.OwnedStopConfirmed && !tailscaleExtensionActive))
+            if (closeApproved || (runtime.OwnedStopConfirmed && fullAccess.OwnedStopConfirmed && !tailscaleExtensionActive && !extensionStopUnconfirmed))
             {
                 DisposeTrayIcon();
                 return;
@@ -2834,18 +2835,25 @@ namespace OpenComputerUseDesktop
             bool confirmed = false;
             try
             {
-                if (tailscaleExtensionActive)
+                if (tailscaleExtensionActive || extensionStopUnconfirmed)
                 {
-                    await Task.Run(delegate
+                    extensionStopUnconfirmed = true;
+                    bool stopped = await Task.Run(delegate
                     {
                         try
                         {
-                            Dictionary<string, object> ignored;
-                            int ignoredStatus;
-                            TryCallTunnelExtensionEndpoint("/_hub/admin/tunnel-extension/stop?keep_config=1", "POST", out ignoredStatus, out ignored);
+                            Dictionary<string, object> payload;
+                            int status;
+                            if (!TryCallTunnelExtensionEndpoint("/_hub/admin/tunnel-extension/stop?keep_config=1", "POST", out status, out payload) || payload == null)
+                                return false;
+                            object ok, extension, active;
+                            var details = payload.TryGetValue("tunnel_extension", out extension) ? extension as Dictionary<string, object> : null;
+                            return payload.TryGetValue("ok", out ok) && Equals(ok, true) && details != null &&
+                                details.TryGetValue("active", out active) && Equals(active, false);
                         }
-                        catch { }
+                        catch (Exception) { return false; }
                     });
+                    extensionStopUnconfirmed = !stopped;
                 }
                 // Await each owned controller's stop, including pending cleanup.
                 // Serialize signals; a timeout must never silently approve exit.
@@ -2857,7 +2865,7 @@ namespace OpenComputerUseDesktop
                     if (await Task.WhenAny(fullStop, Task.Delay(45000)) == fullStop)
                     {
                         await fullStop;
-                        confirmed = runtime.OwnedStopConfirmed && fullAccess.OwnedStopConfirmed;
+                        confirmed = runtime.OwnedStopConfirmed && fullAccess.OwnedStopConfirmed && !extensionStopUnconfirmed;
                     }
                 }
             }

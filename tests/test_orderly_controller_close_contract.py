@@ -28,11 +28,18 @@ class OrderlyCloseContract(unittest.TestCase):
         self.assertIn("stopUnconfirmed = true;", cleanup)
         self.assertIn("process.ExitCode != 0", cleanup)
         self.assertIn("restartBlocked |= stopUnconfirmed;", FULL)
+        event = FULL.split("private void HandleTunnelSupervisorExit(", 1)[1].split("private void ScheduleTunnelRestart(", 1)[0]
+        self.assertLess(event.index("tunnelExitUnconfirmed = source.ExitCode != 0;"), event.index("tunnelSupervisor = null;"))
+        self.assertIn("stopUnconfirmed |= tunnelExitUnconfirmed;", cleanup)
+        self.assertIn("stopTask.Status == TaskStatus.RanToCompletion", FULL)
         self.assertIn("!restartBlocked && !stopUnconfirmed", FULL.split("internal bool OwnedStopConfirmed", 1)[1].split("}", 1)[0])
 
     def test_close_requires_success_and_leaves_window_open_on_failure(self):
         close = APP.split("private async void OnClosing", 1)[1].split("private sealed class", 1)[0]
         self.assertIn("runtime.OwnedStopConfirmed && fullAccess.OwnedStopConfirmed", close)
+        self.assertIn("&& !extensionStopUnconfirmed", close)
+        self.assertIn("Equals(active, false)", close)
+        self.assertIn("extensionStopUnconfirmed = !stopped;", close)
         self.assertNotIn("var safeIdle =", close)
         self.assertIn("Task.WhenAny(safeStop, Task.Delay", close)
         self.assertIn("Task.WhenAny(fullStop, Task.Delay", close)
