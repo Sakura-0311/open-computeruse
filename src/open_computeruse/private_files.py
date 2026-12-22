@@ -3,6 +3,7 @@ import os
 import secrets
 import stat
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -10,6 +11,22 @@ def _check_private_stat(info) -> None:
     if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
             or info.st_uid != os.geteuid() or info.st_nlink != 1):
         raise PermissionError("Unsafe private credential file; secure or rotate it before retrying")
+
+
+def _private_named_stat(parent_fd: int, name: str):
+    # Portable no-replace publication uses link+unlink. During that tiny
+    # interval the complete inode has two names. Never read it while linked;
+    # wait briefly for publication to finish; a persistent hard link still fails.
+    deadline = time.monotonic() + 0.25
+    while True:
+        info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if (stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
+                and info.st_uid == os.geteuid() and info.st_nlink == 2
+                and time.monotonic() < deadline):
+            time.sleep(0.005)
+            continue
+        _check_private_stat(info)
+        return info
 
 
 def _check_private_directory(info) -> None:
@@ -42,8 +59,7 @@ def read_private_bytes(path: Path, *, limit: int | None = None) -> bytes:
             return stream.read() if limit is None else stream.read(limit)
     parent_fd = _open_parent(path)
     try:
-        named = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
-        _check_private_stat(named)
+        named = _private_named_stat(parent_fd, path.name)
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
         with os.fdopen(os.open(path.name, flags, dir_fd=parent_fd), "rb") as stream:
             actual = os.fstat(stream.fileno())
@@ -63,11 +79,10 @@ def write_private_bytes_posix(path: Path, data: bytes, *, replace: bool) -> None
     created = False
     try:
         try:
-            existing = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
+            _private_named_stat(parent_fd, path.name)
         except FileNotFoundError:
             pass
         else:
-            _check_private_stat(existing)
             if not replace:
                 return
         fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd)

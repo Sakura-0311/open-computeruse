@@ -104,6 +104,28 @@ class PrivateCredentialTests(unittest.TestCase):
             with self.assertRaises(PermissionError): create_private_bytes(alias / "token", b"fixture")
 
 
+    @unittest.skipIf(os.name == "nt", "requires native POSIX file permissions")
+    def test_native_posix_concurrent_provision_no_retry_error_no_reissue(self):
+        for _ in range(20):
+            with tempfile.TemporaryDirectory() as directory:
+                state = LocalState(Path(directory))
+                barrier = threading.Barrier(8)
+                tokens, exceptions = [], []
+                def provision():
+                    barrier.wait()
+                    try:
+                        tokens.append(state.provision_client_token("spark-web"))
+                    except Exception as exc:
+                        exceptions.append(type(exc).__name__)
+                threads = [threading.Thread(target=provision) for _ in range(8)]
+                for worker in threads: worker.start()
+                for worker in threads: worker.join()
+                self.assertEqual(exceptions, [])
+                self.assertEqual(len(tokens), 8)
+                self.assertEqual(set(tokens), {state.client_token("spark-web")})
+                self.assertEqual(state.client_token_path("spark-web").stat().st_mode & 0o777, 0o600)
+
+
 class TokenLockTests(unittest.TestCase):
     def test_other_thread_lock_is_bounded_and_recovers(self):
         with tempfile.TemporaryDirectory() as directory:
