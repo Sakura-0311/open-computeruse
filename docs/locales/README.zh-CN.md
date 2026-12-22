@@ -22,6 +22,8 @@
 }
 ```
 
+本地 stdio 预授权仅适用于使用 `--stdio --no-bridge` 的独立直连；默认共享中心（`--stdio`）仍使用原审批流程。
+
 ## 2. 公网隧道与 OAuth 2.1 配置
 
 - 隧道与加密 URL 配置保存在本目录 `.state/`；**OAuth 2.1 动态客户端注册记录（`oauth-clients.json`）、界面语言偏好与更新状态统一持久化在 `%LOCALAPPDATA%\OpenComputerUse\`**。

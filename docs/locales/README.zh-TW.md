@@ -22,6 +22,8 @@
 }
 ```
 
+本機 stdio 預先授權只適用於使用 `--stdio --no-bridge` 的獨立直連；預設共用中樞（`--stdio`）仍使用原本的審批流程。
+
 ## 2. 公網通道與 OAuth 2.1 設定
 
 - 通道與加密網址設定存放於 `.state/`；**OAuth 2.1 動態用戶端記錄（`oauth-clients.json`）、語言偏好與更新狀態持久化儲存於 `%LOCALAPPDATA%\OpenComputerUse\`**。

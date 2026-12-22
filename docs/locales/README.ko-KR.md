@@ -22,6 +22,8 @@
 }
 ```
 
+로컬 stdio 사전 승인은 `--stdio --no-bridge` 직접 연결에만 적용됩니다. 기본 공유 허브(`--stdio`)는 기존 승인 절차를 사용합니다.
+
 ## 2. 터널 및 OAuth 2.1 구성
 
 - 터널 구성은 `.state/`에 저장되며, **OAuth 2.1 동적 클라이언트 기록(`oauth-clients.json`), 언어 기본 설정 및 업데이트 상태는 `%LOCALAPPDATA%\OpenComputerUse\`에 영구 보존**됩니다.

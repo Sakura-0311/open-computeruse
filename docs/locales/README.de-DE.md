@@ -22,6 +22,8 @@
 }
 ```
 
+Lokale stdio-Vorabgenehmigungen gelten nur für die direkte Verbindung mit `--stdio --no-bridge`; der standardmäßige gemeinsame Hub (`--stdio`) verwendet weiterhin die normale Genehmigung.
+
 ## 2. Tunnel & OAuth 2.1
 
 - Tunnel-Daten liegen unter `.state/`, während **OAuth-2.1-Clients (`oauth-clients.json`), Sprachpräferenz und Update-Status dauerhaft in `%LOCALAPPDATA%\OpenComputerUse\` gesichert werden**.

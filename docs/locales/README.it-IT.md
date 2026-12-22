@@ -22,6 +22,8 @@
 }
 ```
 
+Le preautorizzazioni stdio locali valgono solo per la connessione diretta con `--stdio --no-bridge`; l'hub condiviso predefinito (`--stdio`) usa ancora l'approvazione normale.
+
 ## 2. Tunnel e OAuth 2.1
 
 - I dati del tunnel restano in `.state/`, mentre **i client OAuth 2.1 (`oauth-clients.json`), la lingua UI e lo stato degli aggiornamenti persistono in `%LOCALAPPDATA%\OpenComputerUse\`**.

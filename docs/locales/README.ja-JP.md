@@ -22,6 +22,8 @@
 }
 ```
 
+ローカル stdio の事前承認は `--stdio --no-bridge` による直接接続のみが対象です。既定の共有ハブ（`--stdio`）では従来の承認が必要です。
+
 ## 2. トンネル & OAuth 2.1 設定
 
 - トンネル設定は `.state/` に、**OAuth 2.1 クライアント登録情報（`oauth-clients.json`）、言語設定、更新状態は `%LOCALAPPDATA%\OpenComputerUse\` に永続保存**されます。

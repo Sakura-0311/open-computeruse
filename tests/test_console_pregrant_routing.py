@@ -141,3 +141,86 @@ class ConsoleRoutingTests(TestCase):
         self.assertEqual(args[0],"file_write")
         self.assertEqual(kwargs["console_action"],"browser_download")
         self.assertEqual(kwargs["risk"],"L3")
+
+
+    def test_registered_mcp_dispatch_keeps_direct_stdio_separate_from_shared_http(self):
+        """Capture the registered handler, then run its real dispatcher with synthetic controls.
+
+        A real StdioHttpBridge provides the same headers as default --stdio. No
+        network, credentials, local policy state or desktop operations are used.
+        """
+        import asyncio
+        import os
+        from unittest.mock import AsyncMock
+        from open_computeruse import server
+        from open_computeruse.stdio_bridge import StdioHttpBridge
+
+        fixture = Fixture()
+        controls = Mock(full_access=None, tab_bridge=None, browser=None)
+        controls.desktop.approval_settings.scope_only = False
+        state = SimpleNamespace(folder=Path.cwd(), config={"tool_profile": "gemini_v1_full"})
+        app = (str(Path.cwd() / "synthetic.exe"), "a" * 64)
+        handlers = {}
+        register = server.MCPServer.tool
+
+        def capture(mcp, *args, **kwargs):
+            bind = register(mcp, *args, **kwargs)
+            def save(function):
+                if function.__name__ == "select_window":
+                    handlers["select_window"] = function
+                return bind(function)
+            return save
+
+        async def run(name, risk, function, *args, **kwargs):
+            self.assertEqual(name, "select_window")
+            fixture.start_request(name)
+            fixture.transport = kwargs["transport"]
+            fixture.session_key = kwargs["session_key"]
+            return fixture._authorize_scope("observe", "Read", "Fixture", "Fixture",
+                                            risk="L1", application=app)
+
+        controls.run = AsyncMock(side_effect=run)
+        with patch.dict(os.environ, {"GEMINI_MCP_TOOL_PROFILE": "gemini_v1_full"}), patch.object(
+            server.MCPServer, "tool", new=capture
+        ):
+            server.create_stdio_server(state, controls)
+            direct = handlers.pop("select_window")
+            server._build_mcp_server(state, controls, port=48176)
+            shared_http = handlers.pop("select_window")
+
+        def dispatch(handler, version, headers):
+            ctx = SimpleNamespace(protocol_version=version, headers=headers)
+            return asyncio.run(handler(ctx, "synthetic-window"))
+
+        # Independent stdio's real registered handler selects the trusted local
+        # role; the fixture emits a pregrant receipt only if that group is passed.
+        receipt = dispatch(direct, "2024-11-05", {})
+        self.assertEqual(receipt.get("console_source"), "local_stdio")
+        self.assertEqual(receipt["duration"], "console_pregrant")
+
+        bridge = StdioHttpBridge({"url": "http://127.0.0.1:48176/mcp",
+                                  "local_token": "synthetic-hub-bearer"},
+                                 bridge_id="synthetic-bridge")
+        bridge.mcp_session_id = "synthetic-session"
+        real_headers = {k.lower(): v for k, v in bridge._base_headers().items()}
+        for headers in (real_headers,
+                        {"mcp-session-id": "synthetic-session",
+                         "x-gemini-bridge-id": "spoofed-local-agent",
+                         "authorization": "Bearer synthetic-ordinary-bearer"}):
+            for version in ("2024-11-05", *server.MODERN_PROTOCOL_VERSIONS):
+                with self.subTest(version=version, headers=headers):
+                    receipt = dispatch(shared_http, version, headers)
+                    self.assertEqual(receipt["duration"], "once")
+                    self.assertNotIn("console_source", receipt)
+
+    def test_default_stdio_launcher_preserves_shared_bridge(self):
+        from open_computeruse import __main__ as launcher
+        runtime = {"access_mode": "safe", "port": 48176, "local_token": "synthetic"}
+        with patch.object(launcher, "read_hub_runtime", return_value=runtime), patch.object(
+            launcher, "_env_truthy", return_value=False
+        ), patch.object(launcher, "ensure_hub_daemon", return_value=runtime), patch.object(
+            launcher, "run_stdio_bridge", return_value=0
+        ) as bridge, patch.object(launcher, "create_stdio_server") as direct:
+            self.assertEqual(launcher.serve_stdio(), 0)
+            bridge.assert_called_once()
+            direct.assert_not_called()

@@ -78,6 +78,8 @@ uvx --from open-computeruse open-computeruse --stdio
 # or after pip install open-computeruse: open-computeruse --stdio
 ```
 
+Local stdio preauthorizations apply only to the direct connection using `--stdio --no-bridge`; the default shared hub (`--stdio`) continues to use normal approval.
+
 Register the command above as a stdio server in the client's MCP configuration. Verify: the client can list tools (e.g. `list_windows`, `screenshot`) and you are done. This route needs no release package, no browser extension, and no public network.
 
 ### Routes B / C: release package install (follow the order strictly)

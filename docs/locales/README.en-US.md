@@ -22,6 +22,8 @@
 }
 ```
 
+Local stdio preauthorizations apply only to the direct connection using `--stdio --no-bridge`; the default shared hub (`--stdio`) continues to use normal approval.
+
 ## 2. Tunnel & OAuth 2.1 Configuration
 
 - Tunnel config stays in `.state/`, while **OAuth 2.1 dynamically registered clients (`oauth-clients.json`), UI locale preferences, and updater state are persisted under `%LOCALAPPDATA%\OpenComputerUse\`**.

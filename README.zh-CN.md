@@ -79,6 +79,8 @@ uvx --from open-computeruse open-computeruse --stdio
 # 或 pip install open-computeruse 后：open-computeruse --stdio
 ```
 
+本地 stdio 预授权仅适用于使用 `--stdio --no-bridge` 的独立直连；默认共享中心（`--stdio`）仍使用原审批流程。
+
 在客户端的 MCP 配置里把上面这条登记为 stdio server 即可。验证：客户端能列出工具（如 `list_windows`、`screenshot`）即装好。此路线不需要下载发行包、不需要浏览器插件、不需要公网。
 
 ### 路线 B / C：发行包安装（严格按顺序）

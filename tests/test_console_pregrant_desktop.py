@@ -95,6 +95,10 @@ class ConsolePregrantDesktopTests(unittest.TestCase):
             current={k for k in locale if k.startswith('grants.pre_')}
             self.assertGreaterEqual(len(current),32)
             self.assertIn('grants.pre_pending',current)
+            self.assertIn('--no-bridge',locale['grants.pre_source_local_stdio'])
+            self.assertIn('--stdio --no-bridge',locale['grants.pre_help'])
+            quickstart=ROOT / 'docs/locales' / ('README.' + file.stem + '.md')
+            self.assertIn('--stdio --no-bridge',quickstart.read_text(encoding='utf-8-sig'))
             self.assertTrue(all(locale[k] and locale[k]!=k for k in current))
             if keys is None: keys=current
             self.assertEqual(keys,current)
