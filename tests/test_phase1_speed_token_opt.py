@@ -566,3 +566,42 @@ def test_select_and_observe_propagates_macos_accessibility_tcc_error() -> None:
             txt = denied["content"][0]["text"]
             assert MACOS_ACCESSIBILITY_DENIED in txt
             assert MACOS_ACCESSIBILITY_SETTINGS_URL in txt
+
+
+def test_uia_duplicate_ref_lifecycle_on_select_and_observe_fixture() -> None:
+    with TemporaryDirectory() as tmp:
+        with _stage_lean(Path(tmp)) as (state, controls, obs, port):
+            client = Client(port, state.token())
+            with fixture_approvals():
+                original = obs.controls[0]
+                obs.controls[0:1] = [original, {**original, "name":"Save as", "rect":[30,30,90,60]}]
+                def observe(**arguments):
+                    raw = client.result("tools/call", {"name":"select_and_observe", "arguments":arguments})
+                    assert not raw.get("isError") and len(raw["content"]) == 1
+                    meta = json.loads(raw["content"][0]["text"])
+                    assert not meta["vision_fallback"]
+                    return meta
+                first = observe(target="foreground")
+                lease, session = first["lease"], first["desktop_session"]
+                def refs(meta):
+                    return {line.split("|")[0].lstrip("+~") for line in meta["uia_dsl"].splitlines()[1:] if "|btn|Save" in line}
+                before = refs(first)
+                assert len(before) == 2
+                # select_and_observe issues a new lease each call. Exercise the
+                # same lease through the real post-action receipt endpoint,
+                # replacing the action itself so there is no input or OCR.
+                with patch.object(controls.desktop, "click_text", return_value={"delivered": True}) as action:
+                    other = Client(port, state.token())
+                    other.tool("click_text", denied=True, lease=lease, text="fixture")
+                    action.assert_not_called()
+                    second = client.tool("click_text", lease=lease, text="fixture")["post_observation"]
+                    assert second["status"] == "ok" and len(refs(second)) == 2 and not (refs(second) & before)
+                    assert before.isdisjoint(controls.desktop.uia_delta_cache._leases[lease].nodes)
+                    assert before.isdisjoint(controls.desktop.uia_delta_cache._leases[lease].identity_to_ref.values())
+                    obs.controls.pop(1)
+                    third = client.tool("click_text", lease=lease, text="fixture")["post_observation"]
+                    assert len(refs(third)) == 1 and not (refs(third) & (before | refs(second)))
+                    client.tool("end_desktop_session", desktop_session=session)
+                    assert lease not in controls.desktop.uia_delta_cache._leases
+                    client.tool("click_text", denied=True, lease=lease, text="fixture")
+                    assert action.call_count == 2

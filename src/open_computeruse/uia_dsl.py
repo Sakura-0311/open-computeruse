@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 import threading
 from typing import Any
@@ -159,8 +160,7 @@ class NormalizedUIANode:
 @dataclass
 class _LeaseUIAState:
     window_id: Any = None
-    next_id: int = 1
-    identity_to_ref: dict[str, str] = field(default_factory=dict)
+    identity_to_ref: dict[tuple, str] = field(default_factory=dict)
     nodes: dict[str, NormalizedUIANode] = field(default_factory=dict)
 
 
@@ -170,6 +170,9 @@ class UIADeltaCache:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._leases: dict[str, _LeaseUIAState] = {}
+        # Never alias an old display ref, even if a lease cache is cleared
+        # and rebuilt after a denied cross-transport request.
+        self._next_id = 1
 
     def clear_lease(self, lease: str) -> None:
         with self._lock:
@@ -206,15 +209,24 @@ class UIADeltaCache:
             ordered_nodes: list[NormalizedUIANode] = []
             current_map: dict[str, NormalizedUIANode] = {}
             focus_ref = "-"
-            for idx, element in enumerate(raw_elements):
-                if not isinstance(element, dict) or not _should_keep(element):
-                    continue
-                ident = _stable_identity(element, idx)
-                ref = cache.identity_to_ref.get(ident)
+            # Runtime IDs and automation IDs can be duplicated by providers.
+            # A unique ID stays stable across movement; ambiguous IDs are
+            # assigned fresh refs each frame, since even geometry and order
+            # cannot prove which duplicate is which after a provider change.
+            visible = [(element, _stable_identity(element, idx))
+                       for idx, element in enumerate(raw_elements)
+                       if isinstance(element, dict) and _should_keep(element)]
+            base_counts = Counter(base for _, base in visible)
+            current_identities = {}
+            for element, base in visible:
+                ident = (base,)
+                unique = base_counts[base] == 1
+                ref = cache.identity_to_ref.get(ident) if unique else None
                 if ref is None:
-                    ref = f"e{cache.next_id}"
-                    cache.next_id += 1
-                    cache.identity_to_ref[ident] = ref
+                    ref = f"e{self._next_id}"
+                    self._next_id += 1
+                if unique:
+                    current_identities[ident] = ref
                 name = _clean(element.get("name") or element.get("label") or element.get("automation_id") or "")
                 x, y = _center_xy(element)
                 state = _state_or_val(element)
@@ -233,6 +245,9 @@ class UIADeltaCache:
                 ordered_nodes.append(node)
                 current_map[ref] = node
 
+            # Track only the current frame, without reusing removed reference
+            # numbers if an element later reappears. Memory stays O(visible).
+            cache.identity_to_ref = current_identities
             header = f"WIN:{title}|{proc}|FOCUS:{focus_ref}"
             full_lines = [node.to_line() for node in ordered_nodes]
 
