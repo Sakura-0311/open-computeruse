@@ -1071,6 +1071,8 @@
   "bar.evidence_completion": "完了の根拠：",
   "bar.user_choice": "ユーザーの選択：{0}",
   "bar.detail_hint": "（詳細はバー）",
+  "model_connection.acp_discover_blocked": "非対応の起動ファイル",
+  "model_connection.acp_discover_blocked_only": "アダプターが見つかりましたが、既存の ACP 安全ポリシーにより起動がブロックされます。対応アダプターまたは MCP ペアリングを使用してください。",
   "model_connection.acp_discover_source_path": "PATH",
   "model_connection.acp_discover_source_known": "既知のインストール先",
   "model_connection.acp_discover_source_node": "Node パッケージ",

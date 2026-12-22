@@ -1071,6 +1071,8 @@
   "bar.evidence_completion": "Подтверждение выполнения:",
   "bar.user_choice": "Выбор пользователя: {0}",
   "bar.detail_hint": " (детали в панели)",
+  "model_connection.acp_discover_blocked": "Неподдерживаемый запуск",
+  "model_connection.acp_discover_blocked_only": "Адаптер найден, но его запуск заблокирован политикой безопасности ACP. Используйте совместимый адаптер или MCP.",
   "model_connection.acp_discover_source_path": "PATH",
   "model_connection.acp_discover_source_known": "Известный путь установки",
   "model_connection.acp_discover_source_node": "Пакет Node",

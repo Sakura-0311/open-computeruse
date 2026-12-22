@@ -1071,6 +1071,8 @@
   "bar.evidence_completion": "완료 근거:",
   "bar.user_choice": "사용자 선택: {0}",
   "bar.detail_hint": " (막대에서 상세)",
+  "model_connection.acp_discover_blocked": "지원하지 않는 실행 파일",
+  "model_connection.acp_discover_blocked_only": "어댑터를 찾았지만 ACP 보안 정책에 따라 실행이 차단됩니다. 지원되는 어댑터 또는 MCP 페어링을 사용하세요.",
   "model_connection.acp_discover_source_path": "PATH",
   "model_connection.acp_discover_source_known": "알려진 설치 위치",
   "model_connection.acp_discover_source_node": "Node 패키지",

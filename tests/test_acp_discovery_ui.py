@@ -26,12 +26,16 @@ class AcpDiscoveryUiTests(unittest.TestCase):
         self.assertIn("TaskScheduler.Default", scan)
         self.assertIn("discoverAcp == null", source)
         self.assertIn("AcpDiscovery.FindAll", source)
-        self.assertIn("acpCandidates.Items.Count == 1", scan)
+        self.assertIn("eligible == 1", scan)
+        self.assertIn("candidate.Blocked", scan)
+        self.assertIn("IsEnabled = !candidate.Blocked", scan)
+        self.assertIn("!((AcpDiscovery.Candidate)row.Tag).Blocked", source)
         self.assertIn("revision == acpDiscoveryRevision", scan)
         for denied in ("SaveAcpLocal", "TestConnection", "Process.Start", "MessageBox.Show"):
             self.assertNotIn(denied, scan)
         apply = source.split("private void ApplyAcpCandidate(", 1)[1].split("private async void StartAcpDiscovery()", 1)[0]
         self.assertIn("AcpHasPath() || acpPathLocked", apply)
+        self.assertIn("candidate.Blocked", apply)
         self.assertIn("acpPathLocked = explicitChoice", apply)
         self.assertIn("acpAutoFilled && !acpPathLocked", source)
         self.assertIn("if (previousRoute == 7) RememberAcpDraft()", source)
@@ -44,7 +48,7 @@ class AcpDiscoveryUiTests(unittest.TestCase):
     def test_discovery_text_in_nine_languages(self):
         source = (ROOT / "desktop/LocalModelConnectionWindow.cs").read_text(encoding="utf-8")
         keys = {"model_connection." + key for key in re.findall(r'T\("(acp_discover[^"]*)"\)', source)}
-        keys.update({"model_connection.acp_discover_none", "model_connection.acp_discover_multiple", *("model_connection.acp_discover_source_" + name for name in ("path", "known", "node", "unknown"))})
+        keys.update({"model_connection.acp_discover_none", "model_connection.acp_discover_multiple", "model_connection.acp_discover_blocked_only", *("model_connection.acp_discover_source_" + name for name in ("path", "known", "node", "unknown"))})
         locales = list((ROOT / "desktop/locales").glob("*.json"))
         self.assertEqual(len(locales), 9)
         for file in locales:

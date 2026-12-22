@@ -1071,6 +1071,8 @@
   "bar.evidence_completion": "Abschlussnachweise:",
   "bar.user_choice": "Benutzerauswahl: {0}",
   "bar.detail_hint": " (Details im Balken)",
+  "model_connection.acp_discover_blocked": "Nicht unterstützter Starter",
+  "model_connection.acp_discover_blocked_only": "Ein Adapter wurde gefunden, aber die ACP-Sicherheitsrichtlinie blockiert seinen Starter. Nutzen Sie einen unterstützten Adapter oder MCP-Kopplung.",
   "model_connection.acp_discover_source_path": "PATH",
   "model_connection.acp_discover_source_known": "Bekannter Installationsort",
   "model_connection.acp_discover_source_node": "Node-Paket",

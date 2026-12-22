@@ -1071,6 +1071,8 @@
   "bar.evidence_completion": "Preuves de réalisation :",
   "bar.user_choice": "Choix de l’utilisateur : {0}",
   "bar.detail_hint": " (détails barre)",
+  "model_connection.acp_discover_blocked": "Lanceur non pris en charge",
+  "model_connection.acp_discover_blocked_only": "Un adaptateur a été trouvé, mais son lanceur est bloqué par la politique de sécurité ACP. Utilisez un adaptateur compatible ou le couplage MCP.",
   "model_connection.acp_discover_source_path": "PATH",
   "model_connection.acp_discover_source_known": "Emplacement d’installation connu",
   "model_connection.acp_discover_source_node": "Paquet Node",

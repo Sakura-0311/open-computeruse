@@ -1071,6 +1071,8 @@
   "bar.evidence_completion": "完成依據：",
   "bar.user_choice": "使用者補充選擇：{0}",
   "bar.detail_hint": "（詳情在懸浮欄）",
+  "model_connection.acp_discover_blocked": "啟動器不支援",
+  "model_connection.acp_discover_blocked_only": "已發現已安裝配接器，但啟動器受現有 ACP 安全政策阻擋。請使用可用配接器或 MCP 配對。",
   "model_connection.acp_discover_source_path": "PATH 路徑",
   "model_connection.acp_discover_source_known": "已知安裝位置",
   "model_connection.acp_discover_source_node": "Node 套件",

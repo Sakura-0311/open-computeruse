@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 import json
+import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
 CSC = Path(os.environ.get("WINDIR", "C:/Windows")) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
@@ -47,7 +48,7 @@ class AcpDiscoveryTests(unittest.TestCase):
                 rows = find(kind, a, a, b, ".", "relative", r"\\invalid\share")
                 self.assertEqual(len(rows), 1, (kind, rows))
                 self.assertEqual(rows[0][:4], [kind, str(native), "", "path"])
-                self.assertEqual(rows[0][4:], ["", ""])
+                self.assertEqual(rows[0][4:], ["", "", "eligible"])
             self.assertEqual(find("custom", a), [])
             self.assertEqual(find("unknown", a), [])
             all_rows = find("all", a, a, b)
@@ -63,7 +64,7 @@ class AcpDiscoveryTests(unittest.TestCase):
             big = file(root / "large" / "gemini.exe")
             with big.open("r+b") as stream:
                 stream.truncate(128 * 1024 * 1024)
-            self.assertEqual(find("gemini", big.parent)[0][4:], ["", ""])
+            self.assertEqual(find("gemini", big.parent)[0][4:], ["", "", "eligible"])
             second = file(b / "gemini.exe")
             rows = find("gemini", a, b, a)
             self.assertEqual([r[1] for r in rows], [str(a / "gemini.exe"), str(second)])
@@ -79,7 +80,7 @@ class AcpDiscoveryTests(unittest.TestCase):
             package({"gemini":"./bundle/gemini.js"})
             row, = find("gemini", prefix, nodes, prefix, nodes)
             self.assertEqual(row[:4], ["gemini", str(app), str(node), "node-package"])
-            self.assertEqual(row[4:], ["", ""])
+            self.assertEqual(row[4:], ["", "", "eligible"])
             other = file(root / "node2" / "node.exe")
             self.assertEqual(len(find("gemini", prefix, nodes, other.parent)), 2)
             for invalid in ("../../../../escape.js", str(outside), "/bundle/gemini.js",
@@ -107,3 +108,36 @@ class AcpDiscoveryTests(unittest.TestCase):
             n = file(runtime / "node" / "node.exe")
             found, = find("qwen", LOCALAPPDATA=root/"local")
             self.assertEqual(found[:4], ["qwen",str(js),str(n),"known-install"])
+
+            # Native opencode npm package uses a fixed layout. No Node is
+            # required and no shim/manifest-declared alternate target runs.
+            opkg = prefix / "node_modules" / "opencode-ai"
+            op = file(opkg / "bin" / "opencode.exe")
+            opmanifest = opkg / "package.json"
+            def opackage(bin="./bin/opencode.exe", name="opencode-ai"):
+                opmanifest.write_text(json.dumps({"name":name,"bin":{"opencode":bin}}),encoding="utf-8")
+            opackage()
+            row, = find("opencode", prefix)
+            self.assertEqual(row, ["opencode",str(op),"","known-install","","","eligible"])
+            for invalid in ("bin/../bin/opencode.exe", "../../escape.exe", str(op), "bin/opencode.cmd", "bin/other.exe"):
+                opackage(invalid)
+                self.assertEqual(find("opencode", prefix), [], invalid)
+            opackage(name="unrelated")
+            self.assertEqual(find("opencode", prefix), [])
+            opackage()
+            # A compiler output named bun.exe has OriginalFilename=bun.exe.
+            # Its bytes are never run, only copied into the package layout.
+            code=root/"bun-fixture.cs"
+            code.write_text("public class NeverRun { public static void Main() {} }",encoding="utf-8")
+            bun=root/"bun.exe"
+            built=subprocess.run([str(CSC),"/nologo","/target:exe",f"/out:{bun}",str(code)],capture_output=True,text=True,timeout=30)
+            self.assertEqual(built.returncode,0,built.stdout+built.stderr)
+            shutil.copyfile(bun, op)
+            row, = find("opencode", prefix)
+            self.assertEqual(row, ["opencode",str(op),"","known-install","","","blocked"])
+            probe=subprocess.run([str(harness),"pin-synthetic",str(op)],capture_output=True,text=True,timeout=12)
+            self.assertEqual(probe.returncode,0,probe.stderr)
+            self.assertEqual(probe.stdout.strip(),"rejected")
+            # Outside the exact package the interpreter name cannot be used.
+            renamed=file(root/"renamed"/"opencode.exe",bun.read_bytes())
+            self.assertEqual(find("opencode", renamed.parent), [])

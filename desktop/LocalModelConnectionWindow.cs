@@ -445,14 +445,15 @@ namespace OpenComputerUseDesktop
         private void UpdateAcpDiscoveryControls()
         {
             if (acpRefresh == null || acpChoose == null) return;
+            var row = acpCandidates.SelectedItem as ListBoxItem;
             bool available = !acpActionBusy && provider.SelectedIndex == 7 && !modelProbe.IsClosed;
             acpRefresh.IsEnabled = available;
-            acpChoose.IsEnabled = available && acpCandidates.SelectedItem != null && !AcpHasPath() && !acpPathLocked;
+            acpChoose.IsEnabled = available && row != null && !((AcpDiscovery.Candidate)row.Tag).Blocked && !AcpHasPath() && !acpPathLocked;
         }
         private void ApplyAcpCandidate(AcpDiscovery.Candidate candidate, bool explicitChoice)
         {
             int kind = Array.IndexOf(acpKinds, candidate.Kind);
-            if (kind < 0 || candidate.Kind == "custom" || acpActionBusy || modelProbe.IsClosed || provider.SelectedIndex != 7 || AcpHasPath() || acpPathLocked) return;
+            if (candidate.Blocked || kind < 0 || candidate.Kind == "custom" || acpActionBusy || modelProbe.IsClosed || provider.SelectedIndex != 7 || AcpHasPath() || acpPathLocked) return;
             acpApplying = true;
             try
             {
@@ -492,17 +493,19 @@ namespace OpenComputerUseDesktop
                 { CancelScanToken(cancellation); if (CanPublishAcp(revision)) acpDiscoveryStatus.Text = T("acp_discover_failed"); return; }
                 var candidates = await worker;
                 if (!CanPublishAcp(revision)) return;
+                int eligible = 0, blocked = 0; AcpDiscovery.Candidate single = null;
                 foreach (var candidate in candidates)
                 {
                     int kind = Array.IndexOf(acpKinds, candidate.Kind);
                     if (kind < 0 || candidate.Kind == "custom" || (selected >= 0 && kind != selected)) continue;
                     string sourceKey = candidate.Source == "path" ? "acp_discover_source_path" : candidate.Source == "known-install" ? "acp_discover_source_known" : candidate.Source == "node-package" ? "acp_discover_source_node" : "acp_discover_source_unknown";
-                    acpCandidates.Items.Add(new ListBoxItem { Tag = candidate,
-                        Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Convert.ToString(acpKind.Items[kind]) + " · " + T(sourceKey) + "\n" + candidate.Executable + (String.IsNullOrEmpty(candidate.NodeExecutable) ? "" : "\nNode: " + candidate.NodeExecutable) } });
+                    if (candidate.Blocked) blocked++; else { eligible++; single = candidate; }
+                    acpCandidates.Items.Add(new ListBoxItem { Tag = candidate, IsEnabled = !candidate.Blocked,
+                        Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = Convert.ToString(acpKind.Items[kind]) + " · " + T(sourceKey) + (candidate.Blocked ? " · " + T("acp_discover_blocked") : "") + "\n" + candidate.Executable + (String.IsNullOrEmpty(candidate.NodeExecutable) ? "" : "\nNode: " + candidate.NodeExecutable) } });
                 }
                 if (AcpHasPath() || acpPathLocked) acpDiscoveryStatus.Text = T("acp_discover_preserve");
-                else if (acpCandidates.Items.Count == 1) ApplyAcpCandidate((AcpDiscovery.Candidate)((ListBoxItem)acpCandidates.Items[0]).Tag, false);
-                else acpDiscoveryStatus.Text = T(acpCandidates.Items.Count == 0 ? "acp_discover_none" : "acp_discover_multiple");
+                else if (eligible == 1) ApplyAcpCandidate(single, false);
+                else acpDiscoveryStatus.Text = T(eligible == 0 ? (blocked == 0 ? "acp_discover_none" : "acp_discover_blocked_only") : "acp_discover_multiple");
                 UpdateAcpDiscoveryControls();
             }
             catch { if (CanPublishAcp(revision)) acpDiscoveryStatus.Text = T("acp_discover_failed"); }

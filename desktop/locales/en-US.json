@@ -1071,6 +1071,8 @@
   "bar.evidence_completion": "Completion evidence:",
   "bar.user_choice": "User selected: {0}",
   "bar.detail_hint": " (details in bar)",
+  "model_connection.acp_discover_blocked": "Unsupported launcher",
+  "model_connection.acp_discover_blocked_only": "Found an installed adapter, but its launcher is blocked by the existing ACP safety policy. Use an eligible adapter or MCP pairing.",
   "model_connection.acp_discover_source_path": "PATH",
   "model_connection.acp_discover_source_known": "Known install location",
   "model_connection.acp_discover_source_node": "Node package",

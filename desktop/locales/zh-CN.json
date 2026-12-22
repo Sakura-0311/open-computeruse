@@ -1071,6 +1071,8 @@
   "bar.evidence_completion": "完成依据：",
   "bar.user_choice": "用户补充选择：{0}",
   "bar.detail_hint": "（详情在悬浮栏）",
+  "model_connection.acp_discover_blocked": "启动器不支持",
+  "model_connection.acp_discover_blocked_only": "已发现已安装适配器，但启动器被现有 ACP 安全策略拦截。请使用可用适配器或 MCP 配对。",
   "model_connection.acp_discover_source_path": "PATH 路径",
   "model_connection.acp_discover_source_known": "已知安装位置",
   "model_connection.acp_discover_source_node": "Node 软件包",

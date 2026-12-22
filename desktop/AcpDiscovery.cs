@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Diagnostics;
 using System.Text;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -15,6 +17,7 @@ namespace OpenComputerUseDesktop
         internal sealed class Candidate
         {
             public string Kind, Executable, NodeExecutable, Source;
+            public bool Blocked;
             // Discovery deliberately has no full hash; selection/test/save pins separately.
             public readonly string Sha=null, NodeSha=null;
         }
@@ -37,6 +40,8 @@ namespace OpenComputerUseDesktop
         };
         internal const int MaxCandidatesPerKind=16;
         private const int MaxPathEntries=128, MaxNodeCandidates=16, MaxManifest=256*1024;
+        [DllImport("kernel32.dll",CharSet=CharSet.Unicode,EntryPoint="GetFileAttributesW",ExactSpelling=true)]
+        private static extern uint Attributes(string path);
         private static bool Fixed(string path,bool directory)
         {
             try {
@@ -44,12 +49,17 @@ namespace OpenComputerUseDesktop
                     path.IndexOfAny(new[]{'\0','"','/','*','?'})>=0||path.IndexOf(':',2)>=0||
                     !String.Equals(Path.GetFullPath(path),path,StringComparison.OrdinalIgnoreCase)||
                     new DriveInfo(Path.GetPathRoot(path)).DriveType!=DriveType.Fixed)return false;
-                var parents=new Stack<DirectoryInfo>();
-                for(var d=Directory.GetParent(path);d!=null;d=d.Parent)parents.Push(d);
-                while(parents.Count>0)
-                    if((parents.Pop().Attributes&FileAttributes.ReparsePoint)!=0)return false;
-                var attr=File.GetAttributes(path);
-                return (attr&FileAttributes.ReparsePoint)==0&&((attr&FileAttributes.Directory)!=0)==directory;
+                // Same top-down fixed/reparse checks, without throwing on the
+                // common nonexistent candidate. Never touch an unchecked child.
+                string current=Path.GetPathRoot(path);
+                uint attr=Attributes(current);
+                if(attr==UInt32.MaxValue||(attr&(uint)FileAttributes.ReparsePoint)!=0)return false;
+                foreach(string piece in path.Substring(current.Length).Split(new[]{'\\'},StringSplitOptions.RemoveEmptyEntries)){
+                    if((attr&(uint)FileAttributes.Directory)==0)return false;
+                    current=Path.Combine(current,piece);attr=Attributes(current);
+                    if(attr==UInt32.MaxValue||(attr&(uint)FileAttributes.ReparsePoint)!=0)return false;
+                }
+                return ((attr&(uint)FileAttributes.Directory)!=0)==directory;
             } catch { return false; }
         }
         private static void AddDirectory(List<string> dirs,HashSet<string> seen,string path)
@@ -107,6 +117,16 @@ namespace OpenComputerUseDesktop
                     return f.Length>=64&&f.Length<=1073741824L&&f.ReadByte()==0x4d&&f.ReadByte()==0x5a&&AcpAgentClient.NativePath(path,node);
             }catch{return false;}
         }
+        private static bool BlockedBun(string path)
+        {
+            try{
+                if(!Fixed(path,false))return false;
+                using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                    return f.Length>=64&&f.Length<=1073741824L&&f.ReadByte()==0x4d&&f.ReadByte()==0x5a&&
+                        String.Equals(Path.GetFileName(FileVersionInfo.GetVersionInfo(path).OriginalFilename),"bun.exe",StringComparison.OrdinalIgnoreCase);
+                }
+            }catch{return false;}
+        }
         private static bool QuickEntry(string path)
         {
             try {
@@ -127,7 +147,7 @@ namespace OpenComputerUseDesktop
             internal readonly List<string> PathDirs=new List<string>(), NpmDirs=new List<string>(), Nodes=new List<string>();
             internal readonly Func<string,string> Environment;
             internal readonly CancellationToken Cancel;
-            private bool prepared;
+            private bool npmPrepared, prepared;
             internal Scan(Func<string,string> environment,CancellationToken cancel)
             {
                 Environment=environment;Cancel=cancel;
@@ -149,14 +169,19 @@ namespace OpenComputerUseDesktop
                 }
                 Cancel.ThrowIfCancellationRequested();
             }
+            internal void PrepareNpm()
+            {
+                if(npmPrepared)return;
+                npmPrepared=true;
+                var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                AddDirectory(NpmDirs,seen,Join(Join(Environment("APPDATA"),"npm"),"node_modules"));
+                foreach(var dir in PathDirs){Cancel.ThrowIfCancellationRequested();AddDirectory(NpmDirs,seen,Path.Combine(dir,"node_modules"));}
+            }
             internal void PrepareNode()
             {
                 if(prepared)return;
                 prepared=true;
                 var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                AddDirectory(NpmDirs,seen,Join(Environment("APPDATA"),"npm"));
-                foreach(var dir in PathDirs){Cancel.ThrowIfCancellationRequested();if(seen.Add(dir))NpmDirs.Add(dir);}
-                seen.Clear();
                 var nodeDirs=new List<string>(PathDirs);nodeDirs.Add(Join(Environment("ProgramFiles"),"nodejs"));
                 foreach(string dir in nodeDirs){
                     Cancel.ThrowIfCancellationRequested();
@@ -205,13 +230,32 @@ namespace OpenComputerUseDesktop
                 string runtime=Join(scan.Environment("LOCALAPPDATA"),@"qwen-code\qwen-code");
                 AddNode(result,keys,kind,Join(runtime,@"lib\cli-entry.js"),Join(runtime,@"node\node.exe"),"known-install");
             }
+            if(kind=="opencode"){
+                scan.PrepareNpm();
+                foreach(var modules in scan.NpmDirs){
+                    scan.Cancel.ThrowIfCancellationRequested();if(result.Count>=MaxCandidatesPerKind)return result;
+                    string native=Path.Combine(modules,@"opencode-ai\bin\opencode.exe");
+                    // No npm shim, inferred package name, or alternate launcher.
+                    string root=Path.Combine(modules,"opencode-ai");
+                    string entry=Entrypoint(root,new Package("opencode-ai","opencode"));
+                    if(!String.Equals(native,entry,StringComparison.OrdinalIgnoreCase)||keys.Contains(native))continue;
+                    AddNative(result,keys,kind,native,"known-install");
+                    // A Bun-compiled OpenCode binary may report bun.exe as
+                    // OriginalFilename. That metadata cannot distinguish it
+                    // from an interpreter, so retain the existing route ban.
+                    // Report discovery, never an eligible draft.
+                    if(!keys.Contains(native)&&BlockedBun(native)&&keys.Add(native))
+                        result.Add(new Candidate{Kind=kind,Executable=native,Source="known-install",Blocked=true});
+                }
+            }
             Package[] packages;if(!Packages.TryGetValue(kind,out packages))return result;
-            scan.PrepareNode();if(scan.Nodes.Count==0)return result;
+            scan.PrepareNpm();
             foreach(var prefix in scan.NpmDirs)foreach(var package in packages){
                 scan.Cancel.ThrowIfCancellationRequested();if(result.Count>=MaxCandidatesPerKind)return result;
-                string root=Path.Combine(prefix,"node_modules",package.Name.Replace('/','\\'));
+                string root=Path.Combine(prefix,package.Name.Replace('/','\\'));
                 string entry=Entrypoint(root,package);
                 if(entry==null||!QuickEntry(entry))continue;
+                scan.PrepareNode();if(scan.Nodes.Count==0)return result;
                 foreach(var node in scan.Nodes){
                     scan.Cancel.ThrowIfCancellationRequested();if(result.Count>=MaxCandidatesPerKind)return result;
                     if(keys.Add(entry+"\0"+node))
