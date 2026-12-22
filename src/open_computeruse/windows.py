@@ -1406,15 +1406,15 @@ class WindowsObserver:
                     raise WindowsObservationError("capture_blank", "Windows returned a blank target window capture.")
                 with capture_phase("capture_resize"):
                     screenshot.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
-                encoded = BytesIO()
+                from .native_png import encode_capture_png
                 with capture_phase("capture_png_encode"):
-                    screenshot.save(encoded, format="PNG", compress_level=3)
+                    encoded = encode_capture_png(screenshot)
                 size = screenshot.size
         except OSError as error:
             raise WindowsObservationError("capture_failed", "Windows could not capture the target window.") from error
         if self._target(hwnd) != before or _client_bounds(hwnd) != bounds or self._password_focused():
             raise WindowsObservationError("window_changed", "The target window changed while it was captured.")
-        return encoded.getvalue(), {
+        return encoded, {
             "hwnd": hwnd, "scope": "window_client", "backend": "pillow", "rect": bounds, "dpi": before["dpi"],
             "client_rect": bounds, "window_visible_rect": before.get("window_visible_rect", before["rect"]),
             "width": size[0], "height": size[1], "original_width": original_size[0],

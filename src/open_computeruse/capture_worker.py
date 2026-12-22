@@ -3,7 +3,6 @@
 from contextlib import redirect_stdout, suppress
 import importlib
 from importlib.util import find_spec
-from io import BytesIO
 import json
 import logging
 import os
@@ -371,10 +370,10 @@ def _encode_wgc_image(image: Any, *, profile=None) -> tuple[bytes | None, tuple[
         return None, image.size, original_size
     with capture_phase("capture_resize", profile):
         image.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
-    encoded = BytesIO()
+    from .native_png import encode_capture_png
     with capture_phase("capture_png_encode", profile):
-        image.save(encoded, "PNG", compress_level=3)
-    return encoded.getvalue(), image.size, original_size
+        encoded = encode_capture_png(image)
+    return encoded, image.size, original_size
 
 
 def _capture(payload: bytes) -> tuple[bytes, dict]:
