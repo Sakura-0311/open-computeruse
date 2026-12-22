@@ -76,6 +76,25 @@ class Fixture {
         guard=controller.GetMethod("AcceptPortObservation",BindingFlags.Static|BindingFlags.NonPublic);
         modeType=assembly.GetType("OpenComputerUseDesktop.FullAccessMode");
         ui=Dispatcher.CurrentDispatcher;
+        // The actual controller uses no endpoint in this fixture; its rejected
+        // launch publisher must retire old false observations and notify even
+        // when the already-Faulted mode/reason does not change.
+        var controllerFixture=Activator.CreateInstance(controller,BindingFlags.Instance|BindingFlags.NonPublic,null,new object[]{ui,null},null);
+        var cache=controller.GetField("portListeningCached",BindingFlags.Instance|BindingFlags.NonPublic);
+        var observation=controller.GetField("portObservationTicks",BindingFlags.Instance|BindingFlags.NonPublic);
+        var known=controller.GetProperty("PortStatusKnown",BindingFlags.Instance|BindingFlags.NonPublic);
+        var listeningProp=controller.GetProperty("IsPortListening",BindingFlags.Instance|BindingFlags.NonPublic);
+        var publish=controller.GetMethod("PublishRejectedLaunchProbe",BindingFlags.Instance|BindingFlags.NonPublic);
+        int changes=0; EventHandler changed=(s,e)=>changes++;
+        controller.GetEvent("Changed",BindingFlags.Instance|BindingFlags.NonPublic).GetAddMethod(true).Invoke(controllerFixture,new object[]{changed});
+        foreach(bool? fresh in new bool?[]{null,null,true}){
+          cache.SetValue(controllerFixture,(bool?)false); observation.SetValue(controllerFixture,Stopwatch.GetTimestamp());
+          Check((bool)known.GetValue(controllerFixture,null),"fixture old false not known");
+          publish.Invoke(controllerFixture,new object[]{fresh,Stopwatch.GetTimestamp()});
+          Check((bool)known.GetValue(controllerFixture,null)==fresh.HasValue,"old false survived rejected launch");
+          Check((bool)listeningProp.GetValue(controllerFixture,null)==(fresh==true),"fresh busy not published");
+        }
+        Check(changes==3,"repeated rejected launch did not notify UI");
         var timer=new DispatcherTimer(DispatcherPriority.Normal){Interval=TimeSpan.FromMilliseconds(20)};
         timer.Tick+=(s,e)=>ticks++;timer.Start();
         int startTicks=ticks;
@@ -131,6 +150,7 @@ class PortProbeTests(unittest.TestCase):
         sample = code.split("private void Sample()", 1)[1].split("private int SafeExitCode", 1)[0]
         apply = code.split("private void ApplyPortObservation", 1)[1].split("private static bool Elevated", 1)[0]
         self.assertIn("if (launchPort != false)", start)
+        self.assertIn("PublishRejectedLaunchProbe(launchPort, launchObservation)", start)
         self.assertIn("GetActiveTcpListeners()", code)
         self.assertNotIn("PortInUse()", sample)
         self.assertIn("RefreshPortListeningAsync()", sample)
@@ -142,6 +162,8 @@ class PortProbeTests(unittest.TestCase):
         app = (ROOT / "desktop/DesktopApp.cs").read_text(encoding="utf-8-sig")
         self.assertIn("var locked = running || closing || portChecking", app)
         self.assertIn("fullAccess.CanStart && !portUnknown", app)
+        self.assertIn("lastFullSignal != signal", app)
+        self.assertIn("UpdateBreathing(state == FullAccessMode.Running && localReady)", app)
         closing = app.split("private async void OnClosing", 1)[1].split("private sealed class", 1)[0]
         self.assertLess(closing.index("Interlocked.Increment(ref egoMutationEpoch)"), closing.index("if (textBar != null)"))
         self.assertLess(closing.index("WaitForExitAsync"), closing.index("if (closeApproved ||"))

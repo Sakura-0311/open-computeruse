@@ -48,6 +48,7 @@ namespace OpenComputerUseDesktop
         private readonly Random tunnelJitter = new Random();
         private bool? portListeningCached;
         private long lastPortProbeTicks;
+        private long portObservationTicks;
         private readonly LatestReadRefresh<bool?> portProbe;
         private readonly DispatcherTimer idlePortPoll;
 
@@ -177,7 +178,7 @@ namespace OpenComputerUseDesktop
         internal bool PortStatusKnown
         {
             get { return portListeningCached.HasValue &&
-                Stopwatch.GetTimestamp() - portProbe.LastObservation <= 2 * Stopwatch.Frequency; }
+                Stopwatch.GetTimestamp() - portObservationTicks <= 2 * Stopwatch.Frequency; }
         }
 
         internal void InvalidatePortObservation()
@@ -185,6 +186,7 @@ namespace OpenComputerUseDesktop
             dispatcher.VerifyAccess();
             portProbe.Invalidate();
             lastPortProbeTicks = 0;
+            portObservationTicks = 0;
             portListeningCached = null;
         }
 
@@ -220,6 +222,7 @@ namespace OpenComputerUseDesktop
             }
             bool? previous = portListeningCached;
             portListeningCached = listening;
+            portObservationTicks = portProbe.LastObservation;
             // This is the original local-listener launch signal, not proof of
             // authentication, ownership of the listener, or public readiness.
             // Existing backend/auth and supervisor gates remain unchanged.
@@ -264,6 +267,18 @@ namespace OpenComputerUseDesktop
             return flag == "1" || flag == "true" || flag == "yes";
         }
 
+        private void PublishRejectedLaunchProbe(bool? listening, long observation)
+        {
+            dispatcher.VerifyAccess();
+            InvalidatePortObservation();
+            portListeningCached = listening;
+            portObservationTicks = observation;
+            lastPortProbeTicks = listening.HasValue ? Stopwatch.GetTimestamp() : 0;
+            var reason = listening == true ? "port-busy" : "port-unknown";
+            if (Mode == FullAccessMode.Faulted && Reason == reason) NotifyChanged();
+            else SetState(FullAccessMode.Faulted, reason);
+        }
+
         internal void Start()
         {
             dispatcher.VerifyAccess();
@@ -282,10 +297,11 @@ namespace OpenComputerUseDesktop
                 SetState(FullAccessMode.Faulted, "elevated");
                 return;
             }
+            var launchObservation = Stopwatch.GetTimestamp();
             var launchPort = ProbePortListening();
             if (launchPort != false)
             {
-                SetState(FullAccessMode.Faulted, launchPort == true ? "port-busy" : "port-unknown");
+                PublishRejectedLaunchProbe(launchPort, launchObservation);
                 return;
             }
 

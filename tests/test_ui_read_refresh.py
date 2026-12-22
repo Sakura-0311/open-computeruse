@@ -209,8 +209,15 @@ class Fixture {
         if (!Equals(persisted["credential_recovery_required"],true) || !Equals(persisted["remote_enabled"],false)) throw new Exception("veto was not persisted before secret repair");
         persisted["remote_enabled"]=true;
         File.WriteAllText(interruptedMeta,serializer.Serialize(persisted));
+        persisted.Remove("scopes"); File.WriteAllText(interruptedMeta,serializer.Serialize(persisted));
         var recoveryStatus=FullAccessTokenClient.EnsureAndLoadStatus(false);
         if (!recoveryStatus.CredentialRecoveryRequired || recoveryStatus.RemoteEnabled || recoveryStatus.RemoteAllowed) throw new Exception("recovery status displayed enabled");
+        var fractional=serializer.Deserialize<Dictionary<string,object>>(valid);
+        fractional["remote_expires_at"]=1000.25;
+        var parse=client.GetMethod("ParseSnapshot",flags);
+        var before=(FullAccessTokensSnapshot)parse.Invoke(null,new object[]{fractional,null,(double?)1000.125});
+        var after=(FullAccessTokensSnapshot)parse.Invoke(null,new object[]{fractional,null,(double?)1000.75});
+        if (!before.RemoteAllowed || after.RemoteAllowed || after.RemoteEnabled) throw new Exception("fractional expiry was truncated");
         MustFail(); blocked=false;
         try { FullAccessTokenClient.EnsureAndLoadStatus(true); } catch(InvalidDataException) { blocked=true; }
         if (!blocked) throw new Exception("interrupted revoke reissued credentials");

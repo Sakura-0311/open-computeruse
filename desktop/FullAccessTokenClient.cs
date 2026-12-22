@@ -225,8 +225,14 @@ namespace OpenComputerUseDesktop
                 // Only completely absent storage represents first issue. A corrupt
                 // or partially present pair cannot silently resurrect a revoked token.
                 bool firstIssue = ensure && IsMissing(SecretsPath()) && IsMissing(MetaPath());
-                var meta = ReadMetaOffline(strict: !firstIssue);
                 object recovery;
+                if (!ensure)
+                {
+                    var rawMeta = ReadMetaOffline(strict: false);
+                    if (rawMeta.TryGetValue("credential_recovery_required", out recovery) && !Equals(recovery, false))
+                        return ParseSnapshot(rawMeta, null);
+                }
+                var meta = ReadMetaOffline(strict: !firstIssue);
                 // A read may show the explicit durable veto without exposing
                 // any credential or trusting the damaged pair. Ensure still fails.
                 if (!ensure && meta.TryGetValue("credential_recovery_required", out recovery) && !Equals(recovery, false))
@@ -249,7 +255,7 @@ namespace OpenComputerUseDesktop
                 object remoteGeneration;
                 if ((!meta.TryGetValue("remote_generation", out remoteGeneration) || remoteGeneration == null) && Equals(meta["remote_enabled"], false))
                 { meta["remote_generation"] = Guid.NewGuid().ToString("N"); changed = true; }
-                double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                double now = UnixNowSeconds();
                 foreach (string scope in new string[] { "local_http", "public_tunnel" })
                 {
                     var sm = EnsureScopeMeta(meta, scope);
@@ -327,7 +333,7 @@ namespace OpenComputerUseDesktop
                 var meta = ReadMetaOffline();
                 PreserveRecoveryVeto(meta, fresh);
                 PersistRecoveryVetoBeforeSecretWrite(meta);
-                double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                double now = UnixNowSeconds();
                 string[] targets = scope == "both" ? new string[] { "local_http", "public_tunnel" } : new string[] { scope };
                 foreach (string t in targets)
                 {
@@ -361,7 +367,7 @@ namespace OpenComputerUseDesktop
                 var meta = ReadMetaOffline();
                 PreserveRecoveryVeto(meta, fresh);
                 PersistRecoveryVetoBeforeSecretWrite(meta);
-                double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                double now = UnixNowSeconds();
                 string[] targets = scope == "both" ? new string[] { "local_http", "public_tunnel" } : new string[] { scope };
                 foreach (string t in targets)
                 {
@@ -418,14 +424,14 @@ namespace OpenComputerUseDesktop
                 PreserveRecoveryVeto(meta, freshClose);
                 object recovery;
                 if (enabled && meta.TryGetValue("credential_recovery_required", out recovery) && !Equals(recovery, false)) throw new InvalidDataException();
+                double now = UnixNowSeconds();
                 if (compare)
                 {
-                    ValidateReadSnapshot(meta, secrets);
-                    var current = ParseSnapshot(meta, secrets);
+                    ValidateReadSnapshot(meta, secrets, now);
+                    var current = ParseSnapshot(meta, secrets, now);
                     if (!String.Equals(current.RemoteGeneration, expectedGeneration, StringComparison.Ordinal) ||
                         current.RemoteAllowed != expectedAllowed) throw new RemoteSwitchConflictException();
                 }
-                double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 meta["auto_close_hours"] = autoCloseHours;
                 meta["remote_enabled"] = enabled;
                 // Match the online store: every explicit switch change revokes
@@ -515,7 +521,8 @@ namespace OpenComputerUseDesktop
                 object recovery;
                 if (src.TryGetValue("credential_recovery_required", out recovery) && !Equals(recovery, false))
                     return ParseSnapshot(src, null);
-                ValidateRemoteSnapshot(src);
+                var now = UnixNowSeconds();
+                ValidateRemoteSnapshot(src, now);
                 object scopes;
                 if (!src.TryGetValue("scopes", out scopes) || !(scopes is Dictionary<string, object>)) throw new InvalidDataException();
                 foreach (var scope in new[] { "local_http", "public_tunnel" })
@@ -524,7 +531,7 @@ namespace OpenComputerUseDesktop
                     if (!((Dictionary<string, object>)scopes).TryGetValue(scope, out entry) || !(entry is Dictionary<string, object>) ||
                         !((Dictionary<string, object>)entry).TryGetValue("active", out active) || !(active is bool)) throw new InvalidDataException();
                 }
-                var snapshot = ParseSnapshot(src, null);
+                var snapshot = ParseSnapshot(src, null, now);
                 object allowed;
                 if (!src.TryGetValue("remote_allowed", out allowed) || !(allowed is bool) || snapshot.RemoteAllowed != (bool)allowed)
                     throw new InvalidDataException();
@@ -538,6 +545,9 @@ namespace OpenComputerUseDesktop
             return generation == null || System.Text.RegularExpressions.Regex.IsMatch(generation, @"\A[0-9a-f]{32}\z");
         }
 
+        private static double UnixNowSeconds()
+        { return (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds; }
+
         private static double StrictNumber(object raw)
         {
             if (!(raw is int || raw is long || raw is double || raw is decimal || raw is float)) throw new InvalidDataException();
@@ -546,7 +556,7 @@ namespace OpenComputerUseDesktop
             return value;
         }
 
-        private static void ValidateReadSnapshot(Dictionary<string, object> meta, Dictionary<string, string> secrets)
+        private static void ValidateReadSnapshot(Dictionary<string, object> meta, Dictionary<string, string> secrets, double? sampledNow = null)
         {
             object raw;
             if (!meta.TryGetValue("schema_version", out raw) || !Equals(raw, 1) ||
@@ -574,11 +584,12 @@ namespace OpenComputerUseDesktop
                 if (token != null && (!issued || item["revoked_at"] != null) || token == null && issued && item["revoked_at"] == null)
                     throw new InvalidDataException();
             }
-            ValidateRemoteSnapshot(meta);
-            ParseSnapshot(meta, secrets);
+            var now = sampledNow ?? UnixNowSeconds();
+            ValidateRemoteSnapshot(meta, now);
+            ParseSnapshot(meta, secrets, now);
         }
 
-        private static void ValidateRemoteSnapshot(Dictionary<string, object> meta)
+        private static void ValidateRemoteSnapshot(Dictionary<string, object> meta, double? sampledNow = null)
         {
             object raw;
             if (!meta.TryGetValue("remote_enabled", out raw) || !(raw is bool)) throw new InvalidDataException();
@@ -593,7 +604,7 @@ namespace OpenComputerUseDesktop
             if (generation != null && (!(generation is string) || !ValidRemoteGeneration((string)generation))) throw new InvalidDataException();
             double? expires = expiry == null ? (double?)null : StrictNumber(expiry);
             if (expires.HasValue && (expires.Value < 0 || expires.Value > 253402300799d ||
-                expires.Value - DateTimeOffset.UtcNow.ToUnixTimeSeconds() > 720 * 3600 + 60)) throw new InvalidDataException();
+                expires.Value - (sampledNow ?? UnixNowSeconds()) > 720 * 3600 + 60)) throw new InvalidDataException();
             if (Equals(meta["remote_enabled"], true))
             {
                 if (generation == null || !(hours == 0 && Equals(mode, "permanent") && Equals(confirmed, true) && !expires.HasValue ||
@@ -601,7 +612,7 @@ namespace OpenComputerUseDesktop
             }
         }
 
-        private static FullAccessTokensSnapshot ParseSnapshot(Dictionary<string, object> meta, Dictionary<string, string> secrets)
+        private static FullAccessTokensSnapshot ParseSnapshot(Dictionary<string, object> meta, Dictionary<string, string> secrets, double? sampledNow = null)
         {
             var snap = new FullAccessTokensSnapshot();
             object v;
@@ -616,7 +627,7 @@ namespace OpenComputerUseDesktop
             if (meta.TryGetValue("remote_reason", out v) && v is string) snap.RemoteReason = (string)v;
             if (meta.TryGetValue("remote_generation", out v) && v is string) snap.RemoteGeneration = (string)v;
 
-            double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            double now = sampledNow ?? UnixNowSeconds();
             double? expiresAt = null;
             if (meta.TryGetValue("remote_expires_at", out v) && v != null) expiresAt = Convert.ToDouble(v);
             object mode, confirmed;

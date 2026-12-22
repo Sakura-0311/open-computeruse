@@ -337,6 +337,7 @@ namespace OpenComputerUseDesktop
         private bool loadingScopes;
         private LauncherMode? lastMode;
         private FullAccessMode? lastFullMode;
+        private double? lastFullSignal;
         private bool lastFull;
         private bool revealed;
         private bool breathingActive;
@@ -1139,6 +1140,7 @@ namespace OpenComputerUseDesktop
 
             AnimateThumb(full, animate);
             route.ShowMode(full);
+            if (lastFull != full) lastFullSignal = null;
             lastFull = full;
         }
 
@@ -1939,13 +1941,14 @@ namespace OpenComputerUseDesktop
             connectorStatus.Text = I18n.T("connector.full_shared");
             UpdateRequestCardVisibility(connectorStatus.Text);
 
-            if (lastFullMode != state)
+            if (lastFullMode != state || lastFullSignal != signal)
             {
                 route.ShowSignal(signal);
                 Notify(heroState);
             }
             lastFullMode = state;
-            UpdateBreathing(state == FullAccessMode.Running);
+            lastFullSignal = signal;
+            UpdateBreathing(state == FullAccessMode.Running && localReady);
         }
 
         private void UpdateModeControls()
