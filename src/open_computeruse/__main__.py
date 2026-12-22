@@ -148,6 +148,31 @@ def _close_full_access_hotkey(controls: Controls, hotkey) -> bool:
     return bool(closed and confirmed)
 
 
+def _close_safe_mode_hotkey(controls: Controls, hotkey) -> bool:
+    if not is_macos():
+        return _close_full_access_hotkey(controls, hotkey)
+
+    # The macOS monitor currently has no close receipt. Its event callback
+    # runs on the monitor thread, so only a retired thread proves closure.
+    def close_monitor() -> bool:
+        hotkey.close()
+        thread = hotkey._thread
+        return thread is None or not thread.is_alive()
+
+    closed = close_monitor()
+    if not closed:
+        controls.latch_stop()
+    confirmed = True
+    if controls.stopped.is_set():
+        confirmed = _confirm_stopped_before_shutdown(controls)
+    if not closed:
+        closed = close_monitor()
+        if not closed:
+            print("Emergency stop hotkey callback did not finish before shutdown.", file=sys.stderr, flush=True)
+            _warn_unconfirmed_emergency_stop()
+    return bool(closed and confirmed)
+
+
 def _finish_launcher_stop(server: uvicorn.Server, controls: Controls) -> None:
     # A lost launcher pipe cannot receive another STOP. Keep the instance
     # latched and retry only its incomplete durable operations. Never voluntarily
@@ -359,14 +384,22 @@ def serve_stdio(*, no_bridge: bool = False, hub_port: int | None = None) -> int:
         if is_macos()
         else StopHotkey(lambda: record_local_emergency_stop(controls, state))
     )
+    registered = False
+    shutdown_confirmed = True
     try:
-        if not require_emergency_hotkey(controls, hotkey):
+        registered = require_emergency_hotkey(controls, hotkey)
+        if not registered:
             return EMERGENCY_HOTKEY_UNAVAILABLE_EXIT
         create_stdio_server(state, controls).run("stdio")
     finally:
-        hotkey.close()
-        controls.shutdown()
-    return 0
+        try:
+            if registered:
+                shutdown_confirmed = _close_safe_mode_hotkey(controls, hotkey)
+            else:
+                hotkey.close()
+        finally:
+            controls.shutdown()
+    return 0 if shutdown_confirmed else EMERGENCY_STOP_SHUTDOWN_UNCONFIRMED_EXIT
 
 
 def oauth_consent_terminal() -> int:
@@ -599,8 +632,11 @@ def main() -> int:
             if is_macos()
             else StopHotkey(lambda: record_local_emergency_stop(controls, state))
         )
+        registered = False
+        shutdown_confirmed = True
         try:
-            if not require_emergency_hotkey(controls, hotkey):
+            registered = require_emergency_hotkey(controls, hotkey)
+            if not registered:
                 return EMERGENCY_HOTKEY_UNAVAILABLE_EXIT
             status = "Esc (CGEventTap)" if is_macos() else STOP_HOTKEY_LABEL
             app = create_app(state, controls, port=actual_port, hub_local_token=hub_local_token)
@@ -623,10 +659,17 @@ def main() -> int:
                 threading.Thread(target=watch_launcher_input, args=(server, controls), daemon=True).start()
             server.run(sockets=[listener])
         finally:
-            clear_hub_runtime(runtime_path, pid=os.getpid(), local_token=hub_local_token)
-            hotkey.close()
-            controls.shutdown()
-    return 0
+            try:
+                clear_hub_runtime(runtime_path, pid=os.getpid(), local_token=hub_local_token)
+            finally:
+                try:
+                    if registered:
+                        shutdown_confirmed = _close_safe_mode_hotkey(controls, hotkey)
+                    else:
+                        hotkey.close()
+                finally:
+                    controls.shutdown()
+    return 0 if shutdown_confirmed else EMERGENCY_STOP_SHUTDOWN_UNCONFIRMED_EXIT
 
 
 if __name__ == "__main__":
