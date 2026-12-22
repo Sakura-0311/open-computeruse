@@ -563,7 +563,7 @@ class BearerGate:
             scope = {**scope, "_ocu_oauth_route": request_route, "_ocu_oauth_host": hosts[0]}
             public_gate = (self.full_access_tokens is not None and request_route == "public_tunnel")
             if public_gate:
-                status = self.full_access_tokens.status()
+                status = await asyncio.to_thread(self.full_access_tokens.status)
                 remote_epoch = (status.get("remote_generation"), status.get("remote_enabled_at"))
                 if not status.get("remote_allowed") or remote_epoch == (None, None):
                     await JSONResponse({"error": status.get("remote_reason") or "remote_access_disabled"}, status_code=403)(scope, receive, send)
@@ -679,7 +679,7 @@ class BearerGate:
                 if self.admin_tokens_handler is None:
                     await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404)(scope, receive, send)
                     return
-                status_code, payload = self.admin_tokens_handler("status", {})
+                status_code, payload = await asyncio.to_thread(self.admin_tokens_handler, "status", {})
                 await JSONResponse(payload, status_code=status_code)(scope, receive, send)
                 return
             if method != "POST":
@@ -936,7 +936,7 @@ class BearerGate:
                 req_scope = self._classify_request_scope(scope, headers)
                 # Remote Access Master Switch blocks public tunnel traffic even when the token matches.
                 if req_scope == "public_tunnel":
-                    remote_ok, remote_reason = self.full_access_tokens.is_remote_allowed()
+                    remote_ok, remote_reason = await asyncio.to_thread(self.full_access_tokens.is_remote_allowed)
                     if not remote_ok:
                         await JSONResponse(
                             {
@@ -947,7 +947,8 @@ class BearerGate:
                         )(scope, receive, send)
                         return
                 try:
-                    scoped_client, denied_reason = self.full_access_tokens.authenticate(presented, req_scope, instance=self.full_access.instance)
+                    scoped_client, denied_reason = await asyncio.to_thread(
+                        self.full_access_tokens.authenticate, presented, req_scope, instance=self.full_access.instance)
                 except TokenStorageError:
                     await JSONResponse({"error": "token_storage_unavailable"}, status_code=503)(scope, receive, send)
                     return

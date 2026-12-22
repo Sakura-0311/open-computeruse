@@ -1,12 +1,17 @@
 """Synthetic-only checks for credential publishing and incomplete admin commands."""
+import asyncio
+import errno
 import json
 import os
 from pathlib import Path
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
 from starlette.applications import Starlette
+from open_computeruse.full_access_tokens import FullAccessTokenStore, TokenStorageError
 from open_computeruse.oauth import _atomic_write_bytes, _write_oauth_private_bytes
 from open_computeruse.private_files import create_private_bytes, read_private_bytes
 from open_computeruse.server import BearerGate
@@ -95,3 +100,72 @@ class PrivateCredentialTests(unittest.TestCase):
             alias = Path(directory) / "parent-link"
             alias.symlink_to(insecure, target_is_directory=True)
             with self.assertRaises(PermissionError): create_private_bytes(alias / "token", b"fixture")
+
+
+class TokenLockTests(unittest.TestCase):
+    def test_other_thread_lock_is_bounded_and_recovers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = FullAccessTokenStore(Path(directory), use_os_keychain=False)
+            ready, release = threading.Event(), threading.Event()
+            def hold():
+                with store._lock:
+                    ready.set()
+                    release.wait(3)
+            worker = threading.Thread(target=hold)
+            worker.start()
+            try:
+                self.assertTrue(ready.wait(2))
+                started = time.monotonic()
+                with self.assertRaises(TokenStorageError): store.status()
+                self.assertLess(time.monotonic() - started, 0.8)
+            finally:
+                release.set(); worker.join()
+            self.assertFalse(store.status()["remote_allowed"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows byte-range lock simulation")
+    def test_nonblocking_retries_and_busy_failure(self):
+        import msvcrt
+        with tempfile.TemporaryDirectory() as directory:
+            store = FullAccessTokenStore(Path(directory), use_os_keychain=False)
+            actual = msvcrt.locking
+            operations = []
+            def busy_then_success(fd, operation, size):
+                operations.append(operation)
+                if len(operations) <= 2: raise OSError(errno.EACCES, "synthetic busy")
+                return actual(fd, operation, size)
+            with patch("msvcrt.locking", side_effect=busy_then_success):
+                self.assertFalse(store.status()["remote_allowed"])
+            self.assertEqual(operations, [msvcrt.LK_NBLCK] * 3 + [msvcrt.LK_UNLCK])
+            started = time.monotonic()
+            with patch("msvcrt.locking", side_effect=OSError(errno.EACCES, "synthetic busy")):
+                with self.assertRaises(TokenStorageError): store.status()
+            self.assertLess(time.monotonic() - started, 0.8)
+            self.assertFalse(store.status()["remote_allowed"])
+
+
+class TokenThreadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_admin_status_does_not_stall_asgi_event_loop(self):
+        ready, release = threading.Event(), threading.Event()
+        def handler(action, body):
+            ready.set()
+            if not release.wait(3):
+                raise RuntimeError("event loop stalled")
+            return 200, {"ok": True}
+        gate = BearerGate(Starlette(), Starlette(), "fixture-mcp", ["localhost:1234"], [], lambda *_: None,
+                          hub_local_token="fixture-admin", admin_tokens_handler=handler)
+        sent = []
+        async def receive(): return {"type": "http.request", "body": b"", "more_body": False}
+        async def send(message): sent.append(message)
+        request = asyncio.create_task(gate({"type": "http", "method": "GET", "path": "/_hub/admin/tokens/status",
+                   "headers": [(b"host", b"localhost:1234"), (b"authorization", b"Bearer fixture-admin")],
+                   "client": ("127.0.0.1", 10), "query_string": b""}, receive, send))
+        try:
+            for _ in range(100):
+                if ready.is_set(): break
+                await asyncio.sleep(0.01)
+            self.assertTrue(ready.is_set())
+            self.assertFalse(request.done())
+        finally:
+            release.set()
+        await request
+        self.assertEqual(sent[0]["status"], 200)

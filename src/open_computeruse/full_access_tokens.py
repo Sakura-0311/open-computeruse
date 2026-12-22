@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
+import errno
 import json
 import logging
 import math
@@ -38,6 +39,8 @@ DEFAULT_AUTO_CLOSE_HOURS = 8.0
 MIN_AUTO_CLOSE_HOURS = 0.01
 MAX_AUTO_CLOSE_HOURS = 720.0
 _USAGE_WRITE_MIN_INTERVAL_S = 1.0
+_LOCK_WAIT_SECONDS = 0.12
+_LOCK_RETRY_SECONDS = 0.01
 
 _logger = logging.getLogger(__name__)
 
@@ -318,6 +321,18 @@ class FullAccessTokenStore:
             return None
 
     @contextmanager
+    def _locked_store(self):
+        # Never wait indefinitely behind a same-process writer. Nested calls
+        # use the same RLock and disk lock, preserving the atomic validation.
+        if not self._lock.acquire(timeout=_LOCK_WAIT_SECONDS):
+            raise TokenStorageError()
+        try:
+            with self._disk_lock():
+                yield
+        finally:
+            self._lock.release()
+
+    @contextmanager
     def _disk_lock(self):
         # WPF offline writes and backend writes share the same byte-range lock.
         # RLock serializes threads and permits nested status/expiry calls.
@@ -346,12 +361,24 @@ class FullAccessTokenStore:
             stream = open(lock_path, "a+b")
         with stream as lock:
             lock.seek(0)
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
-                fcntl.lockf(lock.fileno(), fcntl.LOCK_EX, 1)
+            # Windows LK_LOCK internally waits for up to ten seconds.
+            # Use nonblocking attempts and a monotonic bounded deadline instead.
+            deadline = time.monotonic() + _LOCK_WAIT_SECONDS
+            while True:
+                try:
+                    lock.seek(0)
+                    if os.name == "nt":
+                        import msvcrt
+                        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.lockf(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB, 1)
+                    break
+                except OSError as exc:
+                    remaining = deadline - time.monotonic()
+                    if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK} or remaining <= 0:
+                        raise TokenStorageError() from None
+                    time.sleep(min(remaining, _LOCK_RETRY_SECONDS))
             self._disk_lock_depth += 1
             try:
                 yield
@@ -654,7 +681,7 @@ class FullAccessTokenStore:
             self._audit("full_access_token_" + action, "success", detail=f"scope={scope}")
 
     def reload(self) -> None:
-        with self._lock, self._disk_lock():
+        with self._locked_store():
             self._meta_stamp = self._file_fingerprint(self.meta_path)
             self._secrets_stamp = self._file_fingerprint(self.secrets_path)
             self._meta = self._read_meta()
@@ -744,7 +771,7 @@ class FullAccessTokenStore:
 
     def ensure_tokens(self) -> dict[str, str]:
         """Generate scoped long-lived tokens once (if never issued yet, not after explicit revoke)."""
-        with self._lock, self._disk_lock():
+        with self._locked_store():
             self.reload()
             now = self._clock()
             if self._native_storage:
@@ -791,7 +818,7 @@ class FullAccessTokenStore:
     def get_token(self, scope: TokenScope) -> str | None:
         if scope not in VALID_TOKEN_SCOPES:
             raise ValueError(f"Unsupported token scope: {scope!r}")
-        with self._lock, self._disk_lock():
+        with self._locked_store():
             self.reload()
             return self._tokens.get(scope)
 
@@ -812,7 +839,7 @@ class FullAccessTokenStore:
         for t in targets:
             if t not in VALID_TOKEN_SCOPES:
                 raise ValueError(f"Unsupported token scope: {t!r}")
-        with self._lock, self._disk_lock():
+        with self._locked_store():
             self.reload()
             now = self._clock()
             if self._native_storage:
@@ -839,7 +866,7 @@ class FullAccessTokenStore:
         for t in targets:
             if t not in VALID_TOKEN_SCOPES:
                 raise ValueError(f"Unsupported token scope: {t!r}")
-        with self._lock, self._disk_lock():
+        with self._locked_store():
             self.reload()
             now = self._clock()
             if self._native_storage:
@@ -861,7 +888,7 @@ class FullAccessTokenStore:
                           confirm_permanent: bool = False,
                           expected_generation: Any = _NO_REMOTE_EXPECTATION,
                           expected_allowed: Any = _NO_REMOTE_EXPECTATION) -> dict[str, Any]:
-        with self._lock, self._disk_lock():
+        with self._locked_store():
             self._refresh_meta()
             if type(enabled) is not bool:
                 raise ValueError("invalid_enabled")
@@ -941,7 +968,7 @@ class FullAccessTokenStore:
             return self.status(now=now)
 
     def is_remote_allowed(self, *, now: float | None = None) -> tuple[bool, str]:
-        with self._lock, self._disk_lock():
+        with self._locked_store():
             self._refresh_meta()
             current = self._clock() if now is None else float(now)
             if self._meta.get("credential_recovery_required", False) is not False:
@@ -984,7 +1011,7 @@ class FullAccessTokenStore:
         scope = next((s for s in VALID_TOKEN_SCOPES if principal.label == f"full-access-{s}"), None)
         if scope is None:
             return False
-        with self._lock, self._disk_lock():
+        with self._locked_store():
             self._refresh_meta()
             if scope == "public_tunnel" and not self.is_remote_allowed()[0]:
                 return False
@@ -1007,7 +1034,7 @@ class FullAccessTokenStore:
         """
         if request_scope not in VALID_TOKEN_SCOPES:
             return None, "invalid_scope"
-        with self._lock, self._disk_lock():
+        with self._locked_store():
             self._refresh_meta()
             if request_scope == "public_tunnel":
                 allowed, reason = self.is_remote_allowed(now=now)
@@ -1028,7 +1055,7 @@ class FullAccessTokenStore:
     def record_usage(self, scope: TokenScope, *, source: str, tool: str, force_flush: bool = False) -> None:
         if scope not in VALID_TOKEN_SCOPES:
             return
-        with self._lock, self._disk_lock():
+        with self._locked_store():
             self._refresh_meta()
             now = self._clock()
             smeta = self._meta["scopes"][scope]
@@ -1044,7 +1071,7 @@ class FullAccessTokenStore:
             self._audit("full_access_token_use", "success", detail=f"scope={scope},tool={cleaned_tool}")
 
     def status(self, *, now: float | None = None) -> dict[str, Any]:
-        with self._lock, self._disk_lock():
+        with self._locked_store():
             current = self._clock() if now is None else float(now)
             # Trigger auto-close transition cleanly on status poll too.
             remote_allowed, remote_reason = self.is_remote_allowed(now=current)
