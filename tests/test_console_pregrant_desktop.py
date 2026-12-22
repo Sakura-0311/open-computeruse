@@ -99,6 +99,39 @@ class ConsolePregrantDesktopTests(unittest.TestCase):
             if keys is None: keys=current
             self.assertEqual(keys,current)
 
+    def test_shell_warning_explains_matching_preapproval_in_all_nine_locales(self):
+        # Each language must explain the default approval, explicit console
+        # choice, matching and validity, and not claim an OS sandbox.
+        terms = {
+            "en-US": ("By default", "matching, unexpired", "explicitly saved in the console", "Non-isolated"),
+            "zh-CN": ("默认", "匹配、未过期", "明确保存", "非隔离"),
+            "zh-TW": ("預設", "相符、未過期", "明確儲存", "非隔離"),
+            "de-DE": ("Standardmäßig", "passende und gültige", "ausdrücklich in der Konsole", "nicht isolierte"),
+            "fr-FR": ("Par défaut", "correspondante et non expirée", "explicite", "non isolé"),
+            "it-IT": ("Per impostazione predefinita", "corrispondente e non scaduta", "esplicita", "non isolata"),
+            "ja-JP": ("既定では", "条件に一致し有効期限内", "明示的に保存", "非隔離"),
+            "ko-KR": ("기본적으로", "일치하고 만료되지 않은", "명시적으로 저장", "비격리"),
+            "ru-RU": ("По умолчанию", "подходящее и действующее", "явно сохранённое", "изолированная"),
+        }
+        import ast
+        module = ast.parse((ROOT/'src/open_computeruse/oauth_ui.py').read_text(encoding='utf-8-sig'))
+        TEXT = ast.literal_eval(next(node.value for node in module.body
+                                     if isinstance(node, ast.Assign) and any(
+                                         isinstance(target, ast.Name) and target.id == 'TEXT' for target in node.targets)))
+        self.assertEqual(set(TEXT), set(terms))
+        for locale, fragments in terms.items():
+            messages = json.loads((ROOT/'desktop/locales'/f'{locale}.json').read_text(encoding='utf-8-sig'))
+            for key in ('mode.desc_full','mode.banner_body'):
+                with self.subTest(locale=locale,key=key):
+                    warning = messages[key]
+                    self.assertIn('L3',warning)
+                    self.assertIn('data_roots',warning)
+                    for fragment in fragments:
+                        self.assertIn(fragment,warning)
+            for fragment in fragments[:3]:
+                self.assertIn(fragment,TEXT[locale]['risk_full'])
+            self.assertIn('L3',TEXT[locale]['risk_full'])
+
     @unittest.skipUnless(os.name=='nt' and CSC.exists(),'Windows DPAPI and native file handle checks')
     def test_dpapi_revision_mode_isolation_and_python_reader(self):
         with tempfile.TemporaryDirectory() as tmp:
