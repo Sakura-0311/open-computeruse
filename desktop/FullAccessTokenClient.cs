@@ -359,10 +359,15 @@ namespace OpenComputerUseDesktop
             using (AcquireMetaLock())
             {
                 bool fresh = IsMissing(SecretsPath()) && IsMissing(MetaPath());
-                var secrets = ReadSecretsOffline();
-                var meta = ReadMetaOffline();
+                // Never substitute empty credentials for an existing unreadable pair.
+                // Refuse to modify either scope until both files are readable.
+                var secrets = ReadSecretsOffline(strict: !fresh);
+                var meta = ReadMetaOffline(strict: !fresh);
                 PreserveRecoveryVeto(meta, fresh);
                 PersistRecoveryVetoBeforeSecretWrite(meta);
+                object recovery;
+                if (meta.TryGetValue("credential_recovery_required", out recovery) && !Equals(recovery, false))
+                    throw new InvalidDataException("Credential storage requires recovery; no replacement was created.");
                 double now = UnixNowSeconds();
                 string[] targets = scope == "both" ? new string[] { "local_http", "public_tunnel" } : new string[] { scope };
                 foreach (string t in targets)
@@ -426,8 +431,10 @@ namespace OpenComputerUseDesktop
             using (AcquireMetaLock())
             {
                 bool fresh = IsMissing(SecretsPath()) && IsMissing(MetaPath());
-                var secrets = ReadSecretsOffline();
-                var meta = ReadMetaOffline();
+                // Never substitute empty credentials for an existing unreadable pair.
+                // Refuse to modify either scope until both files are readable.
+                var secrets = ReadSecretsOffline(strict: !fresh);
+                var meta = ReadMetaOffline(strict: !fresh);
                 PreserveRecoveryVeto(meta, fresh);
                 PersistRecoveryVetoBeforeSecretWrite(meta);
                 double now = UnixNowSeconds();

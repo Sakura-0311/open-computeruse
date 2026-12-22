@@ -2286,6 +2286,7 @@ namespace OpenComputerUseDesktop
                 case "gates": return I18n.T("explain.full_gates");
                 case "emergency-hotkey-unavailable": return I18n.T("explain.full_emergency_hotkey");
                 case "exited": return I18n.T("explain.full_exited");
+                case "emergency-restart-blocked": return I18n.T("explain.emergency_restart_blocked");
                 default: return I18n.T("explain.full_default");
             }
         }

@@ -174,7 +174,9 @@ namespace OpenComputerUseDesktop
             try
             {
                 waitingForAcknowledgment = true;
-                if (known && code != 0 && code != ControlCExit && !interrupted)
+                // Safety-stop failures must reach the parent controller immediately.
+                // Waiting for console input could make the controller time out and lose the exit code.
+                if (known && code != 0 && code != ControlCExit && code != 25 && code != 26 && !interrupted)
                 {
                     try
                     {

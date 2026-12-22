@@ -41,6 +41,7 @@ namespace OpenComputerUseDesktop
         private bool stopRequested;
         private bool everListened;
         private bool exitCleanupPending;
+        private bool restartBlocked;
         private bool tunnelSupervisorAttempted;
         private bool tunnelRestartPending;
         private int tunnelRestartGeneration;
@@ -92,7 +93,7 @@ namespace OpenComputerUseDesktop
             get
             {
                 McpEndpointSettings loadedEndpoint;
-                return endpoint != null && root != null && !RuntimeController.HasPendingRecovery(root) && McpEndpoint.TryLoad(root, out loadedEndpoint) &&
+                return !restartBlocked && endpoint != null && root != null && !RuntimeController.HasPendingRecovery(root) && McpEndpoint.TryLoad(root, out loadedEndpoint) &&
                     File.Exists(Path.Combine(root, ".venv", "Scripts", "python.exe")) &&
                     File.Exists(Path.Combine(root, "src", "open_computeruse", "__main__.py")) &&
                     File.Exists(ShimPath);
@@ -286,6 +287,11 @@ namespace OpenComputerUseDesktop
                 return;
 
             InvalidatePortObservation();
+            if (restartBlocked)
+            {
+                SetState(FullAccessMode.Faulted, "emergency-restart-blocked");
+                return;
+            }
             if (!CanStart)
             {
                 SetState(FullAccessMode.Faulted, RuntimeController.HasPendingRecovery(root) ? "update-recovery" : "missing-config");
@@ -388,6 +394,7 @@ namespace OpenComputerUseDesktop
             if (exited)
             {
                 var code = SafeExitCode();
+                if (code == 25 || code == 26) restartBlocked = true;
                 current = null;
                 InvalidatePortObservation();
                 poll.Stop();
@@ -396,7 +403,7 @@ namespace OpenComputerUseDesktop
                 exitCleanupPending = true;
                 var requested = stopRequested;
                 var listened = everListened;
-                var reason = requested ? "" : code == 23 ? "emergency-hotkey-unavailable" : code == 24 ? "update-recovery" : listened ? "exited" : code == 2 ? "gates" : "exited";
+                var reason = restartBlocked ? "emergency-restart-blocked" : requested ? "" : code == 23 ? "emergency-hotkey-unavailable" : code == 24 ? "update-recovery" : listened ? "exited" : code == 2 ? "gates" : "exited";
                 tunnelRestartPending = false;
                 tunnelRestartGeneration++;
                 TunnelPhase = "";
@@ -409,7 +416,7 @@ namespace OpenComputerUseDesktop
                     dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(delegate
                     {
                         exitCleanupPending = false;
-                        SetState(requested ? FullAccessMode.Idle : FullAccessMode.Faulted, reason);
+                        SetState(requested && !restartBlocked ? FullAccessMode.Idle : FullAccessMode.Faulted, reason);
                     }));
                 });
                 return;
@@ -730,7 +737,9 @@ namespace OpenComputerUseDesktop
             if (process == null)
             {
                 poll.Stop();
-                if (Mode != FullAccessMode.Idle)
+                if (restartBlocked)
+                    SetState(FullAccessMode.Faulted, "emergency-restart-blocked");
+                else if (Mode != FullAccessMode.Idle)
                     SetState(FullAccessMode.Idle, "");
                 return Task.FromResult<object>(null);
             }
