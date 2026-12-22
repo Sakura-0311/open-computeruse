@@ -242,10 +242,20 @@ class Fixture {
         if (FullAccessTokenClient.GetActiveToken("local_http")!=null || !FullAccessTokenClient.EnsureAndLoadStatus(false).CredentialRecoveryRequired)
             throw new Exception("partial pair did not block export");
         File.WriteAllText(freshMeta,oldMeta);
+        double rotatedRequested=(DateTime.UtcNow-new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc)).TotalSeconds;
         var rotated = FullAccessTokenClient.Rotate("local_http");
+        var rotatedToken=FullAccessTokenClient.ReadConfirmedRotationToken(rotated,"local_http",rotatedRequested);
+        if (String.IsNullOrEmpty(rotatedToken) || rotatedToken==active ||
+            FullAccessTokenClient.ReadConfirmedRotationToken(rotated,"public_tunnel",rotatedRequested)!=null ||
+            FullAccessTokenClient.ReadConfirmedRotationToken(new FullAccessTokensSnapshot{CredentialRecoveryRequired=true},"local_http",rotatedRequested)!=null)
+            throw new Exception("rotation receipt proof failed");
+        if(FullAccessTokenClient.ReadConfirmedRotationToken(rotated,"local_http",rotatedRequested+10)!=null)
+            throw new Exception("stale rotation receipt accepted");
         if (rotated.LocalHttp.Preview == issued.LocalHttp.Preview) throw new Exception("fixture preview collision; rerun");
         File.WriteAllText(freshMeta,oldMeta);
         MustFail();
+        if(FullAccessTokenClient.ReadConfirmedRotationToken(rotated,"local_http",rotatedRequested)!=null)
+            throw new Exception("inconsistent current storage accepted rotation receipt");
         if (FullAccessTokenClient.GetActiveToken("local_http")!=null || FullAccessTokenClient.GetActiveToken("public_tunnel")!=null)
             throw new Exception("different mask/history did not block both scopes");
         string race = Path.Combine(dir, "confirmation-race"); Directory.CreateDirectory(race);
@@ -347,8 +357,8 @@ class Fixture {
         self.assertIn("ReadSecretsOffline(strict: true)", read)
         self.assertLess(read.index("ValidateReadSnapshot(meta, secrets)"), read.index("return secrets[scope]"))
         self.assertIn("catch (Exception) { return null; }", read)
-        unknown = app.split("private void RenderUnknownTokens()", 1)[1].split("private void ApplyTokensSnapshot", 1)[0]
-        self.assertIn("SetTokenActionButtons(false, false, false, false, true)", unknown)
+        unknown = app.split("private void RenderUnknownTokens(bool allowRevoke = true)", 1)[1].split("private void ApplyTokensSnapshot", 1)[0]
+        self.assertIn("SetTokenActionButtons(false, false, false, false, allowRevoke)", unknown)
         self.assertIn("localTokenCopyButton.IsEnabled = known && localActive", unknown)
         self.assertIn("localTokenRotateButton.IsEnabled = tunnelTokenRotateButton.IsEnabled = known && allowRotate", unknown)
         toggle = app.split("private void HandleAgentToggle", 1)[1].split("private async void HandleAgentTestConnection", 1)[0]

@@ -14,6 +14,8 @@ namespace OpenComputerUseDesktop
         public string Preview;
         public double? LastUsedAt;
         public double? RevokedAt;
+        public double? CreatedAt;
+        public double? RotatedAt;
         public string LastSource;
         public string LastTool;
     }
@@ -379,6 +381,30 @@ namespace OpenComputerUseDesktop
             }
         }
 
+        internal static string ReadConfirmedRotationToken(FullAccessTokensSnapshot snapshot, string scope, double requestedAt)
+        {
+            if (snapshot == null || snapshot.CredentialsUnissued || snapshot.CredentialRecoveryRequired ||
+                (scope != "local_http" && scope != "public_tunnel")) return null;
+            var expected = scope == "local_http" ? snapshot.LocalHttp : snapshot.PublicTunnel;
+            if (expected == null || !expected.Active || expected.RevokedAt.HasValue ||
+                !expected.RotatedAt.HasValue || expected.RotatedAt.Value < requestedAt ||
+                expected.RotatedAt.Value > UnixNowSeconds() + 1) return null;
+            try
+            {
+                using (AcquireMetaLock())
+                {
+                    var meta = ReadMetaOffline(strict: true);
+                    var secrets = ReadSecretsOffline(strict: true);
+                    ValidateReadSnapshot(meta, secrets);
+                    var current = ParseScope(meta, scope, secrets);
+                    if (!current.Active || current.RevokedAt.HasValue || current.CreatedAt != expected.CreatedAt ||
+                        current.RotatedAt != expected.RotatedAt || current.Preview != expected.Preview) return null;
+                    return secrets[scope];
+                }
+            }
+            catch (Exception) { return null; }
+        }
+
         internal static bool RevocationConfirmed(FullAccessTokensSnapshot snapshot, string scope, double requestedAt)
         {
             if (snapshot == null || snapshot.CredentialsUnissued || snapshot.CredentialRecoveryRequired ||
@@ -508,7 +534,7 @@ namespace OpenComputerUseDesktop
                     rtPath = Path.Combine(AppPaths.GetUserDataDir(), "hub-runtime.json");
                 if (!File.Exists(rtPath))
                     return null;
-                var rt = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(rtPath, Encoding.UTF8)) as Dictionary<string, object>;
+                var rt = new JavaScriptSerializer().DeserializeObject(DecodeStorage(File.ReadAllBytes(rtPath))) as Dictionary<string, object>;
                 if (rt == null || !rt.ContainsKey("port") || !rt.ContainsKey("local_token"))
                     throw new InvalidDataException("Invalid local service runtime metadata.");
                 int port = Convert.ToInt32(rt["port"]);
@@ -528,8 +554,12 @@ namespace OpenComputerUseDesktop
                 req.ContentLength = bytes.Length;
                 using (var s = req.GetRequestStream()) s.Write(bytes, 0, bytes.Length);
                 using (var resp = (HttpWebResponse)req.GetResponse())
-                using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                    return r.ReadToEnd();
+                using (var stream = resp.GetResponseStream())
+                using (var payload = new MemoryStream())
+                {
+                    stream.CopyTo(payload);
+                    return DecodeStorage(payload.ToArray());
+                }
             }
             catch (WebException ex)
             {
@@ -721,6 +751,8 @@ namespace OpenComputerUseDesktop
             object v;
             if (sm.TryGetValue("active", out v) && v is bool) info.Active = (bool)v;
             if (sm.TryGetValue("preview", out v) && v is string) info.Preview = (string)v;
+            if (sm.TryGetValue("created_at", out v) && v != null) info.CreatedAt = StrictNumber(v);
+            if (sm.TryGetValue("rotated_at", out v) && v != null) info.RotatedAt = StrictNumber(v);
             if (sm.TryGetValue("revoked_at", out v) && v != null)
             {
                 double stamp = StrictNumber(v);

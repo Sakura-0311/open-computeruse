@@ -264,6 +264,7 @@ namespace OpenComputerUseDesktop
         private LatestReadRefresh<FullAccessTokensSnapshot> tokenStatusRefresh;
         private long tokenStatusLastApplied;
         private bool tokenStatusKnown;
+        private bool tokenStatusUnissued;
         private bool tokenStatusMode;
         private string tokenRemoteGeneration;
         private bool tokenRemoteAllowed;
@@ -4522,6 +4523,7 @@ namespace OpenComputerUseDesktop
                 tokenStatusMode = FullAccess;
                 tokenStatusRefresh.Invalidate();
                 tokenStatusKnown = false;
+                tokenStatusUnissued = false;
             }
             if (!FullAccess) return;
             if (ensure)
@@ -4532,7 +4534,7 @@ namespace OpenComputerUseDesktop
                 catch (Exception) { RenderUnknownTokens(); RefreshFullAccessTokensUi(false); }
                 return;
             }
-            if (!TokenStatusFresh())
+            if (!TokenStatusFresh() && !(tokenStatusUnissued && Stopwatch.GetTimestamp() - tokenStatusLastApplied <= 5 * Stopwatch.Frequency))
                 RenderUnknownTokens();
             tokenStatusRefresh.Refresh(() => FullAccessTokenClient.EnsureAndLoadStatus(false),
                 snapshot => { if (FullAccess && !closing) ApplyTokensSnapshot(snapshot, tokenStatusRefresh.LastObservation); },
@@ -4544,16 +4546,17 @@ namespace OpenComputerUseDesktop
             return tokenStatusKnown && Stopwatch.GetTimestamp() - tokenStatusLastApplied <= 5 * Stopwatch.Frequency;
         }
 
-        private void RenderUnknownTokens()
+        private void RenderUnknownTokens(bool allowRevoke = true)
         {
             tokenStatusKnown = false;
+            tokenStatusUnissued = false;
             suppressRemoteSwitchEvents = true;
             try
             {
                 remoteAccessSwitchToggle.IsChecked = null;
                 remoteAccessSwitchToggle.IsEnabled = false;
                 remoteAccessHoursCombo.IsEnabled = false;
-                SetTokenActionButtons(false, false, false, false, true);
+                SetTokenActionButtons(false, false, false, false, allowRevoke);
                 remoteAccessStatusText.Text = I18n.T(tokenRecoveryRequired ? "tokens.storage_recovery_required" : "tokens.status_unknown");
                 remoteAccessStatusText.Foreground = SemanticFg(SemanticTone.Warn);
                 ApplySemanticPill(localTokenBadge, null, localTokenBadgeText, I18n.T("tokens.status_unknown"), SemanticTone.Warn);
@@ -4581,14 +4584,16 @@ namespace OpenComputerUseDesktop
             if (snap.CredentialsUnissued)
             {
                 tokenRecoveryRequired = false;
-                RenderUnknownTokens();
-                SetTokenActionButtons(false, false, false, false, false);
+                RenderUnknownTokens(false);
+                tokenStatusUnissued = true;
+                tokenStatusLastApplied = observed;
                 remoteAccessStatusText.Text = I18n.T("tokens.storage_unissued");
                 ApplySemanticPill(localTokenBadge, null, localTokenBadgeText, I18n.T("tokens.storage_unissued"), SemanticTone.Neutral);
                 ApplySemanticPill(tunnelTokenBadge, null, tunnelTokenBadgeText, I18n.T("tokens.storage_unissued"), SemanticTone.Neutral);
                 return;
             }
             tokenStatusKnown = false;
+            tokenStatusUnissued = false;
             suppressRemoteSwitchEvents = true;
             try
             {
@@ -4774,17 +4779,23 @@ namespace OpenComputerUseDesktop
                 return;
             }
 
+            FullAccessTokensSnapshot rotationSnapshot;
+            double requested = (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+            string confirmedToken;
             try
             {
                 if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
                 var observed = Stopwatch.GetTimestamp();
-                var snap = FullAccessTokenClient.Rotate(scope);
-                ApplyTokensSnapshot(snap, observed);
-                if (snap == null || snap.CredentialRecoveryRequired)
+                rotationSnapshot = FullAccessTokenClient.Rotate(scope);
+                confirmedToken = FullAccessTokenClient.ReadConfirmedRotationToken(rotationSnapshot, scope, requested);
+                if (String.IsNullOrEmpty(confirmedToken))
                 {
-                    ShowTokensFeedback(I18n.T("tokens.storage_recovery_required"), SemanticTone.Warn);
+                    RenderUnknownTokens();
+                    RefreshFullAccessTokensUi(false);
+                    ShowTokensFeedback(I18n.T("connector.tool_unknown"), SemanticTone.Warn);
                     return;
                 }
+                ApplyTokensSnapshot(rotationSnapshot, observed);
             }
             catch (Exception)
             {
@@ -4822,8 +4833,8 @@ namespace OpenComputerUseDesktop
                         MessageBoxResult.Yes);
                     if (syncAns == MessageBoxResult.Yes)
                     {
-                        string newTok = FullAccessTokenClient.GetActiveToken("local_http");
-                        if (string.IsNullOrEmpty(newTok))
+                        string newTok = FullAccessTokenClient.ReadConfirmedRotationToken(rotationSnapshot, scope, requested);
+                        if (string.IsNullOrEmpty(newTok) || !String.Equals(confirmedToken, newTok, StringComparison.Ordinal))
                         {
                             ShowLocalAgentFeedback(I18n.T("tokens.status_unknown"), SemanticTone.Warn);
                             return;
