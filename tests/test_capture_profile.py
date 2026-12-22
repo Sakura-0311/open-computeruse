@@ -65,6 +65,30 @@ class ProfileTests(TestCase):
             request=json.loads(process.stdin.getvalue()[4:])
             self.assertEqual(request.get("profile"),True if enabled else None)
 
+    def test_profile_request_budget_does_not_change_valid_capture(self):
+        from open_computeruse.capture_worker import _INPUT_LIMIT
+        frame=png()
+        window={**WINDOW,"title":"x"*(_INPUT_LIMIT-100)}
+        fields={"window":window,"wgc":True,"client_only":False}
+        padding=_INPUT_LIMIT-len(json.dumps(fields).encode())
+        window["title"]+="x"*padding
+        base=json.dumps(fields).encode()
+        self.assertEqual(len(base),_INPUT_LIMIT)
+        self.assertGreater(len(json.dumps({**fields,"profile":True}).encode()),_INPUT_LIMIT)
+        payload=json.dumps({"metadata":META}).encode()+b"\n"+frame
+        for enabled in (False,True):
+            process=SimpleNamespace(stdin=BytesIO(),stdout=BytesIO(struct.pack("!I",len(payload))+payload))
+            worker=CaptureWorker();worker._process=process
+            with patch.object(worker,"_start"):
+                if enabled:
+                    with capture_profile() as p:
+                        self.assertEqual(worker.capture(window,wgc=True),(frame,META))
+                        self.assertIn("worker_exchange_ms",p.milliseconds())
+                        self.assertNotIn("worker_service_ms",p.milliseconds())
+                else:
+                    self.assertEqual(worker.capture(window,wgc=True),(frame,META))
+            self.assertEqual(process.stdin.getvalue()[4:],base)
+
     def test_validated_worker_numeric_only_and_no_profile_on_normal_response(self):
         frame=png();base={"window":WINDOW,"wgc":True}
         with patch("open_computeruse.capture_worker._capture",return_value=(frame,META)):

@@ -120,6 +120,12 @@ def _validate_png(data,raw,width,height,mode):
         raise ValueError("Invalid native PNG")
     # Only the narrow RGB/RGBA8 non-interlaced payload emitted by this ABI is
     # admissible: no arbitrary metadata, extra chunks or trailing bytes.
+    if mode not in {"RGB","RGBA"} or not (0<width<=MAX_EDGE and 0<height<=MAX_EDGE):
+        raise ValueError("Invalid native image shape")
+    stride=1+width*(3 if mode=="RGB" else 4)
+    scanline_budget=stride*height
+    decoded_bytes=0
+    decompressor=zlib.decompressobj()
     pos=8; seen_header=seen_data=seen_end=False
     while pos<len(data):
         if len(data)-pos<12:raise ValueError("Truncated PNG chunk")
@@ -134,11 +140,29 @@ def _validate_png(data,raw,width,height,mode):
             seen_header=True
         elif kind==b"IDAT" and seen_header and not seen_end:
             seen_data=True
+            # PNG permits multiple IDAT chunks, but together they must contain
+            # exactly one complete zlib stream and one filtered row per image row.
+            # Bound allocation by the already validated dimensions, not the
+            # compressed size or a malicious stream's expansion ratio.
+            if decompressor.eof and body:
+                raise ValueError("Unexpected data after PNG zlib stream")
+            try:
+                decoded=decompressor.decompress(body,scanline_budget-decoded_bytes+1)
+            except zlib.error as exc:
+                raise ValueError("Invalid PNG zlib stream") from exc
+            if (decompressor.unused_data or decompressor.unconsumed_tail
+                    or decoded_bytes+len(decoded)>scanline_budget):
+                raise ValueError("PNG zlib data exceeds exact scanline budget")
+            if any(value>4 for value in decoded[(-decoded_bytes)%stride::stride]):
+                raise ValueError("Invalid PNG scanline filter")
+            decoded_bytes+=len(decoded)
         elif kind==b"IEND" and seen_header and seen_data and not seen_end and length==0 and end==len(data):
             seen_end=True
         else:raise ValueError("Unexpected PNG chunk")
         pos=end
     if not seen_end:raise ValueError("Missing PNG end")
+    if not decompressor.eof or decoded_bytes!=scanline_budget:
+        raise ValueError("Incomplete PNG zlib stream or incorrect scanline size")
     # Pillow header check and complete pixel decode must verify this exact
     # already resized/cropped image. No metadata from the source image is passed.
     with Image.open(BytesIO(data),formats=["PNG"]) as output:

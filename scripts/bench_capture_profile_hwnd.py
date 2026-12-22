@@ -107,6 +107,11 @@ def capture_sample(observer,worker,process,hwnd,token,exe,size,expected):
 
 def run(samples):
     if os.name!="nt":raise RuntimeError("Windows only")
+    # The benchmark promises a fixture-only frame. Earlier WGC API versions
+    # cannot explicitly disable capture of secondary windows. Do not change
+    # production WGC compatibility; restrict this controlled benchmark only.
+    if sys.getwindowsversion().build < 26100:
+        return {"status":"inconclusive","reason":"secondary_window_control_unavailable","fixtures":[]}
     # Imported only after the explicit command-line opt-in.
     from open_computeruse.windows import WindowsObserver,enable_per_monitor_dpi
     from open_computeruse.capture_worker import CaptureWorker,wgc_available
@@ -143,6 +148,9 @@ def run(samples):
                                 finally:worker.close()
                         report["groups"][mode]={"sample_count":len(rows),"duration_ms":quantiles(rows)}
                 finally:observer.capture_worker.close();observer.close_ocr();observer.close_template_worker()
+    if not any(fixture_report["status"]=="ready" for fixture_report in result["fixtures"]):
+        result["status"]="inconclusive"
+        result["reason"]="no_fixture_fit_work_area"
     return result
 
 
@@ -157,6 +165,6 @@ def main(argv=None):
     try:report=run(args.samples)
     except Exception:
         print(json.dumps({"status":"aborted_fail_closed","reason":"fixture, capture, or cleanup validation failed"}));return 1
-    print(json.dumps(report,indent=2,sort_keys=True));return 0
+    print(json.dumps(report,indent=2,sort_keys=True));return 0 if report["status"]=="completed" else 2
 
 if __name__=="__main__":raise SystemExit(main())

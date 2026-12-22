@@ -6,6 +6,7 @@ import ctypes
 import hashlib
 import os
 import struct
+import zlib
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -66,6 +67,29 @@ class NativePngTests(TestCase):
             enc._fn.reset_mock();self.assertIsNone(enc.attempt(im));enc._fn.assert_not_called()
         with Image.new("L",(2,2)) as im:
             enc=n._Encoder();enc._fn=Mock();self.assertIsNone(enc.attempt(im));enc._fn.assert_not_called()
+    def test_exact_filtered_scanline_stream_across_idat_chunks(self):
+        def chunk(kind, data):
+            return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data))
+        with Image.new("RGB",(2,2),"orange") as im:
+            raw=im.tobytes()
+            valid=pillow_png(im)
+            header=valid[:33]
+            length=struct.unpack_from(">I",valid,33)[0]
+            self.assertEqual(valid[37:41],b"IDAT")
+            body=valid[41:41+length]
+            filtered=zlib.decompress(body)
+            end=chunk(b"IEND",b"")
+            def result(*parts):
+                return header+b"".join(chunk(b"IDAT",part) for part in parts)+end
+            for split in range(len(body)+1):
+                self.assertEqual(n._validate_png(result(body[:split],body[split:]),raw,2,2,"RGB"),result(body[:split],body[split:]))
+            for invalid in (result(body+b"EXTRA_SYNTHETIC_PAYLOAD"),
+                            result(body,b"extra"),result(body,zlib.compress(b"")),
+                            result(body[:-1]),result(zlib.compress(filtered[:-1])),
+                            result(zlib.compress(filtered+b"extra")),
+                            result(zlib.compress(bytes([5])+filtered[1:]))):
+                with self.assertRaises(ValueError):n._validate_png(invalid,raw,2,2,"RGB")
+
     def test_missing_bad_hash_wrong_arch_abi_never_execute_unknown_dll(self):
         pe=fake_pe()
         @contextmanager

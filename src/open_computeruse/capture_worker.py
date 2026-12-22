@@ -218,9 +218,13 @@ class CaptureWorker:
                 process = self._process
                 profile = current_capture_profile.get()
                 fields = {"window": window, "wgc": wgc, "client_only": client_only}
-                if profile is not None:
-                    fields["profile"] = True
                 request = json.dumps(fields).encode("utf-8")
+                if profile is not None:
+                    measured = json.dumps({**fields, "profile": True}).encode("utf-8")
+                    # Optional child timing cannot consume the existing request
+                    # budget. Parent exchange timing remains independently useful.
+                    if len(measured) <= _INPUT_LIMIT:
+                        request = measured
 
                 def exchange() -> None:
                     nonlocal reply

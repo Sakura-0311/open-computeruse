@@ -1,4 +1,5 @@
 """Offline safety gates for the explicit real-HWND benchmark harness."""
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
@@ -42,6 +43,26 @@ class HarnessTests(TestCase):
         observer.window_info.return_value=w;observer.application_image.return_value=str(Path.cwd()/"different.exe")
         with self.assertRaises(RuntimeError):h.capture_sample(observer,worker,proc,9,token,exe,(640,360),expected)
         worker.capture.assert_not_called()
+    def test_no_usable_fixture_and_legacy_build_are_inconclusive(self):
+        @contextmanager
+        def skipped(*args):
+            yield None,None,{"status":"display_too_small","work_area":[320,200]}
+        with patch.object(h.os,"name","nt"),patch.object(h.sys,"getwindowsversion",return_value=SimpleNamespace(build=26000)),patch.object(h,"fixture") as create:
+            self.assertEqual(h.run(2)["reason"],"secondary_window_control_unavailable")
+            create.assert_not_called()
+        with (patch.object(h.sys,"getwindowsversion",return_value=SimpleNamespace(build=26100)),
+              patch("open_computeruse.capture_worker.wgc_available",return_value=True),
+              patch("open_computeruse.windows.enable_per_monitor_dpi"),
+              patch.object(Path,"is_file",return_value=True),
+              patch.object(h.subprocess,"run"),
+              patch.object(h,"fixture",side_effect=skipped)):
+            result=h.run(2)
+        self.assertEqual(result["status"],"inconclusive")
+        self.assertEqual(result["reason"],"no_fixture_fit_work_area")
+        self.assertEqual(len(result["fixtures"]),3)
+        with patch.object(h,"run",return_value=result),patch("sys.stdout",new_callable=io.StringIO):
+            self.assertEqual(h.main(["--run-controlled-hwnd"]),2)
+
     def test_static_fixture_compiles_only(self):
         if os.name!="nt":self.skipTest("Windows compiler only")
         compiler=Path(os.environ["SystemRoot"])/"Microsoft.NET/Framework64/v4.0.30319/csc.exe"
