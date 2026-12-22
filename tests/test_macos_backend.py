@@ -510,5 +510,5 @@ def test_macos_phase3_swiftpm_bundle_and_workflows_layout() -> None:
 
     release_wf = yaml.safe_load((repo_root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
     assert "build-macos" in release_wf["jobs"]
-    assert release_wf["jobs"]["build-macos"]["runs-on"] == "macos-latest"
+    assert release_wf["jobs"]["build-macos"]["runs-on"] == macos_ci["jobs"]["macos-verify"]["runs-on"] == "macos-15-intel"
     assert "build-macos" in release_wf["jobs"]["publish-github-release"]["needs"]

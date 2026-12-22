@@ -47,9 +47,16 @@ function Assert-ReleaseUri([uri]$Uri,[bool]$Initial,[string]$Asset){
      $Uri.AbsolutePath -notmatch '^/github-production-release-asset(?:-[A-Za-z0-9]+)?/[A-Za-z0-9/_\-.]+$'){Stop-Install 'unsafe_redirect'}
  }
 }
+function Assert-OfficialAsset([string]$Asset){
+ if($Asset -ceq 'SHA256SUMS.txt'){return}
+ foreach($locale in $script:Locales){
+  $name=Get-OcuAsset $locale
+  if($Asset -ceq $name -or $Asset -ceq ($name+'.sha256')){return}
+ }
+ Stop-Install 'unsafe_redirect'
+}
 function Get-OfficialAsset([string]$Asset,[string]$Destination,[long]$Limit){
- $namePattern='^Open-Computer-Use-v3\.8\.0-win64-(?:zh-CN|zh-TW|en-US|ja-JP|ko-KR|fr-FR|de-DE|it-IT|ru-RU)\.zip(?:\.sha256)?$'
- if($Asset -cne 'SHA256SUMS.txt' -and $Asset -cnotmatch $namePattern){Stop-Install 'unsafe_redirect'}
+ Assert-OfficialAsset $Asset
  Add-Type -AssemblyName System.Net.Http
  $handler=[Net.Http.HttpClientHandler]::new()
  $handler.AllowAutoRedirect=$false;$handler.UseCookies=$false;$handler.UseProxy=$false;$handler.UseDefaultCredentials=$false

@@ -132,7 +132,7 @@ jobs:
           path: dist/*
 
   build-macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     outputs:
       version: ${{ steps.meta.outputs.version }}
     steps:
@@ -290,6 +290,8 @@ jobs:
           RELEASE_BODY: |
             ## What's new in v3.9.0
 
+            - **Local Agent discovery.** Eligible ACP runtimes can be detected and filled in without starting them. Incompatible launchers remain blocked (including npm OpenCode builds reporting Bun interpreter metadata). The DSH installer now validates current-version asset names for all nine locales.
+
             - **One Sidekick, more Agents (Windows).** An optional experimental ACP connection supports compatible locally installed agents through an explicitly selected native launcher or a pinned Node runtime and JavaScript entrypoint. Vendor presets and a custom ACP route sit alongside the existing Codex, DSH Host, manual MCP pairing and API/custom-endpoint connections. Use an existing supported local login; OCU does not import vendor credentials, auto-install clients, automatically launch detected agents, or silently switch providers.
             - **Connect or disconnect on your terms.** Every new native route is off by default and needs explicit risk confirmation. OCU pins the selected launch files and cancels superseded work. It does not supply tools, filesystem, terminal, extra MCP servers, or screenshots to ACP. ACP is not a sandbox: a vendor's own tools, config and imported Node modules are outside OCU's approval boundary. OCU's own computer operations still follow the existing authorization gates. Protocol handshake, synthetic process retirement and Node integration are not evidence of a real signed-in model task.
             - **Stronger MCP pairing.** A generation-bound local code, explicit disconnect, expiry, receipt handling and stale/late-candidate rejection protect the existing one-step workflow. An MCP-capable client can pair using its own models, but the client must call the planner tools; installing MCP alone does not provide automatic wake-up or native inference. When upgrading from 3.8, restart the Agent MCP server/client and call connect_bar again for a fresh code. Nine-language UI and settings preserve the existing local/default/locked-route precedence.
@@ -299,6 +301,7 @@ jobs:
             Upgrade if you use multiple local Agents with Sidekick. Compatibility depends on the actual installed version and ACP/MCP support. The 3.8 experimental Codex and DSH routes remain separate; DSH supports the exact Host versions 0.1.7-alpha.1 and 0.3.0-rc.3 (the latter verified against synthetic Desktop Host contracts and one live authenticated arithmetic reply (42); full task integration and voice remain unverified for both). The 3.8 evidence remains: full Sidekick task integration, voice, and actual alpha.1 Host loading remain unverified. Native Codex real logged-in model planning, microphone/voice-to-task, physical mixed-DPI dual monitors and real human takeover remain unverified. macOS remains Beta (dual-architecture launcher); the new ACP console features are Windows-only. EgoLite remains experimental, default off; stable Chrome/Edge still require user-confirmed extension installation.
 
             ## 本版更新（v3.9.0）
+            - **本地 Agent 自动发现。** 可检测并填入符合条件的 ACP 运行时，不会自动启动；不兼容的启动器仍受安全限制（包括报告 Bun 解释器元数据的 npm OpenCode）。DSH 安装器修复九语言当前版本下载文件名校验。
 
             - **一个伴行，更多 Agent（Windows）。** 新增可选的实验性 ACP 通用接入，支持用户明确选择已安装的原生程序，或双指纹校验的 Node 运行时与 JavaScript 入口。厂商预设、自定义 ACP 与原有 Codex、DSH Host、MCP 手动配对和 API／自定义端点并存。支持的本机登录可复用；不读取供应商凭据、不自动安装、不自动运行检测到的 Agent、不静默切换供应商。
             - **连接与断开由你决定。** 新原生路线默认关闭，必须主动风险确认。OCU 校验选定启动文件并取消已替换的任务；不向 ACP 提供文件系统、终端、工具、额外 MCP 服务或截图。ACP 不是沙箱，厂商已有工具、配置和 Node 导入模块可能在 OCU 授权门外运行。OCU 自己执行的电脑操作仍走原有授权门。协议握手、合成进程退出和 Node 夹具通过不等于真实登录模型任务已验。
@@ -309,9 +312,9 @@ jobs:
             经常在不同本地 Agent 之间切换时推荐更新。兼容情况取决于实际安装版本及 ACP/MCP 能力。原 Codex 和 dsh-Sidekick 实验性接入保留独立边界；DSH 仅适配 0.1.7-alpha.1 与 0.3.0-rc.3，后者此前已验证真实登录模型返回算术答案 42，但完整伴行、语音和 alpha.1 真机加载仍待验。原生 Codex 真实模型规划、真人麦克风、语音到任务、混合 DPI 双屏、真人抢占未验。macOS 仍为 Beta（双架构启动器）；本版 ACP 控制台功能仅 Windows。EgoLite 仍为默认关闭的实验性探针，Chrome/Edge 扩展仍需用户确认安装。
             ---
 
-            **Verification scope:** release requires the complete Windows suite locally (including standard-user native shell and private pinned P1 rollback) on the final candidate. Hosted Windows CI runs the reproducible subset; macOS CI runs its platform tests, Swift build and dual-architecture verification. Cloud Linux differential/compile checks are not Windows/macOS runtime acceptance.
+            **Verification scope:** release requires the complete Windows suite locally (including standard-user native shell and private pinned P1 rollback) on the final candidate. Hosted Windows CI runs the reproducible subset; macOS CI runs its platform tests, Swift build and dual-architecture verification. Cloud Linux differential/compile checks are not Windows/macOS runtime acceptance. macOS CI uses Intel runners due to hosted ARM64 capacity; both signed launcher slices are verified, but native Apple Silicon execution and full macOS desktop/approval parity are not established.
 
-            **验收范围：** 正式发版须在最终候选上通过 Windows 本机完整回归（含普通用户原生 Shell 和本地 P1 回滚基线）；云端 Windows 运行可复现子集，macOS 运行平台测试、Swift 构建和双架构验证。Linux 云端差分及交叉编译不等于 Windows/macOS 真机通过。
+            **验收范围：** 正式发版须在最终候选上通过 Windows 本机完整回归（含普通用户原生 Shell 和本地 P1 回滚基线）；云端 Windows 运行可复现子集，macOS 运行平台测试、Swift 构建和双架构验证。Linux 云端差分及交叉编译不等于 Windows/macOS 真机通过。 因 ARM64 云端容量不足，本版 macOS CI 使用 Intel 机器；验证双架构签名启动器，但未验 Apple Silicon 原生运行或完整 macOS 桌面与审批功能。
 
             ### Multi-Language Windows Packages (9 Locales)
 
