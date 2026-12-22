@@ -36,11 +36,36 @@ class ModelRoutePickerTests(unittest.TestCase):
         selection = form.split("provider.SelectionChanged +=", 1)[1].split(
             "pairTarget.SelectionChanged +=", 1
         )[0]
-        self.assertEqual(
-            re.sub(r"\s", "", selection),
-            "delegate{if(loading)return;InvalidateModelProbe();"
-            "if(dshProbe!=null)dshProbe.Cancel();LoadSelectedRoute();UpdateRouteUi();};",
+        compact = re.sub(r"\s", "", selection)
+        # Keep the original route/probe ordering, but allow the discovery
+        # lifecycle and draft-preservation work required by the new ACP UI.
+        ordered = (
+            "delegate{if(loading)return;",
+            "InvalidateModelProbe();",
+            "if(dshProbe!=null)dshProbe.Cancel();",
+            "CancelAcpDiscovery();",
+            "if(previousRoute==7)RememberAcpDraft();",
+            "loading=true;try{LoadSelectedRoute();}finally{loading=false;}",
+            "previousRoute=provider.SelectedIndex;",
+            "UpdateRouteUi();",
+            "if(provider.SelectedIndex==7&&!AcpHasPath())StartAcpDiscovery();",
         )
+        offsets = [compact.index(fragment) for fragment in ordered]
+        self.assertEqual(offsets, sorted(offsets))
+        # Deliberate call allowlist: any added operation must be reviewed
+        # before a route selection is allowed to invoke it.
+        calls = re.findall(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\(", compact)
+        self.assertEqual(
+            [call for call in calls if call != "if"],
+            ["InvalidateModelProbe", "dshProbe.Cancel", "CancelAcpDiscovery",
+             "RememberAcpDraft", "LoadSelectedRoute", "UpdateRouteUi",
+             "AcpHasPath", "StartAcpDiscovery"],
+        )
+        self.assertEqual(
+            re.findall(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)=(?!=)", compact),
+            ["loading", "loading", "previousRoute"],
+        )
+        self.assertNotRegex(selection, r"\b(?:SaveLocal\w*|SaveDshLocal|SaveAcpLocal|ClearLocal\w*|Enable|Disable|MessageBox|Clipboard|Process|StartInfo|TestConnection|Fingerprint\w*)\b")
         load = form.split("private void LoadSelectedRoute()", 1)[1].split(
             "private void LoadOriginal()", 1
         )[0]
