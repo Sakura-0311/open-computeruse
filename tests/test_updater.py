@@ -233,6 +233,8 @@ class UpdaterTests(unittest.TestCase):
             t.start()
             try:
                 api_url = f"http://127.0.0.1:{server.server_port}/releases/latest"
+                for asset in payload["assets"]:
+                    asset["browser_download_url"] = f"http://127.0.0.1:{server.server_port}/" + asset["name"]
                 first = check_release_with_etag(release_api_url=api_url, state_path=state_path, local_version="1.7.5")
                 self.assertFalse(first["not_modified"])
                 self.assertEqual(first["etag"], '"etag-v180"')
@@ -402,6 +404,8 @@ class UpdaterTests(unittest.TestCase):
             t.start()
             try:
                 api_url = f"http://127.0.0.1:{server.server_port}/releases/latest"
+                for asset in payload["assets"]:
+                    asset["browser_download_url"] = f"http://127.0.0.1:{server.server_port}/" + asset["name"]
                 first = check_release_with_etag(
                     release_api_url=api_url,
                     state_path=state_path,

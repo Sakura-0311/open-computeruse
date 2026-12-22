@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from base64 import b64encode
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 import logging
@@ -21,7 +21,7 @@ import time
 import tomllib
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, url2pathname
 import zipfile
 
 from .state_migration import LEGACY_POLICY_DIR_NAME
@@ -34,6 +34,13 @@ _VERSION_RE = re.compile(r"^v?(\d+(?:\.\d+)*)(?:[-+].*)?$", re.IGNORECASE)
 UPDATE_CHECK_TIMEOUT_SECONDS = 4.0
 UPDATE_CHECK_INTERVAL_SECONDS = 24 * 3600
 _LOGGER = logging.getLogger(__name__)
+_METADATA_LIMIT = 4 * 1024 * 1024
+_CHECKSUM_LIMIT = 65536
+_ZIP_LIMIT = 512 * 1024 * 1024
+_EXPANDED_LIMIT = 1024 * 1024 * 1024
+_ENTRY_LIMIT = 10000
+_RATIO_LIMIT = 500
+_RATIO_MIN_SIZE = 10 * 1024 * 1024
 SUPPORTED_LOCALES = (
     "zh-CN",
     "zh-TW",
@@ -75,6 +82,8 @@ class ReleaseInfo:
     zip_name: str
     sha256_url: str
     html_url: str = ""
+    trusted_repo: str = DEFAULT_GITHUB_REPO
+    fixture_api_url: str | None = None
 
 
 def parse_version(version_str: str) -> tuple[int, ...]:
@@ -164,39 +173,181 @@ def update_runtime_status(install_dir: Path) -> str:
         return "unknown"
 
 
-def _http_get_with_headers(
-    url: str,
-    *,
-    accept: str = "application/octet-stream",
-    timeout: float = 30.0,
-    headers: dict[str, str] | None = None,
-) -> tuple[int, dict[str, str], bytes]:
+def _secure_https(url: str) -> bool:
+    try:
+        parsed = urlsplit(url)
+        return (parsed.scheme == "https" and parsed.port in (None, 443)
+                and not parsed.username and not parsed.password and "@" not in parsed.netloc
+                and not parsed.fragment)
+    except ValueError:
+        return False
+
+
+def _trusted_repo(repo: str | None) -> str:
+    value = (repo or os.environ.get("GEMINI_MCP_GITHUB_REPO") or DEFAULT_GITHUB_REPO).strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}", value) or value.endswith(("/.", "/..")):
+        raise ValueError("Invalid updater repository")
+    return value
+
+
+def _fixture_origin(url: str) -> tuple[str, str, int | None]:
     parsed = urlsplit(url)
+    if parsed.fragment or parsed.username or parsed.password or "@" in parsed.netloc:
+        raise ValueError("Invalid fixture URL")
+    if parsed.scheme == "file" and not parsed.netloc and not parsed.query:
+        return ("file", "", None)
+    if parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "::1", "localhost"}:
+        return ("http", parsed.hostname, parsed.port or 80)
+    raise ValueError("Explicit update fixtures must be local file or loopback HTTP URLs")
+
+
+def _local_fixture_path(url: str) -> Path:
+    path = Path(url2pathname(urlsplit(url).path))
+    if not path.is_absolute():
+        raise ValueError("Fixture file URL must use an absolute local path")
+    return _assert_lexical_update_path(path)
+
+
+def _fixture_asset_allowed(url: str, fixture_api_url: str) -> bool:
+    try:
+        origin = _fixture_origin(fixture_api_url)
+        if _fixture_origin(url) != origin:
+            return False
+        if origin[0] == "file":
+            parent = _local_fixture_path(fixture_api_url).parent
+            return _local_fixture_path(url).is_relative_to(parent)
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+def _is_asset_url(url: str, repo: str, tag: str, name: str) -> bool:
+    if not _secure_https(url) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,180}", name):
+        return False
+    parsed = urlsplit(url)
+    prefix = f"/{repo}/releases/download/"
+    return (parsed.hostname == "github.com" and not parsed.query
+            and parsed.path[:len(prefix)].lower() == prefix.lower()
+            and parsed.path[len(prefix):] == f"{tag}/{name}")
+
+
+def _is_cdn_url(url: str) -> bool:
+    if not _secure_https(url):
+        return False
+    parsed = urlsplit(url)
+    return (parsed.hostname in {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+            and re.fullmatch(r"/github-production-release-asset(?:-[A-Za-z0-9]+)?/[A-Za-z0-9/_.-]+", parsed.path) is not None
+            and not any(part in {".", ".."} for part in parsed.path.split("/")))
+
+
+def _validate_release(release: ReleaseInfo) -> ReleaseInfo:
+    if not re.fullmatch(r"[vV]?\d+\.\d+\.\d+", release.tag_name) or release.version != release.tag_name.lstrip("vV"):
+        raise ValueError("Invalid release version")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,180}", release.zip_name) or not re.search(r"-win64(?:-[a-z]{2}-[a-z]{2})?\.zip$", release.zip_name, re.I):
+        raise ValueError("Invalid release archive name")
+    if release.fixture_api_url is not None:
+        if not all(_fixture_asset_allowed(url, release.fixture_api_url) for url in (release.zip_url, release.sha256_url)):
+            raise ValueError("Fixture assets outside the explicit local source")
+        return release
+    repo = _trusted_repo(release.trusted_repo)
+    checksum = urlsplit(release.sha256_url).path.rsplit("/", 1)[-1]
+    if (not _is_asset_url(release.zip_url, repo, release.tag_name, release.zip_name)
+            or checksum.lower() not in {"sha256sums.txt", "sha256sums", release.zip_name.lower() + ".sha256"}
+            or not _is_asset_url(release.sha256_url, repo, release.tag_name, checksum)):
+        raise ValueError("Update assets outside the trusted GitHub release")
+    return replace(release, html_url=f"https://github.com/{repo}/releases/tag/{release.tag_name}")
+
+
+def _release_source(repo: str | None, release_api_url: str | None) -> tuple[str, str, str | None]:
+    trusted = _trusted_repo(repo)
+    official = f"https://api.github.com/repos/{trusted}/releases/latest"
+    if release_api_url is None or release_api_url == official:
+        return trusted, official, None
+    _fixture_origin(release_api_url)
+    _LOGGER.warning("Using an explicitly selected local updater test fixture, not a trusted GitHub release")
+    return trusted, release_api_url, release_api_url
+
+
+class _BoundedRedirect(HTTPRedirectHandler):
+    max_redirections = 3
+    max_repeats = 1
+
+    def __init__(self, allowed):
+        self.allowed = allowed
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not self.allowed(newurl):
+            raise ValueError("Untrusted update redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _copy_bounded(source, sink, limit: int, expected: int | None, deadline: float) -> None:
+    if expected is not None and not 0 <= expected <= limit:
+        raise ValueError("Update resource exceeds size limit")
+    copied = 0
+    while True:
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Update resource deadline exceeded")
+        chunk = source.read(min(65536, limit - copied + 1))
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Update resource deadline exceeded")
+        if not chunk:
+            break
+        copied += len(chunk)
+        if copied > limit or (expected is not None and copied > expected):
+            raise ValueError("Update resource exceeds size limit")
+        sink.write(chunk)
+    if expected is not None and copied != expected:
+        raise ValueError("Truncated update resource")
+
+
+def _http_get_with_headers(
+    url: str, *, accept: str = "application/octet-stream", timeout: float = 30.0,
+    headers: dict[str, str] | None = None, limit: int = _METADATA_LIMIT,
+    fixture_api_url: str | None = None, asset: bool = False, sink=None,
+) -> tuple[int, dict[str, str], bytes]:
+    from io import BytesIO
+    output = sink if sink is not None else BytesIO()
+    deadline = time.monotonic() + timeout
+    parsed = urlsplit(url)
+    if fixture_api_url is not None:
+        if not _fixture_asset_allowed(url, fixture_api_url):
+            raise ValueError("Fixture URL outside explicit source")
+        redirect_allowed = lambda candidate: _fixture_asset_allowed(candidate, fixture_api_url) and urlsplit(candidate).scheme == "http"
+    else:
+        if not _secure_https(url) or parsed.hostname != ("github.com" if asset else "api.github.com"):
+            raise ValueError("Untrusted update URL")
+        redirect_allowed = _is_cdn_url if asset else lambda candidate: False
     if parsed.scheme == "file":
-        from urllib.request import url2pathname
-        return 200, {}, Path(url2pathname(parsed.path)).read_bytes()
-    if parsed.scheme not in {"https", "http"}:
-        raise ValueError(f"Unsupported URL scheme: {parsed.scheme!r}")
+        path = _local_fixture_path(url)
+        with path.open("rb") as stream:
+            _copy_bounded(stream, output, limit, path.stat().st_size, deadline)
+        return 200, {}, output.getvalue() if sink is None else b""
     req_headers = {"Accept": accept, "User-Agent": _USER_AGENT}
     if headers:
         req_headers.update(headers)
     req = Request(url, headers=req_headers)
-    opener = build_opener(ProxyHandler({})) if parsed.hostname in {"127.0.0.1", "localhost"} else build_opener()
+    handlers = [_BoundedRedirect(redirect_allowed)]
+    if fixture_api_url is not None:
+        handlers.append(ProxyHandler({}))
+    opener = build_opener(*handlers)
     try:
         with opener.open(req, timeout=timeout) as resp:
             resp_headers = {k.lower(): v for k, v in resp.headers.items()}
-            return int(resp.status), resp_headers, resp.read()
+            expected = int(resp_headers["content-length"]) if "content-length" in resp_headers else None
+            _copy_bounded(resp, output, limit, expected, deadline)
+            return int(resp.status), resp_headers, output.getvalue() if sink is None else b""
     except HTTPError as exc:
-        if exc.code == 304:
+        if exc.code == 304 and not asset:
             resp_headers = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
             return 304, resp_headers, b""
-        raise RuntimeError(f"Failed to fetch {url}: HTTP {exc.code}") from exc
+        raise RuntimeError(f"Failed to fetch update resource: HTTP {exc.code}") from exc
     except (URLError, OSError, TimeoutError) as exc:
-        raise RuntimeError(f"Failed to fetch {url}: {exc}") from exc
+        raise RuntimeError(f"Failed to fetch update resource: {exc}") from exc
 
 
-def _http_get_bytes(url: str, *, accept: str = "application/octet-stream", timeout: float = 30.0) -> bytes:
-    _, _, body = _http_get_with_headers(url, accept=accept, timeout=timeout)
+def _http_get_bytes(url: str, **kwargs) -> bytes:
+    _, _, body = _http_get_with_headers(url, **kwargs)
     return body
 
 
@@ -381,16 +532,16 @@ def fetch_latest_release(
     install_dir: Path | None = None,
 ) -> ReleaseInfo:
     """Query GitHub Releases API (or a custom release JSON URL) for the latest release."""
-    target_repo = (repo or os.environ.get("GEMINI_MCP_GITHUB_REPO") or DEFAULT_GITHUB_REPO).strip()
-    url = release_api_url or f"https://api.github.com/repos/{target_repo}/releases/latest"
-    raw = _http_get_bytes(url, accept="application/vnd.github+json", timeout=timeout)
+    target_repo, url, fixture = _release_source(repo, release_api_url)
+    raw = _http_get_bytes(url, accept="application/vnd.github+json", timeout=timeout, fixture_api_url=fixture)
     data = json.loads(raw.decode("utf-8"))
-    return _parse_release_payload(
+    release = _parse_release_payload(
         data,
         preferred_locale=preferred_locale,
         user_data_dir=user_data_dir,
         install_dir=install_dir,
     )
+    return _validate_release(replace(release, trusted_repo=target_repo, fixture_api_url=fixture))
 
 
 def _load_update_state(state_path: Path) -> dict:
@@ -424,8 +575,7 @@ def check_release_with_etag(
     """Check GitHub Releases using persisted ETag/If-None-Match (304 avoids quota burn)."""
     resolved_state_path = (state_path or default_update_state_path()).resolve()
     cached = _load_update_state(resolved_state_path)
-    target_repo = (repo or os.environ.get("GEMINI_MCP_GITHUB_REPO") or DEFAULT_GITHUB_REPO).strip()
-    url = release_api_url or f"https://api.github.com/repos/{target_repo}/releases/latest"
+    target_repo, url, fixture = _release_source(repo, release_api_url)
     active_locale = resolve_active_locale(
         preferred_locale=preferred_locale,
         user_data_dir=user_data_dir or resolved_state_path.parent,
@@ -438,14 +588,20 @@ def check_release_with_etag(
         isinstance(etag, str)
         and etag.strip()
         and str(cached.get("locale", "")).lower() == active_locale.lower()
+        and cached.get("release_source") == url
     ):
         req_headers["If-None-Match"] = etag.strip()
 
     status, resp_headers, body = _http_get_with_headers(
-        url, accept="application/vnd.github+json", timeout=timeout, headers=req_headers
+        url, accept="application/vnd.github+json", timeout=timeout, headers=req_headers, fixture_api_url=fixture
     )
     now_ts = int(time.time())
     if status == 304:
+        if not req_headers:
+            raise ValueError("Unexpected update cache response")
+        _validate_release(ReleaseInfo(str(cached.get("latest_version", "")), str(cached.get("tag_name", "")),
+                        str(cached.get("zip_url", "")), str(cached.get("zip_name", "")), str(cached.get("sha256_url", "")),
+                        trusted_repo=target_repo, fixture_api_url=fixture))
         cached["last_checked_at"] = now_ts
         latest_ver = cached.get("latest_version")
         cached["update_available"] = bool(latest_ver and is_newer_version(str(latest_ver), local_version))
@@ -459,10 +615,12 @@ def check_release_with_etag(
         user_data_dir=user_data_dir or resolved_state_path.parent,
         install_dir=install_dir,
     )
-    new_etag = resp_headers.get("etag") or etag or ""
+    release = _validate_release(replace(release, trusted_repo=target_repo, fixture_api_url=fixture))
+    new_etag = resp_headers.get("etag") or req_headers.get("If-None-Match") or ""
     update_available = is_newer_version(release.version, local_version)
     state = {
         "etag": new_etag,
+        "release_source": url,
         "locale": active_locale,
         "last_checked_at": now_ts,
         "latest_version": release.version,
@@ -659,7 +817,7 @@ def _assert_lexical_update_path(path: Path) -> Path:
 
 
 def _safe_zip_components(raw: str) -> list[str]:
-    if "\\" in raw or raw.startswith("/") or not raw:
+    if "\\" in raw or raw.startswith("/") or not raw or len(raw) > 220:
         raise ValueError("Unsafe archive entry name")
     parts = raw.removesuffix("/").split("/")
     for part in parts:
@@ -675,9 +833,28 @@ def _extract_release_zip(zip_path: Path, dest_dir: Path) -> Path:
     dest = _assert_lexical_update_path(dest_dir)
     names = {}
     explicit = set()
+    # ZipFile builds its complete central-directory object graph on open.
+    # Bound the advertised count and directory bytes first, including ZIP64.
+    # These helpers are from the pinned Python 3.13 stdlib used by the updater.
+    with zip_path.open("rb") as raw_archive:
+        end = zipfile._EndRecData(raw_archive)
+        if (end is None or not 0 < end[zipfile._ECD_ENTRIES_TOTAL] <= _ENTRY_LIMIT
+                or not 0 < end[zipfile._ECD_SIZE] <= 16 * 1024 * 1024):
+            raise ValueError("Update archive directory limit exceeded")
     with zipfile.ZipFile(zip_path, "r") as zf:
-        for info in zf.infolist():
+        infos = zf.infolist()
+        if not 0 < len(infos) <= _ENTRY_LIMIT:
+            raise ValueError("Update archive entry limit exceeded")
+        total = 0
+        for info in infos:
+            total += info.file_size
+            if (info.file_size > _ZIP_LIMIT or total > _EXPANDED_LIMIT
+                    or (info.is_dir() and info.file_size != 0)
+                    or (info.file_size > _RATIO_MIN_SIZE and (info.compress_size <= 0 or info.file_size > _RATIO_LIMIT * info.compress_size))):
+                raise ValueError("Update archive size limit exceeded")
             raw = info.filename
+            if info.orig_filename != raw:
+                raise ValueError("Unsafe archive entry name")
             parts = _safe_zip_components(raw)
             full = "/".join(parts)
             key = full.casefold()
@@ -697,7 +874,14 @@ def _extract_release_zip(zip_path: Path, dest_dir: Path) -> Path:
                 previous = names.setdefault(current.casefold(), value)
                 if previous != value:
                     raise ValueError("Conflicting archive entry name or type")
-        zf.extractall(dest)
+        for info in infos:
+            target = dest.joinpath(*_safe_zip_components(info.filename))
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info) as source, target.open("xb") as output:
+                _copy_bounded(source, output, min(_ZIP_LIMIT, info.file_size), info.file_size, time.monotonic() + 300)
 
     entries = list(dest.iterdir())
     return entries[0] if len(entries) == 1 and entries[0].is_dir() else dest
@@ -708,6 +892,7 @@ def download_and_stage_release(release: ReleaseInfo, *, staging_root: Path | Non
 
     Returns (staging_dir, extracted_payload_dir). Cleans up staging_dir on any error.
     """
+    release = _validate_release(release)
     base = staging_root or Path(tempfile.gettempdir())
     staging_dir = _assert_lexical_update_path(base / f"gcu-update-{release.version}-{secrets.token_hex(6)}")
     if len(_safe_zip_components(release.zip_name)) != 1:
@@ -715,11 +900,11 @@ def download_and_stage_release(release: ReleaseInfo, *, staging_root: Path | Non
     staging_dir.mkdir(parents=True, exist_ok=True)
     try:
         zip_path = staging_dir / release.zip_name
-        sha_text = _http_get_bytes(release.sha256_url, accept="text/plain", timeout=15).decode("utf-8")
+        sha_text = _http_get_bytes(release.sha256_url, accept="text/plain", timeout=15, limit=_CHECKSUM_LIMIT, fixture_api_url=release.fixture_api_url, asset=True).decode("utf-8-sig")
         expected_sha = parse_sha256_text(sha_text, release.zip_name)
 
-        zip_bytes = _http_get_bytes(release.zip_url, timeout=120)
-        zip_path.write_bytes(zip_bytes)
+        with zip_path.open("xb") as output:
+            _http_get_with_headers(release.zip_url, timeout=120, limit=_ZIP_LIMIT, fixture_api_url=release.fixture_api_url, asset=True, sink=output)
 
         if not verify_file_sha256(zip_path, expected_sha):
             raise ValueError(f"SHA256 verification failed for {release.zip_name}.")

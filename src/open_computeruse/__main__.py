@@ -340,7 +340,7 @@ def main() -> int:
     parser.add_argument("--access-mode", choices=("safe", "full"),
                         default=default_access_mode())
     parser.add_argument("--full-access-settings", type=Path)
-    parser.add_argument("--repo", help="GitHub repository (owner/repo) for release checks.")
+    parser.add_argument("--repo", help="Explicitly trust a GitHub repository (owner/repo) for release checks and updates.")
     parser.add_argument("--release-url", help=argparse.SUPPRESS)
     parser.add_argument("--install-dir", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--restart-exe", help=argparse.SUPPRESS)
