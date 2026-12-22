@@ -240,10 +240,13 @@ class FullAccessTokenStore:
         except Exception:
             _logger.debug("Audit callback failed for %s", event)
 
-    def _read_secrets(self) -> dict[str, str | None]:
-        raw: bytes | None = None
+    def _require_file_storage(self):
         if self._native_storage or (_native_keychain_enabled() and any(path.exists() for path in (self._binding_path, self._pending_path))):
             raise TokenStorageError()  # native paths never fall back to a file
+
+    def _read_secrets(self) -> dict[str, str | None]:
+        raw: bytes | None = None
+        self._require_file_storage()
         if raw is None and self.secrets_path.is_file():
             blob = self.secrets_path.read_bytes()
             if blob:
@@ -264,8 +267,7 @@ class FullAccessTokenStore:
             {scope: tokens.get(scope) for scope in VALID_TOKEN_SCOPES},
             ensure_ascii=False, separators=(",", ":"),
         ).encode("utf-8")
-        if self._native_storage or (_native_keychain_enabled() and any(path.exists() for path in (self._binding_path, self._pending_path))):
-            raise TokenStorageError()  # native writes require the bound transaction
+        self._require_file_storage()
         protected = _protect_secret_bytes(payload)
         _atomic_write_bytes(self.secrets_path, protected)
         self._secrets_stamp = self._file_fingerprint(self.secrets_path)
@@ -661,7 +663,7 @@ class FullAccessTokenStore:
                     self._load_keychain_tokens()
                 else:
                     if self._missing_file(self.meta_path) and self._missing_file(self.secrets_path):
-                        self._tokens = {scope: None for scope in VALID_TOKEN_SCOPES}
+                        self._tokens = self._read_secrets()
                     else:
                         try:
                             _, self._tokens = self._strict_file_pair(include_tokens=True)
@@ -683,6 +685,7 @@ class FullAccessTokenStore:
     def _strict_file_pair(self, *, include_tokens=False):
         """Validate the actual durable pair, before the lenient reload can normalize it."""
         try:
+            self._require_file_storage()
             meta = json.loads(self.meta_path.read_text(encoding="utf-8"))
             blob = self.secrets_path.read_bytes()
             tokens = json.loads(_unprotect_secret_bytes(blob).decode("utf-8"))
@@ -754,6 +757,7 @@ class FullAccessTokenStore:
                 if targets:
                     self._keychain_transaction("issue", targets, now)
                 return {scope: tok for scope, tok in self._tokens.items() if tok}
+            self._require_file_storage()
             first_issue = self._missing_file(self.meta_path) and self._missing_file(self.secrets_path)
             if not first_issue:
                 durable = self._strict_file_pair()

@@ -155,6 +155,32 @@ s.set_remote_switch(False)
                     with self.assertRaises(OSError): getattr(store, op)("both")
                 self.assertFalse(store.secrets_path.exists())
 
+    def test_native_binding_or_pending_never_falls_back_to_file_pair(self):
+        from unittest.mock import patch
+        from open_computeruse.full_access_tokens import KEYCHAIN_BINDING_FILENAME, KEYCHAIN_PENDING_FILENAME
+        module = "open_computeruse.full_access_tokens."
+        for marker in (KEYCHAIN_BINDING_FILENAME, KEYCHAIN_PENDING_FILENAME):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as directory:
+                folder = Path(directory)
+                with patch(module + "_native_keychain_enabled", return_value=False):
+                    original = FullAccessTokenStore(folder, use_os_keychain=False)
+                    original.ensure_tokens(); original.set_remote_switch(True)
+                    creds = original.secrets_path.read_bytes()
+                    metadata = original.meta_path.read_bytes()
+                (folder / marker).write_text("{}", encoding="utf-8")
+                with patch(module + "_native_keychain_enabled", return_value=True), \
+                     patch(module + "_unprotect_secret_bytes", side_effect=AssertionError("file decryption forbidden")) as decrypt, \
+                     patch(module + "_macos_keychain_read", side_effect=AssertionError("real Keychain forbidden")), \
+                     patch(module + "_macos_keychain_write", side_effect=AssertionError("real Keychain forbidden")):
+                    store = FullAccessTokenStore(folder, use_os_keychain=False)
+                    self.assertIsNone(store.get_token("local_http"))
+                    self.assertIsNone(store.get_token("public_tunnel"))
+                    self.assertFalse(store.status()["remote_allowed"])
+                    with self.assertRaises(TokenStorageError): store.ensure_tokens()
+                    decrypt.assert_not_called()
+                    self.assertEqual(original.secrets_path.read_bytes(), creds)
+                    self.assertEqual(original.meta_path.read_bytes(), metadata)
+
     def test_initial_store_identity_is_distinct(self):
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
             left = FullAccessTokenStore(Path(a), use_os_keychain=False)
