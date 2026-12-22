@@ -266,6 +266,7 @@ namespace OpenComputerUseDesktop
         private bool tokenStatusKnown;
         private bool tokenStatusMode;
         private string tokenRemoteGeneration;
+        private bool tokenRemoteAllowed;
         private readonly DispatcherTimer oauthCountdownTimer;
         private readonly TextBlock tailscaleTitle;
         private readonly TextBlock tailscaleStatus;
@@ -4538,6 +4539,7 @@ namespace OpenComputerUseDesktop
                 RenderScopedTokenRow(snap.LocalHttp, localTokenBadge, localTokenBadgeText, localTokenPreview, localTokenAudit);
                 RenderScopedTokenRow(snap.PublicTunnel, tunnelTokenBadge, tunnelTokenBadgeText, tunnelTokenPreview, tunnelTokenAudit);
                 tokenRemoteGeneration = snap.RemoteGeneration;
+                tokenRemoteAllowed = snap.RemoteAllowed;
                 tokenStatusLastApplied = observed; tokenStatusKnown = true;
             }
             finally
@@ -4585,6 +4587,7 @@ namespace OpenComputerUseDesktop
             double hours = SelectedAutoCloseHours();
             var generation = tokenStatusRefresh.Generation;
             var remoteGeneration = tokenRemoteGeneration;
+            var remoteAllowed = tokenRemoteAllowed;
             if (enable)
             {
                 var ans = MessageBox.Show(
@@ -4604,19 +4607,13 @@ namespace OpenComputerUseDesktop
             try
             {
                 if (closing || !FullAccess || tokenStatusRefresh.Generation != generation ||
-                    (!explicitClose && (!TokenStatusFresh() || !String.Equals(remoteGeneration, tokenRemoteGeneration, StringComparison.Ordinal))))
+                    (enable && (!TokenStatusFresh() || remoteAllowed != tokenRemoteAllowed || !String.Equals(remoteGeneration, tokenRemoteGeneration, StringComparison.Ordinal))))
                 {
-                    RenderUnknownTokens(); RefreshFullAccessTokensUi(false); return;
-                }
-                if (enable)
-                {
-                    var current = FullAccessTokenClient.EnsureAndLoadStatus(false);
-                    if (!TokenStatusFresh() || !String.Equals(remoteGeneration, current.RemoteGeneration, StringComparison.Ordinal))
-                    { RenderUnknownTokens(); RefreshFullAccessTokensUi(false); return; }
+                    RenderUnknownTokens(); RefreshFullAccessTokensUi(false); ShowRemoteFeedback(I18n.T("tokens.status_unknown"), SemanticTone.Warn); return;
                 }
                 if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
                 var observed = Stopwatch.GetTimestamp();
-                var snap = FullAccessTokenClient.SetRemoteSwitch(enable, hours, enable && hours == 0);
+                var snap = FullAccessTokenClient.SetRemoteSwitchCas(enable, hours, enable && hours == 0, remoteGeneration, remoteAllowed);
                 ApplyTokensSnapshot(snap, observed);
                 ShowRemoteFeedback(enable ? (hours == 0 ? I18n.T("tokens.remote_permanent_status") : I18n.F("tokens.remote_enabled_msg", hours.ToString("0.#"))) : I18n.T("tokens.remote_disabled_msg"),
                     enable ? (hours == 0 ? SemanticTone.Warn : SemanticTone.Ok) : SemanticTone.Neutral);

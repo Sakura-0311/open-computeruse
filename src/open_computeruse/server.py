@@ -47,7 +47,7 @@ MCP_DUPLICATE_ID_WAIT_SECONDS = 30.0
 """Idle lifetime (15 minutes) for both stateful MCP pools, independent of task authorization."""
 from .gemini_compat import google_compatibility, is_google_client
 from .full_access import FullAccess
-from .full_access_tokens import TokenStorageError
+from .full_access_tokens import RemoteSwitchConflict, TokenStorageError
 from .full_access_files import TEXT_BYTES
 from .custom_domain import (
     load_custom_domain_config,
@@ -4141,12 +4141,20 @@ def create_app(
             if req_scope not in {"local_http", "public_tunnel", "both"}:
                 return 400, {"ok": False, "error": "invalid_scope"}
             return 200, {"ok": True, "full_access_tokens": full_access_tokens.revoke(req_scope)}
-        if action == "remote-switch":
+        if action in {"remote-switch", "remote-switch-cas"}:
             try:
+                expectation = {}
+                if action == "remote-switch-cas" and body.get("enabled") is True:
+                    if "expected_generation" not in body or "expected_allowed" not in body:
+                        raise ValueError("missing_remote_expectation")
+                    expectation = {"expected_generation": body["expected_generation"],
+                                   "expected_allowed": body["expected_allowed"]}
                 snapshot = full_access_tokens.set_remote_switch(
                     body.get("enabled", False), auto_close_hours=body.get("auto_close_hours"),
-                    confirm_permanent=body.get("confirm_permanent") is True,
+                    confirm_permanent=body.get("confirm_permanent") is True, **expectation,
                 )
+            except RemoteSwitchConflict:
+                return 409, {"ok": False, "error": "remote_switch_changed"}
             except (ValueError, TypeError, OverflowError):
                 return 400, {"ok": False, "error": "invalid_remote_switch_or_permanent_confirmation"}
             return 200, {"ok": True, "full_access_tokens": snapshot}

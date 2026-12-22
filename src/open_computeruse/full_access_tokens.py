@@ -65,6 +65,13 @@ def _unprotect_secret_bytes(blob: bytes) -> bytes:
     return blob
 
 
+class RemoteSwitchConflict(ValueError):
+    """The confirmed remote switch state no longer matches the durable state."""
+
+
+_NO_REMOTE_EXPECTATION = object()
+
+
 class TokenStorageError(RuntimeError):
     """Stable nonsecret administration error. No operation can report success."""
     code = "token_storage_unavailable"
@@ -751,12 +758,38 @@ class FullAccessTokenStore:
             return self.status(now=now)
 
     def set_remote_switch(self, enabled: bool, *, auto_close_hours: float | None = None,
-                          confirm_permanent: bool = False) -> dict[str, Any]:
+                          confirm_permanent: bool = False,
+                          expected_generation: Any = _NO_REMOTE_EXPECTATION,
+                          expected_allowed: Any = _NO_REMOTE_EXPECTATION) -> dict[str, Any]:
         with self._lock, self._disk_lock():
             self._refresh_meta()
             if type(enabled) is not bool:
                 raise ValueError("invalid_enabled")
             now = self._clock()
+            # New clients opt in using a separate admin action, so an old service
+            # cannot silently ignore the precondition. A close never depends on CAS.
+            if enabled and (expected_generation is not _NO_REMOTE_EXPECTATION or
+                            expected_allowed is not _NO_REMOTE_EXPECTATION):
+                if (type(expected_allowed) is not bool or
+                        not (expected_generation is None or isinstance(expected_generation, str)
+                             and re.fullmatch(r"[0-9a-f]{32}", expected_generation))):
+                    raise ValueError("invalid_remote_expectation")
+                # _read_meta is intentionally lenient for legacy callers. A CAS
+                # must not mistake corrupt/missing storage for an initial null epoch.
+                try:
+                    raw_meta = json.loads(self.meta_path.read_text(encoding="utf-8"))
+                    if (not isinstance(raw_meta, dict) or type(raw_meta.get("schema_version")) is not int
+                            or raw_meta["schema_version"] != 1
+                            or type(raw_meta.get("remote_enabled")) is not bool
+                            or raw_meta.get("remote_generation") != expected_generation):
+                        raise RemoteSwitchConflict("remote_switch_changed")
+                except (OSError, json.JSONDecodeError, UnicodeError) as exc:
+                    raise RemoteSwitchConflict("remote_switch_changed") from exc
+                self.reload()  # force the persisted generation, not just a cached fingerprint
+                current_allowed, _ = self.is_remote_allowed(now=now)
+                if (self._meta.get("remote_generation") != expected_generation or
+                        current_allowed is not expected_allowed):
+                    raise RemoteSwitchConflict("remote_switch_changed")
             raw = self._meta.get("auto_close_hours", DEFAULT_AUTO_CLOSE_HOURS) if auto_close_hours is None else auto_close_hours
             if isinstance(raw, bool):
                 raise ValueError("invalid_auto_close_hours")

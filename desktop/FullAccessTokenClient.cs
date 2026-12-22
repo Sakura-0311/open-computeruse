@@ -324,13 +324,31 @@ namespace OpenComputerUseDesktop
 
         internal static FullAccessTokensSnapshot SetRemoteSwitch(bool enabled, double autoCloseHours, bool confirmPermanent = false)
         {
+            return ChangeRemoteSwitch(enabled, autoCloseHours, confirmPermanent, false, null, false);
+        }
+
+        internal static FullAccessTokensSnapshot SetRemoteSwitchCas(bool enabled, double autoCloseHours, bool confirmPermanent,
+            string expectedGeneration, bool expectedAllowed)
+        {
+            return ChangeRemoteSwitch(enabled, autoCloseHours, confirmPermanent, enabled, expectedGeneration, expectedAllowed);
+        }
+
+        private static FullAccessTokensSnapshot ChangeRemoteSwitch(bool enabled, double autoCloseHours, bool confirmPermanent,
+            bool compare, string expectedGeneration, bool expectedAllowed)
+        {
             if (double.IsNaN(autoCloseHours) || double.IsInfinity(autoCloseHours) || autoCloseHours < 0 || autoCloseHours > 720)
                 throw new ArgumentOutOfRangeException("autoCloseHours");
             bool permanent = autoCloseHours == 0;
             if (enabled && permanent && !confirmPermanent)
                 throw new InvalidOperationException("Permanent remote access requires explicit confirmation.");
-            string body = new JavaScriptSerializer().Serialize(new { enabled = enabled, auto_close_hours = autoCloseHours, confirm_permanent = confirmPermanent });
-            var adminResp = TryAdminPost("/_hub/admin/tokens/remote-switch", body, true);
+            if (compare && !ValidRemoteGeneration(expectedGeneration)) throw new InvalidDataException();
+            var fields = new Dictionary<string, object> { { "enabled", enabled }, { "auto_close_hours", autoCloseHours },
+                { "confirm_permanent", confirmPermanent } };
+            if (compare) { fields["expected_generation"] = expectedGeneration; fields["expected_allowed"] = expectedAllowed; }
+            string body = new JavaScriptSerializer().Serialize(fields);
+            // A legacy server returns 404 for the new action. Never retry an old
+            // endpoint without its precondition; refusal before send may use locked offline CAS.
+            var adminResp = TryAdminPost(compare ? "/_hub/admin/tokens/remote-switch-cas" : "/_hub/admin/tokens/remote-switch", body, true);
             if (adminResp != null)
             {
                 var snap = ParseSnapshotFromApi(adminResp);
@@ -339,8 +357,15 @@ namespace OpenComputerUseDesktop
             }
             using (AcquireMetaLock())
             {
-                var secrets = ReadSecretsOffline();
-                var meta = ReadMetaOffline();
+                var secrets = ReadSecretsOffline(strict: compare);
+                var meta = ReadMetaOffline(strict: compare);
+                if (compare)
+                {
+                    ValidateReadSnapshot(meta, secrets);
+                    var current = ParseSnapshot(meta, secrets);
+                    if (!String.Equals(current.RemoteGeneration, expectedGeneration, StringComparison.Ordinal) ||
+                        current.RemoteAllowed != expectedAllowed) throw new InvalidOperationException("remote_switch_changed");
+                }
                 double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 meta["auto_close_hours"] = autoCloseHours;
                 meta["remote_enabled"] = enabled;
@@ -423,6 +448,19 @@ namespace OpenComputerUseDesktop
             catch (Exception) { return null; }
         }
 
+        private static bool ValidRemoteGeneration(string generation)
+        {
+            return generation == null || System.Text.RegularExpressions.Regex.IsMatch(generation, @"\A[0-9a-f]{32}\z");
+        }
+
+        private static double StrictNumber(object raw)
+        {
+            if (!(raw is int || raw is long || raw is double || raw is decimal || raw is float)) throw new InvalidDataException();
+            var value = Convert.ToDouble(raw);
+            if (Double.IsNaN(value) || Double.IsInfinity(value)) throw new InvalidDataException();
+            return value;
+        }
+
         private static void ValidateReadSnapshot(Dictionary<string, object> meta, Dictionary<string, string> secrets)
         {
             object raw;
@@ -437,18 +475,25 @@ namespace OpenComputerUseDesktop
                 if (item == null || !item.TryGetValue("active", out active) || !(active is bool) ||
                     (bool)active != !String.IsNullOrEmpty(secrets[scope])) throw new InvalidDataException();
             }
-            var snapshot = ParseSnapshot(meta, secrets);
-            if (Double.IsNaN(snapshot.AutoCloseHours) || Double.IsInfinity(snapshot.AutoCloseHours) ||
-                snapshot.AutoCloseHours < 0 || snapshot.AutoCloseHours > 720) throw new InvalidDataException();
-            if (Equals(meta["remote_enabled"], true) && !snapshot.RemoteEnabled &&
-                !String.Equals(snapshot.RemoteReason, "remote_access_expired", StringComparison.Ordinal))
-                throw new InvalidDataException();
-            if (meta.TryGetValue("remote_expires_at", out raw) && raw != null)
+            if (!meta.TryGetValue("auto_close_hours", out raw)) throw new InvalidDataException();
+            double hours = StrictNumber(raw);
+            if (hours < 0 || hours > 720) throw new InvalidDataException();
+            object generation, mode, confirmed, expiry;
+            meta.TryGetValue("remote_generation", out generation);
+            meta.TryGetValue("remote_auto_close_mode", out mode);
+            meta.TryGetValue("remote_permanent_confirmed", out confirmed);
+            meta.TryGetValue("remote_expires_at", out expiry);
+            if (generation != null && (!(generation is string) || !ValidRemoteGeneration((string)generation))) throw new InvalidDataException();
+            double? expires = expiry == null ? (double?)null : StrictNumber(expiry);
+            if (expires.HasValue && (expires.Value < 0 || expires.Value > 253402300799d ||
+                expires.Value - DateTimeOffset.UtcNow.ToUnixTimeSeconds() > 720 * 3600 + 60)) throw new InvalidDataException();
+            if (Equals(meta["remote_enabled"], true))
             {
-                double expires = Convert.ToDouble(raw);
-                if (Double.IsNaN(expires) || Double.IsInfinity(expires) || expires < 0 || expires > 253402300799d)
-                    throw new InvalidDataException();
+                if (generation == null || !(hours == 0 && Equals(mode, "permanent") && Equals(confirmed, true) && !expires.HasValue ||
+                    hours > 0 && Equals(mode, "timed") && expires.HasValue)) throw new InvalidDataException();
             }
+            // Parse validates optional audit fields and the exact display predicate as well.
+            ParseSnapshot(meta, secrets);
         }
 
         private static FullAccessTokensSnapshot ParseSnapshot(Dictionary<string, object> meta, Dictionary<string, string> secrets)
@@ -469,7 +514,8 @@ namespace OpenComputerUseDesktop
                 meta.TryGetValue("remote_permanent_confirmed", out confirmed) && Equals(confirmed, true);
             if (snap.RemoteEnabled && snap.RemotePermanent)
                 snap.RemoteAllowed = true;
-            else if (snap.RemoteEnabled && snap.AutoCloseHours > 0 && expiresAt.HasValue && now < expiresAt.Value)
+            else if (snap.RemoteEnabled && snap.AutoCloseHours > 0 && meta.TryGetValue("remote_auto_close_mode", out mode) &&
+                Equals(mode, "timed") && expiresAt.HasValue && now < expiresAt.Value && expiresAt.Value - now <= Int32.MaxValue)
             {
                 snap.RemoteAllowed = true;
                 snap.RemoteRemainingSeconds = (int)Math.Max(0, expiresAt.Value - now);
@@ -496,7 +542,7 @@ namespace OpenComputerUseDesktop
             if (sm.TryGetValue("preview", out v) && v is string) info.Preview = (string)v;
             if (sm.TryGetValue("last_used_at", out v) && v != null)
             {
-                double stamp = Convert.ToDouble(v);
+                double stamp = StrictNumber(v);
                 if (Double.IsNaN(stamp) || Double.IsInfinity(stamp) || stamp < -62135596800d || stamp > 253402300799d)
                     throw new InvalidDataException();
                 info.LastUsedAt = stamp;
