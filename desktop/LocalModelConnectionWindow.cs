@@ -115,11 +115,11 @@ namespace OpenComputerUseDesktop
             acpKindLabel = AddField(panel, T("acp_vendor"), acpKind);
             acpExecutableLabel = AddField(panel, T("acp_executable"), acpExecutable);
             acpBrowse = Button(T("acp_browse")); DesignSystem.StyleAction(acpBrowse);
-            acpBrowse.Click += delegate { var picker = new Microsoft.Win32.OpenFileDialog { Filter = "ACP (*.exe;*.js;*.mjs;*.cjs)|*.exe;*.js;*.mjs;*.cjs", CheckFileExists = true, Multiselect = false }; if (picker.ShowDialog(this) == true) acpExecutable.Text = picker.FileName; };
+            acpBrowse.Click += delegate { CancelAcpDiscovery(false); RefreshAcpPathStatus(); var picker = new Microsoft.Win32.OpenFileDialog { Filter = "ACP (*.exe;*.js;*.mjs;*.cjs)|*.exe;*.js;*.mjs;*.cjs", CheckFileExists = true, Multiselect = false }; if (picker.ShowDialog(this) == true) acpExecutable.Text = picker.FileName; };
             panel.Children.Add(acpBrowse);
             acpNodeLabel = AddField(panel, T("acp_node"), acpNode);
             acpNodeBrowse = Button(T("acp_browse_node")); DesignSystem.StyleAction(acpNodeBrowse);
-            acpNodeBrowse.Click += delegate { var picker = new Microsoft.Win32.OpenFileDialog { Filter = "node.exe|node.exe", CheckFileExists = true, Multiselect = false }; if (picker.ShowDialog(this) == true) acpNode.Text = picker.FileName; };
+            acpNodeBrowse.Click += delegate { CancelAcpDiscovery(false); RefreshAcpPathStatus(); var picker = new Microsoft.Win32.OpenFileDialog { Filter = "node.exe|node.exe", CheckFileExists = true, Multiselect = false }; if (picker.ShowDialog(this) == true) acpNode.Text = picker.FileName; };
             panel.Children.Add(acpNodeBrowse);
             acpRefresh = Button(T("acp_discover")); DesignSystem.StyleAction(acpRefresh);
             acpChoose = Button(T("acp_discover_use")); DesignSystem.StyleAction(acpChoose);
@@ -289,7 +289,7 @@ namespace OpenComputerUseDesktop
                 finally
                 {
                     modelProbe.Complete(operation); acpActionBusy = false; UpdateAcpDiscoveryControls();
-                    if (!modelProbe.IsClosed) test.IsEnabled = save.IsEnabled = remove.IsEnabled = true;
+                    if (!modelProbe.IsClosed) { test.IsEnabled = save.IsEnabled = remove.IsEnabled = true; if (provider.SelectedIndex == 7 && !AcpHasPath()) StartAcpDiscovery(); }
                 }
             };
             remove.Click += async delegate {
@@ -415,12 +415,12 @@ namespace OpenComputerUseDesktop
             acpDraftRemembered = true; acpDraftKind = acpKind.SelectedIndex; acpDraftExecutable = acpExecutable.Text; acpDraftNode = acpNode.Text;
             acpDraftLocked = acpPathLocked; acpDraftAutoFilled = acpAutoFilled;
         }
-        private void CancelAcpDiscovery()
+        private void CancelAcpDiscovery(bool clearResults = true)
         {
             ++acpDiscoveryRevision;
             var cancellation = acpDiscoveryCancellation; acpDiscoveryCancellation = null;
             if (cancellation != null) CancelScanToken(cancellation);
-            acpCandidates.Items.Clear(); acpDiscoveryStatus.Text = "";
+            if (clearResults) { acpCandidates.Items.Clear(); acpDiscoveryStatus.Text = ""; }
             UpdateAcpDiscoveryControls();
         }
         private static void CancelScanToken(CancellationTokenSource cancellation)
@@ -432,8 +432,15 @@ namespace OpenComputerUseDesktop
         private void AcpPathEdited()
         {
             if (loading || acpApplying || provider.SelectedIndex != 7) return;
-            CancelAcpDiscovery(); acpPathLocked = AcpHasPath(); acpAutoFilled = false;
-            if (acpPathLocked) acpDiscoveryStatus.Text = T("acp_discover_preserve");
+            CancelAcpDiscovery(false); acpPathLocked = AcpHasPath(); acpAutoFilled = false;
+            RefreshAcpPathStatus();
+        }
+        private void RefreshAcpPathStatus()
+        {
+            if (AcpHasPath() || acpPathLocked) acpDiscoveryStatus.Text = T("acp_discover_preserve");
+            else if (acpCandidates.Items.Count > 0) acpDiscoveryStatus.Text = T(acpCandidates.Items.Count == 1 ? "acp_discover_found" : "acp_discover_multiple");
+            else acpDiscoveryStatus.Text = "";
+            UpdateAcpDiscoveryControls();
         }
         private void UpdateAcpDiscoveryControls()
         {
