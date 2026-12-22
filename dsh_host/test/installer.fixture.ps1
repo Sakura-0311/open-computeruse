@@ -1,3 +1,4 @@
+param([Parameter(Mandatory=$true)][string]$FixtureExe)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.IO.Compression
@@ -5,7 +6,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $base=Join-Path ([IO.Path]::GetTempPath()) ('ocu-installer-qa-'+[guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($base)|Out-Null
 $fixtures=Join-Path $base 'fixtures';[IO.Directory]::CreateDirectory($fixtures)|Out-Null
-$exe=Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'Open Computer Use.exe'
+$exe=$FixtureExe
 $asset=Get-OcuAsset 'en-US';$stem=[IO.Path]::GetFileNameWithoutExtension($asset)
 $script:passed=0
 function Check($value,[string]$msg){if(!$value){throw "FAIL: $msg"};$script:passed++;Write-Output "PASS: $msg"}
@@ -39,7 +40,7 @@ try{
   Check ((Get-InstallExitCode $result)-eq $expected) "public result exit mapping: $result"
  }
  Check ((Test-FixedLocalPath $base) -and !(Test-FixedLocalPath '\\server\share\target')) 'fixed local drive only, UNC rejected without traversal'
- Check ((Get-OcuAsset 'zh-TW')-ceq 'Open-Computer-Use-v3.9.0-win64-zh-TW.zip') 'exact localized asset'
+ Check ((Get-OcuAsset 'zh-TW')-ceq 'Open-Computer-Use-v4.0.0-win64-zh-TW.zip') 'exact localized asset'
  Check (Throws {Get-OcuAsset '../evil'} 'invalid_locale') 'locale whitelist'
  foreach($locale in $script:Locales){
   $name=Get-OcuAsset $locale
@@ -49,10 +50,10 @@ try{
  }
  Assert-OfficialAsset 'SHA256SUMS.txt'
  Check $true 'official release manifest allowed'
- foreach($bad in @('Open-Computer-Use-v3.8.0-win64-en-US.zip','Open-Computer-Use-v3.9.0-win64-xx-XX.zip','Open-Computer-Use-v3.9.0-win64-en-US.zip.exe','../SHA256SUMS.txt','sha256sums.txt',($asset+[char]10))){
+ foreach($bad in @('Open-Computer-Use-v3.8.0-win64-en-US.zip','Open-Computer-Use-v3.9.0-win64-en-US.zip','Open-Computer-Use-v4.0.0-win64-xx-XX.zip','Open-Computer-Use-v4.0.0-win64-en-US.zip.exe','../SHA256SUMS.txt','sha256sums.txt',($asset+[char]10))){
   Check (Throws {Get-OfficialAsset $bad 'unused' 1} 'unsafe_redirect') 'download rejects non-allowlisted asset before network'
  }
- Assert-ReleaseUri ([uri]("https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/$asset")) $true $asset
+ Assert-ReleaseUri ([uri]("https://github.com/Sakura-0311/open-computeruse/releases/download/v4.0.0/$asset")) $true $asset
  Assert-ReleaseUri ([uri]'https://release-assets.githubusercontent.com/github-production-release-asset-2e65be/123/abc?sig=secret') $false $asset
  Check (Throws {Assert-ReleaseUri ([uri]'https://evil.test/a') $false $asset} 'unsafe_redirect') 'off-host redirect denied'
  Check (Throws {Assert-ReleaseUri ([uri]'https://user@release-assets.githubusercontent.com/github-production-release-asset-2e65be/123/abc') $false $asset} 'unsafe_redirect') 'userinfo redirect denied'

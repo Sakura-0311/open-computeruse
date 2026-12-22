@@ -1,8 +1,8 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
-$script:Version='3.9.0'
+$script:Version='4.0.0'
 $script:Locales=@('zh-CN','zh-TW','en-US','ja-JP','ko-KR','fr-FR','de-DE','it-IT','ru-RU')
-$script:Release='https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/'
+$script:Release='https://github.com/Sakura-0311/open-computeruse/releases/download/v4.0.0/'
 $script:ZipLimit=512MB
 function Stop-Install([string]$Code){throw [InvalidOperationException]::new($Code)}
 function Get-OcuAsset([string]$Locale){
@@ -62,7 +62,7 @@ function Get-OfficialAsset([string]$Asset,[string]$Destination,[long]$Limit){
  $handler.AllowAutoRedirect=$false;$handler.UseCookies=$false;$handler.UseProxy=$false;$handler.UseDefaultCredentials=$false
  $client=[Net.Http.HttpClient]::new($handler)
  $client.Timeout=[TimeSpan]::FromSeconds(180)
- $client.DefaultRequestHeaders.UserAgent.ParseAdd('OpenComputerUse-DSH-Installer/3.9.0')
+ $client.DefaultRequestHeaders.UserAgent.ParseAdd('OpenComputerUse-DSH-Installer/4.0.0')
  $cts=[Threading.CancellationTokenSource]::new();$cts.CancelAfter(180000)
  $uri=[uri]($script:Release+$Asset)
  try{
@@ -192,7 +192,7 @@ function Invoke-OcuInstall([string]$Locale,[string]$Base,[scriptblock]$Confirm,[
   if((Get-Item -LiteralPath $zip).Length-gt $script:ZipLimit -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()-cne $expected){Stop-Install 'checksum_invalid'}
   $inner=Expand-SafeZip $zip (Join-Path $stage 'extracted') $stem
   $exe=Join-Path $inner 'Open Computer Use.exe';$ver=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
-  if($ver.ProductVersion -cne '3.9.0.0' -or $ver.FileVersion -cne '3.9.0.0' -or $ver.ProductName -cne 'Open Computer Use Console'){Stop-Install 'version_invalid'}
+  if($ver.ProductVersion -cne '4.0.0.0' -or $ver.FileVersion -cne '4.0.0.0' -or $ver.ProductName -cne 'Open Computer Use Console'){Stop-Install 'version_invalid'}
   $exeHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
   # One last local confirmation after verification and before any committed
   # directory or process. Cancel removes only this temporary staging.
