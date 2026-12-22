@@ -13,6 +13,10 @@ def _check_private_stat(info) -> None:
         raise PermissionError("Unsafe private credential file; secure or rotate it before retrying")
 
 
+def _same_inode(first, second) -> bool:
+    return (first.st_dev, first.st_ino) == (second.st_dev, second.st_ino)
+
+
 def _private_named_stat(parent_fd: int, name: str):
     # Portable no-replace publication uses link+unlink. During that tiny
     # interval the complete inode has two names. Never read it while linked;
@@ -44,7 +48,7 @@ def _open_parent(path: Path) -> int:
     try:
         opened = os.fstat(fd)
         _check_private_directory(opened)
-        if (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino):
+        if not _same_inode(named, opened):
             raise PermissionError("Private credential directory changed during open")
         return fd
     except BaseException:
@@ -64,9 +68,14 @@ def read_private_bytes(path: Path, *, limit: int | None = None) -> bytes:
         with os.fdopen(os.open(path.name, flags, dir_fd=parent_fd), "rb") as stream:
             actual = os.fstat(stream.fileno())
             _check_private_stat(actual)
-            if (named.st_dev, named.st_ino) != (actual.st_dev, actual.st_ino):
+            if not _same_inode(named, actual):
                 raise PermissionError("Private credential changed during open")
-            return stream.read() if limit is None else stream.read(limit)
+            data = stream.read() if limit is None else stream.read(limit)
+            final = os.fstat(stream.fileno())
+            _check_private_stat(final)
+            if not _same_inode(actual, final) or not _same_inode(final, _private_named_stat(parent_fd, path.name)):
+                raise PermissionError("Private credential changed during read")
+            return data
     finally:
         os.close(parent_fd)
 
@@ -79,9 +88,9 @@ def write_private_bytes_posix(path: Path, data: bytes, *, replace: bool) -> None
     created = False
     try:
         try:
-            _private_named_stat(parent_fd, path.name)
+            existing = _private_named_stat(parent_fd, path.name)
         except FileNotFoundError:
-            pass
+            existing = None
         else:
             if not replace:
                 return
@@ -92,13 +101,24 @@ def write_private_bytes_posix(path: Path, data: bytes, *, replace: bool) -> None
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
+            staged = os.fstat(stream.fileno())
+            _check_private_stat(staged)
+            if not _same_inode(staged, _private_named_stat(parent_fd, pending)):
+                raise PermissionError("Private staging file changed during write")
         if replace:
+            try:
+                current = _private_named_stat(parent_fd, path.name)
+            except FileNotFoundError:
+                current = None
+            if (existing is None) != (current is None) or (
+                    existing is not None and not _same_inode(existing, current)):
+                raise PermissionError("Private destination changed during write")
             os.replace(pending, path.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
         else:
             try:
                 os.link(pending, path.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
             except FileExistsError:
-                pass
+                _private_named_stat(parent_fd, path.name)
         # File publication survives restart, and no temporary inode is left behind.
     finally:
         try:
@@ -138,6 +158,9 @@ def restrict_to_user(path: Path) -> None:
 
 def write_private_text(path: Path, text: str) -> None:
     path = Path(path)
+    if os.name != "nt":
+        write_private_bytes_posix(path, text.encode("utf-8"), replace=True)
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     os.close(fd)

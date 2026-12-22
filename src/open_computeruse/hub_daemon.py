@@ -16,21 +16,29 @@ from typing import Any
 from . import SERVER_NAME, VERSION
 from .oauth import default_user_data_dir
 from .platform_compat import LocalHubMutex, subprocess_creation_kwargs
+from .private_files import read_private_bytes, write_private_text
 
 _RUNTIME_FILENAME = "hub-runtime.json"
+
+
+def _runtime_path(path: Path) -> Path:
+    # Keep the final POSIX component intact so private-file helpers can
+    # reject unsafe storage instead of reading or replacing its referent.
+    path = path.expanduser()
+    return path.resolve() if os.name == "nt" else path.absolute()
 
 
 def default_hub_runtime_path() -> Path:
     override = os.environ.get("GEMINI_MCP_HUB_RUNTIME_PATH", "").strip()
     if override:
-        return Path(override).expanduser().resolve()
+        return _runtime_path(Path(override))
     return default_user_data_dir() / _RUNTIME_FILENAME
 
 
 def read_hub_runtime(runtime_path: Path | None = None) -> dict[str, Any] | None:
     path = runtime_path or default_hub_runtime_path()
     try:
-        raw = path.read_text(encoding="utf-8")
+        raw = read_private_bytes(path).decode("utf-8")
         data = json.loads(raw)
         if not isinstance(data, dict):
             return None
@@ -47,10 +55,8 @@ def write_hub_runtime(
     info: dict[str, Any],
     runtime_path: Path | None = None,
 ) -> Path:
-    path = (runtime_path or default_hub_runtime_path()).resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = _runtime_path(runtime_path or default_hub_runtime_path())
     payload = json.dumps(info, ensure_ascii=False, indent=2) + "\n"
-    from .private_files import write_private_text
     write_private_text(path, payload)
     return path
 
@@ -61,7 +67,7 @@ def clear_hub_runtime(
     pid: int | None = None,
     local_token: str | None = None,
 ) -> bool:
-    path = (runtime_path or default_hub_runtime_path()).resolve()
+    path = _runtime_path(runtime_path or default_hub_runtime_path())
     if pid is not None or local_token is not None:
         current = read_hub_runtime(path)
         if current is None:
@@ -157,7 +163,7 @@ def ensure_hub_daemon(
     daemon_cmd: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Return a live hub daemon runtime descriptor, starting one if absent."""
-    resolved_runtime = (runtime_path or default_hub_runtime_path()).resolve()
+    resolved_runtime = _runtime_path(runtime_path or default_hub_runtime_path())
     current = read_hub_runtime(resolved_runtime)
     if probe_hub_daemon(current) is not None:
         assert current is not None
