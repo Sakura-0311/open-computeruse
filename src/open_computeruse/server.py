@@ -4,7 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
 import difflib
-from functools import partial
+from functools import partial, wraps
 from hashlib import sha256
 import inspect
 import json
@@ -68,6 +68,7 @@ from .input_devices import ActionRejected
 from .local_tools import PS_READ_OPERATIONS, powershell
 from .pending_approval import PendingApprovals
 from .oauth import OAuthEndpoints, OAuthServer, resolve_public_mcp_url
+from .remote_commit import commit_capability
 from .playbooks import PlaybookError, compile_steps_with_param_map, promote_trace_icons, render_playbook_steps
 from .screen_marks import annotate_capture, count_effective_controls, ocr_marks, uia_marks
 from .state import CLIENT_CREDENTIALS, LocalState
@@ -1613,6 +1614,23 @@ def _build_mcp_server(
         except ExecutionError as error:
             raise ToolError(str(error)) from None
 
+    def guarded_remote_mutation(function):
+        @wraps(function)
+        async def guarded(*args, **kwargs):
+            principal = _CLIENT_SCOPE.get()
+            if not isinstance(principal, ClientScope) or principal.remote_epoch is None:
+                return await function(*args, **kwargs)
+            controls.verify_client(principal)
+            token = commit_capability.set((
+                lambda: controls.remote_epoch_commit_guard(principal),
+                lambda: controls.verify_client(principal),
+            ))
+            try:
+                return await function(*args, **kwargs)
+            finally:
+                commit_capability.reset(token)
+        return guarded
+
     stdio_agent_identity = "stdio:" + secrets.token_hex(16)
 
     def session_key_for(ctx: Context) -> str:
@@ -2992,6 +3010,7 @@ def _build_mcp_server(
             lambda: coordination_public_summary(ctx, controls.hub.summary()), remote_principal=remote_principal)
 
     @register()
+    @guarded_remote_mutation
     async def agent_register(
         ctx: Context,
         action: Literal["register", "heartbeat", "unregister", "list"],
@@ -3033,6 +3052,7 @@ def _build_mcp_server(
         return result
 
     @register()
+    @guarded_remote_mutation
     async def hub_lock(
         ctx: Context,
         action: Literal["acquire", "renew", "release", "status"],
@@ -3084,6 +3104,7 @@ def _build_mcp_server(
         return result
 
     @register()
+    @guarded_remote_mutation
     async def hub_mail(
         ctx: Context,
         action: Literal["send", "inbox", "ack", "wait"],
@@ -3138,6 +3159,7 @@ def _build_mcp_server(
         return result
 
     @register()
+    @guarded_remote_mutation
     async def hub_task(
         ctx: Context,
         action: Literal[
@@ -3391,6 +3413,7 @@ def _build_mcp_server(
         return approve_params
 
     @register()
+    @guarded_remote_mutation
     async def hub_dispatch(
         ctx: Context,
         action: Literal["spawn", "status", "list", "logs", "cancel"],
@@ -3470,6 +3493,7 @@ def _build_mcp_server(
         return res
 
     @register()
+    @guarded_remote_mutation
     async def gemini_subagent(
         ctx: Context,
         action: Literal["enqueue", "status", "list", "wait", "rollback", "halt", "resume"],
@@ -3608,6 +3632,7 @@ def _build_mcp_server(
         )
 
     @register()
+    @guarded_remote_mutation
     async def playbook(
         ctx: Context,
         action: Literal["run", "save", "list", "get", "patch_step", "delete"],

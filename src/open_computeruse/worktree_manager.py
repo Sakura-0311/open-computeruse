@@ -108,8 +108,31 @@ def _repo_slug(repo_path: Path) -> str:
     return f"{stem[:36]}-{digest}"
 
 
+from .remote_commit import commit_capability, remote_commit_guard, verify_remote_mutation
+
+
 def _run_git_sync(args: list[str], *, cwd: Path, timeout_s: float = _GIT_TIMEOUT_SECONDS) -> subprocess.CompletedProcess[str]:
     git_exe = shutil.which("git") or "git"
+    mutation = args[:2] in (["worktree", "add"], ["worktree", "remove"], ["branch", "-d"])
+    if mutation and commit_capability.get() is not None:
+        verify_remote_mutation()
+        # Repo lock is already held by caller; launch under epoch guard,
+        # release before waiting for Git completion.
+        with remote_commit_guard():
+            proc = subprocess.Popen(
+                [git_exe, *args], cwd=str(cwd), env=_git_env(),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                encoding="utf-8", errors="replace", shell=False,
+                **subprocess_creation_kwargs(),
+            )
+        with proc:
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout_s)
+            except BaseException:
+                proc.kill()
+                proc.communicate()
+                raise
+            return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
     return subprocess.run(
         [git_exe, *args],
         cwd=str(cwd),
@@ -151,7 +174,9 @@ class WorktreeManager:
                 or _has_reparse_point(target_dir) or target_dir.is_symlink()
                 or target_dir.resolve(strict=False) != target_dir):
             raise ValueError("The expected worktree path has been redirected.")
-        target_dir.parent.mkdir(parents=True, exist_ok=True)
+        verify_remote_mutation()
+        with remote_commit_guard():
+            target_dir.parent.mkdir(parents=True, exist_ok=True)
         if _has_reparse_point(target_dir) or target_dir.resolve(strict=False) != target_dir:
             raise ValueError("The expected worktree path changed before creation.")
         branch_name = f"agent/{safe_task}"

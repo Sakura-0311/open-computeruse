@@ -14,6 +14,7 @@ import time
 from typing import Any
 
 from .coordination import CoordinationHub
+from .remote_commit import committed_bookkeeping, remote_commit_guard, verify_remote_mutation
 from .oauth import default_user_data_dir
 from .worker_job import WorkerJob
 from .worktree_manager import validate_repo_path
@@ -372,18 +373,22 @@ class CliDispatcher:
         env["PYTHONIOENCODING"] = "utf-8"
 
         job = WorkerJob()
-        log_file = open(log_path, "wb")
+        log_file = None
         try:
-            proc = subprocess.Popen(
-                argv,
-                cwd=str(resolved_cwd),
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                shell=False,
-                **subprocess_creation_kwargs(),
-            )
+            verify_remote_mutation()
+            # The process launch, not execution/wait, is the dispatch boundary.
+            with remote_commit_guard():
+                log_file = open(log_path, "wb")
+                proc = subprocess.Popen(
+                    argv,
+                    cwd=str(resolved_cwd),
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    shell=False,
+                    **subprocess_creation_kwargs(),
+                )
             if proc.poll() is None:
                 try:
                     job.add_process(proc.pid)
@@ -391,7 +396,8 @@ class CliDispatcher:
                     if proc.poll() is None:
                         raise
         except Exception:
-            log_file.close()
+            if log_file is not None:
+                log_file.close()
             job.stop()
             raise
 
@@ -411,7 +417,10 @@ class CliDispatcher:
             owner=owner,
         )
         if task_id:
-            self.hub.update_task(task_id=task_id, agent_id=caller_agent_id, status="in_progress", assigned_to=assigned_worker_id)
+            # Popen already succeeded. Record the actual launched worker rather
+            # than losing ownership if the remote switch closed afterwards.
+            with committed_bookkeeping():
+                self.hub.update_task(task_id=task_id, agent_id=caller_agent_id, status="in_progress", assigned_to=assigned_worker_id)
 
         active = _ActiveRun(
             run_id=run_id,
@@ -655,10 +664,15 @@ class CliDispatcher:
         return {"ok": True, "runs": runs, "count": len(runs)}
 
     def cancel_run(self, *, run_id: str, reason: str = "canceled") -> dict[str, Any]:
+        verify_remote_mutation()
         with self._lock:
             active = self._active_runs.get(run_id)
+            if active is not None:
+                with remote_commit_guard():
+                    active.cancel_reason = reason
         if active is not None:
-            active.cancel_reason = reason
+            # The cancellation intent is committed above; termination/wait
+            # reconciles that intent without holding the token-store lock.
             self._terminate_run(active)
             active.done_event.wait(timeout=3.0)
             released_locks = self.hub.release_agent_locks(active.worker_agent_id)
@@ -674,6 +688,11 @@ class CliDispatcher:
                 "reason": f"Dispatch run {run_id!r} does not exist.",
             }
         if run["status"] == "running":
+            verify_remote_mutation()
+            # No active in-memory job exists. Recheck before issuing the
+            # local process termination, which may wait for the OS.
+            with remote_commit_guard():
+                pass
             _taskkill_tree(run.get("pid"))
             self.hub.update_dispatch_run(run_id=run_id, status="canceled", summary=f"reason={reason}", finished_at=time.time())
         released_locks = self.hub.release_agent_locks(run["agent_id"]) if run.get("agent_id") else 0

@@ -73,6 +73,10 @@ _RATE_LIMIT_OR_CHALLENGE_MARKERS = (
 )
 
 
+from .remote_commit import commit_capability, committed_bookkeeping, remote_commit_guard, verify_remote_mutation
+from .desktop_auth import RemoteEpochRevoked
+
+
 def _normalize_account_id(account_id: str | None) -> str:
     raw = (account_id or "default").strip().lower()
     if not raw or any(ch.isspace() for ch in raw):
@@ -109,6 +113,7 @@ class _SubagentRun:
     owner: str = ""
     approve_edits: Any = None
     verify_owner: Any = None
+    remote_capability: Any = field(default=None, repr=False)
     status: str = "queued"  # queued | running | done | failed | cancelled | halted
     created_at: float = field(default_factory=time.time)
     started_at: float | None = None
@@ -340,7 +345,11 @@ class GeminiSubagentManager:
                 owner=owner,
                 approve_edits=approve_edits,
                 verify_owner=verify_owner,
+                remote_capability=commit_capability.get(),
             )
+            # Task creation is the durable enqueue boundary, already guarded
+            # in the hub. Record the committed request even if it was revoked
+            # afterwards; the worker revalidates the immutable capability.
             with self._lock:
                 self._runs[run_id] = run
             self._global_pending.append(run)
@@ -400,24 +409,37 @@ class GeminiSubagentManager:
                     continue
 
             with self._global_serial_lock:
-                self._execute_single_run(aq, run)
+                token = commit_capability.set(run.remote_capability)
+                try:
+                    verify_remote_mutation()
+                    self._execute_single_run(aq, run)
+                except RemoteEpochRevoked as exc:
+                    run.status = "cancelled"
+                    run.error = str(exc)
+                    run.finished_at = time.time()
+                    self._safe_complete_task(run, "failed", run.error)
+                    self._append_run_log(run)
+                    run.done_event.set()
+                finally:
+                    commit_capability.reset(token)
 
     def _safe_complete_task(self, run: _SubagentRun, status: str, summary: str) -> None:
-        try:
-            self._hub.update_task(task_id=run.task_id, agent_id=run.agent_id, status="in_progress", progress=10)
-        except Exception:
-            pass
-        try:
-            self._hub.complete_task(
-                task_id=run.task_id,
-                agent_id=run.agent_id,
-                status=status,
-                summary=(summary or "")[:500],
-                result={"run_id": run.run_id, "status": run.status, "edits": [e.get("path") for e in run.edits]},
-                auto_retry=False,
-            )
-        except Exception:
-            logger.debug("Task completion failed for %s", run.task_id, exc_info=True)
+        with committed_bookkeeping():
+            try:
+                self._hub.update_task(task_id=run.task_id, agent_id=run.agent_id, status="in_progress", progress=10)
+            except Exception:
+                pass
+            try:
+                self._hub.complete_task(
+                    task_id=run.task_id,
+                    agent_id=run.agent_id,
+                    status=status,
+                    summary=(summary or "")[:500],
+                    result={"run_id": run.run_id, "status": run.status, "edits": [e.get("path") for e in run.edits]},
+                    auto_retry=False,
+                )
+            except Exception:
+                logger.debug("Task completion failed for %s", run.task_id, exc_info=True)
 
     def _acquire_global_lock(self, aq: _AccountQueue) -> bool:
         while not (self._stopping or aq.halted or self._emergency_stopped):
@@ -470,7 +492,13 @@ class GeminiSubagentManager:
             try:
                 if run.verify_owner is not None:
                     run.verify_owner()
+                verify_remote_mutation()
+                # Commit the one-shot dispatch intent; never keep the store
+                # lock across network/CLI execution.
+                with remote_commit_guard():
+                    pass
                 payload = self._invoke_backend(run)
+                verify_remote_mutation()
                 output = str(payload.get("output", ""))
                 returned_edits = payload.get("file_edits") or []
                 all_edits = list(run.file_edits)
@@ -521,7 +549,8 @@ class GeminiSubagentManager:
                 if aq.active_run is run:
                     aq.active_run = None
             try:
-                self._hub.release_lock(resource=GLOBAL_LOCK_RESOURCE, agent_id=aq.agent_id)
+                with committed_bookkeeping():
+                    self._hub.release_lock(resource=GLOBAL_LOCK_RESOURCE, agent_id=aq.agent_id)
             except Exception:
                 pass
             self._append_run_log(run)
@@ -555,6 +584,9 @@ class GeminiSubagentManager:
             method="POST",
         )
         try:
+            verify_remote_mutation()
+            with remote_commit_guard():
+                pass
             with urllib.request.urlopen(req, timeout=60) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
         except urllib.error.HTTPError as exc:
@@ -582,15 +614,27 @@ class GeminiSubagentManager:
         from .private_files import filtered_child_env
         from .subtitle_filter import sanitize_subtitle
         try:
-            proc = subprocess.run(
-                ["gemini", "--model", run.model, "-p", run.prompt],
-                env=filtered_child_env(),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=120,
-            )
+            argv = ["gemini", "--model", run.model, "-p", run.prompt]
+            if commit_capability.get() is None:
+                proc = subprocess.run(
+                    argv, env=filtered_child_env(), capture_output=True,
+                    text=True, encoding="utf-8", errors="replace", timeout=120,
+                )
+            else:
+                verify_remote_mutation()
+                with remote_commit_guard():
+                    child = subprocess.Popen(
+                        argv, env=filtered_child_env(), stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                    )
+                with child:
+                    try:
+                        stdout, stderr = child.communicate(timeout=120)
+                    except BaseException:
+                        child.kill()
+                        child.communicate()
+                        raise
+                    proc = subprocess.CompletedProcess(child.args, child.returncode, stdout, stderr)
         except FileNotFoundError as exc:
             raise RuntimeError("Official 'gemini' CLI not found on PATH. Install it or set GEMINI_API_KEY and use backend='api'.") from exc
         combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
@@ -681,7 +725,8 @@ class GeminiSubagentManager:
                     run.edits = list(applied)
                     self._audit("gemini_subagent_file_edit", "L3", "success", f"run={run.run_id}")
             except Exception:
-                outcome = self.rollback(run.run_id, owner=run.owner, only_paths={a["path"] for a in applied})
+                with committed_bookkeeping():
+                    outcome = self.rollback(run.run_id, owner=run.owner, only_paths={a["path"] for a in applied})
                 if outcome.get("ok"):
                     run.edits = []
                 raise
@@ -763,7 +808,8 @@ class GeminiSubagentManager:
                                     raise ValueError("Rollback target changed during rollback.")
                                 if verify_owner is not None:
                                     verify_owner()
-                            os.replace(tmp, target)
+                            with remote_commit_guard():
+                                os.replace(tmp, target)
                         finally:
                             tmp.unlink(missing_ok=True)
                         restored.append(str(target))
@@ -774,7 +820,8 @@ class GeminiSubagentManager:
                                     raise ValueError("Rollback target changed during rollback.")
                                 if verify_owner is not None:
                                     verify_owner()
-                                _mark_deleted(handle)
+                                with remote_commit_guard():
+                                    _mark_deleted(handle)
                         except FileNotFoundError:
                             continue
                         deleted.append(str(target))
@@ -798,23 +845,27 @@ class GeminiSubagentManager:
         reason = sanitize_subtitle(reason, max_chars=512)
         cancelled_count = 0
         with self._global_cond:
-            aq.halted = True
-            aq.halt_reason = reason
-            kept: deque[_SubagentRun] = deque()
-            while self._global_pending:
-                pending_run = self._global_pending.popleft()
-                if pending_run.account_id == aq.account_id:
-                    pending_run.status = "halted"
-                    pending_run.error = f"Queue halted: {reason}"
-                    pending_run.finished_at = time.time()
-                    self._safe_complete_task(pending_run, "failed", pending_run.error)
-                    self._append_run_log(pending_run)
-                    pending_run.done_event.set()
-                    cancelled_count += 1
-                else:
-                    kept.append(pending_run)
-            self._global_pending = kept
-            self._global_cond.notify_all()
+            cancelled = []
+            with remote_commit_guard():
+                aq.halted = True
+                aq.halt_reason = reason
+                kept: deque[_SubagentRun] = deque()
+                while self._global_pending:
+                    pending_run = self._global_pending.popleft()
+                    if pending_run.account_id == aq.account_id:
+                        pending_run.status = "halted"
+                        pending_run.error = f"Queue halted: {reason}"
+                        pending_run.finished_at = time.time()
+                        cancelled.append(pending_run)
+                    else:
+                        kept.append(pending_run)
+                self._global_pending = kept
+                self._global_cond.notify_all()
+            for pending_run in cancelled:
+                self._safe_complete_task(pending_run, "failed", pending_run.error)
+                self._append_run_log(pending_run)
+                pending_run.done_event.set()
+                cancelled_count += 1
         self._audit("gemini_subagent_halted", "L0", "denied", f"account={aq.account_id} cancelled={cancelled_count} reason={reason[:200]}")
         return cancelled_count
 
@@ -831,7 +882,7 @@ class GeminiSubagentManager:
             aq = self._accounts.get(acct)
         if aq is None:
             return {"ok": True, "account_id": acct, "halted": False}
-        with self._global_cond:
+        with self._global_cond, remote_commit_guard():
             aq.halted = False
             aq.halt_reason = ""
             self._global_cond.notify_all()

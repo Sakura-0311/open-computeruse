@@ -54,6 +54,9 @@ DEFAULT_SCALES: tuple[float, ...] = (0.8, 0.9, 1.0, 1.1, 1.25)
 LOW_TEXTURE_STD_THRESHOLD = 5.0
 
 
+from .remote_commit import remote_commit_guard
+
+
 class VisualAnchorError(RuntimeError):
     """Structured error raised by visual anchor operations."""
 
@@ -324,7 +327,7 @@ class VisualAnchorStore:
         meta["icon_id"] = icon_id
         meta_bytes = (json.dumps(meta, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         try:
-            with self._lock:
+            with self._lock, remote_commit_guard():
                 self.root.mkdir(parents=True, exist_ok=True)
                 self._atomic_write_bytes(png_path, png_bytes)
                 self._atomic_write_bytes(meta_path, meta_bytes)

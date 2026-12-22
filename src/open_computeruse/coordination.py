@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from contextlib import contextmanager
 import json
 from hashlib import sha256
 import re
@@ -16,6 +17,8 @@ import time
 from typing import Any
 
 from .oauth import default_user_data_dir
+from .desktop_auth import RemoteEpochRevoked
+from .remote_commit import commit_capability, remote_commit_guard, verify_remote_mutation
 from .platform_compat import normalize_lock_path, paths_conflict
 from .worktree_manager import WorktreeManager, default_worktrees_root, validate_base_ref, validate_repo_path
 
@@ -309,6 +312,14 @@ class CoordinationHub:
         row = self._conn.execute("SELECT session_key, expires_at FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
         if ((durable and durable["owner_session"] != session_key) or
                 (row and row["session_key"] != session_key)):
+            # Old remote live identities must not inherit tasks/locks whose
+            # schema has no independent claim epoch. Do not rotate IDs silently.
+            pattern = r"(client:full-access-(?:oauth-|legacy-)?public_tunnel:[0-9a-f]{64}):[0-9a-f]{64}"
+            current = re.fullmatch(pattern, session_key)
+            prior_key = durable["owner_session"] if durable else row["session_key"]
+            prior = re.fullmatch(pattern, prior_key or "")
+            if current and prior and current.group(1) == prior.group(1):
+                raise ValueError("Remote access was reopened. Register a new agent ID for this remote admission; previous task claims and locks cannot be inherited.")
             raise ValueError("The agent is registered to a different authenticated client. Register a different agent ID.")
         if require_registered and self._protected_agent_session(session_key) and (row is None or row["expires_at"] <= time.time()):
             raise ValueError("Register the agent ID in this authenticated client before using it.")
@@ -529,8 +540,9 @@ class CoordinationHub:
             if changed:
                 if verify is not None:
                     verify()
-                self._swarm_paused = bool(paused)
-                self._swarm_pause_owner = actor if paused else None
+                with remote_commit_guard():
+                    self._swarm_paused = bool(paused)
+                    self._swarm_pause_owner = actor if paused else None
             return {"ok": True, "changed": changed, "swarm_paused": self._swarm_paused,
                     "can_resume_swarm": self._swarm_paused and self._swarm_pause_owner == actor,
                     "coordination": self.summary()}
@@ -556,6 +568,25 @@ class CoordinationHub:
             self._reaped_agents.clear()
             return reaped
 
+    @contextmanager
+    def _mutation(self):
+        # Acquire the local hub lock and SQLite's write reservation BEFORE
+        # entering the epoch guard; never hold the token store while waiting
+        # on another process's SQLite writer. Local callers keep their path.
+        with self._lock:
+            if commit_capability.get() is None:
+                yield
+                return
+            if self._conn.in_transaction:
+                raise RuntimeError("Unexpected open coordination transaction")
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                with remote_commit_guard():
+                    yield
+            finally:
+                if self._conn.in_transaction:
+                    self._conn.rollback()
+
     def register_agent(
         self,
         *,
@@ -574,7 +605,7 @@ class CoordinationHub:
             raise ValueError(f"Unsupported client_type: {client_type!r}")
         caps = [str(item) for item in (capabilities or []) if str(item).strip()]
 
-        with self._lock:
+        with self._mutation():
             lock_removed = self._cleanup_expired_locked(now)
             if action == "list":
                 rows = self._conn.execute(
@@ -715,7 +746,7 @@ class CoordinationHub:
         ttl = max(1, min(int(ttl_s), MAX_LOCK_TTL_SECONDS))
         now = time.time()
 
-        with self._lock:
+        with self._mutation():
             lock_removed = self._cleanup_expired_locked(now)
             try:
                 self._verify_agent_owner_locked(session_key, agent_id)
@@ -815,7 +846,7 @@ class CoordinationHub:
                 try:
                     verify()
                 except Exception:
-                    if result.get("acquired"):
+                    if result.get("acquired") and commit_capability.get() is None:
                         self.release_lock(resource=resource, agent_id=agent_id)
                     raise
             return result
@@ -857,7 +888,7 @@ class CoordinationHub:
         canonical, _, _ = parse_lock_resource(resource)
         ttl = max(1, min(int(ttl_s), MAX_LOCK_TTL_SECONDS))
         now = time.time()
-        with self._lock:
+        with self._mutation():
             lock_removed = self._cleanup_expired_locked(now)
             if self._emergency_stopped:
                 self._conn.commit()
@@ -915,7 +946,7 @@ class CoordinationHub:
     def release_lock(self, *, resource: str, agent_id: str) -> dict[str, Any]:
         canonical, _, _ = parse_lock_resource(resource)
         now = time.time()
-        with self._lock:
+        with self._mutation():
             lock_removed = self._cleanup_expired_locked(now)
             row = self._conn.execute("SELECT * FROM locks WHERE resource = ?", (canonical,)).fetchone()
             if row is None:
@@ -1025,7 +1056,7 @@ class CoordinationHub:
             raise ValueError("to_agent must not be empty.")
         msg_id = f"msg-{secrets.token_hex(8)}"
         clean_artifacts = [str(item) for item in (artifacts or []) if str(item).strip()]
-        with self._lock:
+        with self._mutation():
             self._conn.execute(
                 """
                 INSERT INTO messages (id, from_agent, to_agent, subject, body, artifacts_json, reply_to, created_at, acked_by_json)
@@ -1103,7 +1134,7 @@ class CoordinationHub:
         if not ids:
             return {"ok": True, "acked_count": 0}
         acked_count = 0
-        with self._lock:
+        with self._mutation():
             for msg_id in ids:
                 row = self._conn.execute("SELECT acked_by_json FROM messages WHERE id = ?", (msg_id,)).fetchone()
                 if row is None:
@@ -1272,7 +1303,7 @@ class CoordinationHub:
 
         now = time.time()
         task_id = f"task-{secrets.token_hex(6)}"
-        with self._lock:
+        with self._mutation():
             if clean_parent:
                 parent_row = self._conn.execute("SELECT id FROM tasks WHERE id = ?", (clean_parent,)).fetchone()
                 if parent_row is None:
@@ -1443,7 +1474,7 @@ class CoordinationHub:
 
     async def claim_task_async(self, *, task_id: str, agent_id: str, session_key: str) -> dict[str, Any]:
         now = time.time()
-        with self._lock:
+        with self._mutation():
             if self._emergency_stopped:
                 return {
                     "ok": False,
@@ -1523,6 +1554,7 @@ class CoordinationHub:
 
         worktree_info: dict[str, Any] | None = None
         lock_info: dict[str, Any] | None = None
+        revocation = None
         if wt_mode == "auto":
             if not repo_path:
                 self._rollback_claim(task_id, agent_id)
@@ -1535,6 +1567,7 @@ class CoordinationHub:
                         "branch_name": row["branch_name"] or f"agent/{task_id}",
                     }
                 else:
+                    verify_remote_mutation()
                     worktree_info = await self.worktree_manager.create_worktree_async(
                         repo_path=repo_path, task_id=task_id, base_ref=base_ref,
                     )
@@ -1553,6 +1586,14 @@ class CoordinationHub:
                         "task_id": task_id,
                         "reason": lock_info.get("reason", "Could not acquire worktree path lock."),
                     }
+            except RemoteEpochRevoked as exc:
+                if worktree_info is None:
+                    # No Git worktree was returned; the pre-launch guard denied.
+                    self._rollback_claim(task_id, agent_id)
+                    raise
+                # Git already confirmed creation; retain claimed state and
+                # record the real worktree. Do not requeue a duplicate creation.
+                revocation = exc
             except Exception as exc:
                 self._rollback_claim(task_id, agent_id)
                 raise ValueError(f"Failed to provision isolated worktree for {task_id}: {exc}") from None
@@ -1596,6 +1637,8 @@ class CoordinationHub:
             updated = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
             self._notify_task_waiters_locked(task_id)
         assert updated is not None
+        if revocation is not None:
+            raise revocation
         return {
             "ok": True,
             "claimed": True,
@@ -1715,7 +1758,7 @@ class CoordinationHub:
         now = time.time()
         clean_target = target_agent_id.strip() if target_agent_id and target_agent_id.strip() else None
         released_locks = 0
-        with self._lock:
+        with self._mutation():
             row = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
             if row is None:
                 return {
@@ -1780,7 +1823,7 @@ class CoordinationHub:
         last_error: str | None = None,
     ) -> dict[str, Any]:
         now = time.time()
-        with self._lock:
+        with self._mutation():
             row = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
             if row is None:
                 return {
@@ -1840,7 +1883,7 @@ class CoordinationHub:
             raise ValueError("complete_task status must be 'done' or 'failed'.")
         if final_status == "failed" and auto_retry:
             now = time.time()
-            with self._lock:
+            with self._mutation():
                 row = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
                 if row is not None and agent_id not in {row["created_by"], row["assigned_to"], row["claimed_by"]}:
                     raise ValueError("Only an authorized participant may complete this task.")
@@ -2094,8 +2137,9 @@ class CoordinationHub:
                 if not plan.get("needed") or plan != approval_plan:
                     self._conn.rollback()
                     return {"ok":False,"cleaned":False,"error_code":"WORKTREE_AUTH_CHANGED"}
-                self._conn.execute("UPDATE task_worktrees SET status='cleaning' WHERE task_id=?", (task_id,))
-                self._conn.commit()
+                with remote_commit_guard():
+                    self._conn.execute("UPDATE task_worktrees SET status='cleaning' WHERE task_id=?", (task_id,))
+                    self._conn.commit()
             except BaseException:
                 self._conn.rollback()
                 raise

@@ -21,6 +21,9 @@ _PARAM_REF_RE = re.compile(r"\{\{([a-zA-Z0-9_]{1,64})\}\}")
 _RENDERABLE_FIELDS = ("text", "value", "url", "name", "automation_id", "selector", "window_hint")
 
 
+from .remote_commit import remote_commit_guard
+
+
 class PlaybookError(ValueError):
     """Structured error raised by Playbook validation, rendering, or storage."""
 
@@ -397,7 +400,7 @@ class PlaybookStore:
             raise PlaybookError("Playbook steps must contain between 1 and 50 steps.", code="PLAYBOOK_INVALID_STEPS")
         path = self._path_for(valid_name)
         now = _utc_now()
-        with self._lock:
+        with self._lock, remote_commit_guard():
             existing: dict[str, Any] | None = None
             if path.is_file():
                 try:
@@ -432,7 +435,7 @@ class PlaybookStore:
     def patch_step(self, name: str, step_index: int, new_step: dict[str, Any]) -> dict[str, Any]:
         valid_name = validate_playbook_name(name)
         path = self._path_for(valid_name)
-        with self._lock:
+        with self._lock, remote_commit_guard():
             record = self.get(valid_name)
             steps = list(record.get("steps") or ())
             if not (0 <= step_index < len(steps)):
@@ -471,7 +474,7 @@ class PlaybookStore:
     def delete(self, name: str) -> dict[str, Any]:
         valid_name = validate_playbook_name(name)
         path = self._path_for(valid_name)
-        with self._lock:
+        with self._lock, remote_commit_guard():
             if not path.is_file():
                 raise PlaybookError(f"Playbook {valid_name!r} not found.", code="PLAYBOOK_NOT_FOUND")
             try:
