@@ -17,7 +17,7 @@ from open_computeruse.core import Controls
 from open_computeruse.full_access import FullAccess
 from open_computeruse.full_access_tokens import FullAccessTokenStore, TokenStorageError, RemoteSwitchConflict
 from open_computeruse.oauth import OAuthServer, OAuthEndpoints, OAuthClient, MCP_SCOPE, _write_oauth_private_bytes
-from open_computeruse.server import BearerGate, _admin_emergency_stop_receipt, _mcp_emergency_stop_receipt
+from open_computeruse.server import BearerGate, _admin_emergency_stop_receipt, _mcp_emergency_stop_receipt, _REMOTE_STOP_RECEIPT
 from open_computeruse.state import LocalState
 
 
@@ -519,6 +519,43 @@ class PublicReceiptStructureTests(unittest.IsolatedAsyncioTestCase):
             finally:state.audit_lock.release()
             code,receipt=await first
             self.assertEqual(code,200);self.assertTrue(receipt["audit_confirmed"]);self.assertTrue(receipt["durable_confirmed"])
+
+
+class CombinedRemoteStopReceiptTests(unittest.IsolatedAsyncioTestCase):
+    async def test_remote_pending_receipt_does_not_wait_for_real_audit_or_summary(self):
+        # Dispatch/admission validity is separately exercised by the real SDK
+        # remote-epoch test. This isolates the combined pending receipt path.
+        with tempfile.TemporaryDirectory() as directory:
+            state = LocalState(Path(directory))
+            principal = object()
+            controls = SimpleNamespace(latch_remote_stop=Mock(), latch_stop=Mock(),
+                stop=Mock(return_value={"local_stopped": True, "ok": False, "in_progress": True}))
+            summary = Mock(side_effect=AssertionError("remote receipt must not read coordination"))
+            marker = {"authorized": False}; token = _REMOTE_STOP_RECEIPT.set(marker)
+            state.audit_lock.acquire()
+            try:
+                result = await asyncio.wait_for(_mcp_emergency_stop_receipt(controls, state, summary,
+                    remote_principal=principal), .3)
+            finally:
+                state.audit_lock.release(); _REMOTE_STOP_RECEIPT.reset(token)
+            self.assertTrue(marker["authorized"])
+            self.assertTrue(result["in_progress"] and result["audit_deferred"])
+            self.assertFalse(result["audit_confirmed"])
+            self.assertNotIn("coordination", result)
+            summary.assert_not_called(); controls.latch_remote_stop.assert_called_once_with(principal)
+            controls.latch_stop.assert_not_called()
+
+    async def test_rejected_remote_latch_never_marks_receipt_or_calls_stop(self):
+        principal = object(); controls = SimpleNamespace(latch_remote_stop=Mock(side_effect=ValueError("stale fixture")),
+            latch_stop=Mock(), stop=Mock())
+        state = SimpleNamespace(audit=Mock()); summary = Mock()
+        marker = {"authorized": False}; token = _REMOTE_STOP_RECEIPT.set(marker)
+        try:
+            with self.assertRaises(ValueError):
+                await _mcp_emergency_stop_receipt(controls,state,summary,remote_principal=principal)
+        finally: _REMOTE_STOP_RECEIPT.reset(token)
+        self.assertFalse(marker["authorized"]); controls.stop.assert_not_called(); controls.latch_stop.assert_not_called()
+        state.audit.assert_not_called(); summary.assert_not_called()
 
 
 class HotkeyShutdownBoundaryTests(unittest.TestCase):
