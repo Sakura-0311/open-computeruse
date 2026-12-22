@@ -24,7 +24,7 @@ namespace OpenComputerUseDesktop
                 string status = agent.State == LocalAgentConfigState.Connected ? "agent.state_connected"
                     : agent.State == LocalAgentConfigState.ConfiguredUnverified ? "agent.state_configured"
                     : "agent.state_disconnected";
-                result.Add(new AgentPlannerCapability { Name = agent.DisplayName, Kind = agent.Kind, StatusKey = status, CanGuidePairing = agent.State == LocalAgentConfigState.Connected || agent.State == LocalAgentConfigState.ConfiguredUnverified });
+                result.Add(new AgentPlannerCapability { Name = agent.DisplayName, Kind = agent.Kind, StatusKey = status, CanGuidePairing = true });
             }
             // Never select the first detected supplier or silently fall back to a different one.
             return result;

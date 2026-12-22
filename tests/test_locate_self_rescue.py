@@ -183,6 +183,7 @@ class LocateSelfRescueTests(unittest.TestCase):
                 str(harness),
                 str(REPO_ROOT / "desktop" / "AppPaths.cs"),
                 str(REPO_ROOT / "desktop" / "TextPlanner.cs"),
+                str(REPO_ROOT / "desktop" / "AcpAgentClient.cs"),
                 str(REPO_ROOT / "desktop" / "CandidateUnicode.cs"),
                 str(REPO_ROOT / "desktop" / "DshHostClient.cs"),
             ]

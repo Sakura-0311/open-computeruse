@@ -53,7 +53,7 @@ class StepPromptTests(unittest.TestCase):
             code.write_text(HARNESS, encoding="utf-8")
             cmd = [str(CSC), "/nologo", "/target:exe", "/platform:x64", "/langversion:5", "/codepage:65001", f"/out:{exe}",
                    *[f"/reference:{CSC.parent / name}" for name in ("System.Net.Http.dll", "System.Security.dll", "System.Web.Extensions.dll")],
-                   str(code), *[str(ROOT / "desktop" / name) for name in ("AppPaths.cs", "TextPlanner.cs", "CandidateUnicode.cs", "DshHostClient.cs")]]
+                   str(code), *[str(ROOT / "desktop" / name) for name in ("AppPaths.cs", "TextPlanner.cs", "AcpAgentClient.cs", "CandidateUnicode.cs", "DshHostClient.cs")]]
             built = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             run = subprocess.run([str(exe)], cwd=tmp, env=dict(os.environ, GEMINI_MCP_STATE_DIR=tmp), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)

@@ -21,6 +21,14 @@ namespace OpenComputerUseDesktop
         private readonly ComboBox pairTarget = new ComboBox();
         private readonly Dictionary<string, AgentPlannerCapability> pairChoices =
             new Dictionary<string, AgentPlannerCapability>(StringComparer.Ordinal);
+        private readonly ComboBox acpKind = new ComboBox();
+        private readonly TextBox acpExecutable = new TextBox { MaxLength = 1024 };
+        private TextBlock acpKindLabel, acpExecutableLabel;
+        private Button acpBrowse;
+        private readonly TextBox acpNode = new TextBox { MaxLength = 1024 };
+        private TextBlock acpNodeLabel;
+        private Button acpNodeBrowse;
+        private readonly string[] acpKinds = { "gemini", "antigravity", "qoder", "opencode", "copilot", "qwen", "kimi", "claude", "cline", "cursor", "grok", "custom" };
         private bool setupAvailable;
         private CheckBox nativeConsent;
         private bool loadingConsent;
@@ -39,7 +47,7 @@ namespace OpenComputerUseDesktop
             Background = Paint.Brush("#F3F1E8"); Foreground = Paint.Brush("#1E322B");
             var panel = new StackPanel { Margin = new Thickness(24, 16, 24, 16) };
             panel.Children.Add(new TextBlock { Text = T("intro"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
-            provider.ItemsSource = new[] { T("paired_agent"), T("api_fallback") + " · OpenAI", T("api_fallback") + " · DeepSeek", T("api_fallback") + " · Alibaba Cloud", T("api_fallback") + " · " + T("custom"), T("codex_route"), I18n.T("dsh.route") };
+            provider.ItemsSource = new[] { T("paired_agent"), T("api_fallback") + " · OpenAI", T("api_fallback") + " · DeepSeek", T("api_fallback") + " · Alibaba Cloud", T("api_fallback") + " · " + T("custom"), T("codex_route"), I18n.T("dsh.route"), T("acp_route") };
             var routeLabel = new TextBlock { Text = T("route_select"), FontSize = 14, FontWeight = FontWeights.SemiBold,
                 TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 8) };
             AutomationProperties.SetLabeledBy(provider, routeLabel);
@@ -81,6 +89,16 @@ namespace OpenComputerUseDesktop
             choices.Add(T("pair_other"));
             pairTarget.ItemsSource = choices; pairTarget.SelectedIndex = -1;
             pairTargetLabel = AddField(panel, T("pair_target"), pairTarget);
+            acpKind.ItemsSource = new[] { "Gemini", "Antigravity", "Qoder", "OpenCode", "Copilot", "Qwen", "Kimi", "Claude ACP adapter", "Cline", "Cursor", "Grok", T("acp_custom") };
+            acpKindLabel = AddField(panel, T("acp_vendor"), acpKind);
+            acpExecutableLabel = AddField(panel, T("acp_executable"), acpExecutable);
+            acpBrowse = Button(T("acp_browse")); DesignSystem.StyleAction(acpBrowse);
+            acpBrowse.Click += delegate { var picker = new Microsoft.Win32.OpenFileDialog { Filter = "ACP (*.exe;*.js;*.mjs;*.cjs)|*.exe;*.js;*.mjs;*.cjs", CheckFileExists = true, Multiselect = false }; if (picker.ShowDialog(this) == true) acpExecutable.Text = picker.FileName; };
+            panel.Children.Add(acpBrowse);
+            acpNodeLabel = AddField(panel, T("acp_node"), acpNode);
+            acpNodeBrowse = Button(T("acp_browse_node")); DesignSystem.StyleAction(acpNodeBrowse);
+            acpNodeBrowse.Click += delegate { var picker = new Microsoft.Win32.OpenFileDialog { Filter = "node.exe|node.exe", CheckFileExists = true, Multiselect = false }; if (picker.ShowDialog(this) == true) acpNode.Text = picker.FileName; };
+            panel.Children.Add(acpNodeBrowse);
             endpointLabel = AddField(panel, T("endpoint"), endpoint);
             modelLabel = AddField(panel, I18n.T("bar.model"), model);
             secretLabel = AddField(panel, T("key"), key);
@@ -95,11 +113,11 @@ namespace OpenComputerUseDesktop
                 try
                 {
                     var chosen = SelectedPairSnippetKind();
-                    if (!chosen.HasValue || !setupAvailable) return;
+                    if (!setupAvailable || pairTarget.SelectedIndex < 0) return;
                     string python = Path.Combine(runtimeRoot, ".venv", "Scripts", "python.exe");
                     if (!File.Exists(python)) { result.Text = T("pair_setup_missing"); return; }
                     // User-triggered copy only. Never write third-party Agent config or import keys.
-                    Clipboard.SetText(LocalAgentConnector.PairSnippet(chosen.Value, python)); result.Text = T("pair_setup_copied");
+                    Clipboard.SetText(chosen.HasValue ? LocalAgentConnector.PairSnippet(chosen.Value, python) : LocalAgentConnector.GenericPairSnippet(python)); result.Text = T("pair_setup_copied");
                 }
                 catch { result.Text = T("pair_setup_missing"); }
             };
@@ -137,10 +155,32 @@ namespace OpenComputerUseDesktop
                 UpdateRouteUi();
             };
             pairTarget.SelectionChanged += delegate { InvalidateModelProbe(); UpdateRouteUi(); };
+            acpKind.SelectionChanged += delegate { InvalidateModelProbe(); UpdateRouteUi(); };
+            acpExecutable.TextChanged += delegate { InvalidateModelProbe(); };
+            acpNode.TextChanged += delegate { InvalidateModelProbe(); };
             endpoint.TextChanged += delegate { if (!loading) { InvalidateModelProbe(); key.Clear(); } };
             model.TextChanged += delegate { InvalidateModelProbe(); };
             key.PasswordChanged += delegate { InvalidateModelProbe(); };
             save.Click += async delegate {
+                if (provider.SelectedIndex == 7)
+                {
+                    try
+                    {
+                        if (acpKind.SelectedIndex < 0) { result.Text = T("acp_unavailable"); return; }
+                        string kind = acpKinds[acpKind.SelectedIndex], executable = acpExecutable.Text.Trim();
+                        string node = acpNode.Text.Trim();
+                        if (String.IsNullOrEmpty(node)) node = null;
+                        string hash = node == null ? AcpAgentClient.Fingerprint(executable) : AcpAgentClient.FingerprintEntrypoint(executable);
+                        string nodeHash = node == null ? null : AcpAgentClient.FingerprintNode(node);
+                        if (!AcpAgentClient.ValidRoute(kind, executable, hash, node, nodeHash)) { result.Text = T("acp_unavailable"); return; }
+                        if (MessageBox.Show(this, T("acp_risk") + "\n\n" + executable + "\nSHA-256: " + hash + (node == null ? "" : "\n" + node + "\nSHA-256: " + nodeHash), T("acp_route"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                        original = PlannerSettings.SaveAcpLocal(original, kind, executable, hash, node, nodeHash);
+                        result.Text = T("acp_saved");
+                    }
+                    catch (PlannerConnectionException ex) { result.Text = I18n.T(ex.ErrorKey); }
+                    catch { result.Text = T("acp_unavailable"); }
+                    return;
+                }
                 if(provider.SelectedIndex==6)
                 {
                     save.IsEnabled=test.IsEnabled=remove.IsEnabled=false;
@@ -166,7 +206,7 @@ namespace OpenComputerUseDesktop
             test.Click += async delegate {
                 if(provider.SelectedIndex==6){test.IsEnabled=save.IsEnabled=remove.IsEnabled=false;try{await ReadDshStatus();}finally{test.IsEnabled=save.IsEnabled=remove.IsEnabled=true;}return;}
                 if (NeedsPairTarget()) { result.Text = T("pair_select_required"); return; }
-                var candidate = Candidate(); if (candidate.IsNativeCodex && !CodexExperimental.IsEnabled(candidate.CodexGeneration)) { result.Text=T("codex_disabled"); return; } if (!candidate.Valid()) { result.Text = provider.SelectedIndex == 0 ? T("pair_invalid") : T("invalid"); return; }
+                var candidate = Candidate(); if (candidate == null) { result.Text = T("acp_save_first"); return; } if (candidate.IsNativeCodex && !CodexExperimental.IsEnabled(candidate.CodexGeneration)) { result.Text=T("codex_disabled"); return; } if (!candidate.Valid()) { result.Text = provider.SelectedIndex == 0 ? T("pair_invalid") : T("invalid"); return; }
                 var operation = modelProbe.Begin();
                 if (operation == null) return;
                 test.IsEnabled = save.IsEnabled = remove.IsEnabled = false; result.Text = I18n.T("sidekick.planner_testing");
@@ -183,7 +223,30 @@ namespace OpenComputerUseDesktop
                     if (!modelProbe.IsClosed) test.IsEnabled = save.IsEnabled = remove.IsEnabled = true;
                 }
             };
-            remove.Click += delegate { try { if(original!=null&&original.IsDsh)DshHostClient.Disable(); if (original != null && original.IsNativeCodex) { CodexExperimental.Disable(); loadingConsent=true; nativeConsent.IsChecked=false; loadingConsent=false; } PlannerSettings.ClearLocal(); original = new PlannerSettings(); LoadOriginal(); result.Text = T("disconnected"); } catch(PlannerConnectionException ex){result.Text=I18n.T(ex.ErrorKey);} catch { result.Text = T("invalid_saved"); } };
+            remove.Click += async delegate {
+                test.IsEnabled = save.IsEnabled = remove.IsEnabled = false;
+                try {
+                    var expected = original;
+                    bool unknown = false;
+                    if (expected != null && expected.IsAgent)
+                    {
+                        if (!PlannerSettings.SameRoute(expected, PlannerSettings.ReadLocal())) throw new PlannerConnectionException("model_connection.route_changed");
+                        int port; string bearer;
+                        if (!DesktopView.TryReadHubEndpoint(out port, out bearer)) throw new PlannerConnectionException("model_connection.pair_revoke_failed");
+                        using (var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+                        {
+                            var reply = await new TextPlanner(port, bearer).Call("revoke", cancel.Token, new Dictionary<string, object> { { "code", expected.Model } });
+                            var state = reply != null && reply.ContainsKey("state") ? Convert.ToString(reply["state"]) : "";
+                            if (state != "revoked" && state != "unpaired") throw new PlannerConnectionException("model_connection.pair_revoke_failed");
+                            unknown = reply.ContainsKey("unknown") && Object.Equals(reply["unknown"], true);
+                        }
+                    }
+                    PlannerSettings.ClearLocalExpected(expected);
+                    if (expected != null && expected.IsNativeCodex) { loadingConsent=true; nativeConsent.IsChecked=false; loadingConsent=false; }
+                    original = new PlannerSettings(); LoadOriginal(); result.Text = T(unknown ? "pair_revoke_unknown" : "disconnected");
+                } catch(PlannerConnectionException ex){result.Text=I18n.T(ex.ErrorKey);} catch { result.Text = T("pair_revoke_failed"); }
+                finally { if (!modelProbe.IsClosed) test.IsEnabled = save.IsEnabled = remove.IsEnabled = true; }
+            };
             close.Click += delegate { Close(); }; Closed += delegate { modelProbe.Close(); if(dshProbe!=null)dshProbe.Cancel(); key.Clear(); original = null; };
             if (owner != null) DialogTheme.Apply(this, owner, Title);
         }
@@ -215,10 +278,12 @@ namespace OpenComputerUseDesktop
             bool pair = provider.SelectedIndex == 0;
             bool native = provider.SelectedIndex == 5;
             bool dsh = provider.SelectedIndex == 6;
-            var httpVisibility = pair || native || dsh ? Visibility.Collapsed : Visibility.Visible;
+            bool acp = provider.SelectedIndex == 7;
+            var httpVisibility = pair || native || dsh || acp ? Visibility.Collapsed : Visibility.Visible;
             endpoint.Visibility = endpointLabel.Visibility = model.Visibility = modelLabel.Visibility = httpVisibility;
-            endpoint.IsEnabled = model.IsEnabled = !pair && !native && !dsh;
-            key.Visibility = secretLabel.Visibility = native || dsh ? Visibility.Collapsed : Visibility.Visible;
+            endpoint.IsEnabled = model.IsEnabled = !pair && !native && !dsh && !acp;
+            key.Visibility = secretLabel.Visibility = native || dsh || acp ? Visibility.Collapsed : Visibility.Visible;
+            acpKind.Visibility = acpKindLabel.Visibility = acpExecutable.Visibility = acpExecutableLabel.Visibility = acpBrowse.Visibility = acpNode.Visibility = acpNodeLabel.Visibility = acpNodeBrowse.Visibility = acp ? Visibility.Visible : Visibility.Collapsed;
             pairTarget.Visibility = pairTargetLabel.Visibility = pair ? Visibility.Visible : Visibility.Collapsed;
             secretLabel.Text = pair ? I18n.T("bar.code") : T("key");
             AutomationProperties.SetName(key, secretLabel.Text);
@@ -226,31 +291,43 @@ namespace OpenComputerUseDesktop
             string pairHint = pairTarget.SelectedIndex < 0 ? "" :
                 (snippetKind == LocalAgentKind.Continue ? T("pair_setup_continue") :
                 (snippetKind.HasValue ? T("pair_setup_hint") : T("pair_setup_manual")));
-            routeHint.Text = dsh ? I18n.T("dsh.hint") + (original!=null&&original.IsDsh ? "\n"+ I18n.F("dsh.saved_route",original.DshProvider,original.DshModel) : "") : native ? T("codex_text_only") : pair ? (pairTarget.SelectedIndex < 0 ? T("pair_select_required") + "\n\n" : I18n.F("model_connection.pair_chosen", pairTarget.SelectedItem) + "\n\n") + pairHint : T("key_hint");
+            routeHint.Text = acp ? T("acp_hint") + (acpKind.SelectedIndex >= 0 && acpKinds[acpKind.SelectedIndex] == "grok" ? "\n" + T("acp_grok_hint") : "") : dsh ? I18n.T("dsh.hint") + (original!=null&&original.IsDsh ? "\n"+ I18n.F("dsh.saved_route",original.DshProvider,original.DshModel) : "") : native ? T("codex_text_only") : pair ? (pairTarget.SelectedIndex < 0 ? T("pair_select_required") + "\n\n" : I18n.F("model_connection.pair_chosen", pairTarget.SelectedItem) + "\n\n") + pairHint : T("key_hint");
             copySetup.Visibility = pair ? Visibility.Visible : Visibility.Collapsed;
-            copySetup.IsEnabled = pair && setupAvailable && snippetKind.HasValue;
+            copySetup.IsEnabled = pair && setupAvailable && pairTarget.SelectedIndex >= 0;
+        }
+        private string SelectedPairVendor()
+        {
+            if (pairTarget.SelectedIndex < 0) return null;
+            var label = pairTarget.SelectedItem as string;
+            return label == T("pair_other") ? "other" : label;
         }
         private bool NeedsPairTarget()
         {
             // A newly entered code must have an explicit user-selected setup target.
             // Unchanged previously saved code may be retained, still never displayed.
-            return provider.SelectedIndex == 0 && pairTarget.SelectedIndex < 0 && (key.Password.Length > 0 || original == null || !original.IsAgent || !original.Valid());
+            if (provider.SelectedIndex != 0) return false;
+            string vendor = SelectedPairVendor();
+            if (vendor == null) return key.Password.Length > 0 || original == null || !original.IsAgent || !original.Valid();
+            return original != null && original.IsAgent && !String.Equals(original.PairVendor, vendor, StringComparison.Ordinal) && (key.Password.Length == 0 || key.Password.Trim() == original.Model);
         }
         private void LoadSelectedRoute()
         {
             key.Clear();
-            int selected = provider.SelectedIndex == 6 ? 7 : provider.SelectedIndex == 5 ? 6 : provider.SelectedIndex == 0 ? 5 : provider.SelectedIndex;
+            int selected = provider.SelectedIndex == 7 ? 8 : provider.SelectedIndex == 6 ? 7 : provider.SelectedIndex == 5 ? 6 : provider.SelectedIndex == 0 ? 5 : provider.SelectedIndex;
             bool restore = original != null && original.Valid() && original.Provider == selected;
+            acpKind.SelectedIndex = restore && original.IsAcp ? Array.IndexOf(acpKinds, original.AcpKind) : -1;
+            acpExecutable.Text = restore && original.IsAcp ? original.AcpExecutable : "";
+            acpNode.Text = restore && original.IsAcp ? original.AcpNodeExecutable ?? "" : "";
             endpoint.Text = restore ? original.Endpoint : DefaultEndpoints[Math.Min(4,Math.Max(0,provider.SelectedIndex))];
-            model.Text = restore && !original.IsAgent && !original.IsNativeCodex && !original.IsDsh ? original.Model : "";
+            model.Text = restore && !original.IsAgent && !original.IsNativeCodex && !original.IsDsh && !original.IsAcp ? original.Model : "";
         }
         private void LoadOriginal()
         {
             loading = true;
             try
             {
-                provider.SelectedIndex = original.IsDsh ? 6 : original.IsNativeCodex ? 5 : original.Provider >= 1 && original.Provider <= 4 ? original.Provider : 0;
-                pairTarget.SelectedIndex = -1;
+                provider.SelectedIndex = original.IsAcp ? 7 : original.IsDsh ? 6 : original.IsNativeCodex ? 5 : original.Provider >= 1 && original.Provider <= 4 ? original.Provider : 0;
+                pairTarget.SelectedItem = original.IsAgent ? (original.PairVendor == "other" ? T("pair_other") : original.PairVendor) : null;
                 LoadSelectedRoute(); UpdateRouteUi();
             }
             finally { loading = false; }
@@ -268,9 +345,15 @@ namespace OpenComputerUseDesktop
         {
             PlannerSettings previous = null;
             try { var current = PlannerSettings.ReadLocal(); if (PlannerSettings.SameRoute(original, current)) previous = current; } catch { }
+            if (provider.SelectedIndex == 7)
+            {
+                return previous != null && previous.IsAcp && acpKind.SelectedIndex >= 0 && previous.AcpKind == acpKinds[acpKind.SelectedIndex] && previous.AcpExecutable == acpExecutable.Text.Trim() && (previous.AcpNodeExecutable ?? "") == acpNode.Text.Trim() ? previous : null;
+            }
             if (provider.SelectedIndex == 5) return new PlannerSettings { Provider=6, Model="Codex", Endpoint="", Key="", Pixels=false, CodexGeneration=CodexExperimental.CurrentGeneration() };
             int selected = provider.SelectedIndex == 0 ? 5 : provider.SelectedIndex;
-            return PlannerSettings.FromEditor(selected, endpoint.Text.Trim(), model.Text.Trim(), key.Password.Trim(), false, previous);
+            var candidate = PlannerSettings.FromEditor(selected, endpoint.Text.Trim(), model.Text.Trim(), key.Password.Trim(), false, previous);
+            if (candidate.IsAgent && SelectedPairVendor() != null) candidate.PairVendor = SelectedPairVendor();
+            return candidate;
         }
 
     }

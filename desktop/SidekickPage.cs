@@ -1188,7 +1188,7 @@ namespace OpenComputerUseDesktop
         {
             if (candidate == null) return "";
             string model = candidate.DisplayModel;
-            if (!candidate.IsAgent && !candidate.IsNativeCodex && !candidate.IsDsh)
+            if (!candidate.IsAgent && !candidate.IsNativeCodex && !candidate.IsDsh && !candidate.IsAcp)
                 model += " (" + candidate.Endpoint + ")";
             return I18n.F("model_connection.current", model, I18n.T("model_connection.source_" + candidate.ResolvedSource));
         }

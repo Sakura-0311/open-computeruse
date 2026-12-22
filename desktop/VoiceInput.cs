@@ -319,7 +319,7 @@ namespace OpenComputerUseDesktop
             }
             if(settings.Route!=3){return null;}
             error="provider_unsupported";
-            if(planner==null||!planner.Valid()||planner.IsAgent||String.IsNullOrEmpty(planner.PlannerId))return null;
+            if(planner==null||!planner.Valid()||planner.IsAgent||planner.IsAcp||String.IsNullOrEmpty(planner.PlannerId))return null;
             Uri uri;
             if(!Uri.TryCreate(planner.Endpoint,UriKind.Absolute,out uri)||uri.Scheme!="https"||!uri.IsDefaultPort)return null;
             string id=planner.PlannerId+"|"+planner.ResolvedSource+"|"+planner.Endpoint;
