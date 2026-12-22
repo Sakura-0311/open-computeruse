@@ -25,7 +25,7 @@ class DefensiveReleaseGuards(unittest.TestCase):
         text = source("RuntimeController.cs")
         self.assertIn("if (restartBlocked || run.EmergencyObserved ||", text)
         exit_path = text.split("private void AcceptExit(", 1)[1]
-        self.assertLess(exit_path.index("if (exitCode == 25 || exitCode == 26 || run.EmergencyObserved)"),
+        self.assertLess(exit_path.index("if (exitCode == 25 || exitCode == 26 || run.EmergencyObserved || run.ForcedStop ||"),
                         exit_path.index("else if (TryScheduleWatchdogRestart(run))"))
         self.assertIn("phase == \"control-activity\" && reason == \"emergency\"", text)
 
