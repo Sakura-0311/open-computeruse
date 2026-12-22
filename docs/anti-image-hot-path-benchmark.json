@@ -1,0 +1,372 @@
+{
+  "pillow": "13.0.0",
+  "numpy": "2.5.5",
+  "reps": 3,
+  "pipeline": [
+    {
+      "size": [
+        1920,
+        1080
+      ],
+      "row_padding_bytes": 0,
+      "c_contiguous": true,
+      "capture_size": [
+        1536,
+        864
+      ],
+      "original_size": [
+        1920,
+        1080
+      ],
+      "capture_sha256": "3c15eaa5f47b8e8deb1116f6edada76bd2e402240a98a6eae019270b5bdd56cd",
+      "capture_bytes": 706598,
+      "transport_sha256": "bd815fd7dfd296e389fb70ae56f8123dbd66de327349ac5c2c043ff2fe80d5d2",
+      "transport_bytes": 503056,
+      "transport_format": "webp",
+      "legacy": {
+        "conversion_ms": {
+          "p50": 11.227,
+          "samples": [
+            9.802,
+            11.68,
+            11.227
+          ]
+        },
+        "mock_capture_ms": {
+          "p50": 110.139,
+          "samples": [
+            114.48,
+            110.139,
+            107.054
+          ]
+        },
+        "mock_capture_plus_transport_ms": {
+          "p50": 280.801,
+          "samples": [
+            283.054,
+            278.878,
+            280.801
+          ]
+        },
+        "capture_resize_ms": {
+          "p50": 29.82,
+          "samples": [
+            29.82,
+            32.438,
+            29.035
+          ]
+        },
+        "capture_png_encode_ms": {
+          "p50": 30.577,
+          "samples": [
+            37.508,
+            29.296,
+            30.577
+          ]
+        }
+      },
+      "optimized": {
+        "conversion_ms": {
+          "p50": 6.095,
+          "samples": [
+            4.742,
+            6.095,
+            7.878
+          ]
+        },
+        "mock_capture_ms": {
+          "p50": 111.657,
+          "samples": [
+            109.223,
+            111.657,
+            114.565
+          ]
+        },
+        "mock_capture_plus_transport_ms": {
+          "p50": 276.055,
+          "samples": [
+            272.887,
+            276.055,
+            279.037
+          ]
+        },
+        "capture_resize_ms": {
+          "p50": 35.828,
+          "samples": [
+            38.168,
+            31.96,
+            35.828
+          ]
+        },
+        "capture_png_encode_ms": {
+          "p50": 30.462,
+          "samples": [
+            30.004,
+            30.512,
+            30.462
+          ]
+        }
+      }
+    },
+    {
+      "size": [
+        1921,
+        1080
+      ],
+      "row_padding_bytes": 60,
+      "c_contiguous": false,
+      "capture_size": [
+        1536,
+        864
+      ],
+      "original_size": [
+        1921,
+        1080
+      ],
+      "capture_sha256": "b467d174802511c71b208f575fc5ab91951953c67a291515e4b342feb289edf5",
+      "capture_bytes": 3966245,
+      "transport_sha256": "74cd14eb6a2df16cea1dcbbfcd8258e5891bef7266ce7c7337660bd490f3b79d",
+      "transport_bytes": 503426,
+      "transport_format": "webp",
+      "legacy": {
+        "conversion_ms": {
+          "p50": 7.083,
+          "samples": [
+            11.273,
+            7.054,
+            7.083
+          ]
+        },
+        "mock_capture_ms": {
+          "p50": 188.77,
+          "samples": [
+            211.295,
+            188.77,
+            181.365
+          ]
+        },
+        "mock_capture_plus_transport_ms": {
+          "p50": 412.163,
+          "samples": [
+            435.797,
+            412.163,
+            409.473
+          ]
+        },
+        "capture_resize_ms": {
+          "p50": 29.535,
+          "samples": [
+            30.551,
+            29.535,
+            28.537
+          ]
+        },
+        "capture_png_encode_ms": {
+          "p50": 117.513,
+          "samples": [
+            127.007,
+            117.513,
+            110.273
+          ]
+        }
+      },
+      "optimized": {
+        "conversion_ms": {
+          "p50": 7.88,
+          "samples": [
+            9.235,
+            7.88,
+            7.717
+          ]
+        },
+        "mock_capture_ms": {
+          "p50": 203.048,
+          "samples": [
+            191.071,
+            203.048,
+            214.758
+          ]
+        },
+        "mock_capture_plus_transport_ms": {
+          "p50": 420.943,
+          "samples": [
+            407.255,
+            457.406,
+            420.943
+          ]
+        },
+        "capture_resize_ms": {
+          "p50": 32.875,
+          "samples": [
+            33.357,
+            31.776,
+            32.875
+          ]
+        },
+        "capture_png_encode_ms": {
+          "p50": 126.998,
+          "samples": [
+            111.141,
+            127.429,
+            126.998
+          ]
+        }
+      }
+    },
+    {
+      "size": [
+        3840,
+        2160
+      ],
+      "row_padding_bytes": 0,
+      "c_contiguous": true,
+      "capture_size": [
+        1536,
+        864
+      ],
+      "original_size": [
+        3840,
+        2160
+      ],
+      "capture_sha256": "42bee3d72511ce78cf6344fec2976e5039ef34b835a5932bea58109f1e36251d",
+      "capture_bytes": 348160,
+      "transport_sha256": "810783622356ec88e9ae96e5172b9977d0ca82c18e6db3d6f29fb7777eb4ec8c",
+      "transport_bytes": 351538,
+      "transport_format": "webp",
+      "legacy": {
+        "conversion_ms": {
+          "p50": 32.444,
+          "samples": [
+            32.444,
+            34.189,
+            29.036
+          ]
+        },
+        "mock_capture_ms": {
+          "p50": 190.904,
+          "samples": [
+            184.081,
+            190.904,
+            210.87
+          ]
+        },
+        "mock_capture_plus_transport_ms": {
+          "p50": 322.638,
+          "samples": [
+            320.762,
+            322.638,
+            417.403
+          ]
+        },
+        "capture_resize_ms": {
+          "p50": 93.181,
+          "samples": [
+            82.109,
+            93.181,
+            94.328
+          ]
+        },
+        "capture_png_encode_ms": {
+          "p50": 26.46,
+          "samples": [
+            26.46,
+            24.788,
+            45.082
+          ]
+        }
+      },
+      "optimized": {
+        "conversion_ms": {
+          "p50": 20.191,
+          "samples": [
+            19.724,
+            23.018,
+            20.191
+          ]
+        },
+        "mock_capture_ms": {
+          "p50": 165.277,
+          "samples": [
+            160.36,
+            165.277,
+            267.224
+          ]
+        },
+        "mock_capture_plus_transport_ms": {
+          "p50": 298.762,
+          "samples": [
+            295.321,
+            298.762,
+            440.856
+          ]
+        },
+        "capture_resize_ms": {
+          "p50": 79.807,
+          "samples": [
+            79.807,
+            79.699,
+            142.463
+          ]
+        },
+        "capture_png_encode_ms": {
+          "p50": 23.915,
+          "samples": [
+            23.915,
+            23.501,
+            32.99
+          ]
+        }
+      }
+    }
+  ],
+  "validator": [
+    {
+      "kind": "flat",
+      "size": [
+        1536,
+        864
+      ],
+      "png_bytes": 5919,
+      "pillow_png_encode_ms": {
+        "p50": 10.755,
+        "samples": [
+          8.4,
+          10.755,
+          11.415
+        ]
+      },
+      "strict_native_validator_ms": {
+        "p50": 13.102,
+        "samples": [
+          13.102,
+          11.846,
+          16.416
+        ]
+      }
+    },
+    {
+      "kind": "dense",
+      "size": [
+        1536,
+        864
+      ],
+      "png_bytes": 368960,
+      "pillow_png_encode_ms": {
+        "p50": 25.467,
+        "samples": [
+          24.101,
+          29.672,
+          25.467
+        ]
+      },
+      "strict_native_validator_ms": {
+        "p50": 17.732,
+        "samples": [
+          17.072,
+          17.732,
+          20.593
+        ]
+      }
+    }
+  ]
+}

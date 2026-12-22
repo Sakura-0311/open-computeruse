@@ -297,6 +297,31 @@ def _client_crop(frame: list[int], client: list[int], frame_size: tuple[int, int
     return left - frame[0], top - frame[1], right - frame[0], bottom - frame[1]
 
 
+def _wgc_bgrx_image(Image, frame_buffer, size: tuple[int, int]):
+    """Decode owned, tightly packed WGC bytes without an intermediate copy.
+
+    windows-capture supplies a CPU-mapped uint8 ndarray whose owner lives for
+    this callback. Pillow frombytes synchronously copies into its own RGB
+    raster; no mapped view survives this function. Padded rows or unexpected
+    buffer shapes take the original tobytes() path (C-order logical pixels).
+    """
+    width, height = size
+    expected_bytes = width * height * 4
+    try:
+        with memoryview(frame_buffer) as view:
+            if (
+                view.c_contiguous and view.format == "B" and view.itemsize == 1
+                and view.nbytes == expected_bytes
+                and view.shape in {(height, width, 4), (expected_bytes,)}
+            ):
+                return Image.frombytes("RGB", size, view, "raw", "BGRX")
+    except (TypeError, BufferError, ValueError):
+        # A buffer/decoder compatibility failure is not a capture-policy
+        # change: retry the exact legacy bytes decoder and propagate its error.
+        pass
+    return Image.frombytes("RGB", size, frame_buffer.tobytes(), "raw", "BGRX")
+
+
 def _wgc_frame(
     hwnd: int, geometry: tuple[list[int], list[int]] | None = None,
 ) -> tuple[bytes, tuple[int, int], tuple[int, int]]:
@@ -335,7 +360,7 @@ def _wgc_frame(
                 return
             Image = _load_pil_image()
             with capture_phase("bgrx_conversion", profile):
-                screenshot = Image.frombytes("RGB", frame_size, frame.frame_buffer.tobytes(), "raw", "BGRX")
+                screenshot = _wgc_bgrx_image(Image, frame.frame_buffer, frame_size)
             with screenshot:
                 if crop is None:
                     png, size, original_size = _encode_wgc_image(screenshot, profile=profile)
