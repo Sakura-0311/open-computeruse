@@ -172,6 +172,7 @@ class PrivateTabBridge:
     def _initialize(self):
         self.name = r"\\.\pipe\GeminiTab-" + secrets.token_hex(16)
         self.epoch = self.name.rsplit("-", 1)[-1]
+        self.readiness_close_generation = 0
         self.secret = secrets.token_urlsafe(32)
         self.leases = TabLeases()
         self.changed = threading.Condition(self.leases.lock)
@@ -293,11 +294,14 @@ class PrivateTabBridge:
     def extension_closed(self):
         """Fail a pending silent bind instead of waiting for its timeout."""
         with self.changed:
+            # Synthetic readiness waiters must retire even if no bind is pending.
+            # This local counter is not a wire epoch or permission grant.
+            self.readiness_close_generation += 1
             lease = self.leases.lease
             if (self.bind_request is not None and self.bind_error is None
                     and (lease is None or lease.connection is None)):
                 self.bind_error = TAB_BRIDGE_LOST
-                self.changed.notify_all()
+            self.changed.notify_all()
 
     def rpc(self, lease, op, **args):
         with self.changed:

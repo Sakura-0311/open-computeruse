@@ -172,6 +172,29 @@ class TabWaitPocTests(TestCase):
                     dispatch.assert_not_called()
                     self.assertFalse(bridge.bind_request["sent"])
 
+    def test_idle_close_before_publication_retires_old_wait(self):
+        bridge, _ = fixture()
+        entered = Event()
+        with patch.object(bridge, "message", wraps=bridge.message) as dispatch:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                old = pool.submit(wait_poll, bridge, CONNECTION, epoch=bridge.epoch,
+                                  entered=entered.set)
+                self.assertTrue(entered.wait(1))
+                with bridge.changed:
+                    bridge.extension_closed()
+                    pairing = bridge.leases.offer("task-a", "transport-a", "window-a",
+                                                   ORIGIN, time.monotonic() + 30, "mcp-a")
+                    bridge.bind_request = {"id": "new-bind", "pairing": pairing,
+                                           "origin": ORIGIN, "sent": False}
+                    bridge.changed.notify_all()
+                with self.assertRaises(TabError):
+                    old.result(timeout=1)
+                dispatch.assert_not_called()
+                self.assertFalse(bridge.bind_request["sent"])
+                result = wait_poll(bridge, "reconnected", epoch=bridge.epoch, timeout=0)
+                self.assertEqual(result["request"], "new-bind")
+                dispatch.assert_called_once()
+
     def test_revoke_and_stop_without_any_notification_use_existing_watchdog(self):
         for stop in (False, True):
             bridge, lease = fixture(True)

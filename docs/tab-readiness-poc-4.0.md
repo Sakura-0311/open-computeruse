@@ -3,8 +3,10 @@
 **Status: experimental, not wired into the application.** No change to the
 default service worker, native Host, pipe framing, protocol v1, authorization
 policy, task/transport/session/origin/SID checks, or final click delivery.
-The only production-code delta is two notifications on the existing
-PrivateTabBridge condition when a pending RPC is published or retired.
+The only production-code delta is notifications on the existing
+PrivateTabBridge condition when a pending RPC is published or retired, and a
+local close generation plus notification to retire synthetic waiters even
+when the extension closes before a bind is published.
 There is no installed native/wire endpoint for the experimental waiter.
 
 ## Why not turn on long polling now?

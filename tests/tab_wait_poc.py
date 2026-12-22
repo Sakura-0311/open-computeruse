@@ -28,11 +28,14 @@ def wait_poll(bridge, connection, *, epoch, expected=None, timeout=MAX_WAIT_S,
         raise ValueError("bounded synthetic wait required")
     deadline = time.monotonic() + timeout
     with bridge.changed:
+        close_generation = bridge.readiness_close_generation
         entered()
         first_check = True
         while True:
             if cancelled():
                 raise TabError("operation_cancelled")
+            if close_generation != bridge.readiness_close_generation:
+                raise TabError("browser_disconnected")
             if epoch != bridge.epoch:
                 raise TabError("tab_lease_revoked")
             bridge.require_enabled(expected.origin if expected is not None else None)
