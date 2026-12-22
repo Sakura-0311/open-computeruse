@@ -1085,6 +1085,6 @@
   "model_connection.acp_save_first": "Enregistrez et approuvez d’abord cette liaison ACP.",
   "model_connection.acp_unavailable": "Adaptateur ACP indisponible, modifié, révoqué ou non pris en charge. Aucun repli.",
   "model_connection.acp_probe_ok": "Négociation ACP et création de session réussies. Planification et compatibilité du fournisseur non encore prouvées.",
-  "model_connection.pair_revoke_failed": "Révocation de l’appairage non confirmée. Réessayez lorsque le service local fonctionne.",
+  "model_connection.pair_revoke_failed": "Appairage local détaché. Révocation distante non confirmée ; le résultat d’une action distante antérieure peut rester inconnu.",
   "model_connection.pair_revoke_unknown": "Appairage révoqué. Résultat d’une action précédemment envoyée inconnu."
 }

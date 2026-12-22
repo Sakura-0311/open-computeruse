@@ -30,6 +30,7 @@ class ModelRoutePickerTests(unittest.TestCase):
                 'T("api_fallback") + " · " + T("custom")',
                 'T("codex_route")',
                 'I18n.T("dsh.route")',
+                'T("acp_route")',
             ],
         )
         selection = form.split("provider.SelectionChanged +=", 1)[1].split(
@@ -47,14 +48,22 @@ class ModelRoutePickerTests(unittest.TestCase):
             "private bool NeedsPairTarget()", 1
         )[0]
         for draft_only in (load, update):
-            self.assertNotRegex(draft_only, r"\b(?:SaveLocal\w*|SaveDshLocal|ClearLocal|Enable|Disable|MessageBox|Clipboard)\b")
+            self.assertNotRegex(draft_only, r"\b(?:SaveLocal\w*|SaveDshLocal|SaveAcpLocal|ClearLocal\w*|Enable|Disable|MessageBox|Clipboard)\b")
         save = form.split("save.Click +=", 1)[1].split("test.Click +=", 1)[0]
         self.assertIn("MessageBoxResult.No", save)
-        confirm = save.index("MessageBox.Show")
-        recheck = save.index("var verified=await ReadDshStatus()")
-        bind = save.index("PlannerSettings.SaveDshLocal(original, verified")
+        dsh = save.split("if(provider.SelectedIndex==6)", 1)[1]
+        confirm = dsh.index("MessageBox.Show")
+        recheck = dsh.index("var verified=await ReadDshStatus()")
+        bind = dsh.index("PlannerSettings.SaveDshLocal(original, verified")
         self.assertLess(confirm, recheck)
         self.assertLess(recheck, bind)
+        acp = save.split("if (provider.SelectedIndex == 7)", 1)[1].split("if(provider.SelectedIndex==6)", 1)[0]
+        self.assertLess(acp.index("AcpAgentClient.ValidRoute"), acp.index("MessageBox.Show"))
+        self.assertLess(acp.index("MessageBox.Show"), acp.index("PlannerSettings.SaveAcpLocal"))
+        self.assertIn("!= MessageBoxResult.Yes) return", acp)
+        planner = (ROOT / "desktop/TextPlanner.cs").read_text(encoding="utf-8")
+        commit = planner.split("private void SaveFileCore", 1)[1].split("internal static void NotifyChanged", 1)[0]
+        self.assertLess(commit.index("FullAcpValid()"), commit.index("File.WriteAllBytes"))
 
     @unittest.skipUnless(os.name == "nt" and CSC.is_file(), "Requires Windows .NET Framework WPF")
     def test_cards_layout_selection_and_localized_labels_headless(self):

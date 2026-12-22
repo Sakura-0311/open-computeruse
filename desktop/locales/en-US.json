@@ -1085,6 +1085,6 @@
   "model_connection.acp_save_first": "Save and approve this exact ACP binding first.",
   "model_connection.acp_unavailable": "ACP adapter unavailable, changed, revoked or unsupported. No fallback.",
   "model_connection.acp_probe_ok": "ACP handshake and session creation passed. Planning and vendor compatibility are not yet proven.",
-  "model_connection.pair_revoke_failed": "Could not confirm pairing revocation. Retry when the local service is running.",
+  "model_connection.pair_revoke_failed": "Local pairing detached. Remote revocation was not confirmed; an earlier remote action may still have an unknown outcome.",
   "model_connection.pair_revoke_unknown": "Pairing revoked. The outcome of a previously dispatched action is unknown."
 }

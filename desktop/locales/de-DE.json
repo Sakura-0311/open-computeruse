@@ -1085,6 +1085,6 @@
   "model_connection.acp_save_first": "Diese ACP-Bindung zuerst speichern und genehmigen.",
   "model_connection.acp_unavailable": "ACP-Adapter nicht verfügbar, geändert, widerrufen oder nicht unterstützt. Kein Ausweichanbieter.",
   "model_connection.acp_probe_ok": "ACP-Handshake und Sitzungserstellung erfolgreich. Planung und Anbieterkompatibilität sind noch nicht belegt.",
-  "model_connection.pair_revoke_failed": "Widerruf der Kopplung nicht bestätigt. Bei laufendem lokalem Dienst erneut versuchen.",
+  "model_connection.pair_revoke_failed": "Lokale Kopplung getrennt. Der entfernte Widerruf wurde nicht bestätigt; das Ergebnis einer früheren Aktion kann weiterhin unbekannt sein.",
   "model_connection.pair_revoke_unknown": "Kopplung widerrufen. Ergebnis einer zuvor ausgelösten Aktion unbekannt."
 }

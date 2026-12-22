@@ -164,21 +164,34 @@ namespace OpenComputerUseDesktop
             save.Click += async delegate {
                 if (provider.SelectedIndex == 7)
                 {
+                    save.IsEnabled = test.IsEnabled = remove.IsEnabled = provider.IsEnabled = acpKind.IsEnabled = acpExecutable.IsEnabled = acpNode.IsEnabled = acpBrowse.IsEnabled = acpNodeBrowse.IsEnabled = false;
                     try
                     {
                         if (acpKind.SelectedIndex < 0) { result.Text = T("acp_unavailable"); return; }
+                        var expected = original;
                         string kind = acpKinds[acpKind.SelectedIndex], executable = acpExecutable.Text.Trim();
                         string node = acpNode.Text.Trim();
                         if (String.IsNullOrEmpty(node)) node = null;
-                        string hash = node == null ? AcpAgentClient.Fingerprint(executable) : AcpAgentClient.FingerprintEntrypoint(executable);
-                        string nodeHash = node == null ? null : AcpAgentClient.FingerprintNode(node);
-                        if (!AcpAgentClient.ValidRoute(kind, executable, hash, node, nodeHash)) { result.Text = T("acp_unavailable"); return; }
-                        if (MessageBox.Show(this, T("acp_risk") + "\n\n" + executable + "\nSHA-256: " + hash + (node == null ? "" : "\n" + node + "\nSHA-256: " + nodeHash), T("acp_route"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
-                        original = PlannerSettings.SaveAcpLocal(original, kind, executable, hash, node, nodeHash);
-                        result.Text = T("acp_saved");
+                        var pins = await System.Threading.Tasks.Task.Run(() => {
+                            string hash = node == null ? AcpAgentClient.Fingerprint(executable) : AcpAgentClient.FingerprintEntrypoint(executable);
+                            string nodeHash = node == null ? null : AcpAgentClient.FingerprintNode(node);
+                            return AcpAgentClient.ValidRoute(kind, executable, hash, node, nodeHash) ? new[] { hash, nodeHash } : null;
+                        });
+                        if (modelProbe.IsClosed) return;
+                        if (pins == null) { result.Text = T("acp_unavailable"); return; }
+                        if (MessageBox.Show(this, T("acp_risk") + "\n\n" + executable + "\nSHA-256: " + pins[0] + (node == null ? "" : "\n" + node + "\nSHA-256: " + pins[1]), T("acp_route"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                        var saved = await System.Threading.Tasks.Task.Run(() => {
+                            bool priorConsentRevoked;
+                            var binding = PlannerSettings.SaveAcpLocal(expected, kind, executable, pins[0], out priorConsentRevoked, node, pins[1]);
+                            return Tuple.Create(binding, priorConsentRevoked);
+                        });
+                        if (modelProbe.IsClosed) return;
+                        original = saved.Item1;
+                        result.Text = T("acp_saved") + (saved.Item2 ? "" : "\n" + I18n.T("dsh.revoke_failed"));
                     }
-                    catch (PlannerConnectionException ex) { result.Text = I18n.T(ex.ErrorKey); }
-                    catch { result.Text = T("acp_unavailable"); }
+                    catch (PlannerConnectionException ex) { if (!modelProbe.IsClosed) result.Text = I18n.T(ex.ErrorKey); }
+                    catch { if (!modelProbe.IsClosed) result.Text = T("acp_unavailable"); }
+                    finally { if (!modelProbe.IsClosed) save.IsEnabled = test.IsEnabled = remove.IsEnabled = provider.IsEnabled = acpKind.IsEnabled = acpExecutable.IsEnabled = acpNode.IsEnabled = acpBrowse.IsEnabled = acpNodeBrowse.IsEnabled = true; }
                     return;
                 }
                 if(provider.SelectedIndex==6)
@@ -227,24 +240,29 @@ namespace OpenComputerUseDesktop
                 test.IsEnabled = save.IsEnabled = remove.IsEnabled = false;
                 try {
                     var expected = original;
-                    bool unknown = false;
-                    if (expected != null && expected.IsAgent)
-                    {
-                        if (!PlannerSettings.SameRoute(expected, PlannerSettings.ReadLocal())) throw new PlannerConnectionException("model_connection.route_changed");
-                        int port; string bearer;
-                        if (!DesktopView.TryReadHubEndpoint(out port, out bearer)) throw new PlannerConnectionException("model_connection.pair_revoke_failed");
-                        using (var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
-                        {
-                            var reply = await new TextPlanner(port, bearer).Call("revoke", cancel.Token, new Dictionary<string, object> { { "code", expected.Model } });
-                            var state = reply != null && reply.ContainsKey("state") ? Convert.ToString(reply["state"]) : "";
-                            if (state != "revoked" && state != "unpaired") throw new PlannerConnectionException("model_connection.pair_revoke_failed");
-                            unknown = reply.ContainsKey("unknown") && Object.Equals(reply["unknown"], true);
-                        }
-                    }
+                    // Commit local detach first; this is useful even if the old hub
+                    // stopped or restarted. Stale editor rejection occurs before any RPC.
                     PlannerSettings.ClearLocalExpected(expected);
                     if (expected != null && expected.IsNativeCodex) { loadingConsent=true; nativeConsent.IsChecked=false; loadingConsent=false; }
-                    original = new PlannerSettings(); LoadOriginal(); result.Text = T(unknown ? "pair_revoke_unknown" : "disconnected");
-                } catch(PlannerConnectionException ex){result.Text=I18n.T(ex.ErrorKey);} catch { result.Text = T("pair_revoke_failed"); }
+                    original = new PlannerSettings(); LoadOriginal(); result.Text = T("disconnected");
+                    if (expected != null && expected.IsAgent)
+                    {
+                        string outcome = "pair_revoke_failed";
+                        try
+                        {
+                            int port; string bearer;
+                            if (DesktopView.TryReadHubEndpoint(out port, out bearer))
+                            using (var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+                            {
+                                var reply = await new TextPlanner(port, bearer).Call("revoke", cancel.Token, new Dictionary<string, object> { { "code", expected.Model } });
+                                var state = reply != null && reply.ContainsKey("state") ? Convert.ToString(reply["state"]) : "";
+                                if (state == "revoked") outcome = reply.ContainsKey("unknown") && Object.Equals(reply["unknown"], true) ? "pair_revoke_unknown" : "disconnected";
+                            }
+                        }
+                        catch { /* Local detach remains committed. Remote status is unknown. */ }
+                        if (!modelProbe.IsClosed) result.Text = T(outcome);
+                    }
+                } catch(PlannerConnectionException ex){result.Text=I18n.T(ex.ErrorKey);} catch { result.Text = T("invalid_saved"); }
                 finally { if (!modelProbe.IsClosed) test.IsEnabled = save.IsEnabled = remove.IsEnabled = true; }
             };
             close.Click += delegate { Close(); }; Closed += delegate { modelProbe.Close(); if(dshProbe!=null)dshProbe.Cancel(); key.Clear(); original = null; };

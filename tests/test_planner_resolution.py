@@ -97,14 +97,17 @@ class Program
             Check(acpSha != null && AcpAgentClient.ValidRoute("custom",acpExe,acpSha),"synthetic native executable fingerprint");
             var unconfirmed = new PlannerSettings{ Provider=8, Model="ACP", AcpKind="custom", AcpExecutable=acpExe, AcpSha=acpSha, AcpConsentId=Guid.NewGuid().ToString("N") };
             try { unconfirmed.SaveLocal(); throw new Exception("unguarded ACP save"); } catch(InvalidDataException){}
-            var acp = PlannerSettings.SaveAcpLocal(PlannerSettings.ReadLocal(),"custom",acpExe,acpSha);
+            bool cleanup; var acp = PlannerSettings.SaveAcpLocal(PlannerSettings.ReadLocal(),"custom",acpExe,acpSha,out cleanup); Check(cleanup,"no cleanup needed");
             Check(acp.IsAcp && !acp.Pixels && !acp.SupportsDirectAgentAudio && PlannerSettings.AcpEffectiveAllowed(acp),"confirmed ACP local route");
             Check(acp.DisplayModel.IndexOf(acpExe,StringComparison.Ordinal)<0,"ACP executable path masked");
             try { acp.Save(); throw new Exception("ACP default save accepted"); } catch(InvalidDataException){}
             var acpLock=Effective("ACP","local"); acpLock.SaveLocked();
             Check(PlannerSettings.AcpEffectiveAllowed(Effective("ACP","locked")),"ACP matching lock");
             var stale=PlannerSettings.ReadLocal();
-            var rebound=PlannerSettings.SaveAcpLocal(stale,"custom",acpExe,acpSha);
+            var preserved=PlannerSettings.SaveAcpLocal(stale,"custom",acpExe,acpSha,out cleanup);
+            Check(preserved.PlannerId==stale.PlannerId && preserved.AcpConsentId==stale.AcpConsentId && PlannerSettings.AcpEffectiveAllowed(Effective("ACP","locked")),"unchanged consent and lock preserved");
+            var alternate=Path.Combine(folder,"alternate.exe"); File.Copy(acpExe,alternate);
+            var rebound=PlannerSettings.SaveAcpLocal(stale,"custom",alternate,AcpAgentClient.Fingerprint(alternate),out cleanup);
             try { PlannerSettings.ClearLocalExpected(stale); throw new Exception("stale clear accepted"); } catch(PlannerConnectionException){}
             Check(PlannerSettings.ResolveEffective(out error)==null && !PlannerSettings.AcpEffectiveAllowed(acp),"stale lock fails closed");
             PlannerSettings.ClearLocked(); Check(PlannerSettings.AcpEffectiveAllowed(rebound),"new consent active");
@@ -114,10 +117,27 @@ class Program
             var node = Path.Combine(Path.GetDirectoryName(acpExe),"node.exe");
             var entrySha=AcpAgentClient.FingerprintEntrypoint(entry); var nodeSha=AcpAgentClient.FingerprintNode(node);
             Check(entrySha!=null && nodeSha!=null,"dual pin fixture");
-            var js = PlannerSettings.SaveAcpLocal(PlannerSettings.ReadLocal(),"custom",entry,entrySha,node,nodeSha);
+            var js = PlannerSettings.SaveAcpLocal(PlannerSettings.ReadLocal(),"custom",entry,entrySha,out cleanup,node,nodeSha);
             Check(js.Valid() && PlannerSettings.AcpEffectiveAllowed(js) && PlannerSettings.ReadLocal().AcpNodeSha==nodeSha,"persistent dual pin");
-            File.AppendAllText(entry,"// changed"); Check(!js.Valid() && PlannerSettings.ResolveEffective(out error)==null,"changed script fails closed");
+            using (var deniedRead=new FileStream(entry,FileMode.Open,FileAccess.Read,FileShare.None)) {
+                Check(js.Valid() && PlannerSettings.SameRoute(js,Effective("ACP","local")) && !js.FullAcpValid(),"idle uses metadata and cannot acquire content read");
+                Check(!TextPlanner.TestConnection(js,CancellationToken.None).GetAwaiter().GetResult().Ok,"probe refuses unavailable content");
+            }
+            var originalTime=File.GetLastWriteTimeUtc(entry); var originalBytes=File.ReadAllBytes(entry); originalBytes[3]=(byte)'X';
+            File.WriteAllBytes(entry,originalBytes); File.SetLastWriteTimeUtc(entry,originalTime);
+            Check(js.Valid() && !js.FullAcpValid(),"same metadata content mutation requires full pin proof");
+            try { TextPlanner.Plan(js,"synthetic test",new Json{{"controls",new object[0]}},CancellationToken.None).GetAwaiter().GetResult(); throw new Exception("mutated script allowed planning"); }
+            catch(PlannerConnectionException ex) { Check(ex.ErrorKey=="model_connection.acp_unavailable","mutated script refused before launch"); }
+            File.AppendAllText(entry,"// changed"); Check(!js.Valid() && PlannerSettings.ResolveEffective(out error)==null,"changed metadata fails closed");
             PlannerSettings.ClearLocalExpected(js); Check(!PlannerSettings.AcpEffectiveAllowed(js),"changed script revocation");
+            // Synthetic prior DSH stored route, injected cleanup failure: no HKCU or host access.
+            var syntheticDsh=new PlannerSettings {Provider=7,PlannerId=Guid.NewGuid().ToString("N"),Model="DSH Host"};
+            var localPath=Path.Combine(folder,"local-model-connection.dpapi");
+            var packed=System.Security.Cryptography.ProtectedData.Protect(Encoding.UTF8.GetBytes(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(syntheticDsh)),null,System.Security.Cryptography.DataProtectionScope.CurrentUser);
+            File.WriteAllBytes(localPath,packed);
+            var replacedDsh=PlannerSettings.SaveAcpLocalCore(syntheticDsh,"custom",acpExe,acpSha,out cleanup,null,null,()=>{throw new PlannerConnectionException("dsh.revoke_failed");});
+            Check(!cleanup && PlannerSettings.AcpEffectiveAllowed(replacedDsh),"cleanup warning while confirmed ACP commit survives");
+            PlannerSettings.ClearLocalExpected(replacedDsh);
             // Ask the OS for a free loopback socket instead of guessing in a range
             // that can overlap Windows dynamic exclusions. Retry only the bind race.
             HttpListener listener=null; string prefix=null; HttpListenerException lastBind=null;
@@ -196,16 +216,21 @@ class Program
                 catch (PlannerConnectionException ex) { Check(ex.ErrorKey=="model_connection.auth_failed" && !ex.Message.Contains("sk-fake"),"safe auth error"); } fail.GetAwaiter().GetResult();
                 File.WriteAllBytes(Path.Combine(folder,"text-planner-lock.dpapi"),new byte[]{1,2,3}); Check(PlannerSettings.ResolveEffective(out error)==null && error=="model_connection.invalid_saved","corrupt route fails closed"); PlannerSettings.ClearLocked(); Effective("default","default");
                 Directory.CreateDirectory(Path.Combine(folder,"text-planner-lock.dpapi")); Check(PlannerSettings.ResolveEffective(out error)==null && error=="model_connection.invalid_saved", "directory in selected slot fails closed"); Directory.Delete(Path.Combine(folder,"text-planner-lock.dpapi")); Effective("default","default");
-                var agent = Model("abcde1234567", ""); agent.Provider=5; agent.Key=""; agent.SaveLocked();
+                var agent = Model("abcde1234567", ""); agent.Provider=5; agent.Key=""; agent.PairVendor="Known vendor"; agent.SaveLocked();
                 Check(agent.IsAgent && agent.DisplayModel!="abcde1234567", "no pairing display");
-                var retain=PlannerSettings.FromEditor(5,"","","",false,agent); Check(retain.Valid() && retain.Model==agent.Model && retain.Key=="", "same pairing masked retain");
-                var replace=PlannerSettings.FromEditor(5,"","","fedcb7654321",false,agent); Check(replace.Valid() && replace.Model=="fedcb7654321" && replace.Key=="", "masked explicit replacement");
+                var retain=PlannerSettings.FromEditor(5,"","","",false,agent); Check(retain.Valid() && retain.Model==agent.Model && retain.Key=="" && retain.PairVendor==agent.PairVendor, "same pairing masked retain");
+                var replace=PlannerSettings.FromEditor(5,"","","fedcb7654321",false,agent); Check(replace.Valid() && replace.Model=="fedcb7654321" && replace.Key=="" && String.IsNullOrEmpty(replace.PairVendor), "new pairing code resets label in generic default/lock editors");
                 Check(!PlannerSettings.FromEditor(5,"","abcde1234567","",false,null).Valid(), "plain model text cannot bind agent");
                 Check(!PlannerSettings.FromEditor(5,"","","",false,defaultRoute).Valid(), "no different-source credential reuse");
                 PlannerSettings.ClearLocked();
                 PlannerSettings.ClearLocal(); Effective("default","default");
                 PlannerSettings.Clear(); agent.SaveLocal(); var paired=Effective(agent.Model,"local"); Check(paired.IsAgent && String.IsNullOrEmpty(paired.Key) && !paired.SupportsDirectAgentAudio, "paired local route no API key/audio claim");
-                PlannerSettings.ClearLocal(); Check(PlannerSettings.ResolveEffective(out error)==null && error=="model_connection.disconnected", "paired disconnect no API fallback"); def.Save();
+                agent.Save(); agent.SaveLocked(); // duplicate selections must not survive local detach
+                PlannerSettings.ClearLocalExpected(paired); Check(PlannerSettings.ResolveEffective(out error)==null && error=="model_connection.disconnected", "paired detach removes same-code local/default/lock even while hub unavailable");
+                agent.SaveLocal(); var oldPair=PlannerSettings.ReadLocal(); replace.SaveLocalReplacing(oldPair);
+                try { PlannerSettings.ClearLocalExpected(oldPair); throw new Exception("stale pair detach accepted"); } catch(PlannerConnectionException){}
+                Check(PlannerSettings.ReadLocal().Model==replace.Model && String.IsNullOrEmpty(PlannerSettings.ReadLocal().PairVendor),"stale editor cannot detach new pair");
+                PlannerSettings.ClearLocalExpected(replace); def.Save();
             } finally { listener.Stop(); }
             Console.WriteLine("planner resolution OK"); return 0;
         } catch(Exception ex) { Console.Error.WriteLine(ex.GetType().Name+": "+ex.Message); return 1; }
@@ -251,6 +276,12 @@ class PlannerResolutionTests(unittest.TestCase):
         self.assertIn("original.Provider == selected",form)
         self.assertIn('model.Text = restore && !original.IsAgent && !original.IsNativeCodex && !original.IsDsh && !original.IsAcp ? original.Model : ""',form)
         self.assertNotIn("key.Password =",form)
+    def test_detach_and_cleanup_reporting_contract(self):
+        form=(ROOT/"desktop/LocalModelConnectionWindow.cs").read_text(encoding="utf-8-sig")
+        remove=form.split("remove.Click += async delegate",1)[1].split("close.Click",1)[0]
+        self.assertLess(remove.index("PlannerSettings.ClearLocalExpected(expected)"),remove.index('Call("revoke"'))
+        self.assertIn('string outcome = "pair_revoke_failed"',remove)
+        self.assertIn('I18n.T("dsh.revoke_failed")',form.split("SaveAcpLocal",1)[1].split("catch",1)[0])
     def test_acp_vendor_picker_matches_core_presets(self):
         import re
         form=(ROOT/"desktop/LocalModelConnectionWindow.cs").read_text(encoding="utf-8-sig")

@@ -1085,6 +1085,6 @@
   "model_connection.acp_save_first": "請先儲存並核准此 ACP 綁定。",
   "model_connection.acp_unavailable": "ACP 介面卡無法使用、已變更、已撤銷或不受支援。不會回退。",
   "model_connection.acp_probe_ok": "ACP 握手與工作階段建立成功，尚未證明規劃或廠商相容性。",
-  "model_connection.pair_revoke_failed": "無法確認配對撤銷，請在本機服務執行時重試。",
+  "model_connection.pair_revoke_failed": "本機配對已中斷。未確認遠端撤銷成功，先前發出的遠端動作結果可能仍未知。",
   "model_connection.pair_revoke_unknown": "配對已撤銷。先前發出的動作結果未知。"
 }

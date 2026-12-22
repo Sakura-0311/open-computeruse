@@ -1085,6 +1085,6 @@
   "model_connection.acp_save_first": "Salva e approva prima questa associazione ACP.",
   "model_connection.acp_unavailable": "Adattatore ACP non disponibile, modificato, revocato o non supportato. Nessun ripiego.",
   "model_connection.acp_probe_ok": "Handshake ACP e creazione della sessione riusciti. Pianificazione e compatibilità del fornitore non ancora dimostrate.",
-  "model_connection.pair_revoke_failed": "Revoca abbinamento non confermata. Riprova con il servizio locale in esecuzione.",
+  "model_connection.pair_revoke_failed": "Abbinamento locale scollegato. Revoca remota non confermata; l’esito di un’azione remota precedente potrebbe essere ancora sconosciuto.",
   "model_connection.pair_revoke_unknown": "Abbinamento revocato. Esito di un’azione già inviata sconosciuto."
 }

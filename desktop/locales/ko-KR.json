@@ -1085,6 +1085,6 @@
   "model_connection.acp_save_first": "이 ACP 연결을 먼저 저장하고 승인하세요.",
   "model_connection.acp_unavailable": "ACP 어댑터를 사용할 수 없거나 변경, 철회 또는 미지원 상태입니다. 대체 연결하지 않습니다.",
   "model_connection.acp_probe_ok": "ACP 연결 및 세션 생성 성공. 계획 기능과 공급자 호환성은 아직 검증되지 않았습니다.",
-  "model_connection.pair_revoke_failed": "페어링 철회를 확인하지 못했습니다. 로컬 서비스가 실행 중일 때 다시 시도하세요.",
+  "model_connection.pair_revoke_failed": "로컬 페어링을 해제했습니다. 원격 철회는 확인되지 않았으며 이전 원격 작업의 결과는 여전히 알 수 없을 수 있습니다.",
   "model_connection.pair_revoke_unknown": "페어링이 철회되었습니다. 이전에 전송한 작업의 결과는 알 수 없습니다."
 }

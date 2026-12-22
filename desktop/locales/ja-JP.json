@@ -1085,6 +1085,6 @@
   "model_connection.acp_save_first": "先にこの ACP 接続を保存し承認してください。",
   "model_connection.acp_unavailable": "ACP アダプターは利用不可、変更済み、取り消し済み、または未対応です。代替接続は行いません。",
   "model_connection.acp_probe_ok": "ACP ハンドシェイクとセッション作成に成功しました。計画実行やベンダー互換性は未確認です。",
-  "model_connection.pair_revoke_failed": "ペアリングの取り消しを確認できません。ローカルサービス起動後に再試行してください。",
+  "model_connection.pair_revoke_failed": "ローカルのペアリングを解除しました。リモート側の取り消しは確認できず、先に送信した操作の結果が不明な場合があります。",
   "model_connection.pair_revoke_unknown": "ペアリングを取り消しました。先に送信した操作の結果は不明です。"
 }

@@ -1085,6 +1085,6 @@
   "model_connection.acp_save_first": "请先保存并批准当前 ACP 绑定。",
   "model_connection.acp_unavailable": "ACP 适配器不可用、已更改、已撤销或不受支持。不回退。",
   "model_connection.acp_probe_ok": "ACP 握手和会话创建成功，尚未证明规划或厂商兼容性。",
-  "model_connection.pair_revoke_failed": "未能确认配对撤销，请在本地服务运行后重试。",
+  "model_connection.pair_revoke_failed": "本地配对已断开。未确认远端撤销成功，之前发出的远端操作结果可能仍未知。",
   "model_connection.pair_revoke_unknown": "配对已撤销。之前已发出的操作结果未知。"
 }
