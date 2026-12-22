@@ -13,6 +13,7 @@ namespace OpenComputerUseDesktop
         public bool Active;
         public string Preview;
         public double? LastUsedAt;
+        public double? RevokedAt;
         public string LastSource;
         public string LastTool;
     }
@@ -42,6 +43,15 @@ namespace OpenComputerUseDesktop
         private const string SecretsFileName = "full-access-tokens.dpapi";
         private const string MetaFileName = "full-access-tokens-meta.json";
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
+        private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
+
+        private static string DecodeStorage(byte[] bytes)
+        {
+            string text = StrictUtf8.GetString(bytes);
+            // Python's strict UTF-8 JSON parser rejects a BOM; never silently strip it.
+            if (text.Length > 0 && text[0] == '\uFEFF') throw new InvalidDataException();
+            return text;
+        }
 
         private static string SecretsPath() { return Path.Combine(AppPaths.GetUserDataDir(), SecretsFileName); }
         private static string MetaPath() { return Path.Combine(AppPaths.GetUserDataDir(), MetaFileName); }
@@ -80,7 +90,7 @@ namespace OpenComputerUseDesktop
                 byte[] cipher = File.ReadAllBytes(path);
                 if (cipher.Length == 0) { if (strict) throw new InvalidDataException(); return res; }
                 plain = ProtectedData.Unprotect(cipher, null, DataProtectionScope.CurrentUser);
-                var dict = new JavaScriptSerializer().DeserializeObject(Encoding.UTF8.GetString(plain)) as Dictionary<string, object>;
+                var dict = new JavaScriptSerializer().DeserializeObject(DecodeStorage(plain)) as Dictionary<string, object>;
                 if (strict && (dict == null || !dict.ContainsKey("local_http") || !dict.ContainsKey("public_tunnel"))) throw new InvalidDataException();
                 if (dict != null)
                 {
@@ -137,7 +147,7 @@ namespace OpenComputerUseDesktop
             {
                 try
                 {
-                    var d = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
+                    var d = new JavaScriptSerializer().DeserializeObject(DecodeStorage(File.ReadAllBytes(path))) as Dictionary<string, object>;
                     if (d != null)
                     {
                         object enabled, scopes;
@@ -369,6 +379,15 @@ namespace OpenComputerUseDesktop
             }
         }
 
+        internal static bool RevocationConfirmed(FullAccessTokensSnapshot snapshot, string scope, double requestedAt)
+        {
+            if (snapshot == null || snapshot.CredentialsUnissued || snapshot.CredentialRecoveryRequired ||
+                (scope != "local_http" && scope != "public_tunnel")) return false;
+            var target = scope == "local_http" ? snapshot.LocalHttp : snapshot.PublicTunnel;
+            return target != null && !target.Active && target.Preview == "" && target.RevokedAt.HasValue &&
+                target.RevokedAt.Value >= requestedAt && target.RevokedAt.Value <= UnixNowSeconds() + 1;
+        }
+
         internal static FullAccessTokensSnapshot Revoke(string scope)
         {
             var adminResp = TryAdminPost("/_hub/admin/tokens/revoke", "{\"scope\":\"" + scope + "\"}");
@@ -532,13 +551,18 @@ namespace OpenComputerUseDesktop
             {
                 var root = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
                 if (root == null) return null;
+                object ok;
+                if (root.TryGetValue("ok", out ok) && !Equals(ok, true)) return null;
                 object inner;
                 var src = (root.TryGetValue("full_access_tokens", out inner) && inner is Dictionary<string, object>)
                     ? (Dictionary<string, object>)inner
                     : root;
                 object recovery;
-                if (src.TryGetValue("credential_recovery_required", out recovery) && !Equals(recovery, false))
-                    return ParseSnapshot(src, null);
+                if (src.TryGetValue("credential_recovery_required", out recovery))
+                {
+                    if (!(recovery is bool)) return null;
+                    if ((bool)recovery) return ParseSnapshot(src, null);
+                }
                 var now = UnixNowSeconds();
                 ValidateRemoteSnapshot(src, now);
                 object scopes;
@@ -548,6 +572,23 @@ namespace OpenComputerUseDesktop
                     object entry, active;
                     if (!((Dictionary<string, object>)scopes).TryGetValue(scope, out entry) || !(entry is Dictionary<string, object>) ||
                         !((Dictionary<string, object>)entry).TryGetValue("active", out active) || !(active is bool)) throw new InvalidDataException();
+                    var item = (Dictionary<string, object>)entry;
+                    object preview;
+                    if (!item.TryGetValue("preview", out preview) || !(preview is string) ||
+                        ((bool)active ? !System.Text.RegularExpressions.Regex.IsMatch((string)preview,
+                            scope == "local_http" ? @"\Agcu-fal\.••••[A-Za-z0-9_-]{4}\z" : @"\Agcu-fap\.••••[A-Za-z0-9_-]{4}\z") : (string)preview != ""))
+                        throw new InvalidDataException();
+                    foreach (var field in new[] { "created_at", "rotated_at", "revoked_at", "last_used_at" })
+                    {
+                        object stamp;
+                        if (!item.TryGetValue(field, out stamp)) throw new InvalidDataException();
+                        if (stamp != null) { var timestamp = StrictNumber(stamp); if (timestamp < 0 || timestamp > 253402300799d) throw new InvalidDataException(); }
+                    }
+                    foreach (var field in new[] { "last_source", "last_tool" })
+                        if (!item.ContainsKey(field) || !(item[field] is string)) throw new InvalidDataException();
+                    bool issued = item["created_at"] != null || item["rotated_at"] != null;
+                    if ((bool)active ? !issued || item["revoked_at"] != null : issued && item["revoked_at"] == null)
+                        throw new InvalidDataException();
                 }
                 var snapshot = ParseSnapshot(src, null, now);
                 object allowed;
@@ -680,6 +721,12 @@ namespace OpenComputerUseDesktop
             object v;
             if (sm.TryGetValue("active", out v) && v is bool) info.Active = (bool)v;
             if (sm.TryGetValue("preview", out v) && v is string) info.Preview = (string)v;
+            if (sm.TryGetValue("revoked_at", out v) && v != null)
+            {
+                double stamp = StrictNumber(v);
+                if (stamp < 0 || stamp > 253402300799d) throw new InvalidDataException();
+                info.RevokedAt = stamp;
+            }
             if (sm.TryGetValue("last_used_at", out v) && v != null)
             {
                 double stamp = StrictNumber(v);

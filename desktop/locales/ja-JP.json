@@ -511,6 +511,7 @@
   "tokens.remote_expired_status": "期限切れにより自動オフ · 公開接続を拒否中",
   "tokens.remote_off_status": "オフ · 有効なトークンでも公開接続を拒否",
   "tokens.explicit_close": "リモートアクセスをオフにする",
+  "tokens.revoke_unconfirmed": "失効結果は未確認です。再試行せず状態を更新します。",
   "tokens.storage_unissued": "未初期化です。更新してトークンを発行してください",
   "tokens.storage_recovery_required": "資格情報の保存領域を修復する必要があります。リモートアクセスは無効です。",
   "tokens.status_unknown": "状態不明・更新中",

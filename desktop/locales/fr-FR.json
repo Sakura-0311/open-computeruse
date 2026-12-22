@@ -511,6 +511,7 @@
   "tokens.remote_expired_status": "Fermé après expiration · connexions publiques refusées",
   "tokens.remote_off_status": "INACTIF · connexions publiques refusées même avec jeton valide",
   "tokens.explicit_close": "Désactiver l’accès distant",
+  "tokens.revoke_unconfirmed": "Révocation non confirmée. Actualisation sans nouvelle tentative.",
   "tokens.storage_unissued": "Non initialisé ; actualisez pour émettre les jetons",
   "tokens.storage_recovery_required": "Le stockage des identifiants doit être réparé. L’accès distant est désactivé.",
   "tokens.status_unknown": "État inconnu ; actualisation",

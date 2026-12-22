@@ -202,6 +202,30 @@ class Fixture {
         Child("export-denied"); // fresh process must also fail closed
         var issuedFile=Path.Combine(fresh,"full-access-tokens.dpapi");
         var issuedBytes=File.ReadAllBytes(issuedFile);
+        // Invalid UTF-8 in an otherwise ignorable extra JSON string must not
+        // lead to token export. UTF-8 BOM rejects like Python JSON.
+        byte[] invalidMeta=Encoding.UTF8.GetBytes(oldMeta.TrimEnd().Substring(0,oldMeta.TrimEnd().Length-1) + ",\"extra\":\"x\"}");
+        for (int i=invalidMeta.Length-1;i>=0;i--) if(invalidMeta[i]==(byte)'x') { invalidMeta[i]=255; break; }
+        byte[] bomMeta=new byte[Encoding.UTF8.GetByteCount(oldMeta)+3];
+        bomMeta[0]=239; bomMeta[1]=187; bomMeta[2]=191;
+        Array.Copy(Encoding.UTF8.GetBytes(oldMeta),0,bomMeta,3,bomMeta.Length-3);
+        foreach(var damagedMeta in new [] {invalidMeta,bomMeta}) {
+            File.WriteAllBytes(freshMeta,damagedMeta);
+            if(FullAccessTokenClient.GetActiveToken("local_http")!=null || !FullAccessTokenClient.EnsureAndLoadStatus(false).CredentialRecoveryRequired)
+                throw new Exception("invalid metadata encoding accepted");
+        }
+        File.WriteAllText(freshMeta,oldMeta);
+        byte[] realPlain=ProtectedData.Unprotect(issuedBytes,null,DataProtectionScope.CurrentUser);
+        byte[] invalidPlain=Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(realPlain).TrimEnd().Substring(0,Encoding.UTF8.GetString(realPlain).TrimEnd().Length-1) + ",\"extra\":\"x\"}");
+        for(int i=invalidPlain.Length-1;i>=0;i--) if(invalidPlain[i]==(byte)'x') {invalidPlain[i]=255;break;}
+        var bomPlain=new byte[realPlain.Length+3];bomPlain[0]=239;bomPlain[1]=187;bomPlain[2]=191;
+        Array.Copy(realPlain,0,bomPlain,3,realPlain.Length);
+        foreach(var damagedPlain in new [] {invalidPlain,bomPlain}) {
+            File.WriteAllBytes(issuedFile,ProtectedData.Protect(damagedPlain,null,DataProtectionScope.CurrentUser));
+            if(FullAccessTokenClient.GetActiveToken("public_tunnel")!=null || !FullAccessTokenClient.EnsureAndLoadStatus(false).CredentialRecoveryRequired)
+                throw new Exception("invalid secret encoding accepted");
+        }
+        File.WriteAllBytes(issuedFile,issuedBytes);
         File.WriteAllText(freshMeta,oldMeta);
         File.WriteAllBytes(issuedFile,new byte[]{1,2,3});
         if (FullAccessTokenClient.GetActiveToken("local_http")!=null || FullAccessTokenClient.GetActiveToken("public_tunnel")!=null ||
@@ -229,7 +253,14 @@ class Fixture {
         FullAccessTokenClient.EnsureAndLoadStatus(true);
         var preConfirm=FullAccessTokenClient.GetActiveToken("local_http");
         if (String.IsNullOrEmpty(preConfirm)) throw new Exception("fixture failed to read pre-confirm token");
+        double requested=(DateTime.UtcNow-new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc)).TotalSeconds;
         Child("revoke-local");
+        var status=FullAccessTokenClient.EnsureAndLoadStatus(false);
+        if(!FullAccessTokenClient.RevocationConfirmed(status,"local_http",requested) ||
+            FullAccessTokenClient.RevocationConfirmed(status,"public_tunnel",requested) ||
+            FullAccessTokenClient.RevocationConfirmed(null,"local_http",requested) ||
+            FullAccessTokenClient.RevocationConfirmed(new FullAccessTokensSnapshot{CredentialRecoveryRequired=true},"local_http",requested))
+            throw new Exception("revocation proof incorrect");
         var postConfirm=FullAccessTokenClient.GetActiveToken("local_http");
         if (postConfirm!=null || String.Equals(preConfirm,postConfirm,StringComparison.Ordinal))
             throw new Exception("confirmed stale revoked token would pass UI recheck");
@@ -269,6 +300,24 @@ class Fixture {
         if (!recoveryStatus.CredentialRecoveryRequired || recoveryStatus.RemoteEnabled || recoveryStatus.RemoteAllowed) throw new Exception("recovery status displayed enabled");
         var fractional=serializer.Deserialize<Dictionary<string,object>>(valid);
         fractional["remote_expires_at"]=1000.25;
+        var parseApi=client.GetMethod("ParseSnapshotFromApi",flags);
+        var api=serializer.Deserialize<Dictionary<string,object>>(valid);
+        api["remote_enabled"]=false; api["remote_allowed"]=false; api["remote_expires_at"]=null;
+        var apiScopes=(Dictionary<string,object>)api["scopes"];
+        foreach (var name in new[]{"local_http","public_tunnel"}) {
+            var entry=(Dictionary<string,object>)apiScopes[name];
+            entry["last_used_at"]=null;entry["last_source"]="";entry["last_tool"]="";
+        }
+        if(parseApi.Invoke(null,new object[]{serializer.Serialize(api)})==null) throw new Exception("valid API snapshot rejected");
+        var local=(Dictionary<string,object>)apiScopes["local_http"];
+        local["preview"]="garbage";
+        if(parseApi.Invoke(null,new object[]{serializer.Serialize(api)})!=null) throw new Exception("invalid API preview accepted");
+        local["preview"]="";local["revoked_at"]="bad";
+        if(parseApi.Invoke(null,new object[]{serializer.Serialize(api)})!=null) throw new Exception("invalid API history accepted");
+        local["revoked_at"]=null;
+        api["credential_recovery_required"]=true;
+        var masked=(FullAccessTokensSnapshot)parseApi.Invoke(null,new object[]{serializer.Serialize(api)});
+        if(!masked.CredentialRecoveryRequired || FullAccessTokenClient.RevocationConfirmed(masked,"local_http",0)) throw new Exception("recovery API falsely confirmed");
         var parse=client.GetMethod("ParseSnapshot",flags);
         var before=(FullAccessTokensSnapshot)parse.Invoke(null,new object[]{fractional,null,(double?)1000.125});
         var after=(FullAccessTokensSnapshot)parse.Invoke(null,new object[]{fractional,null,(double?)1000.75});
@@ -299,7 +348,7 @@ class Fixture {
         self.assertLess(read.index("ValidateReadSnapshot(meta, secrets)"), read.index("return secrets[scope]"))
         self.assertIn("catch (Exception) { return null; }", read)
         unknown = app.split("private void RenderUnknownTokens()", 1)[1].split("private void ApplyTokensSnapshot", 1)[0]
-        self.assertIn("SetTokenActionButtons(false, false, false, false, tokenRecoveryRequired)", unknown)
+        self.assertIn("SetTokenActionButtons(false, false, false, false, true)", unknown)
         self.assertIn("localTokenCopyButton.IsEnabled = known && localActive", unknown)
         self.assertIn("localTokenRotateButton.IsEnabled = tunnelTokenRotateButton.IsEnabled = known && allowRotate", unknown)
         toggle = app.split("private void HandleAgentToggle", 1)[1].split("private async void HandleAgentTestConnection", 1)[0]
@@ -333,6 +382,7 @@ class Fixture {
             self.assertTrue(data["ego.exit_disable_failed"])
             self.assertTrue(data["tokens.storage_recovery_required"])
             self.assertTrue(data["tokens.storage_unissued"])
+            self.assertTrue(data["tokens.revoke_unconfirmed"])
 
 
 if __name__ == "__main__":

@@ -4553,7 +4553,7 @@ namespace OpenComputerUseDesktop
                 remoteAccessSwitchToggle.IsChecked = null;
                 remoteAccessSwitchToggle.IsEnabled = false;
                 remoteAccessHoursCombo.IsEnabled = false;
-                SetTokenActionButtons(false, false, false, false, tokenRecoveryRequired);
+                SetTokenActionButtons(false, false, false, false, true);
                 remoteAccessStatusText.Text = I18n.T(tokenRecoveryRequired ? "tokens.storage_recovery_required" : "tokens.status_unknown");
                 remoteAccessStatusText.Foreground = SemanticFg(SemanticTone.Warn);
                 ApplySemanticPill(localTokenBadge, null, localTokenBadgeText, I18n.T("tokens.status_unknown"), SemanticTone.Warn);
@@ -4582,6 +4582,7 @@ namespace OpenComputerUseDesktop
             {
                 tokenRecoveryRequired = false;
                 RenderUnknownTokens();
+                SetTokenActionButtons(false, false, false, false, false);
                 remoteAccessStatusText.Text = I18n.T("tokens.storage_unissued");
                 ApplySemanticPill(localTokenBadge, null, localTokenBadgeText, I18n.T("tokens.storage_unissued"), SemanticTone.Neutral);
                 ApplySemanticPill(tunnelTokenBadge, null, tunnelTokenBadgeText, I18n.T("tokens.storage_unissued"), SemanticTone.Neutral);
@@ -4707,6 +4708,14 @@ namespace OpenComputerUseDesktop
                 var observed = Stopwatch.GetTimestamp();
                 var snap = FullAccessTokenClient.SetRemoteSwitchCas(enable, hours, enable && hours == 0, remoteGeneration, remoteAllowed);
                 ApplyTokensSnapshot(snap, observed);
+                if (snap == null || snap.CredentialRecoveryRequired || snap.CredentialsUnissued ||
+                    snap.RemoteEnabled != enable || snap.RemoteAllowed != enable ||
+                    (enable && (snap.RemotePermanent != (hours == 0) || snap.AutoCloseHours != hours)))
+                {
+                    RefreshFullAccessTokensUi(false);
+                    ShowRemoteFeedback(I18n.T("connector.tool_unknown"), SemanticTone.Warn);
+                    return;
+                }
                 ShowRemoteFeedback(enable ? (hours == 0 ? I18n.T("tokens.remote_permanent_status") : I18n.F("tokens.remote_enabled_msg", hours.ToString("0.#"))) : I18n.T("tokens.remote_disabled_msg"),
                     enable ? (hours == 0 ? SemanticTone.Warn : SemanticTone.Ok) : SemanticTone.Neutral);
             }
@@ -4830,7 +4839,9 @@ namespace OpenComputerUseDesktop
 
         private void HandleTokenRevoke(string scope)
         {
-            if (closing || !FullAccess || (!TokenStatusFresh() && !tokenRecoveryRequired)) return;
+            if (closing || !FullAccess || (scope != "local_http" && scope != "public_tunnel")) return;
+            var revokeButton = scope == "local_http" ? localTokenRevokeButton : tunnelTokenRevokeButton;
+            if (!revokeButton.IsEnabled) return;
             var generation = tokenStatusRefresh.Generation;
             string label = scope == "local_http" ? I18n.T("tokens.local_title") : I18n.T("tokens.tunnel_title");
             var ans = MessageBox.Show(
@@ -4847,8 +4858,17 @@ namespace OpenComputerUseDesktop
             {
                 if (tokenStatusRefresh != null) tokenStatusRefresh.Invalidate();
                 var observed = Stopwatch.GetTimestamp();
+                double requested = (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
                 var snap = FullAccessTokenClient.Revoke(scope);
                 ApplyTokensSnapshot(snap, observed);
+                if (!FullAccessTokenClient.RevocationConfirmed(snap, scope, requested))
+                {
+                    // A recovery snapshot intentionally hides scopes. Never
+                    // claim revocation or run agent cleanup without proof.
+                    RefreshFullAccessTokensUi(false);
+                    ShowTokensFeedback(I18n.T("tokens.revoke_unconfirmed"), SemanticTone.Warn);
+                    return;
+                }
             }
             catch (Exception)
             {
