@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v3.8.0) — 日本語クイックスタート
+# Open Computer Use MCP (v3.9.0) — 日本語クイックスタート
 
 > このパッケージの初期表示言語は **日本語 (`ja-JP`)** です（`package-locale.json` で指定）。`Open Computer Use.exe` 右上の言語メニューからいつでも 9 言語を切り替え可能で、設定は `%LOCALAPPDATA%\OpenComputerUse\` に保存されます。
 
@@ -21,6 +21,8 @@
   }
 }
 ```
+
+ローカル stdio の事前承認は `--stdio --no-bridge` による直接接続のみが対象です。既定の共有ハブ（`--stdio`）では従来の承認が必要です。
 
 ## 2. トンネル & OAuth 2.1 設定
 
@@ -49,3 +51,7 @@
 モードとブラウザーを選択し、サイトを保存して Native Host を登録します。`extension` フォルダーを読み込み、サービスを再起動します。接続後にコードを入力してください。対応する読み取り許可は再利用できます。クリックは毎回確認が必要です。タブを閉じたら再度ペアリングしてください。
 
 `tool_profile = "gemini_v1_real_tab"` · `real_tab_allowed_origins = ["https://example.com"]` · Native Host
+
+## Sidekick：ネイティブ ACP（実験的）
+
+ローカルモデル接続で ACP を選択します。OCU は対応するローカル CLI または既知の Node エントリーポイントを読み取り専用で検索し、エージェントを起動しません。候補が1つならパスを自動入力し、複数なら選択、見つからなければ手動で指定します。検出はログイン、接続、許可を意味しません。明示的な確認と接続テストが必要です。

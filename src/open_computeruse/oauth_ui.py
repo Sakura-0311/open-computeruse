@@ -28,8 +28,7 @@ TEXT = {'en-US': {'title': 'Open Computer Use authorization',
                           "selected local mode. This does not waive the application's other authorization gates. If you did not "
                           'initiate this connection, deny it.',
            'risk_safe': 'Safe Daily limits actions according to local access policy.',
-           'risk_full': 'Full Access is high risk: the client can request broader computer control, including non-isolated shell '
-                        'commands subject to separate local confirmation. Approve only a connection you initiated and trust.',
+           'risk_full': 'Full Access is high risk: the client can request broader computer control, including non-isolated shell commands (not an OS sandbox). Approve only a connection you initiated and trust. By default each command requires local approval; only a matching, unexpired L3 preauthorization explicitly saved in the console avoids repeat prompts.',
            'code_label': '6-digit code from the local console',
            'code_help': 'First confirm this exact request in the Open Computer Use console on your computer, then enter its '
                         'one-time code here. Never share the code with an agent or another person.',
@@ -62,7 +61,7 @@ TEXT = {'en-US': {'title': 'Open Computer Use authorization',
            'mcp_tools': 'MCP 工具',
            'risk_common': '获得授权的客户端可依据本机选择的模式请求桌面及浏览器观察或操作。本次授权不会跳过应用的其他授权门禁。如果并非你发起连接，请拒绝。',
            'risk_safe': '安全日常按本机访问策略限制操作。',
-           'risk_full': '完全访问属于高风险模式。客户端可请求更广泛的计算机控制，包括仍须单独本机确认的非隔离 Shell 命令。仅批准自己发起并信任的连接。',
+           'risk_full': '完全访问属于高风险模式。客户端可请求更广泛的计算机控制，包括非隔离 Shell 命令（非操作系统沙箱）。仅批准自己发起并信任的连接。 默认逐条本机确认；仅明确保存且匹配、未过期的控制台 L3 预授权免重复弹窗。',
            'code_label': '本机控制台的 6 位验证码',
            'code_help': '先在本机 Open Computer Use 控制台确认这一具体请求，再在此输入一次性验证码。不要将验证码分享给 Agent 或他人。',
            'deny': '拒绝',
@@ -94,7 +93,7 @@ TEXT = {'en-US': {'title': 'Open Computer Use authorization',
            'mcp_tools': 'MCP 工具',
            'risk_common': '獲授權的用戶端可依本機所選模式要求桌面和瀏覽器觀察或操作。本次授權不會略過應用程式的其他授權關卡。若非你發起連線，請拒絕。',
            'risk_safe': '安全日常依本機存取原則限制操作。',
-           'risk_full': '完全存取為高風險模式。用戶端可要求更廣泛的電腦控制，包括仍須個別在本機確認的非隔離 Shell 指令。僅批准自己發起並信任的連線。',
+           'risk_full': '完全存取為高風險模式。用戶端可要求更廣泛的電腦控制，包括非隔離 Shell 指令（非作業系統沙箱）。僅批准自己發起並信任的連線。 預設逐條在本機確認；僅明確儲存且相符、未過期的控制台 L3 預先授權免重複彈窗。',
            'code_label': '本機控制台的 6 位數驗證碼',
            'code_help': '先在本機 Open Computer Use 控制台確認這一具體要求，再於此輸入一次性驗證碼。請勿將驗證碼分享給 Agent 或他人。',
            'deny': '拒絕',
@@ -126,7 +125,7 @@ TEXT = {'en-US': {'title': 'Open Computer Use authorization',
            'mcp_tools': 'MCP ツール',
            'risk_common': '認可されたクライアントは、選択したローカルモードで許可されるデスクトップやブラウザーの情報取得や操作を要求できます。他の認可手順は省略されません。自分で開始していない接続は拒否してください。',
            'risk_safe': 'セーフモードではローカルのアクセス方針に従って操作を制限します。',
-           'risk_full': 'フルアクセスは高リスクです。別途ローカル確認が必要な非隔離 Shell コマンドを含め、より広範なコンピューター操作を要求できます。自分で開始し信頼できる接続だけを認可してください。',
+           'risk_full': 'フルアクセスは高リスクです。OS サンドボックスではない非隔離 Shell コマンドを含め、より広範なコンピューター操作を要求できます。自分で開始し信頼できる接続だけを認可してください。 既定ではコマンドごとにローカル確認が必要です。コンソールで明示的に保存し、条件に一致し有効期限内の L3 事前承認のみ、再確認を省略できます。',
            'code_label': 'ローカルコンソールに表示された6桁のコード',
            'code_help': 'まず自分のコンピューターの Open Computer Use コンソールでこの要求を確認し、次にここにワンタイムコードを入力してください。コードをエージェントや他人に共有しないでください。',
            'deny': '拒否',
@@ -159,7 +158,7 @@ TEXT = {'en-US': {'title': 'Open Computer Use authorization',
            'risk_common': '권한을 받은 클라이언트는 선택한 로컬 모드에서 허용하는 데스크톱 및 브라우저 관찰이나 작업을 요청할 수 있습니다. 다른 권한 확인 절차는 생략되지 않습니다. 본인이 시작하지 않은 '
                           '연결은 거부하세요.',
            'risk_safe': '안전 모드는 로컬 액세스 정책에 따라 작업을 제한합니다.',
-           'risk_full': '전체 액세스는 고위험 모드입니다. 별도의 로컬 확인이 필요한 비격리 Shell 명령을 포함한 더 광범위한 컴퓨터 제어를 요청할 수 있습니다. 본인이 시작하고 신뢰하는 연결만 승인하세요.',
+           'risk_full': '전체 액세스는 고위험 모드입니다. OS 샌드박스가 아닌 비격리 Shell 명령을 포함한 더 광범위한 컴퓨터 제어를 요청할 수 있습니다. 본인이 시작하고 신뢰하는 연결만 승인하세요. 기본적으로 각 명령을 로컬에서 확인해야 하며, 콘솔에 명시적으로 저장한 일치하고 만료되지 않은 L3 사전 승인만 반복 확인을 생략합니다.',
            'code_label': '로컬 콘솔의 6자리 코드',
            'code_help': '먼저 컴퓨터의 Open Computer Use 콘솔에서 이 요청을 확인한 다음 여기에 일회용 코드를 입력하세요. 코드를 에이전트나 다른 사람과 공유하지 마세요.',
            'deny': '거부',
@@ -194,9 +193,7 @@ TEXT = {'en-US': {'title': 'Open Computer Use authorization',
                           'permises par le mode local choisi. Les autres contrôles d’autorisation restent en vigueur. Refusez si '
                           'vous n’avez pas initié cette connexion.',
            'risk_safe': 'Le mode sûr limite les actions selon la politique d’accès locale.',
-           'risk_full': 'L’accès complet présente un risque élevé : le client peut demander un contrôle plus étendu, notamment '
-                        'des commandes Shell non isolées soumises à une confirmation locale distincte. N’approuvez qu’une '
-                        'connexion que vous avez initiée et à laquelle vous faites confiance.',
+           'risk_full': 'L’accès complet présente un risque élevé : le client peut demander un contrôle plus étendu, notamment des commandes Shell non isolées sans bac à sable système. N’approuvez qu’une connexion que vous avez initiée et à laquelle vous faites confiance. Par défaut, chaque commande exige une confirmation locale ; seule une préautorisation L3 explicite, correspondante et non expirée enregistrée dans la console évite une nouvelle confirmation.',
            'code_label': 'Code à 6 chiffres de la console locale',
            'code_help': 'Confirmez d’abord cette demande précise dans la console Open Computer Use de votre ordinateur, puis '
                         'saisissez ici son code à usage unique. Ne partagez jamais ce code avec un agent ou une autre personne.',
@@ -233,9 +230,7 @@ TEXT = {'en-US': {'title': 'Open Computer Use authorization',
                           'gewählte lokale Modus erlaubt. Andere Autorisierungskontrollen bleiben bestehen. Lehnen Sie ab, wenn '
                           'Sie diese Verbindung nicht selbst gestartet haben.',
            'risk_safe': 'Der sichere Modus begrenzt Aktionen gemäß der lokalen Zugriffsrichtlinie.',
-           'risk_full': 'Vollzugriff ist riskant: Der Client kann umfangreichere Rechnersteuerung anfordern, auch nicht '
-                        'isolierte Shell-Befehle, die eine separate lokale Bestätigung erfordern. Genehmigen Sie nur selbst '
-                        'gestartete, vertrauenswürdige Verbindungen.',
+           'risk_full': 'Vollzugriff ist riskant: Der Client kann umfangreichere Rechnersteuerung anfordern, auch nicht isolierte Shell-Befehle, ohne Betriebssystem-Sandbox. Genehmigen Sie nur selbst gestartete, vertrauenswürdige Verbindungen. Standardmäßig ist jeder Befehl lokal zu bestätigen; nur eine ausdrücklich in der Konsole gespeicherte, passende und gültige L3-Vorabgenehmigung erspart erneute Rückfragen.',
            'code_label': '6-stelliger Code aus der lokalen Konsole',
            'code_help': 'Bestätigen Sie zuerst diese konkrete Anfrage in der Open Computer Use-Konsole Ihres Computers. Geben '
                         'Sie danach hier den Einmalcode ein. Teilen Sie den Code niemals mit einem Agenten oder einer anderen '
@@ -273,9 +268,7 @@ TEXT = {'en-US': {'title': 'Open Computer Use authorization',
                           'modalità locale selezionata. Gli altri controlli di autorizzazione restano validi. Nega l’accesso se '
                           'non hai avviato questa connessione.',
            'risk_safe': 'La modalità sicura limita le azioni secondo i criteri di accesso locali.',
-           'risk_full': 'L’accesso completo comporta rischi elevati: il client può richiedere un controllo più ampio del '
-                        'computer, compresi comandi Shell non isolati che richiedono una conferma locale separata. Approva solo '
-                        'connessioni che hai avviato e di cui ti fidi.',
+           'risk_full': 'L’accesso completo comporta rischi elevati: il client può richiedere un controllo più ampio del computer, compresi comandi Shell non isolati senza sandbox del sistema operativo. Approva solo connessioni che hai avviato e di cui ti fidi. Per impostazione predefinita ogni comando richiede conferma locale; solo una preautorizzazione L3 esplicita, corrispondente e non scaduta salvata nella console evita una nuova richiesta.',
            'code_label': 'Codice a 6 cifre dalla console locale',
            'code_help': 'Conferma prima questa precisa richiesta nella console Open Computer Use del tuo computer, poi inserisci '
                         'qui il codice monouso. Non condividere mai il codice con un agente o un’altra persona.',
@@ -311,9 +304,7 @@ TEXT = {'en-US': {'title': 'Open Computer Use authorization',
                           'разрешённые выбранным локальным режимом. Другие проверки авторизации сохраняются. Если вы не начинали '
                           'подключение, отклоните запрос.',
            'risk_safe': 'Безопасный режим ограничивает действия в соответствии с локальной политикой доступа.',
-           'risk_full': 'Полный доступ связан с высоким риском: клиент может запрашивать расширенное управление компьютером, '
-                        'включая неизолированные команды Shell, требующие отдельного локального подтверждения. Одобряйте только '
-                        'начатые вами подключения, которым доверяете.',
+           'risk_full': 'Полный доступ связан с высоким риском: клиент может запрашивать расширенное управление компьютером, включая неизолированные команды Shell, без песочницы ОС. Одобряйте только начатые вами подключения, которым доверяете. По умолчанию каждая команда требует локального подтверждения; только явно сохранённое в консоли подходящее и действующее предварительное разрешение L3 исключает повторный запрос.',
            'code_label': '6-значный код из локальной консоли',
            'code_help': 'Сначала подтвердите именно этот запрос в консоли Open Computer Use на своём компьютере, затем введите '
                         'здесь одноразовый код. Никогда не передавайте код агенту или другому человеку.',

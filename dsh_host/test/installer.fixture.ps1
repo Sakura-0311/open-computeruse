@@ -39,9 +39,9 @@ try{
   Check ((Get-InstallExitCode $result)-eq $expected) "public result exit mapping: $result"
  }
  Check ((Test-FixedLocalPath $base) -and !(Test-FixedLocalPath '\\server\share\target')) 'fixed local drive only, UNC rejected without traversal'
- Check ((Get-OcuAsset 'zh-TW')-ceq 'Open-Computer-Use-v3.8.0-win64-zh-TW.zip') 'exact localized asset'
+ Check ((Get-OcuAsset 'zh-TW')-ceq 'Open-Computer-Use-v3.9.0-win64-zh-TW.zip') 'exact localized asset'
  Check (Throws {Get-OcuAsset '../evil'} 'invalid_locale') 'locale whitelist'
- Assert-ReleaseUri ([uri]("https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/$asset")) $true $asset
+ Assert-ReleaseUri ([uri]("https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/$asset")) $true $asset
  Assert-ReleaseUri ([uri]'https://release-assets.githubusercontent.com/github-production-release-asset-2e65be/123/abc?sig=secret') $false $asset
  Check (Throws {Assert-ReleaseUri ([uri]'https://evil.test/a') $false $asset} 'unsafe_redirect') 'off-host redirect denied'
  Check (Throws {Assert-ReleaseUri ([uri]'https://user@release-assets.githubusercontent.com/github-production-release-asset-2e65be/123/abc') $false $asset} 'unsafe_redirect') 'userinfo redirect denied'

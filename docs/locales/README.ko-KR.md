@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v3.8.0) — 한국어 빠른 시작
+# Open Computer Use MCP (v3.9.0) — 한국어 빠른 시작
 
 > 이 배포 패키지의 기본 UI 언어는 **한국어 (`ko-KR`)**입니다(`package-locale.json` 참조). `Open Computer Use.exe` 우측 상단 드롭다운에서 언제든 9개 언어로 전환할 수 있으며, 설정은 `%LOCALAPPDATA%\OpenComputerUse\`에 저장됩니다.
 
@@ -21,6 +21,8 @@
   }
 }
 ```
+
+로컬 stdio 사전 승인은 `--stdio --no-bridge` 직접 연결에만 적용됩니다. 기본 공유 허브(`--stdio`)는 기존 승인 절차를 사용합니다.
 
 ## 2. 터널 및 OAuth 2.1 구성
 
@@ -49,3 +51,7 @@
 모드와 브라우저를 선택하고 사이트를 저장한 뒤 Native Host를 등록하세요. `extension` 폴더를 로드하고 서비스를 다시 시작하세요. 연결된 후 코드를 입력하세요. 일치하는 읽기 권한은 재사용되며 클릭마다 확인이 필요합니다. 탭을 닫으면 다시 페어링하세요.
 
 `tool_profile = "gemini_v1_real_tab"` · `real_tab_allowed_origins = ["https://example.com"]` · Native Host
+
+## Sidekick: 네이티브 ACP(실험 기능)
+
+로컬 모델 연결에서 ACP를 선택하세요. OCU는 적격 로컬 CLI 또는 알려진 Node 진입점을 읽기 전용으로 찾아 에이전트를 실행하지 않습니다. 후보가 하나면 경로를 채우고 여러 개면 선택하며 없으면 직접 지정하세요. 탐지는 로그인, 연결 또는 권한 부여를 의미하지 않습니다. 명시적 확인과 연결 테스트가 필요합니다.

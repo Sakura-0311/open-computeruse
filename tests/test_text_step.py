@@ -280,12 +280,28 @@ class LifecycleTests(IsolatedAsyncioTestCase):
         self.assertNotIn(self.task, self.controller.recent)
         self.controls.desktop.authorizations.close_transport.assert_not_called()
 
+    async def test_expired_pairing_interrupts_active_step_without_agent_poll(self):
+        owner = {"secret": secrets.token_hex(32)}
+        pairing = self.controller.planners.handle("connect", owner)
+        connection = self.controller.planners.lookup(pairing["code"])
+        self.assertTrue(connection.bind(self.step, "Fixture"))
+        self.step.busy = False
+        connection.expires = time.monotonic() - 1
+        self.assertTrue(self.step.interrupted())
+        self.assertEqual(self.step.reason, "disconnected")
+        with self.assertRaises(ActionRejected):
+            self.step.check()
+        self.assertTrue(self.controller.finish(self.task,self.step))
+        self.assertIsNone(connection.result)
+
     async def test_observe_accepts_only_presented_request_without_consuming_a_replacement(self):
         owner = {"secret": secrets.token_hex(32)}
         planners = self.controller.planners
         with patch("open_computeruse.agent_planning.time.monotonic") as now:
             now.return_value = 100
-            code = planners.handle("connect", owner)["code"]
+            pairing = planners.handle("connect", owner)
+            code = pairing["code"]
+            owner["generation"] = pairing["generation"]
             request = {**owner, "instruction": "Identical"}
             inbox = {"code": code}
             self.assertEqual(planners.handle("request", request)["state"], "queued")

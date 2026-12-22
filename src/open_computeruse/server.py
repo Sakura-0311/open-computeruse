@@ -1467,7 +1467,7 @@ def _build_mcp_server(
     instructions = (
         "Start a bounded task with begin_desktop_session, then select a window using its desktop_session. "
         "Ordinary unelevated desktop windows and configured isolated browser tools are available in this phase. "
-        "Use shell_run only after explicit, one-time consent to non-isolated OS-identity execution; data_roots applies to filesystem, not shell. "
+        "Shell runs with the local OS identity, not in an OS sandbox; data_roots applies to filesystem, not shell. Each command requires explicit local risk consent by default; only a matching, unexpired L3 Shell preauthorization explicitly saved in the Windows console avoids a repeat prompt. "
         "Pass each window's own lease and end the task when finished."
     ) if full_access is not None else (
         "Obtain local approval for the first task and desktop window. In full mode, that approval covers all supported"
@@ -1740,7 +1740,7 @@ def _build_mcp_server(
                 begin_desktop_session
             )
 
-        @mcp.tool(description="Prefer for CLI/script tasks instead of GUI clicks. Run a bounded PowerShell, CMD, or zsh command (maximum 1024 characters; approved in full) under the local operator token.")
+        @mcp.tool(description="Prefer for CLI/script tasks instead of GUI clicks. Run a bounded PowerShell, CMD, or zsh command (maximum 1024 characters) under the local operator token, not in an OS sandbox. Explicit local approval of the complete command is required by default; only an explicitly saved, matching, unexpired Windows console L3 Shell preauthorization avoids a repeat prompt.")
         async def shell_run(
             ctx: Context, desktop_session: Token, engine: Literal["powershell", "cmd", "zsh"],
             command: Annotated[str, Field(min_length=1, max_length=1024)],

@@ -5,7 +5,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -208,16 +208,60 @@ class BrowserVisibilityTests(unittest.TestCase):
 
 
 class BrowserAddressBarTests(unittest.TestCase):
+    def setUp(self):
+        # These elements are synthetic and never call _automation(). Start
+        # with an empty generated-module cache even if a prior test has
+        # generated the real typelib; do not create a real UIA object.
+        generated = ModuleType("comtypes.gen")
+        self.enterContext(patch.dict(sys.modules, {"comtypes.gen": generated}))
+        sys.modules.pop("comtypes.gen.UIAutomationClient", None)
+        with self.assertRaises(ImportError):
+            from comtypes.gen import UIAutomationClient
+        self.uia = ModuleType("comtypes.gen.UIAutomationClient")
+        # Distinct sentinels ensure that the fixture checks which property,
+        # pattern and interface are used without depending on real COM.
+        for name in ("UIA_IsValuePatternAvailablePropertyId", "UIA_ValuePatternId",
+                     "IUIAutomationValuePattern", "UIA_IsTextPatternAvailablePropertyId",
+                     "UIA_TextPatternId", "IUIAutomationTextPattern", "UIA_IsReadOnlyAttributeId"):
+            setattr(self.uia, name, object())
+        generated.UIAutomationClient = self.uia
+        sys.modules[self.uia.__name__] = self.uia
+
     def test_discovery_can_check_editability_before_focus_but_input_still_requires_focus(self):
         data = {"password": False, "enabled": True, "offscreen": False, "focused": False, "control_type": "Edit"}
         pattern = Mock()
         pattern.QueryInterface.return_value.CurrentIsReadOnly = False
-        element = SimpleNamespace(CurrentIsKeyboardFocusable=True, GetCurrentPropertyValue=lambda _key: True,
-                                  GetCurrentPattern=lambda _key: pattern)
+        element = SimpleNamespace(CurrentIsKeyboardFocusable=True,
+                                  GetCurrentPropertyValue=Mock(return_value=True),
+                                  GetCurrentPattern=Mock(return_value=pattern))
         self.assertFalse(_editable(element, data))
+        element.GetCurrentPattern.assert_not_called()
         self.assertTrue(_editable(element, data, require_focus=False))
         self.assertFalse(_editable(element, {**data, "password": True}, require_focus=False))
         self.assertFalse(_editable(element, {**data, "offscreen": True}, require_focus=False))
+        self.assertFalse(_editable(element, {**data, "enabled": False}, require_focus=False))
+        element.GetCurrentPropertyValue.assert_called_once_with(self.uia.UIA_IsValuePatternAvailablePropertyId)
+        element.GetCurrentPattern.assert_called_once_with(self.uia.UIA_ValuePatternId)
+        pattern.QueryInterface.assert_called_once_with(self.uia.IUIAutomationValuePattern)
+        self.assertTrue(_editable(element, {**data, "focused": True}))
+
+    def test_fresh_generated_module_cache_rejects_read_only_value_and_text_patterns(self):
+        data = {"password": False, "enabled": True, "offscreen": False, "focused": True, "control_type": "Edit"}
+        pattern = Mock()
+        pattern.QueryInterface.return_value.CurrentIsReadOnly = True
+        element = SimpleNamespace(CurrentIsKeyboardFocusable=True,
+                                  GetCurrentPropertyValue=Mock(return_value=True),
+                                  GetCurrentPattern=Mock(return_value=pattern))
+        self.assertFalse(_editable(element, data))
+        pattern.QueryInterface.assert_called_once_with(self.uia.IUIAutomationValuePattern)
+        element.GetCurrentPropertyValue.side_effect = [False, True]
+        pattern.QueryInterface.reset_mock()
+        document = pattern.QueryInterface.return_value.DocumentRange
+        document.GetAttributeValue.return_value = True
+        self.assertFalse(_editable(element, data))
+        element.GetCurrentPattern.assert_called_with(self.uia.UIA_TextPatternId)
+        pattern.QueryInterface.assert_called_once_with(self.uia.IUIAutomationTextPattern)
+        document.GetAttributeValue.assert_called_once_with(self.uia.UIA_IsReadOnlyAttributeId)
 
 
 class WorkerJobWindowTests(unittest.TestCase):

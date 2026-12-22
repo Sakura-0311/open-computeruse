@@ -15,6 +15,8 @@ import time
 import unittest
 import zipfile
 
+from update_fixture import reserve_stopped_endpoint
+
 from desktop_smoke import Client
 from open_computeruse import VERSION
 from open_computeruse.oauth import OAuthEndpoints, OAuthServer, default_oauth_clients_path, default_user_data_dir
@@ -429,6 +431,8 @@ class UpdaterTests(unittest.TestCase):
             # 1) Normal directory without .git is allowed
             normal_dir = root / "install-normal"
             normal_dir.mkdir()
+            normal_endpoint = reserve_stopped_endpoint(normal_dir)
+            self.addCleanup(normal_endpoint.close)
             self.assertFalse(is_git_working_tree(normal_dir))
 
             staging = root / "staging"
@@ -448,12 +452,15 @@ class UpdaterTests(unittest.TestCase):
                 log_path=log_path,
             )
             waiter.wait(timeout=5)
-            self.assertEqual(proc.wait(timeout=15), 0)
+            self.assertEqual(proc.wait(timeout=15), 0,
+                             msg=log_path.read_text(encoding="utf-8") if log_path.is_file() else "missing update log")
             self.assertEqual((normal_dir / "app.txt").read_text(encoding="utf-8"), "v2")
 
             # 2) Directory containing .git folder is blocked by default
             git_dir = root / "install-git"
             (git_dir / ".git").mkdir(parents=True)
+            git_endpoint = reserve_stopped_endpoint(git_dir)
+            self.addCleanup(git_endpoint.close)
             (git_dir / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
             (git_dir / "README.md").write_text("original", encoding="utf-8")
             self.assertTrue(is_git_working_tree(git_dir))
@@ -500,7 +507,8 @@ class UpdaterTests(unittest.TestCase):
                 allow_git_overwrite=True,
             )
             waiter2.wait(timeout=5)
-            self.assertEqual(proc2.wait(timeout=15), 0)
+            self.assertEqual(proc2.wait(timeout=15), 0,
+                             msg=log_path.read_text(encoding="utf-8") if log_path.is_file() else "missing update log")
             self.assertEqual((git_dir / "README.md").read_text(encoding="utf-8"), "release-copy")
             self.assertEqual((git_dir / ".git" / "HEAD").read_text(encoding="utf-8"), "ref: refs/heads/main\n")
             self.assertIn("contains .git", log_path.read_text(encoding="utf-8"))

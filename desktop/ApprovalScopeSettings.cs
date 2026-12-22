@@ -60,12 +60,18 @@ namespace OpenComputerUseDesktop
             return Run(new { operation = operation, id = id }, true, false, operation == "enable_remembered_launch" || operation == "enable_trusted_sidekick");
         }
 
+        internal Dictionary<string, object> GrantsForMode(string operation, string id, bool full)
+        {
+            return Run(new { operation = operation, id = id }, true, false,
+                operation == "enable_remembered_launch" || operation == "enable_trusted_sidekick",
+                full ? AppPaths.GetFullAccessDataDir() : AppPaths.GetUserDataDir());
+        }
         internal Dictionary<string, object> Tabs(bool full, string action, string sites, string browser, bool enabled = false, bool fullEnabled = false, bool confirmed = false, string method = "local")
         {
             return Run(new { full, action, sites, browser, locale = I18n.CurrentLocale, enabled = enabled, full_access_enabled = fullEnabled, confirm_full = confirmed, confirmation_method = method }, false, true);
         }
 
-        private Dictionary<string, object> Run(object selection, bool grants = false, bool tabs = false, bool launchConsent = false)
+        private Dictionary<string, object> Run(object selection, bool grants = false, bool tabs = false, bool launchConsent = false, string grantFolder = null)
         {
             var script = Path.Combine(root, "desktop", "approval_settings.py");
             var start = new ProcessStartInfo
@@ -80,6 +86,7 @@ namespace OpenComputerUseDesktop
                 RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8,
             };
+            if (grants && grantFolder != null) start.EnvironmentVariables["GEMINI_MCP_STATE_DIR"] = grantFolder;
             var serializer = new JavaScriptSerializer { MaxJsonLength = 4194304, RecursionLimit = 8 };
             using (var process = Process.Start(start))
             {

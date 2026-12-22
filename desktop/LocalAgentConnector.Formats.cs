@@ -206,6 +206,12 @@ namespace OpenComputerUseDesktop
             return serializer.Serialize(new Map { { path[0], new Map { { PairServerKey, entry } } } });
         }
 
+        // Generic standalone stdio parameters for MCP hosts whose config shape is unknown.
+        internal static string GenericPairSnippet(string python)
+        {
+            if (String.IsNullOrWhiteSpace(python) || python.IndexOfAny(new[] {'\r','\n','\0'}) >= 0) throw new ArgumentException();
+            return new JavaScriptSerializer().Serialize(new Map { { "name", PairServerKey }, { "command", python }, { "args", new[] { "-m", "open_computeruse.text_agent" } } });
+        }
         private static Map ReadServer(LocalAgentDescriptor agent, string content)
         {
             if (string.IsNullOrWhiteSpace(content)) return null;

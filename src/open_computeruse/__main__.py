@@ -153,7 +153,7 @@ def serve_full_access(settings_path: Path | None) -> int:
         apply_tab_settings(settings, get_app_state_dir("OpenComputerUse-FullAccess") / "tabs.toml")
     shell_label = "非隔离提权 Shell" if elevated else "非隔离同用户 Shell"
     if not confirm("启动完全访问实例", BRAND_NAME,
-                   f"共享回环端口 {ENDPOINT.bind_host}:{ENDPOINT.bind_port} · 窗口控制 · {shell_label}（每条命令单次风险确认；data_roots 不限制 Shell）· {len(settings['data_roots'])} 个文件工具数据根", "L3"):
+                   f"共享回环端口 {ENDPOINT.bind_host}:{ENDPOINT.bind_port} · 窗口控制 · {shell_label}（默认每条命令单次风险确认；仅明确保存并匹配的未过期控制台 L3 Shell 预授权免重复弹窗；非操作系统沙箱，data_roots 不限制 Shell）· {len(settings['data_roots'])} 个文件工具数据根", "L3"):
         raise ValueError("Full access was not confirmed locally.")
     activation = FullAccess.issue(console_hwnd=console_hwnd, settings_path=settings_path)
     folder = make_state_directory(get_app_state_dir("OpenComputerUse-FullAccess"),

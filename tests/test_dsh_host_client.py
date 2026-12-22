@@ -33,7 +33,7 @@ class DshHostClientTests(unittest.TestCase):
                  *[f'/reference:{wpf/n}' for n in ('PresentationFramework.dll','PresentationCore.dll','WindowsBase.dll')],
                  *[f'/reference:{framework/n}' for n in ('System.Xaml.dll','System.Net.Http.dll','System.Security.dll','System.Web.Extensions.dll')],
                  str(ROOT/'tests'/'fixtures'/'dsh_host_client_fixture.cs'),
-                 *[str(ROOT/'desktop'/n) for n in ('AppPaths.cs','TextPlanner.cs','CandidateUnicode.cs','DshHostClient.cs','VoiceInput.cs')]]
+                 *[str(ROOT/'desktop'/n) for n in ('AppPaths.cs','TextPlanner.cs','AcpAgentClient.cs','CandidateUnicode.cs','DshHostClient.cs','VoiceInput.cs')]]
             c=subprocess.run(cmd,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=40);self.assertEqual(c.returncode,0,c.stdout+c.stderr)
             run=subprocess.run([str(exe),'--errors-only'],cwd=t,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=15)
             self.assertEqual(run.returncode,0,run.stdout+run.stderr)
@@ -49,7 +49,7 @@ class DshHostClientTests(unittest.TestCase):
                  *[f'/reference:{wpf/n}' for n in ('PresentationFramework.dll','PresentationCore.dll','WindowsBase.dll')],
                  *[f'/reference:{framework/n}' for n in ('System.Xaml.dll','System.Net.Http.dll','System.Security.dll','System.Web.Extensions.dll')],
                  str(ROOT/'tests'/'fixtures'/'dsh_host_client_fixture.cs'),
-                 *[str(ROOT/'desktop'/n) for n in ('AppPaths.cs','TextPlanner.cs','CandidateUnicode.cs','DshHostClient.cs','VoiceInput.cs')]]
+                 *[str(ROOT/'desktop'/n) for n in ('AppPaths.cs','TextPlanner.cs','AcpAgentClient.cs','CandidateUnicode.cs','DshHostClient.cs','VoiceInput.cs')]]
             c=subprocess.run(cmd,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=40);self.assertEqual(c.returncode,0,c.stdout+c.stderr)
             run=subprocess.run([str(exe)],cwd=t,env=dict(os.environ,GEMINI_MCP_STATE_DIR=str(state)),capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=45)
             self.assertEqual(run.returncode,0,run.stdout+run.stderr);self.assertIn('PASS same-generation token/identity replacement invalidates consent',run.stdout);self.assertIn('PASS fresh process rejects locked old consent after independent registry tombstone',run.stdout);self.assertIn('PASS no OCU bearer read or created',run.stdout);self.assertIn('PASS fresh process verifies live host before capture',run.stdout);self.assertIn('PASS unready host blocks capture before audio',run.stdout);self.assertIn('PASS cancelled capture preflight sends no audio',run.stdout)

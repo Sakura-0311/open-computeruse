@@ -9,6 +9,8 @@ import unittest
 import zipfile
 from unittest.mock import patch
 
+from update_fixture import reserve_stopped_endpoint
+
 from open_computeruse.updater import _build_worker_script, _parse_release_payload, _extract_release_zip, _assert_lexical_update_path, parse_sha256_text
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,6 +104,8 @@ finally { if ($global:lock) { $global:lock.Dispose() } }
     def test_verified_update_drift_requires_exact_repair_and_recheck(self):
         with tempfile.TemporaryDirectory(prefix='ocu-release-') as temp:
             root=Path(temp); install=root/'app'; install.mkdir()
+            endpoint_reservation = reserve_stopped_endpoint(install)
+            self.addCleanup(endpoint_reservation.close)
             log=root/'update.log'
             ps=['powershell.exe','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File']
             recovery=install/'.state'/'update-recovery'
@@ -118,7 +122,7 @@ finally { if ($global:lock) { $global:lock.Dispose() } }
                     restart_exe=None,restart_args=[]),encoding='utf-8-sig')
                 return subprocess.run(ps+[str(script)],capture_output=True,timeout=30)
             first=worker('v1','initial')
-            self.assertEqual(first.returncode,0,(first.stdout,first.stderr))
+            self.assertEqual(first.returncode,0,(first.stdout,first.stderr,log.read_text(encoding='utf-8-sig') if log.is_file() else 'missing log'))
             original=verified.read_bytes()
             # A running process causes timeout, but must not strand the prior
             # verified handoff. Observe the marker while the lock is held.

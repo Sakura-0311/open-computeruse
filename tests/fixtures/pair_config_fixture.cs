@@ -111,6 +111,11 @@ namespace OpenComputerUseDesktop
                         Check(refused, "unsupported client " + kind);
                     }
                 }
+                result.Add("Generic", LocalAgentConnector.GenericPairSnippet(command));
+                bool genericControlRejected = false;
+                try { LocalAgentConnector.GenericPairSnippet("x\nuntrusted"); }
+                catch (ArgumentException) { genericControlRejected = true; }
+                Check(genericControlRejected, "generic control characters refused");
                 bool controlRejected = false;
                 try { LocalAgentConnector.PairSnippet(LocalAgentKind.Codex, "x\nuntrusted"); }
                 catch (ArgumentException) { controlRejected = true; }

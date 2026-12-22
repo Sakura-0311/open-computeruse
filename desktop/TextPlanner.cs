@@ -30,6 +30,18 @@ namespace OpenComputerUseDesktop
         public string DshEffort { get; set; }
         public string DshIdentity { get; set; }
         public string DshConsentId { get; set; }
+        public string PairVendor { get; set; }
+        public string AcpKind { get; set; }
+        public string AcpExecutable { get; set; }
+        public string AcpSha { get; set; }
+        public string AcpNodeExecutable { get; set; }
+        public string AcpNodeSha { get; set; }
+        public long AcpLength { get; set; }
+        public long AcpWriteTicks { get; set; }
+        public long AcpNodeLength { get; set; }
+        public long AcpNodeWriteTicks { get; set; }
+        public string AcpConsentId { get; set; }
+        internal bool IsAcp { get { return Provider == 8; } }
         internal bool IsDsh { get { return Provider == 7; } }
         internal bool IsNativeCodex { get { return Provider == 6; } }
         internal bool IsAgent { get { return Provider == 5; } }
@@ -51,7 +63,7 @@ namespace OpenComputerUseDesktop
         {
             get { string failure; ResolveEffective(out failure); return failure; }
         }
-        internal string DisplayModel { get { return IsDsh ? "DSH Host / " + DshModel : IsNativeCodex ? "Codex (experimental - profile default)" : IsAgent ? "Local Agent" : Model ?? ""; } }
+        internal string DisplayModel { get { return IsAcp ? "ACP / " + AcpKind : IsDsh ? "DSH Host / " + DshModel : IsNativeCodex ? "Codex (experimental - profile default)" : IsAgent ? (String.IsNullOrEmpty(PairVendor) ? "Local Agent" : "MCP / " + PairVendor) : Model ?? ""; } }
         internal static bool SameRoute(PlannerSettings a, PlannerSettings b)
         {
             return SameRouteValues(a,b) && a.PlannerId == b.PlannerId;
@@ -59,7 +71,7 @@ namespace OpenComputerUseDesktop
         private static bool SameRouteValues(PlannerSettings a, PlannerSettings b)
         {
             return a != null && b != null && a.Valid() && b.Valid()
-                && a.Provider == b.Provider && a.Endpoint == b.Endpoint && a.Model == b.Model && a.Key == b.Key && a.Pixels == b.Pixels && a.CodexGeneration == b.CodexGeneration && a.DshGeneration == b.DshGeneration && a.DshProvider == b.DshProvider && a.DshModel == b.DshModel && a.DshEffort == b.DshEffort && a.DshIdentity == b.DshIdentity && a.DshConsentId == b.DshConsentId && (!a.IsDsh || DshHostClient.IsAllowed(a)) && (!a.IsNativeCodex || CodexExperimental.IsEnabled(a.CodexGeneration));
+                && a.Provider == b.Provider && a.Endpoint == b.Endpoint && a.Model == b.Model && a.Key == b.Key && a.Pixels == b.Pixels && a.CodexGeneration == b.CodexGeneration && a.PairVendor == b.PairVendor && a.AcpKind == b.AcpKind && a.AcpExecutable == b.AcpExecutable && a.AcpSha == b.AcpSha && a.AcpNodeExecutable == b.AcpNodeExecutable && a.AcpNodeSha == b.AcpNodeSha && a.AcpLength == b.AcpLength && a.AcpWriteTicks == b.AcpWriteTicks && a.AcpNodeLength == b.AcpNodeLength && a.AcpNodeWriteTicks == b.AcpNodeWriteTicks && a.AcpConsentId == b.AcpConsentId && a.DshGeneration == b.DshGeneration && a.DshProvider == b.DshProvider && a.DshModel == b.DshModel && a.DshEffort == b.DshEffort && a.DshIdentity == b.DshIdentity && a.DshConsentId == b.DshConsentId && (!a.IsDsh || DshHostClient.IsAllowed(a)) && (!a.IsNativeCodex || CodexExperimental.IsEnabled(a.CodexGeneration));
         }
         internal static PlannerSettings FromEditor(int provider, string endpoint, string model, string maskedSecret, bool pixels, PlannerSettings unchangedSource)
         {
@@ -71,6 +83,7 @@ namespace OpenComputerUseDesktop
                 // input can replace it; empty input retains an unchanged same-source binding.
                 next.Model = next.Key.Length > 0 ? next.Key : (reuse ? unchangedSource.Model : "");
                 next.Key = "";
+                next.PairVendor = reuse && next.Model == unchangedSource.Model ? unchangedSource.PairVendor : null;
             }
             else if (reuse && next.Key.Length == 0) next.Key = unchangedSource.Key;
             return next;
@@ -101,6 +114,7 @@ namespace OpenComputerUseDesktop
             }
             if (value.IsNativeCodex && ((source != "local" && !(source == "locked" && MatchesLocal(value))) || !CodexExperimental.IsEnabled(value.CodexGeneration))) { failureKey = "model_connection.codex_disabled"; return null; }
             if (value.IsDsh && ((source != "local" && !(source == "locked" && MatchesLocal(value))) || !DshHostClient.IsAllowed(value))) { failureKey = "dsh.unavailable"; return null; }
+            if (value.IsAcp && (source != "local" && !(source == "locked" && MatchesLocal(value)))) { failureKey = "model_connection.acp_unavailable"; return null; }
             value.ResolvedSource = source;
             return value;
         }
@@ -122,11 +136,12 @@ namespace OpenComputerUseDesktop
 
         internal bool Valid()
         {
+            if (IsAcp) return !Pixels && String.IsNullOrEmpty(Key) && String.IsNullOrEmpty(Endpoint) && Model == "ACP" && Regex.IsMatch(AcpConsentId ?? "", "^[a-f0-9]{32}$") && AcpMetadataCurrent();
             if (IsDsh) return !Pixels && String.IsNullOrEmpty(Key) && String.IsNullOrEmpty(Endpoint) && Model == "DSH Host" && DshHostClient.ValidGeneration(DshGeneration) && DshHostClient.ValidLabel(DshProvider) && DshHostClient.ValidLabel(DshModel) && DshHostClient.ValidEffort(DshEffort) && DshHostClient.ValidIdentity(DshIdentity) && Regex.IsMatch(DshConsentId ?? "", "^[a-f0-9]{32}$");
             if (IsNativeCodex) return !Pixels && String.IsNullOrEmpty(Key) && String.IsNullOrEmpty(Endpoint) && Model == "Codex" && Regex.IsMatch(CodexGeneration ?? "", "^[a-f0-9]{32}$");
             if (IsAgent)
                 return System.Text.RegularExpressions.Regex.IsMatch(Model ?? "", "^[a-f0-9]{12}$")
-                    && String.IsNullOrEmpty(Key) && String.IsNullOrEmpty(Endpoint);
+                    && String.IsNullOrEmpty(Key) && String.IsNullOrEmpty(Endpoint) && (String.IsNullOrEmpty(PairVendor) || (PairVendor.Length <= 120 && !Regex.IsMatch(PairVendor, "[\\p{C}]")));
             Uri uri;
             return Provider > 0 && Provider <= 4 && !String.IsNullOrWhiteSpace(Model) && Model.Length <= 120 && Model.IndexOfAny(new[] { '\r', '\n', '\0' }) < 0
                 && !(Key ?? "").Contains("\n") && !(Key ?? "").Contains("\r")
@@ -138,6 +153,43 @@ namespace OpenComputerUseDesktop
                 && !Endpoint.Contains("{") && !Endpoint.Contains("}");
         }
 
+        // Idle route validation never opens or hashes the executable's contents.
+        // Metadata is only a cheap invalidation signal; full pin proof still gates
+        // explicit persistence, every connection/probe and final acceptance.
+        private static bool ReadAcpMetadata(string path, out long length, out long writeTicks)
+        {
+            length = writeTicks = 0;
+            try
+            {
+                if (String.IsNullOrEmpty(path) || path.Length >= 260 || !Regex.IsMatch(path, @"^[A-Za-z]:\\") ||
+                    path.IndexOf('"') >= 0 || path.IndexOf(':', 2) >= 0 || path.IndexOf('/') >= 0 || path.IndexOf('\0') >= 0 ||
+                    !String.Equals(Path.GetFullPath(path), path, StringComparison.OrdinalIgnoreCase) ||
+                    new DriveInfo(Path.GetPathRoot(path)).DriveType != DriveType.Fixed) return false;
+                var file = new FileInfo(path);
+                if (!file.Exists || (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return false;
+                for (var dir = file.Directory; dir != null; dir = dir.Parent)
+                    if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+                length = file.Length; writeTicks = file.LastWriteTimeUtc.Ticks;
+                return length > 0 && writeTicks > 0;
+            }
+            catch { return false; }
+        }
+        private bool AcpMetadataCurrent()
+        {
+            long length, ticks;
+            if (String.IsNullOrEmpty(AcpKind) || !Regex.IsMatch(AcpKind, "^(gemini|antigravity|qoder|opencode|copilot|qwen|kimi|claude|cline|cursor|grok|custom)$") || !Regex.IsMatch(AcpSha ?? "", "^[a-f0-9]{64}$") ||
+                !ReadAcpMetadata(AcpExecutable, out length, out ticks) || length != AcpLength || ticks != AcpWriteTicks) return false;
+            if (String.IsNullOrEmpty(AcpNodeExecutable) && String.IsNullOrEmpty(AcpNodeSha))
+                return AcpNodeLength == 0 && AcpNodeWriteTicks == 0 && String.Equals(Path.GetExtension(AcpExecutable), ".exe", StringComparison.OrdinalIgnoreCase);
+            string extension = Path.GetExtension(AcpExecutable).ToLowerInvariant();
+            return (extension == ".js" || extension == ".mjs" || extension == ".cjs") &&
+                String.Equals(Path.GetFileName(AcpNodeExecutable), "node.exe", StringComparison.OrdinalIgnoreCase) && Regex.IsMatch(AcpNodeSha ?? "", "^[a-f0-9]{64}$") &&
+                ReadAcpMetadata(AcpNodeExecutable, out length, out ticks) && length == AcpNodeLength && ticks == AcpNodeWriteTicks;
+        }
+        internal bool FullAcpValid()
+        {
+            return IsAcp && Valid() && AcpAgentClient.ValidRoute(AcpKind, AcpExecutable, AcpSha, AcpNodeExecutable, AcpNodeSha) && AcpMetadataCurrent();
+        }
         private static bool TryReadFile(string file, out PlannerSettings value)
         {
             value = null;
@@ -207,7 +259,7 @@ namespace OpenComputerUseDesktop
         // and authorization unchanged. A cleanup failure is separate from save.
         internal bool SaveLocalReplacing(PlannerSettings expected)
         {
-            if (IsDsh || !Valid()) throw new InvalidDataException();
+            if (IsDsh || IsAcp || !Valid()) throw new InvalidDataException();
             bool revoked = true;
             lock (RouteCommitSync)
             {
@@ -225,21 +277,98 @@ namespace OpenComputerUseDesktop
             return revoked;
         }
 
+        internal static PlannerSettings SaveAcpLocal(PlannerSettings expected, string kind, string executable, string sha, out bool priorConsentRevoked, string nodeExecutable = null, string nodeSha = null)
+        {
+            return SaveAcpLocalCore(expected, kind, executable, sha, out priorConsentRevoked, nodeExecutable, nodeSha, DshHostClient.Disable);
+        }
+        // Test seam for proving cleanup-failure semantics without touching HKCU.
+        internal static PlannerSettings SaveAcpLocalCore(PlannerSettings expected, string kind, string executable, string sha, out bool priorConsentRevoked, string nodeExecutable, string nodeSha, Action revokePriorDsh)
+        {
+            priorConsentRevoked = true;
+            PlannerSettings next;
+            lock (RouteCommitSync)
+            {
+                var current = ReadLocal();
+                if (expected == null || current.PlannerId != expected.PlannerId || current.Provider != expected.Provider)
+                    throw new PlannerConnectionException("model_connection.route_changed");
+                if (current.IsAcp && !String.IsNullOrEmpty(current.PlannerId) && current.AcpKind == kind && current.AcpExecutable == executable && current.AcpSha == sha &&
+                    (current.AcpNodeExecutable ?? "") == (nodeExecutable ?? "") && (current.AcpNodeSha ?? "") == (nodeSha ?? "") && current.FullAcpValid()) return current;
+                long length, ticks, nodeLength = 0, nodeTicks = 0;
+                if (!ReadAcpMetadata(executable, out length, out ticks) || (!String.IsNullOrEmpty(nodeExecutable) && !ReadAcpMetadata(nodeExecutable, out nodeLength, out nodeTicks)))
+                    throw new PlannerConnectionException("model_connection.acp_unavailable");
+                next = new PlannerSettings { Provider = 8, Model = "ACP", AcpKind = kind, AcpExecutable = executable, AcpSha = sha, AcpNodeExecutable = nodeExecutable, AcpNodeSha = nodeSha, AcpLength = length, AcpWriteTicks = ticks, AcpNodeLength = nodeLength, AcpNodeWriteTicks = nodeTicks, AcpConsentId = Guid.NewGuid().ToString("N"), Pixels = false, Endpoint = "", Key = "" };
+                next.SaveFileCore(LocalFile, true);
+                if (current.IsDsh) { try { revokePriorDsh(); } catch (PlannerConnectionException) { priorConsentRevoked = false; } }
+            }
+            NotifyChanged();
+            return next;
+        }
+        // Fast persisted consent comparison during ACP polling. Full binary/script
+        // fingerprint proof is performed by FullAcpValid() and by the client.
+        private static bool SameAcpBinding(PlannerSettings a, PlannerSettings b)
+        {
+            return a != null && b != null && a.IsAcp && b.IsAcp && !String.IsNullOrEmpty(a.AcpConsentId) &&
+                a.AcpConsentId == b.AcpConsentId && a.AcpKind == b.AcpKind && a.AcpExecutable == b.AcpExecutable &&
+                a.AcpSha == b.AcpSha && a.AcpNodeExecutable == b.AcpNodeExecutable && a.AcpNodeSha == b.AcpNodeSha && a.AcpLength == b.AcpLength && a.AcpWriteTicks == b.AcpWriteTicks &&
+                a.AcpNodeLength == b.AcpNodeLength && a.AcpNodeWriteTicks == b.AcpNodeWriteTicks &&
+                !a.Pixels && !b.Pixels && a.Model == "ACP" && b.Model == "ACP" &&
+                String.IsNullOrEmpty(a.Key) && String.IsNullOrEmpty(b.Key) && String.IsNullOrEmpty(a.Endpoint) && String.IsNullOrEmpty(b.Endpoint);
+        }
+        internal static bool AcpLocalAllowed(PlannerSettings value)
+        {
+            lock (RouteCommitSync) { try { return SameAcpBinding(value, ReadLocal()); } catch { return false; } }
+        }
+        internal static bool AcpEffectiveAllowed(PlannerSettings value)
+        {
+            lock (RouteCommitSync)
+            {
+                try
+                {
+                    PlannerSettings current;
+                    if (!TryReadFile(LockFile, out current) && !TryReadFile(FileName, out current) && !TryReadFile(LocalFile, out current)) return false;
+                    return SameAcpBinding(value, current) && value.PlannerId == current.PlannerId && !String.IsNullOrEmpty(value.PlannerId) && AcpLocalAllowed(value);
+                }
+                catch { return false; }
+            }
+        }
+        internal static void ClearLocalExpected(PlannerSettings expected)
+        {
+            lock (RouteCommitSync)
+            {
+                var current = ReadLocal();
+                if (expected == null || current.PlannerId != expected.PlannerId || current.Provider != expected.Provider)
+                    throw new PlannerConnectionException("model_connection.route_changed");
+                if (current.IsDsh) DshHostClient.Disable();
+                if (current.IsNativeCodex) CodexExperimental.Disable();
+                if (current.IsAgent)
+                {
+                    foreach (var path in new[] { LockFile, FileName })
+                    {
+                        PlannerSettings duplicate;
+                        try { if (!TryReadFile(path, out duplicate)) continue; }
+                        catch { continue; } // Corrupt route is already unusable.
+                        if (duplicate != null && duplicate.IsAgent && duplicate.Model == current.Model) File.Delete(path);
+                    }
+                }
+                File.Delete(LocalFile);
+            }
+            NotifyChanged();
+        }
         private void SaveFile(string path)
         {
             lock (RouteCommitSync) SaveFileCore(path);
             NotifyChanged();
         }
 
-        private void SaveFileCore(string path)
+        private void SaveFileCore(string path, bool confirmedAcp = false)
         {
-            if (!Valid() || (IsDsh && ((path != LocalFile && !(path == LockFile && MatchesLocal(this))) || !DshHostClient.IsAllowed(this))) || (IsNativeCodex && ((path != LocalFile && !(path == LockFile && MatchesLocal(this))) || !CodexExperimental.IsEnabled(CodexGeneration)))) throw new InvalidDataException();
+            if (!Valid() || (IsAcp && (!FullAcpValid() || (!(path == LocalFile && confirmedAcp) && !(path == LockFile && MatchesLocal(this))))) || (IsDsh && ((path != LocalFile && !(path == LockFile && MatchesLocal(this))) || !DshHostClient.IsAllowed(this))) || (IsNativeCodex && ((path != LocalFile && !(path == LockFile && MatchesLocal(this))) || !CodexExperimental.IsEnabled(CodexGeneration)))) throw new InvalidDataException();
             // Preserve ID on no-op only within this same route slot. Any supplier,
             // model, endpoint, credential or sharing change invalidates prior approval identity.
             PlannerSettings old = null;
             try { old = ReadFile(path); } catch { }
             PlannerId = old != null && old.Valid() && old.Provider == Provider && old.Endpoint == Endpoint && old.Model == Model
-                && old.Key == Key && old.Pixels == Pixels && old.DshGeneration == DshGeneration && old.DshProvider == DshProvider && old.DshModel == DshModel && old.DshEffort == DshEffort && old.DshIdentity == DshIdentity && old.DshConsentId == DshConsentId && old.CodexGeneration == CodexGeneration && !String.IsNullOrEmpty(old.PlannerId)
+                && old.Key == Key && old.Pixels == Pixels && old.PairVendor == PairVendor && old.AcpKind == AcpKind && old.AcpExecutable == AcpExecutable && old.AcpSha == AcpSha && old.AcpNodeExecutable == AcpNodeExecutable && old.AcpNodeSha == AcpNodeSha && old.AcpLength == AcpLength && old.AcpWriteTicks == AcpWriteTicks && old.AcpNodeLength == AcpNodeLength && old.AcpNodeWriteTicks == AcpNodeWriteTicks && old.AcpConsentId == AcpConsentId && old.DshGeneration == DshGeneration && old.DshProvider == DshProvider && old.DshModel == DshModel && old.DshEffort == DshEffort && old.DshIdentity == DshIdentity && old.DshConsentId == DshConsentId && old.CodexGeneration == CodexGeneration && !String.IsNullOrEmpty(old.PlannerId)
                 ? old.PlannerId : Guid.NewGuid().ToString("N");
             var plain = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(this));
             try
@@ -420,6 +549,27 @@ namespace OpenComputerUseDesktop
                 result.Message = "请先填写有效的服务地址、模型名称和 API Key（或配对码）。";
                 return result;
             }
+            if (settings.IsAcp)
+            {
+                if (!PlannerSettings.AcpLocalAllowed(settings)) { result.MessageKey = "model_connection.acp_unavailable"; return result; }
+                var watch = Stopwatch.StartNew();
+                using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancel))
+                {
+                    Action changed = delegate { linked.Cancel(); };
+                    PlannerSettings.Changed += changed;
+                    try
+                    {
+                        if (!PlannerSettings.AcpLocalAllowed(settings) || !await Task.Run(() => settings.FullAcpValid(), linked.Token).ConfigureAwait(false)) throw new OperationCanceledException();
+                        await AcpAgentClient.ProbeAsync(settings.AcpKind, settings.AcpExecutable, settings.AcpSha, settings.AcpNodeExecutable, settings.AcpNodeSha, linked.Token, () => PlannerSettings.AcpLocalAllowed(settings)).ConfigureAwait(false);
+                        linked.Token.ThrowIfCancellationRequested();
+                        if (!PlannerSettings.AcpLocalAllowed(settings) || !settings.FullAcpValid()) throw new OperationCanceledException();
+                        result.Ok = true; result.StatusCode = 200; result.MessageKey = "model_connection.acp_probe_ok";
+                    }
+                    catch { result.MessageKey = "model_connection.acp_unavailable"; }
+                    finally { PlannerSettings.Changed -= changed; result.LatencyMs = watch.ElapsedMilliseconds; }
+                }
+                return result;
+            }
             if (settings.IsDsh) return await DshHostClient.Probe(settings, cancel).ConfigureAwait(false);
             if (settings.IsNativeCodex) return await CodexExperimental.Probe(settings, cancel).ConfigureAwait(false);
             if (settings.IsAgent)
@@ -569,6 +719,23 @@ namespace OpenComputerUseDesktop
             return "Use the language of the user's task for all user-facing speech, detail, options, plan labels and notices; if unclear, use the selected interface locale " + locale + ". Preserve literal target labels and the JSON field names.\n";
         }
 
+        private static async Task<string> AcpPlan(PlannerSettings settings, string instructions, string prompt, CancellationToken cancel)
+        {
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancel))
+            {
+                Action changed = delegate { linked.Cancel(); };
+                PlannerSettings.Changed += changed;
+                try
+                {
+                    if (!PlannerSettings.AcpEffectiveAllowed(settings) || !await Task.Run(() => settings.FullAcpValid(), linked.Token).ConfigureAwait(false)) throw new PlannerConnectionException("model_connection.acp_unavailable");
+                    var answer = await AcpAgentClient.PlanAsync(settings.AcpKind, settings.AcpExecutable, settings.AcpSha, settings.AcpNodeExecutable, settings.AcpNodeSha, instructions, prompt, linked.Token, () => PlannerSettings.AcpEffectiveAllowed(settings)).ConfigureAwait(false);
+                    linked.Token.ThrowIfCancellationRequested();
+                    if (!PlannerSettings.AcpEffectiveAllowed(settings) || !settings.FullAcpValid()) throw new PlannerConnectionException("model_connection.route_changed");
+                    return answer;
+                }
+                finally { PlannerSettings.Changed -= changed; }
+            }
+        }
         internal static async Task<string> Plan(PlannerSettings settings, string text, Json view, CancellationToken cancel)
         {
             if (!settings.Valid() || settings.IsAgent) throw new InvalidDataException();
@@ -576,6 +743,7 @@ namespace OpenComputerUseDesktop
                 + "Return only a JSON object. Only for a clearly informational Button named Show details, Hide details, Help or their localized equivalents, in non-sensitive context, prefer {\"invoke_element_ref\":\"reference from controls\"} to invoke without moving the mouse. Otherwise {\"element_ref\":\"ref\"} explicitly requests physical clicking. "
                 + "If uncertain or unsupported return {}.";
             string prompt = new JavaScriptSerializer().Serialize(new { request = text, controls = view["controls"] });
+            if (settings.IsAcp) return CodexExperimental.ValidateCandidate(await AcpPlan(settings, instructions, prompt, cancel).ConfigureAwait(false));
             if (settings.IsDsh) return CodexExperimental.ValidateCandidate(await DshHostClient.Plan(settings, instructions, prompt, cancel).ConfigureAwait(false));
             if (settings.IsNativeCodex) return CodexExperimental.ValidateCandidate(await CodexExperimental.Plan(settings, instructions, prompt, cancel).ConfigureAwait(false));
             object content = prompt;
@@ -750,6 +918,7 @@ namespace OpenComputerUseDesktop
                 step_history = stepHistory ?? new List<Json>(),
                 conversation = context != null ? context.Snapshot() : new List<ConversationTurn>()
             });
+            if (settings.IsAcp) return CodexExperimental.ValidateTurn(await AcpPlan(settings, instructions, prompt, cancel).ConfigureAwait(false));
             if (settings.IsDsh) return CodexExperimental.ValidateTurn(await DshHostClient.Plan(settings, instructions, prompt, cancel).ConfigureAwait(false));
             if (settings.IsNativeCodex) return CodexExperimental.ValidateTurn(await CodexExperimental.Plan(settings, instructions, prompt, cancel).ConfigureAwait(false));
             object content = prompt;
@@ -824,6 +993,7 @@ namespace OpenComputerUseDesktop
                 zoom_region = zoomRegion ?? new int[] { 200, 200, 800, 800 },
                 controls = controls
             });
+            if (settings.IsAcp) return CodexExperimental.ValidateTurn(await AcpPlan(settings, instructions, prompt, cancel).ConfigureAwait(false));
             if (settings.IsDsh) return CodexExperimental.ValidateTurn(await DshHostClient.Plan(settings, instructions, prompt, cancel).ConfigureAwait(false));
             if (settings.IsNativeCodex) return CodexExperimental.ValidateTurn(await CodexExperimental.Plan(settings, instructions, prompt, cancel).ConfigureAwait(false));
             object content = prompt;
@@ -875,6 +1045,7 @@ namespace OpenComputerUseDesktop
                 window = windowData,
                 conversation = context != null ? context.Snapshot() : new List<ConversationTurn>()
             });
+            if (settings.IsAcp) { var answer = await AcpPlan(settings, instructions, prompt, cancel).ConfigureAwait(false); cancel.ThrowIfCancellationRequested(); if (onChunk != null) onChunk(answer); return answer; }
             if (settings.IsDsh) { var answer = await DshHostClient.Plan(settings, instructions, prompt, cancel).ConfigureAwait(false); cancel.ThrowIfCancellationRequested(); if (onChunk != null) onChunk(answer); return answer; }
             if (settings.IsNativeCodex) { var answer = await CodexExperimental.Plan(settings, instructions, prompt, cancel).ConfigureAwait(false); cancel.ThrowIfCancellationRequested(); if (onChunk != null) onChunk(answer); return answer; }
             var body = new
@@ -1431,7 +1602,7 @@ namespace OpenComputerUseDesktop
                     {
                         Action guard = () => Check(settings,life.Token,probe);
                         var rpc = new Rpc(child, guard);
-                        await rpc.Call("initialize", new { clientInfo = new { name = "open-computeruse", title = "OCU experimental planner", version = "3.8.0" }, capabilities = new { experimentalApi = true } }).ConfigureAwait(false);
+                        await rpc.Call("initialize", new { clientInfo = new { name = "open-computeruse", title = "OCU experimental planner", version = "3.9.0" }, capabilities = new { experimentalApi = true } }).ConfigureAwait(false);
                         await rpc.Send(new Json { {"jsonrpc","2.0"},{"method","initialized"} }).ConfigureAwait(false);
                         var account = await rpc.Call("account/read",new { refreshToken = false }).ConfigureAwait(false);
                         if (Str(Obj(account,"account"),"type") != "chatgpt") throw new PlannerConnectionException("model_connection.codex_login");
