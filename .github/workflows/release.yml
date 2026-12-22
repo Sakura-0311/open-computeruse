@@ -353,8 +353,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" |
-            jq --arg tag "$GITHUB_REF_NAME" '[.[][] | select(.tag_name == $tag)] | if length == 1 then .[0] else error("Ambiguous release") end' > "$RUNNER_TEMP/current-release.json"
+          # Newly created drafts can lag in the list endpoint. Retry only an
+          # empty match; duplicates always fail before any mutable operation.
+          for attempt in $(seq 1 18); do
+            gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" |
+              jq --arg tag "$GITHUB_REF_NAME" '[.[][] | select(.tag_name == $tag)]' > "$RUNNER_TEMP/current-matches.json"
+            count="$(jq length "$RUNNER_TEMP/current-matches.json")"
+            if [[ "$count" == 1 ]]; then
+              jq '.[0]' "$RUNNER_TEMP/current-matches.json" > "$RUNNER_TEMP/current-release.json"
+              break
+            fi
+            if [[ "$count" != 0 ]]; then
+              echo "Multiple releases for the same tag; no changes made." >&2
+              exit 1
+            fi
+            sleep 10
+          done
+          [[ "${count:-0}" == 1 ]]
           release_id="$(jq -er '.id | select(type == "number")' "$RUNNER_TEMP/current-release.json")"
           git fetch --no-tags origin "refs/tags/$GITHUB_REF_NAME"
           [[ "$(git rev-parse FETCH_HEAD^{commit})" == "$(git rev-parse HEAD)" ]]
@@ -418,13 +433,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for attempt in 1 2 3 4 5; do
+          for attempt in $(seq 1 18); do
             status="$(python3 scripts/verify_frozen_release.py --version '${{ needs.build-windows-and-wheel.outputs.version }}' --dist dist)"
             if [[ "$status" == identical ]]; then
               echo "PyPI version is public; both frozen distributions match." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
-            sleep 6
+            sleep 10
           done
           exit 1
 
