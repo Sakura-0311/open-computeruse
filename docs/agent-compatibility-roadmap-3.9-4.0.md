@@ -27,7 +27,10 @@ ACP is a protocol for agents, not a sandbox or an inference-only endpoint. No fi
 | Qwen Code | [Official docs](https://qwenlm.github.io/qwen-code-docs/en/developers/architecture/) | `qwen --acp` |
 | Kimi | [ACP](https://moonshotai.github.io/kimi-code/en/reference/kimi-acp) | `kimi acp` |
 | Claude Code | [ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp) | separately installed upstream adapter, not native Claude CLI ACP |
-| Cursor / Cline / other vendors | [ACP registry protocol matrix](https://github.com/agentclientprotocol/registry/blob/main/.protocol-matrix/latest.md) | use exact documented, supported native entry point; otherwise MCP pairing |
+| Cline | [ACP registry entry](https://raw.githubusercontent.com/agentclientprotocol/registry/main/cline/agent.json) | `cline --acp` |
+| Cursor | [ACP registry entry](https://raw.githubusercontent.com/agentclientprotocol/registry/main/cursor/agent.json) | `cursor-agent acp`, official Windows shell wrapper is not automatically executed |
+| Grok Build | [Official ACP](https://docs.grok.com/build/cli/headless-scripting) | `grok --no-auto-update agent stdio` with announced cached-login authentication only; no key import |
+| Other registry vendors | [ACP protocol matrix](https://github.com/agentclientprotocol/registry/blob/main/.protocol-matrix/latest.md) | use a compatible explicit custom entrypoint or MCP pairing |
 | Other / future | [ACP protocol and security](https://agentclientprotocol.com/protocol/v1/security) or MCP stdio | explicit custom ACP or generic manual MCP pairing |
 
 The commands above are documentary capability evidence, not commands to execute blindly. A registry initialize test does not prove login, model reply, permission behavior, or complete Sidekick behavior. Vendor versions and native launcher formats are checked individually. Windows shell shims are not executed by the experimental native route. Unsupported installations remain available through the explicit MCP pairing path where the client supports it. No agent is automatically opened or invoked merely because it is detected. MCP sampling is not universally supported and is deprecated in MCP 2026-07-28; never assume generic sampling or background wake-up. See [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk/blob/main/docs/deprecated.md).

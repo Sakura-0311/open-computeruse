@@ -23,6 +23,8 @@ Python 包已改为 `open_computeruse`。旧名 `gemini_computer_use` 会转发�
 
 Windows v3.4.0 的[本地 Agent 连接](docs/local-agents-v3.4.0.md)新增 15 个可写目标；Qoder 国内版已核实使用 `~/.qoder-cn/settings.json` 并移除实验性标注。
 
+Windows v3.9.0 新增主动启用的实验性 ACP 通用接入（原生程序或 Node 入口双指纹），加强可撤销的 MCP 单步配对。支持的本机登录可复用；ACP 不是沙箱，合成协议测试不代表真实厂商模型任务已验。[Agent 兼容范围与风险](docs/agent-compatibility-roadmap-3.9-4.0.md)。
+
 Windows v3.8.0 重做伴行胶囊框、支持共享规划模型连接及默认／锁定优先级，并将控制台详细设置归入九个独立菜单页。[3.8.0 Windows 指南](docs/sidekick-v3.8.0.md)。原 3.7.1 浏览器及自有域名功能仍保留。
 
 控制台插件及插件完全访问默认关闭；环境配置自动准备 Native Host，缺少安装时在所选浏览器打开本地安装指引。Windows 稳定版 Chrome/Edge 不接受通过启动参数直接打开内部扩展管理页，用户复制指引中的地址至浏览器地址栏、加载已解压扩展并刷新检测，仍须确认安装及逐站点授权。可选的 [EgoLite 实验探针](docs/egolite-optional-v3.7.1.md) 默认关闭，Windows 固定合成测试页的读取与清理已真机验收，不属于通用浏览器后端。
@@ -37,17 +39,17 @@ Windows v3.8.0 重做伴行胶囊框、支持共享规划模型连接及默认�
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
-| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
-| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
-| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64.zip) | — |
-| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-macOS-Beta.zip) | — |
+| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
+| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
+| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
+| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64.zip) | — |
+| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-macOS-Beta.zip) | — |
 
 **macOS Beta 架构：** macOS ZIP 必须包含同时具备 Apple Silicon（arm64）和 Intel（x86_64）两个 Mach-O 架构的通用 Swift 启动器，目标系统为 macOS 13.0 及以上。任一架构无法用 SDK 交叉构建时，发版打包将失败，不以通用包名称发布单架构文件。Python 后端通过 uv 按本机架构安装；架构及构建校验不等于两种架构均完成实体 Mac 真机验收，也不代表所有功能在两种架构完全一致。
 

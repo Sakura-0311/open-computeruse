@@ -28,6 +28,8 @@ Browser input is origin-bound: fixed node clicks and supported text fields, and 
 
 Windows v3.4.0 adds [local agent connections](docs/local-agents-v3.4.0.md) for 15 more clients and editions. Qoder CN now uses `~/.qoder-cn/settings.json` directly.
 
+Windows v3.9.0 adds opt-in experimental ACP native and Node entrypoint connections, and revocable one-step MCP pairing. Compatible installed Agents can reuse their supported local login; ACP is not a sandbox and no real vendor support is inferred from protocol fixtures. [Agent compatibility and risks](docs/agent-compatibility-roadmap-3.9-4.0.md).
+
 Windows v3.8.0 reorganizes Sidekick into a compact capsule visible in ordinary idle screenshots, with protected task execution, adds a keyless paired Agent connection with explicit API alternatives, opt-in experimental Codex and dsh-Sidekick (DSH Host) native connections, and locked/default choices, and moves detailed controls into nine Settings pages. [3.8.0 Windows guide](docs/sidekick-v3.8.0.md). The previous 3.7.1 browser and custom-domain features remain available.
 
 The console now defaults plugin and plugin Full Access off. Environment setup prepares Native Host and launches the bundled offline installation guide when installation is needed. Stable Windows Chrome/Edge do not accept their internal extensions manager as a normal launch argument, so copy the shown address into the browser address bar, load the unpacked extension and refresh the console. User confirmation and separate per-site grants are required. The optional [experimental EgoLite probe](docs/egolite-optional-v3.7.1.md) is off by default; the fixed synthetic test-page read and cleanup were live-verified on Windows, not general browser operations.
@@ -36,17 +38,17 @@ Each release ships 9 separate Windows x64 language packages, each containing a l
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| English | `en-US` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-en-US.zip) | [Guide](docs/locales/README.en-US.md) |
-| 简体中文 | `zh-CN` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-zh-CN.zip) | [Guide](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-zh-TW.zip) | [Guide](docs/locales/README.zh-TW.md) |
-| 日本語 | `ja-JP` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-ja-JP.zip) | [Guide](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-ko-KR.zip) | [Guide](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-fr-FR.zip) | [Guide](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-de-DE.zip) | [Guide](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-it-IT.zip) | [Guide](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-ru-RU.zip) | [Guide](docs/locales/README.ru-RU.md) |
-| Default (Simplified Chinese content, no locale suffix; for older updaters) | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64.zip) | — |
-| macOS Beta | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-macOS-Beta.zip) | — |
+| English | `en-US` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-en-US.zip) | [Guide](docs/locales/README.en-US.md) |
+| 简体中文 | `zh-CN` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-zh-CN.zip) | [Guide](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-zh-TW.zip) | [Guide](docs/locales/README.zh-TW.md) |
+| 日本語 | `ja-JP` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-ja-JP.zip) | [Guide](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-ko-KR.zip) | [Guide](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-fr-FR.zip) | [Guide](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-de-DE.zip) | [Guide](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-it-IT.zip) | [Guide](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64-ru-RU.zip) | [Guide](docs/locales/README.ru-RU.md) |
+| Default (Simplified Chinese content, no locale suffix; for older updaters) | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-win64.zip) | — |
+| macOS Beta | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.9.0/Open-Computer-Use-v3.9.0-macOS-Beta.zip) | — |
 
 **macOS Beta architecture:** the macOS ZIP is gated on a universal Swift launcher containing both Apple Silicon (arm64) and Intel (x86_64) Mach-O slices. It targets macOS 13.0+; if either SDK cross-build fails, release packaging stops rather than publishing a thin binary under the generic name. The Python backend is installed for the local architecture via uv. Architecture/build verification is not physical-Mac testing or a guarantee of feature parity on both architectures.
 
