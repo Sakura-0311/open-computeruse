@@ -510,6 +510,9 @@ namespace OpenComputerUseDesktop {
                         self.assertEqual(http.post("/mcp",headers=headers,json={"jsonrpc":"2.0","method":"notifications/initialized"}).status_code,202)
                         return headers
                     lh,ph,oh=start(token1),start(token1,True),start(token2)
+                    scoped_token=store.get_token("public_tunnel")
+                    legacy_token=activation.local_credential()
+                    scoped_old,legacy_old=start(scoped_token,True),start(legacy_token,True)
                     self.assertEqual(app.client_sessions[lh["Mcp-Session-Id"]],local)
                     self.assertEqual(app.client_sessions[ph["Mcp-Session-Id"]],public)
                     self.assertEqual(app.client_sessions[oh["Mcp-Session-Id"]],other)
@@ -536,6 +539,22 @@ namespace OpenComputerUseDesktop {
                     ctl.verify_client(other)
                     self.assertEqual(call(ph).status_code,403)
                     store.set_remote_switch(True,auto_close_hours=8)
+                    # Same installed scoped/legacy/OAuth credentials may start
+                    # fresh SDK sessions only; old IDs never reconnect.
+                    for old_headers in (ph,scoped_old,legacy_old):
+                        self.assertEqual(call(old_headers).status_code,404)
+                    new_headers=[start(token,True) for token in (token1,scoped_token,legacy_token)]
+                    for new_session,old_session in zip(new_headers,(ph,scoped_old,legacy_old)):
+                        new_id=new_session["Mcp-Session-Id"]; old_id=old_session["Mcp-Session-Id"]
+                        self.assertNotEqual(new_id,old_id)
+                        self.assertNotEqual(app.client_sessions[new_id],app.client_sessions[old_id])
+                        result=call(new_session)
+                        self.assertEqual(result.status_code,200)
+                        raw=next((x[5:] for x in result.text.splitlines() if x.startswith("data:")),result.text)
+                        self.assertFalse(json.loads(raw)["result"].get("isError",False))
+                    self.assertEqual(call(lh).status_code,200)
+                    with self.assertRaises(DesktopAuthorizationError):
+                        ctl.desktop.authorizations.valid_session(task,app.client_sessions[new_headers[0]["Mcp-Session-Id"]])
                     with oauth._lock: oauth._revoke_family_locked("family-1")
                     for item in (local,public):
                         with self.assertRaises(DesktopAuthorizationError): ctl.verify_client(item)

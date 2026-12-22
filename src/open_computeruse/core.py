@@ -84,6 +84,13 @@ class Cancellation:
         return self.global_event.is_set() or bool(local and local.is_set())
 
 
+def _persistent_browser_profile_key(transport: ClientScope, hosts) -> str:
+    # Persisted site data belongs to the credential, not a live remote session.
+    # Reopening the master switch must neither create new directories nor
+    # silently revoke explicit durable browser-profile consent.
+    return sha256("\n".join([transport.label, transport.generation, *sorted(hosts)]).encode()).hexdigest()
+
+
 def client_generation(token: str) -> str:
     return sha256(token.encode("ascii")).hexdigest()
 
@@ -881,10 +888,7 @@ class Controls:
             if self.state.config.get("enable_persistent_browser_profiles") is not True or not isinstance(transport, ClientScope):
                 raise ActionRejected("Persistent browser profiles require local opt-in and an independent MCP credential.")
             base = self.state.folder.absolute() / "browser-profiles"
-            identity = [transport.label, transport.generation]
-            if transport.remote_epoch is not None:
-                identity += ["remote-epoch", transport.remote_epoch]
-            key = sha256("\n".join([*identity, *sorted(self.browser_hosts)]).encode()).hexdigest()
+            key = _persistent_browser_profile_key(transport, self.browser_hosts)
             profile_path = base / key if profile_name is None else base / key / f"named-{profile_name}"
             target = (PromptText("独立 Chromium（保留此工作流的独立登录资料：{name}）", name=profile_name) if profile_name
                       else PromptText("独立 Chromium（保留此客户端的独立登录资料）"))

@@ -137,7 +137,7 @@ def test_worker_and_approval_epoch_revocation(fixture,kind,stage,tmp_path):
     old=principal(fixture,kind); local=principal(fixture,"local")
     ctl.desktop.authorizations.issue_session("fixture-task",old,ctl.desktop.authorizations.policy())
     ctl.desktop.authorizations.issue_session("local-task",local,ctl.desktop.authorizations.policy())
-    ctl.desktop.transport=old; old_source=ctl.desktop._source()
+    ctl.desktop.transport=old; old_source=ctl.desktop._source(); old_cache_key=ctl.desktop._scope_session_key("fixture-task")
     ctl.desktop.transport=local; local_source=ctl.desktop._source()
     ctl.desktop.transport=None
     entered=threading.Event(); release=threading.Event(); commits=[]; receipt=ExecutionReceipt(outcome="not_executed")
@@ -171,7 +171,8 @@ def test_worker_and_approval_epoch_revocation(fixture,kind,stage,tmp_path):
         new=principal(fixture,kind); ctl.verify_client(new); ctl.verify_client(local)
         with pytest.raises(DesktopAuthorizationError): ctl.desktop.authorizations.valid_session("fixture-task",new)
         ctl.desktop.authorizations.valid_session("local-task",local)
-        ctl.desktop.transport=new; assert ctl.desktop._source()!=old_source
+        ctl.desktop.transport=new; assert ctl.desktop._source()==old_source
+        assert ctl.desktop._scope_session_key("fixture-task")!=old_cache_key
         ctl.desktop.transport=local; assert ctl.desktop._source()==local_source
         ctl.desktop.transport=None
         fresh=await ctl.run("fixture_action","L2",lambda:{"ok":True},transport=new)
@@ -181,3 +182,59 @@ def test_worker_and_approval_epoch_revocation(fixture,kind,stage,tmp_path):
             asyncio.run(scenario())
     finally:
         release.set(); ctl.shutdown()
+
+
+@pytest.mark.parametrize("kind",["scoped","legacy","oauth"])
+def test_saved_approvals_and_profile_identity_preserved_but_pending_and_session_do_not_cross(fixture,kind,tmp_path):
+    import sys
+    from dataclasses import replace
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from open_computeruse.scope_auth import ScopedActions
+    from open_computeruse.scope_store import ScopeStore, Scope
+    from open_computeruse.core import _persistent_browser_profile_key
+    ctl=fixture[3]; old=principal(fixture,kind)
+    obj=ScopedActions(); obj.transport=old
+    source=obj._source(); old_key=obj._scope_session_key("same-session")
+    profile_key=_persistent_browser_profile_key(old,["example.invalid"])
+    scopes=ScopeStore(tmp_path/"approval-fixture"); scopes.manage("enable")
+    scope=Scope(sys.executable,"a"*64,"observe","L1",source,"fixture")
+    persistent=scopes.resolve(scope,old_key,lambda _:"30d",lambda:ctl.verify_client(old),"fixture")
+    session_scope=replace(scope,boundary="session")
+    ephemeral=scopes.resolve(session_scope,old_key,lambda _:"session",lambda:ctl.verify_client(old),"fixture")
+    toggle(fixture); new=principal(fixture,kind); obj.transport=new
+    assert obj._source()==source
+    assert _persistent_browser_profile_key(new,["example.invalid"])==profile_key
+    new_key=obj._scope_session_key("same-session"); assert new_key!=old_key
+    with pytest.raises(DesktopAuthorizationError):
+        scopes.resolve(scope,old_key,lambda _:None,lambda:ctl.verify_client(old),"fixture")
+    reused=scopes.resolve(scope,new_key,lambda _:pytest.fail("persistent grant must be retained"),lambda:ctl.verify_client(new),"fixture")
+    assert reused["id"]==persistent["id"]
+    with pytest.raises(PermissionError):
+        scopes.resolve(session_scope,new_key,lambda _:None,lambda:ctl.verify_client(new),"fixture")
+    scopes.end_session("same-session"); assert not scopes.sessions
+    pending=replace(scope,boundary="pending")
+    transactions=0; original=scopes._transaction
+    @contextmanager
+    def second_transaction_after_toggle():
+        nonlocal transactions
+        transactions+=1
+        if transactions==2: toggle(fixture)
+        with original() as state: yield state
+    with patch.object(scopes,"_transaction",second_transaction_after_toggle), pytest.raises(DesktopAuthorizationError):
+        scopes.resolve(pending,new_key,lambda _:"30d",lambda:ctl.verify_client(new),"fixture")
+    assert [g["id"] for g in scopes.manage()["grants"]]==[persistent["id"]]
+
+
+def test_emergency_veto_does_not_wait_on_store_for_remote_epoch(fixture):
+    import threading
+    from unittest.mock import patch
+    activation,store,_,_,tokens=fixture
+    old=principal(fixture,"scoped")
+    # Simulate the existing immediate local Stop latch, not a persisted write.
+    store._emergency_closed.set()
+    with patch.object(store,"_locked_store",side_effect=AssertionError("remote veto must not wait for store")):
+        assert store.admit_remote_epoch()[0] is None
+        assert not store.validate_remote_epoch(old.remote_epoch)[0]
+        assert not store.validate_principal(old,instance=activation.instance)
+        assert store.authenticate(f"Bearer {tokens['scoped']}".encode(),"public_tunnel",instance=activation.instance)[0] is None

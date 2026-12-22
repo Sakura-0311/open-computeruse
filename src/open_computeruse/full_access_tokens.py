@@ -1060,7 +1060,7 @@ class FullAccessTokenStore:
             current, reason = self.admit_remote_epoch(now=now)
             if current is None:
                 return False, reason
-            if self._emergency_closed.is_set() or not isinstance(expected, str) or not secrets.compare_digest(current, expected):
+            if self._emergency_closed.is_set() or not isinstance(expected, str) or expected != current:
                 return False, "remote_access_epoch_changed"
             return True, ""
 
@@ -1075,6 +1075,8 @@ class FullAccessTokenStore:
             return False
         scope = next((s for s in VALID_TOKEN_SCOPES if principal.label == f"full-access-{s}"), None)
         if scope is None:
+            return False
+        if scope == "public_tunnel" and self._emergency_closed.is_set():
             return False
         with self._locked_store():
             self._refresh_meta()
@@ -1103,6 +1105,8 @@ class FullAccessTokenStore:
         """
         if request_scope not in VALID_TOKEN_SCOPES:
             return None, "invalid_scope"
+        if request_scope == "public_tunnel" and self._emergency_closed.is_set():
+            return None, "remote_access_disabled"
         with self._locked_store():
             self._refresh_meta()
             epoch = None

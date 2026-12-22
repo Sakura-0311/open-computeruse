@@ -397,6 +397,8 @@ class Desktop(ScopedActions):
         # Polling a local confirmation must not keep an obsolete remote
         # request alive after the master switch has been closed/reopened.
         if isinstance(self.transport, ClientScope) and self.transport.remote_epoch is not None and self.verify_client is not None:
+            if self.stopped.is_set() or self.cancelled.is_set():
+                return True
             try:
                 self.verify_client(self.transport)
             except (DesktopAuthorizationError, OSError):

@@ -229,9 +229,11 @@ class ScopeStore:
                 for grant in state["grants"]:
                     if (grant["scope"] == asdict(scope) and grant["duration"] in DAYS
                             and (grant["expires"] is None or grant["expires"] > now)):
+                        check()
                         return self._allow(state, grant, operation, now)
                 cached = self.sessions.get((session, scope))
                 if cached and cached["revision"] == revision:
+                    check()
                     return self._allow(state, cached, operation, now)
         duration = prompt(scope)
         check()
@@ -240,6 +242,9 @@ class ScopeStore:
         with self._transaction() as state:
             if not state["enabled"] or state["revision"] != revision or (duration != "once" and not self._may_reuse(scope, state)):
                 raise PermissionError("Approvals changed while waiting")
+            # The transaction itself might have waited after the prompt check.
+            # Do not persist a decision belonging to a revoked admission.
+            check()
             now = time.time()
             days = DAYS.get(duration)
             grant = dict(id=secrets.token_hex(16), scope=asdict(scope), duration=duration,
@@ -322,5 +327,8 @@ class ScopeStore:
     def end_session(self, session):
         with self._lock:
             for key in list(self.sessions):
-                if key[0] == session:
+                cached_session = key[0]
+                if (cached_session == session or (isinstance(cached_session, tuple)
+                        and len(cached_session) == 3 and cached_session[0] == "remote-epoch"
+                        and cached_session[1] == session)):
                     self.sessions.pop(key)

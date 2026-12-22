@@ -58,10 +58,7 @@ class ScopedActions:
         if step:
             return "Text bar " + step.planner_id
         if isinstance(self.transport, ClientScope):
-            identity = str(getattr(self.transport, "instance", "")) + ":" + self.transport.generation
-            if self.transport.remote_epoch is not None:
-                identity += ":remote:" + self.transport.remote_epoch
-            marker = hashlib.sha256(identity.encode()).hexdigest()[:24]
+            marker = hashlib.sha256((str(getattr(self.transport, "instance", "")) + ":" + self.transport.generation).encode()).hexdigest()[:24]
             return f"MCP {self.transport.label} {marker}"
         if self.session_key.startswith("oauth:"):
             return "OAuth " + hashlib.sha256(self.session_key.encode()).hexdigest()[:16]
@@ -118,6 +115,13 @@ class ScopedActions:
             return None
         return transport.label
 
+    def _scope_session_key(self, session):
+        # Durable grants intentionally remain credential-bound. Only the
+        # in-memory approval-session cache belongs to a remote admission.
+        if session and isinstance(self.transport, ClientScope) and self.transport.remote_epoch is not None:
+            return ("remote-epoch", session, hashlib.sha256(self.transport.remote_epoch.encode("ascii")).hexdigest())
+        return session
+
     def _authorize_scope(self, category, action, target, details, *, session=None, application=None,
                          risk="L2", boundary="", console_action=None, console_eligible=True):
         self.require_running()
@@ -158,6 +162,7 @@ class ScopedActions:
             scope = Scope(str(Path(image)), digest, category, risk, self._source(), boundary)
             if current_step.get():
                 session = scope.source
+            session = self._scope_session_key(session)
             operation = getattr(self._request, "operation", category)
             group = self._console_source(boundary) if console_eligible else None
             if group is not None:
