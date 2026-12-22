@@ -36,6 +36,7 @@ from .platform_compat import get_app_state_dir, is_macos, is_windows
 from .server import create_app, create_stdio_server
 from .state import CLIENT_CREDENTIALS, LocalState
 from .stdio_bridge import run_stdio_bridge
+from .update_recovery import RECOVERY_MESSAGE, UPDATE_RECOVERY_EXIT, update_recovery_pending
 from .updater import (
     can_trigger_update,
     check_release_with_etag,
@@ -43,9 +44,25 @@ from .updater import (
     fetch_latest_release,
     is_newer_version,
     spawn_detached_updater,
+    update_runtime_status,
 )
 from .windows import WindowsObserver, enable_per_monitor_dpi
 from .window_security import operator_token_accepted, unelevated_operator
+
+
+# Fixed, non-secret exit code consumed by tunnel launcher and desktop UI.
+EMERGENCY_HOTKEY_UNAVAILABLE_EXIT = 23
+
+
+def require_emergency_hotkey(controls: Controls, hotkey, label: str | None = None) -> bool:
+    controls.hotkey_registered = hotkey.start()
+    if controls.hotkey_registered:
+        return True
+    controls.stop()
+    label = label or ("Esc (CGEventTap)" if is_macos() else STOP_HOTKEY_LABEL)
+    print(f"Emergency stop {label} is unavailable. MCP was not started; free the shortcut or grant Accessibility and retry.",
+          file=sys.stderr, flush=True)
+    return False
 
 
 def default_state_dir() -> Path:
@@ -134,9 +151,9 @@ def serve_full_access(settings_path: Path | None) -> int:
     settings = load_settings(settings_path, default_state_dir())
     if settings_path is None:
         apply_tab_settings(settings, get_app_state_dir("OpenComputerUse-FullAccess") / "tabs.toml")
-    shell_label = "提权 Shell（已显式放行）" if elevated else "非提权 Shell"
+    shell_label = "非隔离提权 Shell" if elevated else "非隔离同用户 Shell"
     if not confirm("启动完全访问实例", BRAND_NAME,
-                   f"共享回环端口 {ENDPOINT.bind_host}:{ENDPOINT.bind_port} · 窗口控制 · {shell_label} · {len(settings['data_roots'])} 个文件数据根", "L3"):
+                   f"共享回环端口 {ENDPOINT.bind_host}:{ENDPOINT.bind_port} · 窗口控制 · {shell_label}（每条命令单次风险确认；data_roots 不限制 Shell）· {len(settings['data_roots'])} 个文件工具数据根", "L3"):
         raise ValueError("Full access was not confirmed locally.")
     activation = FullAccess.issue(console_hwnd=console_hwnd, settings_path=settings_path)
     folder = make_state_directory(get_app_state_dir("OpenComputerUse-FullAccess"),
@@ -151,13 +168,16 @@ def serve_full_access(settings_path: Path | None) -> int:
     hub_local_token = secrets.token_urlsafe(32)
     runtime_path = default_hub_runtime_path()
     try:
-        from .full_access_tokens import FullAccessTokenStore
+        from .full_access_tokens import FullAccessTokenStore, TokenStorageError
 
+        if not require_emergency_hotkey(controls, hotkey, FULL_ACCESS_STOP_HOTKEY_LABEL):
+            return EMERGENCY_HOTKEY_UNAVAILABLE_EXIT
         token_store = FullAccessTokenStore(state_dir=default_user_data_dir(), audit_fn=state.audit)
-        token_store.ensure_tokens()
-        controls.hotkey_registered = hotkey.start()
-        if not controls.hotkey_registered:
-            raise ValueError(f"Full access requires {hotkey.label}. The hotkey could not be registered.")
+        try:
+            token_store.ensure_tokens()
+        except TokenStorageError:
+            print("token_storage_unavailable: repair local credential storage before restarting Full Access.", file=sys.stderr, flush=True)
+            return 25
         app = create_app(
             state, controls, port=ENDPOINT.bind_port,
             hub_local_token=hub_local_token, full_access_tokens=token_store,
@@ -234,12 +254,71 @@ def serve_stdio(*, no_bridge: bool = False, hub_port: int | None = None) -> int:
         else StopHotkey(lambda: (controls.stop(), state.audit("local_hotkey_stop", "L0", "success", 0)))
     )
     try:
-        controls.hotkey_registered = hotkey.start()
+        if not require_emergency_hotkey(controls, hotkey):
+            return EMERGENCY_HOTKEY_UNAVAILABLE_EXIT
         create_stdio_server(state, controls).run("stdio")
     finally:
         hotkey.close()
         controls.shutdown()
     return 0
+
+
+def oauth_consent_terminal() -> int:
+    """Explicitly approve or deny one currently displayed request from a local TTY."""
+    import http.client
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print("OAuth consent requires a local interactive terminal.", file=sys.stderr)
+        return 2
+    info = read_hub_runtime()
+    if not info or info.get("host") != "127.0.0.1":
+        print("No local OCU service is available.", file=sys.stderr)
+        return 2
+    try:
+        port, token = int(info["port"]), info["local_token"]
+        if not (1 <= port <= 65535 and isinstance(token, str) and token.isascii() and token):
+            raise ValueError
+        def call(method, command=None):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+            try:
+                conn.request(method, "/_hub/admin/oauth-consent", body=json.dumps(command) if command else None,
+                             headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+                resp = conn.getresponse()
+                raw = resp.read(32769)
+                if resp.status != 200 or len(raw) > 32768:
+                    raise ValueError
+                result = json.loads(raw)
+                if not isinstance(result, dict): raise ValueError
+                return result
+            finally:
+                conn.close()
+        pending = call("GET").get("pending")
+        if not isinstance(pending, dict) or pending.get("approved"):
+            print("No unapproved OAuth request is available. Start authorization again if needed.")
+            return 2
+        print("Verify the request. The claimed client name is not verified; approve only if you initiated it:")
+        if pending.get("access_mode") == "full":
+            print("Full Access: a non-isolated shell can run with your user privileges. OCU's separate authorization gates still apply.")
+        for key in ("client_name", "client_id", "redirect_uri", "issuer", "resource", "source", "access_mode"):
+            # repr escapes controls/bidi format characters rather than allowing forged labels.
+            print(f"  {key}: {str(pending[key])!r}")
+        answer = input("Type APPROVE or DENY (anything else cancels): ").strip()
+        if answer not in {"APPROVE", "DENY"}:
+            print("Cancelled; no approval was sent.")
+            return 2
+        result = call("POST", {"req_id": pending["req_id"], "nonce": pending["nonce"], "action": answer.lower()})
+        if result.get("ok") is not True:
+            raise ValueError
+        if answer == "DENY":
+            print("Request denied.")
+            return 0
+        code = result.get("local_code")
+        if not isinstance(code, str) or len(code) != 6 or not code.isascii() or not code.isdigit():
+            raise ValueError
+        print("Approved. Enter this one-time code on the consent page: " + code)
+        return 0
+    except (OSError, ValueError, TypeError, KeyError, EOFError, http.client.HTTPException):
+        print("OAuth request unavailable, denied or expired. Start authorization again.", file=sys.stderr)
+        return 2
 
 
 def main() -> int:
@@ -249,7 +328,7 @@ def main() -> int:
         "command",
         nargs="?",
         default="serve",
-        choices=("serve", "doctor", "token", "client-token", "revoke-client", "check-update", "update"),
+        choices=("serve", "doctor", "token", "client-token", "revoke-client", "check-update", "update", "oauth-consent"),
     )
     parser.add_argument("--stdio", action="store_true", help="Run local MCP server over stdio instead of HTTP.")
     parser.add_argument("--mac-doctor", action="store_true", help="Run macOS permission, Retina, OCR, and Tailscale diagnostics.")
@@ -274,6 +353,9 @@ def main() -> int:
         print(format_mac_doctor_report(report))
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
+    if args.command == "serve" and update_recovery_pending(Path(__file__).resolve().parents[2]):
+        print(RECOVERY_MESSAGE, file=sys.stderr)
+        return UPDATE_RECOVERY_EXIT
     if args.stdio:
         if (
             args.command != "serve"
@@ -303,6 +385,11 @@ def main() -> int:
         if not allowed:
             print(reason, file=sys.stderr)
             return 2
+        install_dir = (args.install_dir or Path(__file__).resolve().parents[2]).resolve()
+        if update_runtime_status(install_dir) != "stopped":
+            print("Stop OCU services and close OCU consoles before updating; "
+                  "the updater could not verify that the runtime is stopped.", file=sys.stderr)
+            return 2
         release = fetch_latest_release(repo=args.repo, release_api_url=args.release_url)
         if not is_newer_version(release.version, VERSION):
             print(f"Already up to date (current={VERSION}, latest={release.version}).")
@@ -314,7 +401,10 @@ def main() -> int:
             if answer not in {"y", "yes"}:
                 print("Update cancelled.")
                 return 0
-        install_dir = (args.install_dir or Path(__file__).resolve().parents[2]).resolve()
+        if update_runtime_status(install_dir) != "stopped":
+            print("Stop OCU services and close OCU consoles before updating; "
+                  "the updater could not verify that the runtime is stopped.", file=sys.stderr)
+            return 2
         staging_dir, payload_dir = download_and_stage_release(release)
         spawn_detached_updater(
             install_dir=install_dir,
@@ -326,6 +416,8 @@ def main() -> int:
         )
         print(f"Staged update {release.version}; exiting for safe replacement...")
         return 0
+    if args.command == "oauth-consent":
+        return oauth_consent_terminal()
     if args.access_mode == "full":
         if args.command != "serve" or args.client or args.stop_on_stdin:
             parser.error("Full access requires local serve and no legacy launcher options.")
@@ -402,12 +494,9 @@ def main() -> int:
             else StopHotkey(lambda: (controls.stop(), state.audit("local_hotkey_stop", "L0", "success", 0)))
         )
         try:
-            controls.hotkey_registered = hotkey.start()
-            status = (
-                STOP_HOTKEY_LABEL
-                if (is_windows() and controls.hotkey_registered)
-                else ("Esc (CGEventTap)" if (is_macos() and controls.hotkey_registered) else "unavailable (use Ctrl+C)")
-            )
+            if not require_emergency_hotkey(controls, hotkey):
+                return EMERGENCY_HOTKEY_UNAVAILABLE_EXIT
+            status = "Esc (CGEventTap)" if is_macos() else STOP_HOTKEY_LABEL
             app = create_app(state, controls, port=actual_port, hub_local_token=hub_local_token)
             info = build_hub_runtime_info(
                 port=actual_port,

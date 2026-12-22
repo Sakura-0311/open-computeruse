@@ -58,7 +58,25 @@ class Harness {
         Check(!clean.Contains("sk-1234567890abcdef"), "C# must redact sk- token: " + clean);
         Check(!clean.Contains("alice"), "C# must redact Windows path: " + clean);
 
+        string expanded = SubtitleSanitizer.Sanitize("{\"password\":\"synthetic quoted words\"} OTP: 483927 Basic ZmFrZQ== AKIA1234567890ABCDEF xoxb-dummy-123 C:\\root-secret.txt", 0);
+        foreach (string leaked in new string[]{"synthetic quoted words","483927","ZmFrZQ==","AKIA1234567890ABCDEF","xoxb-dummy-123","root-secret.txt"})
+            Check(!expanded.Contains(leaked), "C# new redaction failed");
+        var variants = new string[] {"api key: synthetic-short", "\u9a8c\u8bc1\u7801\u4e3a 483927", "local code is 483927", "token: Basic shortsynthetic", "password = Bearer shortsynthetic"};
+        foreach (string variant in variants)
+        {
+            string safe = SubtitleSanitizer.Sanitize(variant, 0);
+            Check(!safe.Contains("synthetic-short") && !safe.Contains("483927") && !safe.Contains("shortsynthetic"), "C# expanded credential redaction failed");
+        }
+        foreach (string candidate in new string[]{"{\"type\":\"arbitrary typed synthetic text\"}", "{\"key\":\"arbitrary typed synthetic key\"}"})
+        {
+            Check(!SubtitleSanitizer.Sanitize(candidate,0).Contains("arbitrary typed synthetic"), "Candidate leaked typed text");
+            string candidateDetail;
+            SubtitleSanitizer.SplitConclusionAndDetail("First this happened. Then another normal event happened. Finally " + candidate, out candidateDetail, 35);
+            Check(candidateDetail != null && !candidateDetail.Contains("arbitrary typed synthetic"), "Candidate leaked typed text in expanded detail");
+        }
         string detail;
+        SubtitleSanitizer.SplitConclusionAndDetail("This answer has a detailed explanation and more context. This is another normal sentence." + " password=\"detail-only secret\"", out detail, 40);
+        Check(detail != null && !detail.Contains("detail-only secret"), "C# expanded detail leaked");
         string shortLine = SubtitleSanitizer.SplitConclusionAndDetail(
             "第一句结论已经完成。第二句说明了关键原因。第三句补充了更多细节和背景信息，用来验证长回答会自动拆分到悬浮栏详情区域。", out detail, 60);
         Check(shortLine.EndsWith(SubtitleSanitizer.DetailHint), "C# long answer must hint detail pane: " + shortLine);
@@ -239,6 +257,8 @@ class SubtitleFilterTests(unittest.TestCase):
                 f"/reference:{framework / 'System.Windows.Forms.dll'}",
                 f"/reference:{framework / 'System.Web.Extensions.dll'}",
                 str(REPO_ROOT / "desktop" / "SubtitleOverlay.cs"),
+                str(REPO_ROOT / "desktop" / "I18n.cs"),
+                f"/resource:{REPO_ROOT / 'desktop/locales/en-US.json'},OpenComputerUseDesktop.locales.en-US.json",
                 str(harness),
             ]
             res = subprocess.run(cmd, capture_output=True, text=True, check=False)

@@ -14,13 +14,16 @@ from .worker_job import WorkerJob, start_python_worker
 
 _LOGGER = logging.getLogger(__name__)
 
-_FOREGROUND_READS = {"foreground_inspect", "foreground_state"}
+_FOREGROUND_READS = {"foreground_inspect", "foreground_state", "foreground_controls"}
 _FOREGROUND_CONTROL = {"foreground_describe", "foreground_click"}
 _OPERATIONS = {"inspect", "describe", "perform"} | _FOREGROUND_READS | _FOREGROUND_CONTROL
 _REQUEST_LIMIT = 32_768
 _RESPONSE_LIMIT = 524_288
 _TIMEOUT_SECONDS = 5.5
+_FOREGROUND_TIMEOUT_SECONDS = 4
 _CHECK_INTERVAL = 0.1
+_READY = b"READY\n"
+_COMMIT = b"COMMIT\n"
 _UNKNOWN_ACTION = "The background action may have reached the app. Inspect the window before retrying."
 
 
@@ -53,10 +56,14 @@ def request_background(
     operation: str,
     request: dict,
     cancelled: Callable[[], bool | None] | None = None,
+    *, commit: Callable[[Callable[[], None]], None] | None = None,
 ) -> dict:
     """Run one approved provider call with bounded I/O and a local deadline."""
     if not isinstance(operation, str) or operation not in _OPERATIONS or not isinstance(request, dict):
         raise BackgroundError("background_request", "The background request is invalid.")
+    foreground_click = operation == "foreground_click"
+    if foreground_click and commit is None:
+        raise BackgroundError("background_request", "Foreground delivery requires a local commit gate.")
     try:
         payload = _encode({"operation": operation, "request": request})
     except (TypeError, ValueError, UnicodeError, RecursionError):
@@ -65,7 +72,7 @@ def request_background(
         raise BackgroundError("background_request", "The background request is too large.")
 
     _check_cancelled(cancelled)
-    deadline = time.monotonic() + (4 if operation in _FOREGROUND_CONTROL else _TIMEOUT_SECONDS)
+    deadline = time.monotonic() + (_FOREGROUND_TIMEOUT_SECONDS if operation in _FOREGROUND_CONTROL else _TIMEOUT_SECONDS)
     try:
         job = WorkerJob()
         process = start_python_worker("open_computeruse.background_worker")
@@ -79,18 +86,45 @@ def request_background(
         raise BackgroundError("background_start", "The local background worker could not start.") from None
 
     finished = Event()
+    prepared = Event()
+    committed = False
     output = None
+
+    def failure(code, message):
+        if foreground_click and not committed:
+            return BackgroundError(code, message)
+        return _failure(operation, code, message)
+
+    def send_commit():
+        nonlocal committed
+        if committed or not prepared.is_set() or time.monotonic() >= deadline:
+            raise BackgroundError("background_cancelled", "Foreground commit is no longer available.")
+        # Mark before writing: a partial write may have reached the child.
+        committed = True
+        process.stdin.write(_COMMIT)
+        process.stdin.flush()
 
     def exchange() -> None:
         nonlocal output
         try:
-            with process.stdin as pipe:
-                pipe.write(payload)
+            if foreground_click:
+                process.stdin.write(payload + b"\n")
+                process.stdin.flush()
+            else:
+                with process.stdin as pipe:
+                    pipe.write(payload)
         except OSError:
             pass
         try:
             with process.stdout as pipe:
-                output = pipe.read(_RESPONSE_LIMIT + 1)
+                if foreground_click:
+                    prefix = pipe.readline(_RESPONSE_LIMIT + 1)
+                    if prefix == _READY:
+                        prepared.set()
+                        prefix = b""
+                    output = prefix + pipe.read(_RESPONSE_LIMIT + 1 - len(prefix))
+                else:
+                    output = pipe.read(_RESPONSE_LIMIT + 1)
         except OSError:
             pass
         finally:
@@ -103,15 +137,24 @@ def request_background(
             try:
                 _check_cancelled(cancelled)
             except Exception:
-                if operation in {"perform", "foreground_click"}:
-                    raise _failure(operation, "background_cancelled", "The worker was cancelled.") from None
+                if operation == "perform" or committed:
+                    raise failure("background_cancelled", "The worker was cancelled.") from None
                 raise
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise _failure(operation, "background_timeout", "The window did not answer in time.")
-            if finished.wait(min(remaining, _CHECK_INTERVAL)):
+                raise failure("background_timeout", "The window did not answer in time.")
+            if prepared.is_set() and not committed and not finished.is_set():
+                try:
+                    commit(send_commit)
+                    if not committed:
+                        raise BackgroundError("background_cancelled", "Foreground commit was not granted.")
+                except Exception:
+                    if committed:
+                        raise failure("background_cancelled", "Foreground commit was interrupted.") from None
+                    raise
+            if finished.wait(min(remaining, 0.01 if foreground_click else _CHECK_INTERVAL)):
                 if output is not None and len(output) > _RESPONSE_LIMIT:
-                    raise _failure(operation, "background_response", "The window returned too much accessibility data.")
+                    raise failure("background_response", "The window returned too much accessibility data.")
                 if process.poll() is not None:
                     break
                 with suppress(subprocess.TimeoutExpired):
@@ -137,6 +180,9 @@ def request_background(
                     if process.poll() is None:
                         _LOGGER.warning("Background worker pid=%s did not confirm exit.", process.pid)
         finally:
+            if foreground_click:
+                with suppress(OSError, ValueError):
+                    process.stdin.close()
             # Always release the Job's own handle, confirmed or not -- terminate()
             # and wait_for_exit() never close it themselves, only stop() does.
             with suppress(OSError):
@@ -147,22 +193,26 @@ def request_background(
             raise ValueError
         envelope = json.loads(output)
         if set(envelope) == {"result"} and isinstance(envelope["result"], dict):
+            if foreground_click and (not committed or envelope["result"].get("delivered") is not True):
+                raise ValueError
             return envelope["result"]
         if set(envelope) == {"error"}:
             code, message = (envelope["error"][field] for field in ("code", "message"))
             if (isinstance(code, str) and re.fullmatch(r"[a-z0-9_]{1,64}", code)
                     and isinstance(message, str) and 0 < len(message) <= 320 and message.isprintable()):
+                if committed:
+                    raise failure(code, message)
                 raise BackgroundError(code, message)
         raise ValueError
     except (KeyError, TypeError, ValueError, RecursionError):
-        raise _failure(operation, "background_response", "The background worker returned an invalid response.") from None
+        raise failure("background_response", "The background worker returned an invalid response.") from None
 
 
 def _error(code: str, message: str) -> dict:
     return {"error": {"code": code, "message": message}}
 
 
-def _child_request(payload: bytes) -> dict:
+def _child_request(payload: bytes, *, authorize=None) -> dict:
     try:
         if len(payload) > _REQUEST_LIMIT:
             raise ValueError
@@ -187,12 +237,17 @@ def _child_request(payload: bytes) -> dict:
             if _window_identity(current) != _window_identity(expected) or current["title"] != expected["title"]:
                 raise WindowsObservationError("window_changed", "The approved window changed before its state was read.")
             read = observer._inspect_ui_native if operation == "foreground_inspect" else observer._inspect_state_native
-            result = read(hwnd, request["max_nodes"], request["max_depth"],
-                          include_offscreen=request.get("include_offscreen", False))
+            options = {"include_offscreen": request.get("include_offscreen", False)}
+            if operation == "foreground_controls":
+                options["include_document_text"] = False
+            result = read(hwnd, request["max_nodes"], request["max_depth"], **options)
             if observer._target(hwnd) != current:
                 raise WindowsObservationError("window_changed", "The approved window changed while its state was read.")
         else:
-            result = dispatch(operation, request)
+            if operation == "foreground_click":
+                result = dispatch(operation, request, authorize=authorize)
+            else:
+                result = dispatch(operation, request)
         if not isinstance(result, dict):
             raise TypeError
         return {"result": result}
@@ -209,8 +264,23 @@ def main() -> int:
     enable_per_monitor_dpi()
     protocol_stdout = sys.stdout.buffer
     with redirect_stdout(sys.stderr):
-        payload = sys.stdin.buffer.read(_REQUEST_LIMIT + 1)
-        response = _child_request(payload)
+        payload = sys.stdin.buffer.readline(_REQUEST_LIMIT + 2)
+        granted = False
+
+        def authorize():
+            nonlocal granted
+            if granted:
+                raise RuntimeError("Duplicate foreground commit.")
+            protocol_stdout.write(_READY)
+            protocol_stdout.flush()
+            if sys.stdin.buffer.readline(len(_COMMIT) + 1) != _COMMIT:
+                raise RuntimeError("Foreground commit was not received.")
+            granted = True
+
+        response = _child_request(payload.rstrip(b"\n"), authorize=authorize)
+        if granted and "error" in response:
+            failure = _failure("foreground_click", "background_provider", "")
+            response = _error(failure.code, str(failure))
         try:
             encoded = _encode(response)
         except (TypeError, ValueError, UnicodeError, RecursionError):

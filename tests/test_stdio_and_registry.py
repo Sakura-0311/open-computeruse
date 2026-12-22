@@ -164,9 +164,21 @@ class StdioAndRegistryTests(unittest.TestCase):
         self.assertEqual(registry_job["needs"], ["publish-github-release", "publish-pypi"])
         self.assertEqual(registry_job["permissions"]["id-token"], "write")
 
+        # Both updater entry points now consume the same embedded/packaged
+        # transactional worker instead of duplicating its source in C# strings.
         update_cs = (REPO_ROOT / "desktop" / "UpdateManager.cs").read_text(encoding="utf-8")
-        self.assertIn("Get-InstallExeProcs", update_cs)
-        self.assertIn("Copy-WithRetry", update_cs)
+        desktop_build = (REPO_ROOT / "desktop" / "build.ps1").read_text(encoding="utf-8")
+        python_update = (REPO_ROOT / "src" / "open_computeruse" / "updater.py").read_text(encoding="utf-8")
+        worker = (REPO_ROOT / "src" / "open_computeruse" / "update-worker.ps1").read_text(encoding="utf-8")
+        self.assertIn('GetManifestResourceStream("OpenComputerUseDesktop.update-worker.ps1")', update_cs)
+        self.assertIn("src/open_computeruse/update-worker.ps1", desktop_build)
+        self.assertIn("OpenComputerUseDesktop.update-worker.ps1", desktop_build)
+        self.assertIn('with_name("update-worker.ps1")', python_update)
+        self.assertIn("Get-InstallExeProcs", worker)
+        self.assertIn("Copy-WithRetry", worker)
+        self.assertIn("Save-Journal", worker)
+        self.assertIn("Restore-Journal", worker)
+        self.assertIn("Updated checksum mismatch", worker)
 
 
 if __name__ == "__main__":

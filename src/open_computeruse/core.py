@@ -19,6 +19,7 @@ import time
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
+from .scope_prompt import PromptText
 from .approval_settings import ApprovalSettings
 from .background_worker import BackgroundError
 from .browser import BrowserError, CdpAttachedBrowser, IsolatedBrowser, cdp_attach_allowed, validate_cdp_url
@@ -37,8 +38,8 @@ from .desktop_auth import ClientScope, DesktopAuthorizationError, DesktopTranspo
 from .desktop_backend import WindowsBackend, create_desktop_backend
 from .full_access import FullAccess, SHELL_LIMITS, protected_paths
 from .full_access_files import FullAccessFiles, fixed_path
-from .full_access_shell import ShellPool, run_macos_zsh
-from .platform_compat import is_macos, is_windows
+from .full_access_shell import MacShellPool, ShellPool
+from .platform_compat import is_macos, is_windows, is_protected_directory
 from .playbooks import PlaybookStore
 from .image_encoding import DEFAULT_IMAGE_MAX_EDGE, ScreenshotFormat, encode_capture, encode_capture_auto
 from .local_tools import WorkspaceFiles
@@ -95,6 +96,8 @@ class Controls:
                  coordination_db_path: Path | None = None):
         self.state = state
         self.full_access = full_access
+        self.full_access_tokens = None
+        self.full_access_oauth = None
         if coordination_db_path is None:
             env_db = os.environ.get("GEMINI_MCP_COORDINATION_DB", "").strip()
             if env_db:
@@ -158,7 +161,8 @@ class Controls:
             except (ActionRejected, OSError) as error:
                 raise ValueError("A full-access data root is protected or unavailable.") from error
             limits = {key: state.config.get(key, spec[0]) for key, spec in SHELL_LIMITS.items()}
-            self.shell = ShellPool(protected, memory_mib=limits["shell_job_memory_mib"],
+            shell_pool = MacShellPool if is_macos() else ShellPool
+            self.shell = shell_pool(protected, memory_mib=limits["shell_job_memory_mib"],
                                    process_limit=limits["shell_process_limit"],
                                    default_timeout=limits["shell_default_timeout_s"],
                                    max_timeout=limits["shell_max_timeout_s"])
@@ -225,8 +229,20 @@ class Controls:
 
     def verify_client(self, client: ClientScope) -> None:
         if self.full_access is not None:
-            if client != self.full_access.principal():
+            if client == self.full_access.principal():
+                return
+            if client.instance != self.full_access.instance:
                 raise DesktopAuthorizationError("The client does not belong to the full-access instance.")
+            if client.label in {"full-access-oauth-local_http", "full-access-oauth-public_tunnel", "full-access-legacy-public_tunnel"}:
+                if client.label.endswith("public_tunnel") and (self.full_access_tokens is None or not self.full_access_tokens.is_remote_allowed()[0]):
+                    raise DesktopAuthorizationError("Public full-access credentials are not allowed.")
+                if client == self.full_access.public_principal():
+                    return
+                if self.full_access_oauth is not None and self.full_access_oauth.validate_full_access_principal(client, instance=self.full_access.instance):
+                    return
+                raise DesktopAuthorizationError("The full-access OAuth credential was revoked or expired.")
+            if self.full_access_tokens is None or not self.full_access_tokens.validate_principal(client, instance=self.full_access.instance):
+                raise DesktopAuthorizationError("The scoped full-access credential was revoked or is not allowed.")
             return
         value = self.state.client_token(client.label)
         if value is None or not secrets.compare_digest(client.generation, client_generation(value)):
@@ -447,7 +463,8 @@ class Controls:
         alias = None
         with self._control_changed:
             alias = self._session_aliases.pop(transport, None)
-        for key in (f"mcp:{transport}", alias):
+            shared_alias = alias is not None and alias in self._session_aliases.values()
+        for key in ("mcp:" + sha256(transport.encode()).hexdigest(), None if shared_alias else alias):
             if key:
                 self.hub.unbind_session(key)
         if self.tab_bridge is not None:
@@ -762,7 +779,7 @@ class Controls:
         if override and self.state.config.get("allow_browser_visibility_override") is not True:
             raise ActionRejected("The requested visibility conflicts with the local browser_headless setting.")
         profile_path = None
-        target = "独立 Chromium（临时资料）"
+        target = PromptText("独立 Chromium（临时资料）")
         if profile == "persistent_isolated":
             transport = self.desktop.transport
             if self.state.config.get("enable_persistent_browser_profiles") is not True or not isinstance(transport, ClientScope):
@@ -770,10 +787,10 @@ class Controls:
             base = self.state.folder.absolute() / "browser-profiles"
             key = sha256("\n".join([transport.label, transport.generation, *sorted(self.browser_hosts)]).encode()).hexdigest()
             profile_path = base / key if profile_name is None else base / key / f"named-{profile_name}"
-            target = ("独立 Chromium（保留此工作流的独立登录资料：" + profile_name + "）" if profile_name
-                      else "独立 Chromium（保留此客户端的独立登录资料）")
+            target = (PromptText("独立 Chromium（保留此工作流的独立登录资料：{name}）", name=profile_name) if profile_name
+                      else PromptText("独立 Chromium（保留此客户端的独立登录资料）"))
         hosts = ", ".join(self.browser_hosts)
-        details = ("无界面运行" if headless else "显示隔离窗口") + " · 允许域名 " + hosts
+        details = PromptText("无界面运行 · 允许域名 {hosts}" if headless else "显示隔离窗口 · 允许域名 {hosts}", hosts=hosts)
         if self.browser.upstream_proxy is not None:
             # The upstream resolves and connects, so record that the egress decision moved.
             self.state.audit("browser_upstream_proxy", "L2", "configured", 0,
@@ -871,12 +888,12 @@ class Controls:
 
         try:
             created = self.desktop.authorize_mcp_action(
-                desktop_session, "browser_start", "EgoLite synthetic QA probe",
-                "Browser", "Read fixed offline synthetic fixture; no website access",
-                on_task_created=remember_task,
+                desktop_session, "browser_start", PromptText("EgoLite 合成测试探针"),
+                PromptText("浏览器"), PromptText("读取固定离线合成测试数据；不访问网站"),
+                on_task_created=remember_task, boundary="Browser Browser",
             )
             check_owner()
-            self._browser_observation(created)
+            self._browser_observation(created, probe, backend="egolite")
             check_owner()
             if enabled_generation(self.state.folder) != generation:
                 raise BrowserError("EgoLite consent changed during authorization.", code="ego_revoked")
@@ -910,6 +927,8 @@ class Controls:
 
     def _release_cdp_browser(self) -> None:
         browser = self._cdp_browser
+        if hasattr(self, "_legacy_origin_grants"):
+            self._legacy_origin_grants = {grant for grant in self._legacy_origin_grants if grant[1] != self._cdp_grant}
         self._cdp_browser = None
         self._cdp_grant = None
         self._cdp_session = None
@@ -920,22 +939,80 @@ class Controls:
             with suppress(Exception):
                 browser.close()
 
-    def _browser_observation(self, session):
-        if self.desktop.scopes.enabled is not True:
-            return
-        if any(grant["scope"]["boundary"] == "Browser" for grant in self.desktop._request.receipts):
-            return
-        self.desktop._authorize_scope("observe", "观察浏览器", "Browser", "读取页面内容和截图",
-                                      session=session, risk="L1", boundary="Browser")
+    def _browser_context(self, browser, *, backend=None):
+        if isinstance(browser, EgoReadOnlyBrowser) or backend == "egolite":
+            return ("egolite", "ocu://ego-probe", 0)
+        backend = backend or ("cdp" if browser is self._cdp_browser else "isolated")
+        data = browser.authorization_context()
+        origin, epoch = data.get("origin"), data.get("epoch")
+        frames = data.get("frames", [])
+        if (not isinstance(origin, str) or type(epoch) is not int or not isinstance(frames, list)
+                or not all(isinstance(item, str) for item in frames)):
+            raise BrowserError("Could not verify browser origin and document.", code="browser_origin_invalid")
+        return backend, origin, epoch, tuple(sorted(set(frames)))
 
-    def scoped_browser(self, lease: str, *, allow_expired_task: bool = False, allow_closed: bool = False) -> IsolatedBrowser:
+    @staticmethod
+    def _browser_boundary(context):
+        return f"Browser {context[0]} {context[1]}"
+
+    def _browser_observation(self, session, browser, *, backend=None):
+        context = self._browser_context(browser, backend=backend)
+        origins = {context[1], *(context[3] if len(context) > 3 else ())} - {"about:blank"}
+        request = self.desktop._request
+        receipts = getattr(request, "receipts", ())
+        for origin in sorted(origins):
+            boundary = self._browser_boundary((context[0], origin))
+            if self.desktop.scopes.enabled is True:
+                if not any(grant["scope"]["boundary"] == boundary and grant["scope"]["action"] == "observe"
+                           for grant in receipts):
+                    self.desktop._authorize_scope("observe", "观察浏览器", boundary, PromptText("读取页面内容和截图"),
+                                                  session=session, risk="L1", boundary=boundary)
+            else:
+                approved = getattr(self, "_legacy_origin_grants", None)
+                if approved is None:
+                    approved = self._legacy_origin_grants = set()
+                lease = self._cdp_grant if browser is self._cdp_browser else self.browser_grant
+                identified = isinstance(self.desktop.transport, (ClientScope, str))
+                if not identified:
+                    approved = getattr(request, "browser_observations", None)
+                    if approved is None:
+                        approved = request.browser_observations = set()
+                key = (session, lease, self.desktop.transport, boundary)
+                if key not in approved:
+                    self.desktop.approve("Observe browser origin", boundary, "Read page content and screenshots for this browser lease only",
+                                         risk="L1", scope="browser", require_confirmation=True)
+                    if self._browser_context(browser, backend=backend) != context:
+                        raise BrowserError("Browser document changed during authorization.", code="browser_origin_changed")
+                    if len(approved) >= 1024:
+                        approved.clear()
+                    approved.add(key)
+        if self._browser_context(browser, backend=backend) != context:
+            raise BrowserError("Browser document changed during authorization.", code="browser_origin_changed")
+        return context
+
+    def _ensure_result_origin(self, browser, result):
+        from .browser import browser_origin
+        current = self._browser_context(browser)
+        if isinstance(result, dict) and result.get("url"):
+            if browser_origin(result["url"]) != current[1]:
+                raise BrowserError("Browser response no longer belongs to the authorized origin.", code="browser_origin_changed")
+        return current
+
+    def _browser_recheck(self, browser, expected):
+        self.desktop.require_running()
+        if self._browser_context(browser) != expected:
+            raise BrowserError("Browser document changed; authorize and inspect it again.", code="browser_origin_changed")
+
+
+    def scoped_browser(self, lease: str, *, allow_expired_task: bool = False, allow_closed: bool = False, observe: bool = True) -> IsolatedBrowser:
         self.desktop.require_scope("browser")
         if self._cdp_grant and lease == self._cdp_grant and self._cdp_browser is not None:
             if self._cdp_transport != self.desktop.transport:
                 raise ActionRejected("There is no active CDP browser session for this authorization.")
             if not allow_expired_task:
                 self.desktop.authorizations.valid_session(self._cdp_session, self.desktop.transport)
-                self._browser_observation(self._cdp_session)
+                if observe:
+                    self._browser_observation(self._cdp_session, self._cdp_browser)
             if not allow_closed and not self._cdp_browser.running:
                 raise BrowserError.disconnected()
             return self._cdp_browser  # type: ignore[return-value]
@@ -946,7 +1023,8 @@ class Controls:
             raise ActionRejected("There is no active isolated browser session for this authorization.")
         if not allow_expired_task:
             self.desktop.authorizations.valid_session(self.browser_session, self.desktop.transport)
-            self._browser_observation(self.browser_session)
+            if observe:
+                self._browser_observation(self.browser_session, browser)
         if isinstance(browser, EgoReadOnlyBrowser) and not browser.running:
             self._release_browser()
             self.browser = self._builtin_browser
@@ -989,7 +1067,7 @@ class Controls:
         from .tab_bridge import tab_prompts
         action, description, _, _ = tab_prompts()
         self.desktop._authorize_scope("observe", action, origin, description, session=task,
-                                      application=grant.application, risk="L1", boundary=origin)
+                                      application=grant.application, risk="L1", boundary=Controls._browser_boundary(("real_tab", origin)))
 
     def bind_real_tab(self, task, window_lease, origin, mcp_session):
         bridge = self.tab_bridge
@@ -1129,20 +1207,22 @@ class Controls:
             raise ActionRejected("The operation was cancelled.", code="operation_cancelled")
 
     def shell_run(self, task: str, engine: str, command: str, cwd: str | None, timeout_s: int | None) -> dict:
-        if is_macos():
-            if engine != "zsh":
-                raise ActionRejected("macOS shell_run requires engine='zsh'.", code="shell_input_invalid")
-            folder = Path(cwd).expanduser().resolve(strict=True) if cwd is not None else Path.home()
-            return run_macos_zsh(command, folder, timeout_s=float(timeout_s or 30))
-        if engine == "zsh":
-            raise ActionRejected("engine='zsh' is only available on macOS.", code="shell_input_invalid")
+        if not isinstance(command, str) or len(command) > 1024:
+            raise ActionRejected("Shell approval requires the complete command to fit 1024 characters.",
+                                 code="shell_input_invalid")
+        macos = is_macos()
+        if (macos and engine != "zsh") or (not macos and engine == "zsh"):
+            raise ActionRejected("engine='zsh' is required on macOS and unavailable on Windows.",
+                                 code="shell_input_invalid")
         self.desktop.require_scope("shell")
         if self.full_access is None or self.shell is None:
             raise ActionRejected("Shell requires the locally activated full-access instance.", code="full_access_required")
         self._check_full_task(task)
-        folder = (fixed_path(cwd).resolve(strict=True) if cwd is not None else
+        folder = ((Path(cwd).expanduser() if macos else fixed_path(cwd)).resolve(strict=True) if cwd is not None else
                   next(iter(self.full_files.roots), Path.home()))
-        if not folder.is_dir() or any(folder.is_relative_to(path) for path in self.shell.protected):
+        if not folder.is_dir() or (macos and is_protected_directory(folder)) or any(
+            folder.is_relative_to(path) for path in self.shell.protected
+        ):
             raise ActionRejected("The Shell working directory is protected or unavailable.", code="shell_cwd_denied")
 
         def live():
@@ -1152,12 +1232,20 @@ class Controls:
             except (ActionRejected, DesktopAuthorizationError):
                 return False
 
+        # Localize trusted risk warnings, but retain the exact original command.
+        warning = PromptText("非隔离 Shell 以 OCU 系统身份执行，可访问同用户数据及网络，可能继承管理员权限；data_roots 只约束文件工具。本命令只允许本次明确批准。")
+        mac_warning = PromptText("macOS：进程组清理不是沙箱；不保证约束主动脱离进程组的进程，也不具有 Windows Job 的内存及进程数限额。")
+        risk_details = (PromptText("{warning}\n{mac_warning}\n{command}", warning=warning, mac_warning=mac_warning, command=command)
+                        if macos else PromptText("{warning}\n{command}", warning=warning, command=command))
         if self.desktop.scopes.enabled is True:
-            image = Path(os.environ["SystemRoot"]) / "System32" / (
+            image = Path("/bin/zsh") if macos else Path(os.environ["SystemRoot"]) / "System32" / (
                 "cmd.exe" if engine == "cmd" else "WindowsPowerShell/v1.0/powershell.exe")
-            self.desktop._authorize_scope("command", "执行命令", str(folder), command, session=task,
+            self.desktop._authorize_scope("command", "非隔离 Shell（确认风险）", str(folder), risk_details, session=task,
                                           application=process_file_identity(str(image)), risk="L3")
-            self._check_full_task(task)
+        else:
+            self.desktop.approve(PromptText("非隔离 Shell（确认风险）"), str(folder), risk_details, risk="L3", scope="shell",
+                                 require_confirmation=True)
+        self._check_full_task(task)
         return self.shell.run(task, engine, command, folder, timeout_s, live)
 
     def filesystem(self, task: str, operation: str, path: str, destination: str | None, text: str | None) -> dict:
@@ -1190,14 +1278,26 @@ class Controls:
         return self.full_files.run(operation, path, destination, text, lambda: self._check_full_task(task), confirm_delete)
 
     def browser_url(self, lease: str, url: str) -> dict[str, Any]:
-        browser = self.scoped_browser(lease)
+        from .browser import browser_origin
+        browser = self.scoped_browser(lease, observe=False)
         browser.validate_navigation(url)
+        target_context = (self._browser_context(browser)[0], browser_origin(url), 0)
         self.desktop.authorize_mcp_action(
             self._active_browser_session(lease), "browser_navigation", "打开网页",
-            urlsplit(url).hostname or "无效目标", url,
+            self._browser_boundary(target_context), url, boundary=self._browser_boundary(target_context),
+            scoped_to=(self._browser_boundary(target_context),),
+            always_confirm=not isinstance(self.desktop.transport, (ClientScope, str)),
+            approval=lambda *args, **kwargs: self.desktop.approve(*args, **kwargs, scope="browser", require_confirmation=True),
         )
         self.desktop.require_running()
-        return self.scoped_browser(lease).navigate(url)
+        result = self.scoped_browser(lease, observe=False).navigate(url)
+        try:
+            final_browser = self.scoped_browser(lease)  # authorize actual origin after redirects
+            self._ensure_result_origin(final_browser, result)
+        except (ActionRejected, DesktopAuthorizationError, BrowserError) as exc:
+            raise BrowserError("Navigation was dispatched; redirected origin could not be authorized. Inspect before retrying.",
+                               code="browser_origin_changed", outcome_unknown=True) from exc
+        return result
 
     def _browser_navigation_snapshot(self, lease: str) -> dict:
         snapshot = self.browser_snapshot(lease, False, None)
@@ -1222,7 +1322,9 @@ class Controls:
     def browser_action(self, lease: str, action, args: tuple, return_delta: bool) -> dict:
         browser = self.scoped_browser(lease)
         mark = browser.watchdog_mark()
+        before_context = self._browser_context(browser)
         before = browser.delta_state() if return_delta else None
+        self._browser_recheck(browser, before_context)
         try:
             result = action(lease, *args)
         except BrowserError as error:
@@ -1241,10 +1343,19 @@ class Controls:
                 raise BrowserError("A page dialog was dismissed. Inspect the page before continuing.",
                                    code="browser_dialog_dismissed", outcome_unknown=True) from error
             raise
+        # A read/response after navigation or a page-triggered redirect must be authorized for the actual origin.
+        try:
+            self._ensure_result_origin(self.scoped_browser(lease), result)
+        except (ActionRejected, DesktopAuthorizationError, BrowserError) as exc:
+            raise BrowserError("The action was dispatched; current origin is not authorized. Inspect before retrying.",
+                               code="browser_origin_changed", outcome_unknown=True) from exc
         if return_delta:
             time.sleep(0.15)
             try:
-                after = self.scoped_browser(lease).delta_state()
+                next_browser = self.scoped_browser(lease)
+                next_context = self._browser_context(next_browser)
+                after = next_browser.delta_state()
+                self._browser_recheck(next_browser, next_context)
             except (ActionRejected, DesktopAuthorizationError, BrowserError):
                 after = {}
             result = {**result, "delta": action_delta(before, after)}
@@ -1261,14 +1372,26 @@ class Controls:
     ) -> dict:
         def check():
             self.desktop.require_running()
-            return self.scoped_browser(lease)
+            return self.scoped_browser(lease, observe=False)
 
-        browser = check()
+        browser = self.scoped_browser(lease)
+        expected = self._browser_context(browser)
         mark = browser.watchdog_mark()
         try:
-            return browser.snapshot(include_console_errors, network_idle_timeout_ms, check=check, selector=selector)
+            result = browser.snapshot(include_console_errors, network_idle_timeout_ms, check=check, selector=selector)
+            self._browser_recheck(browser, expected)
+            if not isinstance(browser, EgoReadOnlyBrowser):
+                self._ensure_result_origin(browser, result)
+            return result
         finally:
             browser.watchdog_result(mark)
+
+    def browser_screenshot(self, lease: str) -> bytes:
+        browser = self.scoped_browser(lease)
+        expected = self._browser_context(browser)
+        result = browser.screenshot()
+        self._browser_recheck(browser, expected)
+        return result
 
     def browser_run(self, url: str, desktop_session: str, selector: tuple[str, str] | None) -> dict:
         self.desktop.require_scope("browser")
@@ -1295,39 +1418,43 @@ class Controls:
     def browser_download(self, lease: str, url: str) -> dict[str, Any]:
         browser = self.scoped_browser(lease)
         browser.validate_download(url)
+        from .browser import browser_origin
+        target = self._browser_boundary((self._browser_context(browser)[0], browser_origin(url)))
         session = self.desktop.authorize_mcp_action(
             self.browser_session, "browser_download", "下载 HTTPS 文件",
-            urlsplit(url).hostname or "无效目标", url,
-            scoped_to=(sha256(url.encode("utf-8")).hexdigest(),)
-            if self.state.config.get("enable_scoped_approvals") is True else None,
+            target, url, boundary=target, always_confirm=True,
+            approval=lambda action, target, details, **kwargs: self.desktop.approve(
+                action, target, details, risk="L3", scope="browser", require_confirmation=True),
         )
         def check():
             self.desktop.require_running()
-            self.scoped_browser(lease)
+            self.scoped_browser(lease, observe=False)
 
         check()
-        return {**self.scoped_browser(lease).download(url, check=check), "desktop_session": session}
+        return {**self.scoped_browser(lease, observe=False).download(url, check=check), "desktop_session": session}
 
     def close_browser(self, lease: str) -> dict[str, Any]:
-        self.scoped_browser(lease, allow_expired_task=True, allow_closed=True)
+        self.scoped_browser(lease, allow_expired_task=True, allow_closed=True, observe=False)
         try:
-            self.scoped_browser(lease, allow_closed=True)
+            self.scoped_browser(lease, allow_closed=True, observe=False)
         except DesktopAuthorizationError:
             # Only the original transport can request cleanup. Its next task must
             # not implicitly authorize closing a browser from a revoked task.
             self.desktop.approve(
-                "关闭已失效任务的隔离浏览器", "独立 Chromium", "结束会话并停止浏览器", scope="browser",
+                "关闭已失效任务的隔离浏览器", PromptText("独立 Chromium"), PromptText("结束会话并停止浏览器"), scope="browser",
             )
-            self.scoped_browser(lease, allow_expired_task=True, allow_closed=True)
+            self.scoped_browser(lease, allow_expired_task=True, allow_closed=True, observe=False)
         else:
             self.desktop.authorize_mcp_action(
-                self.browser_session, "browser_close", "关闭隔离浏览器", "独立 Chromium", "结束会话并停止浏览器",
+                self.browser_session, "browser_close", "关闭隔离浏览器", PromptText("独立 Chromium"), PromptText("结束会话并停止浏览器"),
             )
-            self.scoped_browser(lease, allow_closed=True)
+            self.scoped_browser(lease, allow_closed=True, observe=False)
         self.desktop.require_running()
         return self._release_browser()
 
     def _release_browser(self) -> dict[str, Any]:
+        if hasattr(self, "_legacy_origin_grants"):
+            self._legacy_origin_grants = {grant for grant in self._legacy_origin_grants if grant[1] != self.browser_grant}
         self.browser_grant = self.browser_session = self.browser_transport = None
         browser = self.browser
         try:
@@ -1338,11 +1465,15 @@ class Controls:
 
     def browser_write(self, lease: str, method: str, action: str, details: str, *args):
         browser = self.scoped_browser(lease)
-        observed = browser.snapshot()
-        url = observed.get("url", "")
-        target = urlsplit(url).hostname or "独立 Chromium"
-        if method == "scroll" and (not args or not args[0]):
-            raise BrowserError("Scroll distance must be nonzero.")
+        expected = self._browser_context(browser)
+        target = self._browser_boundary(expected)
+        if len(expected) > 3 and set(expected[3]) - {expected[1]}:
+            raise BrowserError("Browser input requires a single-origin document; use human takeover.", code="browser_target_unbound")
+        if method == "scroll":
+            if not args or not args[0]:
+                raise BrowserError("Scroll distance must be nonzero.")
+            if len(expected) > 3 and set(expected[3]) - {expected[1]}:
+                raise BrowserError("Unbound scrolling cannot target a document with cross-origin frames.", code="browser_target_unbound")
         binding = None
         high_risk_delete = False
         sensitive_web_action = False
@@ -1374,16 +1505,20 @@ class Controls:
                                      scope="sensitive_actions")
             elif capability is not None:
                 self.desktop.authorize_mcp_action(
-                    self._active_browser_session(lease), capability, action, target, details,
+                    self._active_browser_session(lease), capability, action, target, details, boundary=target,
+                    scoped_to=(target,),
+                    always_confirm=not isinstance(self.desktop.transport, (ClientScope, str)),
+                    approval=lambda *args, **kwargs: self.desktop.approve(*args, **kwargs, scope="browser", require_confirmation=True),
                 )
             else:
                 raise ActionRejected("The isolated browser action is unsupported.")
-            if browser.snapshot().get("url", "") != url:
-                raise ActionRejected("The isolated page changed after confirmation.")
-            self.scoped_browser(lease)
+            self._browser_recheck(browser, expected)
+            self.scoped_browser(lease, observe=False)
             self.desktop.require_running()
             if binding is not None:
                 return getattr(browser, method)(*args, binding=binding)
+            if method == "scroll":
+                return browser.scroll(*args, expected_origin=expected[1], expected_epoch=expected[2])
             return getattr(browser, method)(*args)
         finally:
             if binding is not None:
@@ -1410,9 +1545,10 @@ class Controls:
         want_appear = step.get("state", "appear") == "appear"
         deadline = time.monotonic() + step.get("timeout_ms", 3000) / 1000
 
+        expected = self._browser_context(browser)
         def check():
             self.desktop.require_running()
-            return self.scoped_browser(lease)
+            return self.scoped_browser(lease, observe=False)
 
         while (remaining_ms := int((deadline - time.monotonic()) * 1000)) > 0:
             browser = check()
@@ -1421,6 +1557,7 @@ class Controls:
             else:
                 matched = browser.text_matches(target, want_appear, min(100, remaining_ms), check=check)
             check()
+            self._browser_recheck(browser, expected)
             if matched:
                 return {"matched": True, "text": target}
             time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
@@ -1428,7 +1565,7 @@ class Controls:
 
     def browser_batch(self, lease: str, snapshot_id: str | None, steps: list[dict]) -> dict:
         """Run deterministic isolated-browser steps with a fail-closed circuit breaker."""
-        browser = self.scoped_browser(lease)
+        browser = self.scoped_browser(lease, observe=False)
         if not 1 <= len(steps) <= 8:
             raise BrowserError("A browser batch needs between one and eight steps.", code="browser_batch_invalid")
         if snapshot_id is None and any(step.get("element_ref") for step in steps):
@@ -1440,6 +1577,7 @@ class Controls:
             action = step["action"]
             try:
                 self.desktop.require_running()
+                browser = self.scoped_browser(lease, observe=action != "navigate")
                 if step.get("element_ref") and snapshot_id is None:
                     raise BrowserError("Read a fresh snapshot and use its references in a new call.",
                                        code="browser_ref_stale")
@@ -1503,7 +1641,7 @@ class Controls:
                 "reason": reason, "snapshot": fresh}
 
     def browser_handoff(self, lease: str, resume: bool = False, reason: str = "human_takeover") -> dict[str, Any]:
-        browser = self.scoped_browser(lease)
+        browser = self.scoped_browser(lease, observe=not resume)
         if not resume:
             request = browser.begin_handoff(reason)
             return {**request, "paused": True}
@@ -1594,13 +1732,15 @@ class Controls:
                 and self._cdp_transport == self.desktop.transport
                 and self._cdp_url == safe_cdp_url
                 and (tab_hint is None or tab_hint == self._cdp_tab_hint)
-                and (desktop_session is None or desktop_session == self._cdp_session)
+                and (desktop_session == self._cdp_session or (desktop_session is None and isinstance(self.desktop.transport, (ClientScope, str))))
             ):
                 lease = self._cdp_grant
                 session_id = self._cdp_session
                 self.desktop.authorizations.valid_session(session_id, self.desktop.transport)
             else:
                 if self._cdp_browser is not None:
+                    if (not isinstance(self.desktop.transport, (ClientScope, str)) and desktop_session != self._cdp_session):
+                        raise ActionRejected("An active attached browser requires its original task token.")
                     self._release_cdp_browser()
                 session_id = self.desktop.authorize_mcp_action(
                     desktop_session,
@@ -1630,7 +1770,7 @@ class Controls:
                 self.browser_grant
                 and running
                 and self.browser_transport == self.desktop.transport
-                and (desktop_session is None or desktop_session == self.browser_session)
+                and (desktop_session == self.browser_session or (desktop_session is None and isinstance(self.desktop.transport, (ClientScope, str))))
             ):
                 lease = self.browser_grant
                 session_id = self.browser_session
@@ -1722,16 +1862,19 @@ class Controls:
                     key = step.get("key")
                     if not key:
                         raise BrowserError("press requires key.", code="browser_batch_invalid")
-                    if self.desktop.scopes.enabled is True:
-                        self.desktop._authorize_scope("input", "网页按键", "Browser", str(key),
-                                                      session=session_id, risk="L3")
+                    expected_context = self._browser_context(browser)
+                    if len(expected_context) > 3 and set(expected_context[3]) - {expected_context[1]}:
+                        raise BrowserError("Unbound key presses require a single-origin document.", code="browser_target_unbound")
+                    self.desktop.approve("Browser key press", self._browser_boundary(expected_context), str(key), risk="L3",
+                                         scope="browser", require_confirmation=True)
+                    self._browser_recheck(browser, expected_context)
+                    self.scoped_browser(lease, observe=False)
+                    browser.press_key(key)
+                    try:
                         self.scoped_browser(lease)
-                    if hasattr(browser, "press_key"):
-                        browser.press_key(key)
-                    elif hasattr(browser, "_active_page"):
-                        browser._active_page().keyboard.press(key)
-                    else:
-                        raise BrowserError("press is not supported by this browser instance.", code="browser_batch_invalid")
+                    except (ActionRejected, DesktopAuthorizationError, BrowserError) as exc:
+                        raise BrowserError("The key press was dispatched; current origin is no longer authorized.",
+                                           code="browser_origin_changed", outcome_unknown=True) from exc
                     latest_snap = None
                     completed.append({"action": "press", "key": key})
                 elif action == "wait":
@@ -1803,6 +1946,9 @@ class Controls:
                     "code": getattr(error, "code", None) or "browser_batch_failed",
                     "message": str(error)[:240],
                 }
+                if getattr(error, "outcome_unknown", False):
+                    stop_reason["outcome"] = "unknown"
+                    latest_snap = None
                 break
 
         dom_dsl = ""
@@ -1810,7 +1956,7 @@ class Controls:
         body_summary = ""
         vision_payload: dict[str, Any] = {"vision_fallback": False}
 
-        if not closed:
+        if not closed and not (stop_reason or {}).get("outcome") == "unknown":
             try:
                 if latest_snap is None:
                     latest_snap = self.browser_snapshot(lease, False, None)
@@ -1823,7 +1969,7 @@ class Controls:
                 elif interactive_count <= 1 and len(body_summary.strip()) < 40:
                     fallback_reason = f"weak_dom_elements={interactive_count}"
                 if fallback_reason is not None:
-                    png = self.scoped_browser(lease).screenshot()
+                    png = self.browser_screenshot(lease)
                     webp_bytes, (w, h) = encode_capture(png, "webp", 75, 960)
                     vision_payload = {
                         "vision_fallback": True,
@@ -1835,7 +1981,7 @@ class Controls:
                     }
             except (BrowserError, ActionRejected, DesktopAuthorizationError, OSError, ValueError):
                 pass
-        else:
+        elif closed:
             dom_dsl = "PAGE:closed|"
 
         hint = (

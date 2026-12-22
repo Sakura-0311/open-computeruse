@@ -58,7 +58,12 @@ class FullAccess:
         return self._credential
 
     def principal(self) -> ClientScope:
-        return ClientScope(CLIENT, sha256(self._credential.encode("ascii")).hexdigest())
+        return ClientScope(CLIENT, sha256(self._credential.encode("ascii")).hexdigest(), self.instance)
+
+    def public_principal(self) -> ClientScope:
+        # Preserve the legacy activation credential while binding any remote use to the public gate.
+        digest = sha256((self.instance + "\0public_tunnel\0" + self._credential).encode("ascii")).hexdigest()
+        return ClientScope("full-access-legacy-public_tunnel", digest, self.instance)
 
     def authenticate(self, presented: bytes) -> ClientScope | None:
         if secrets.compare_digest(presented, b"Bearer " + self._credential.encode("ascii")):
@@ -155,9 +160,11 @@ from .platform_compat import get_app_state_dir
 
 def protected_paths(activation: FullAccess, instance_folder: Path) -> tuple[Path, ...]:
     project = Path(__file__).absolute().parents[2]
-    local_state = get_app_state_dir().parent
-    from .state_migration import PROTECTED_STATE_NAMES
-    paths = [project, instance_folder, *(local_state / name for name in PROTECTED_STATE_NAMES)]
+    from .state_migration import PROTECTED_STATE_NAMES, protected_state_base
+    local_state = protected_state_base()
+    override_state = get_app_state_dir()
+    paths = [project, instance_folder, override_state,
+             *(root / name for root in {local_state, override_state.parent} for name in PROTECTED_STATE_NAMES)]
     policy_home = os.environ.get("GEMINI_CU_HOME")
     if policy_home and Path(policy_home).is_absolute():
         paths.append(Path(policy_home))

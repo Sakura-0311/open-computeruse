@@ -23,6 +23,13 @@ def registered(directory, browser):
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_READ | winreg.KEY_WOW64_32KEY) as handle:
             if Path(winreg.QueryValueEx(handle, "")[0]) != manifest:
                 return False
+        # A conflicting existing 64-bit view must not be hidden by a healthy 32-bit one.
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as handle:
+                if Path(winreg.QueryValueEx(handle, "")[0]) != manifest:
+                    return False
+        except FileNotFoundError:
+            pass
         data = json.loads(manifest.read_text(encoding="utf-8"))
         exe = directory / "TabFixtureHost.exe"
         return (data.get("name") == HOST and data.get("type") == "stdio"
@@ -147,7 +154,8 @@ def configure(project, request, remove_keys, replace):
     if browser not in {"edge", "chrome"} or type(full) is not bool:
         raise ValueError("Unknown browser or mode")
     safe = Path(os.environ.get("GEMINI_MCP_STATE_DIR", "").strip() or project / ".state").absolute()
-    private = Path(os.environ["LOCALAPPDATA"]) / "OpenComputerUse-FullAccess"
+    from .state_migration import get_cached_full_access_dir
+    private = get_cached_full_access_dir().active_dir
     root = private if full else safe
     directory = root / "tab-native"
     path = root / ("tabs.toml" if full else "config.toml")

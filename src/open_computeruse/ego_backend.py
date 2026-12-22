@@ -27,15 +27,24 @@ CLOSE_FRAME = "OCU_EGO_CLOSED:"
 
 def enabled_generation(folder: Path) -> str | None:
     try:
+        from .state_migration import NEW_FULL_ACCESS_DIR_NAME, LEGACY_FULL_ACCESS_DIR_NAME, _redirected
+        if any(_redirected(component) for component in (*folder.absolute().parents, folder.absolute())):
+            return None
+        if folder.parent.name in (NEW_FULL_ACCESS_DIR_NAME, LEGACY_FULL_ACCESS_DIR_NAME) and len(folder.name) == 32:
+            instance = uuid.UUID(folder.name)
+            if instance.int == 0 or folder.name != instance.hex:
+                return None
+            folder = folder.parent
         p = folder / SETTINGS_FILE
-        if p.is_symlink() or p.stat().st_size > 4096:
+        if _redirected(p) or p.stat().st_size > 4096:
             return None
         obj = json.loads(p.read_text(encoding="utf-8-sig"))
         if type(obj.get("schema")) is not int or obj["schema"] != 1:
             return None
         if obj.get("enabled") is not True or obj.get("risk_acknowledged") is not True:
             return None
-        return str(uuid.UUID(obj["generation"]))
+        generation = uuid.UUID(obj["generation"])
+        return str(generation) if generation.int else None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 

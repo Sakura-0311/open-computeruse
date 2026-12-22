@@ -96,9 +96,12 @@ class TabLeaseTests(unittest.TestCase):
         controls._shutting_down = False
         controls.browser = None
         controls._control_changed = threading.Condition()
+        controls._session_aliases = {"unrelated": "oauth-family:fixture", "transport": "oauth-family:fixture"}
         Controls.close_desktop_transport(controls, "unrelated")
         self.leases.current()
+        self.assertFalse(any(c.args == ("oauth-family:fixture",) for c in controls.hub.unbind_session.call_args_list))
         Controls.close_desktop_transport(controls, "transport")
+        controls.hub.unbind_session.assert_called_with("oauth-family:fixture")
         with self.assertRaisesRegex(TabError, "tab_lease_revoked"):
             self.leases.current()
 

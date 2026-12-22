@@ -125,8 +125,8 @@ class StartupTests(TestCase):
               patch.object(launcher, "StopHotkey") as hotkey,
               patch.object(launcher, "listen") as listener):
             hotkey.return_value.start.return_value = False
-            with self.assertRaisesRegex(ValueError, "could not be registered"):
-                launcher.serve_full_access(None)
+            self.assertEqual(launcher.serve_full_access(None), launcher.EMERGENCY_HOTKEY_UNAVAILABLE_EXIT)
+            controls.return_value.stop.assert_called_once()
             listener.assert_not_called()
             hotkey.return_value.close.assert_called_once()
             controls.return_value.shutdown.assert_called_once()
@@ -205,7 +205,9 @@ class StartupTests(TestCase):
             hotkey.return_value.start.return_value = True
             controls.return_value.stopped.is_set.return_value = False
             self.assertEqual(launcher.serve_full_access(None), 0)
-            self.assertIn("提权 Shell（已显式放行）", confirm.call_args.args[2])
+            self.assertIn("非隔离提权 Shell", confirm.call_args.args[2])
+            self.assertIn("每条命令单次风险确认", confirm.call_args.args[2])
+            self.assertIn("data_roots 不限制 Shell", confirm.call_args.args[2])
             self.assertTrue(any("提权" in str(call) for call in output.call_args_list))
             server.return_value.run.assert_called_once()
 

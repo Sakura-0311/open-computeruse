@@ -16,6 +16,8 @@ from . import BRAND_NAME, SERVER_NAME
 from .foreground_guard import current_step
 from .pending_approval import notify_pending
 from .approval_theme import ApprovalDialogTheme
+from .approval_locale import labels, local_locale
+from .scope_prompt import render
 
 
 STOP_HOTKEY_LABEL = "Ctrl+Alt+F11"
@@ -91,28 +93,30 @@ def _request_approval(
     if os.name != "nt" or type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 60:
         return _CANCEL
     try:
-        summary = "\r\n\r\n".join((
-            f"请求来源　{BRAND_NAME}",
-            f"风险级别　{_display_value(risk, 24)}",
-            f"操作　{_display_value(action, 120)}",
-            f"目标　{_display_value(target, 512)}",
-            f"影响及参数　{_display_value(details, 2048)}",
-        ))
+        locale = local_locale()
+        action, target, details = (render(value, locale) for value in (action, target, details))
+        summary = _approval_summary(
+            labels(locale)["launch_action"] if risk == "L3" and durations else action,
+            target, details, risk, locale)
         deadline = time.monotonic() + timeout_seconds
         prompt_info = {"action": _display_value(action, 120), "target": _display_value(target, 512),
                        "risk": _display_value(risk, 24)}
         step = current_step.get()
-        if step is not None and getattr(step, "confirm_mode", "dialog") == "subtitle_bar":
+        # The capsule can acknowledge only a pending low/medium-risk one-shot
+        # operation. L3, unknown risk, application and reusable scope approval
+        # always use the existing native confirmation window. Initial target
+        # selection also uses it until the foreground guard has been installed.
+        if (step is not None and getattr(step, "monitor", None) is not None
+                and getattr(step, "confirm_mode", "dialog") == "subtitle_bar"
+                and risk in {"L1", "L2"} and not application and not allow_remember and not durations):
             decision = step.request_inline_approval(prompt_info, deadline, cancelled, durations)
             if time.monotonic() < deadline and (cancelled is None or not cancelled()):
                 if decision == "once":
-                    return _FIRST_DURATION if durations else _APPROVE
-                if durations and decision in _DURATIONS:
-                    return _FIRST_DURATION + _DURATIONS.index(decision)
+                    return _APPROVE
             return _CANCEL
         result = _show_confirmation(summary, deadline, cancelled, application=application,
-                                    allow_remember=allow_remember, prompt_info=prompt_info,
-                                    **({"durations": True} if durations else {}))
+                                    allow_remember=allow_remember, prompt_info=prompt_info, locale=locale,
+                                    **({"durations": True, "default_once": risk == "L3"} if durations else {}))
         if time.monotonic() < deadline and (cancelled is None or not cancelled()):
             return result
     except Exception:
@@ -141,80 +145,96 @@ def _control_template(style: int, bounds: tuple[int, int, int, int], control_id:
     )
 
 
+def _approval_summary(action, target, details, risk, locale):
+    t = labels(locale)
+    return "\r\n\r\n".join((
+        f"{t['source']}　{BRAND_NAME}",
+        f"{t['risk']}　{_display_value(risk, 24)}",
+        f"{t['action']}　{_display_value(action, 120)}",
+        f"{t['target']}　{_display_value(target, 512)}",
+        f"{t['details']}　{_display_value(details, 2048)}",
+    ))
+
+
+def _summary_risk(summary, locale):
+    prefix = labels(locale)["risk"] + "　"
+    return next((line.removeprefix(prefix) for line in summary.split("\r\n")
+                 if line.startswith(prefix)), "")
+
+
 def _dialog_layout(summary: str, *, application: bool = False, allow_remember: bool = False,
-                   durations: bool = False):
-    """Arrange the same native controls with an explicit risk and duration hierarchy."""
-    width = 348
-    height = 260 if durations else 237
-    risk = next((line.removeprefix("风险级别　") for line in summary.split("\r\n")
-                 if line.startswith("风险级别　")), "")
-    risk_text = {
-        "L0": "L0 · 状态读取",
-        "L1": "L1 · 低风险观察",
-        "L2": "L2 · 中风险操作",
-        "L3": "L3 · 高风险操作 · 仅本次有效",
-    }.get(risk, "请核对请求来源、目标和风险级别")
+                   durations: bool = False, default_once: bool = False, locale: str = "zh-CN"):
+    """Arrange native controls without changing any decision or approval scope."""
+    t = labels(locale)
+    width = 448
+    height = 316 if durations else 258
+    risk = _summary_risk(summary, locale)
+    risk_key = "risk3_launch" if risk == "L3" and durations and default_once else {
+        "L0": "risk0", "L1": "risk1", "L2": "risk2", "L3": "risk3",
+    }.get(risk, "risk_unknown")
+    risk_text = (risk + " · " if risk in {"L0", "L1", "L2", "L3"} else "") + t[risk_key]
     if durations:
-        title = "授权范围确认"
-        footer_y = 236
+        title = t["scoped_title"]
+        footer_y = 288
         buttons = [
-            (_WS_TABSTOP | 1, (174, footer_y, 76, 20), _CANCEL, 0x0080, "拒绝"),
-            (_WS_TABSTOP, (258, footer_y, 76, 20), _APPROVE, 0x0080, "批准所选范围"),
+            (_WS_TABSTOP | 1, (192, footer_y, 104, 22), _CANCEL, 0x0080, t["deny"]),
+            (_WS_TABSTOP, (304, footer_y, 130, 22), _APPROVE, 0x0080, t["approve_scope"]),
         ]
-        # Keep the radio group together; the native callback still selects 30 days.
         radios = [(9 | (_WS_TABSTOP | 0x20000 if index == 0 else 0),
-                   (16 + index * 63, 199, 61, 16), _FIRST_DURATION + index, 0x0080, label)
-                  for index, label in enumerate(_DURATION_LABELS)]
+                   (16 + index * 83, 199, 81, 20), _FIRST_DURATION + index, 0x0080, t[key])
+                  for index, key in enumerate(("once", "session", "seven", "thirty", "forever"))]
         scope = [
-            (0, (14, 183, 320, 12), 106, 0x0082, "授权期限"),
+            (0, (14, 183, 420, 12), 106, 0x0082, t["duration"]),
             *radios,
-            (0, (14, 217, 320, 13), 107, 0x0082,
-             "默认 30 天。永久需主动选择；可在控制台撤销。"),
+            (0, (14, 224, 420, 36), 107, 0x0082,
+             t["default_once" if default_once else "default30"]),
+            (0, (14, 263, 420, 20), 115, 0x0082, t["launch_instance"]) if default_once else
+            (0, (14, 263, 420, 20), 115, 0x0082, ""),
         ]
     else:
-        title = "本机操作确认"
-        footer_y = 212
-        approve_text = "本次允许" if application else "批准此次操作"
+        title = t["one_title"]
+        footer_y = 230
+        approve_text = t["approve_app" if application else "approve_once"]
         if allow_remember:
             buttons = [
-                (_WS_TABSTOP | 1, (88, footer_y, 72, 20), _CANCEL, 0x0080, "拒绝"),
-                (_WS_TABSTOP, (168, footer_y, 72, 20), _APPROVE, 0x0080, approve_text),
-                (_WS_TABSTOP, (248, footer_y, 86, 20), _REMEMBER, 0x0080, "始终允许此应用"),
+                (_WS_TABSTOP | 1, (86, footer_y, 90, 22), _CANCEL, 0x0080, t["deny"]),
+                (_WS_TABSTOP, (184, footer_y, 104, 22), _APPROVE, 0x0080, approve_text),
+                (_WS_TABSTOP, (296, footer_y, 138, 22), _REMEMBER, 0x0080, t["remember"]),
             ]
-            hint = "仅在明确需要时，才选择始终允许此应用。"
+            hint = t["hint_remember"]
         else:
             buttons = [
-                (_WS_TABSTOP | 1, (174, footer_y, 76, 20), _CANCEL, 0x0080, "拒绝"),
-                (_WS_TABSTOP, (258, footer_y, 76, 20), _APPROVE, 0x0080, approve_text),
+                (_WS_TABSTOP | 1, (192, footer_y, 104, 22), _CANCEL, 0x0080, t["deny"]),
+                (_WS_TABSTOP, (304, footer_y, 130, 22), _APPROVE, 0x0080, approve_text),
             ]
-            hint = "仅本次有效，不会写入长期授权库。"
-        scope = [(0, (14, 184, 320, 16), 107, 0x0082, hint)]
+            hint = t["hint_once"]
+        scope = [(0, (14, 184, 420, 42), 107, 0x0082, hint)]
     # Cancel stays the first tab stop and the only default push button.
     controls = [
         *buttons,
-        (0, (14, 9, 186, 16), 104, 0x0082, title),
-        (2, (202, 9, 132, 14), _COUNTDOWN, 0x0082, "超时自动拒绝"),
-        (0, (14, 29, 320, 13), 105, 0x0082, risk_text),
-        (0x10, (14, 44, 320, 1), 108, 0x0082, ""),
-        (0, (14, 49, 320, 12), 109, 0x0082, "请求详情（可滚动、复制）"),
+        (0, (14, 9, 230, 16), 104, 0x0082, title),
+        (2, (250, 9, 184, 14), _COUNTDOWN, 0x0082, t["countdown"]),
+        (0, (14, 29, 420, 20), 105, 0x0082, risk_text),
+        (0x10, (14, 50, 420, 1), 108, 0x0082, ""),
+        (0, (14, 53, 420, 12), 109, 0x0082, t["details"]),
         (_WS_TABSTOP | 0x00800000 | 0x00200000 | 0x00000844,
-         (14, 63, 320, 112), 102, 0x0081, summary),
+         (14, 67, 420, 108), 102, 0x0081, summary),
         *scope,
     ]
     return width, height, controls
 
 
 def _dialog_template(summary: str, *, application: bool = False, allow_remember: bool = False,
-                     durations: bool = False) -> bytes:
+                     durations: bool = False, default_once: bool = False, locale: str = "zh-CN") -> bytes:
     # Native controls retain the original IDs and callback semantics.
     width, height, layout = _dialog_layout(summary, application=application,
-                                          allow_remember=allow_remember, durations=durations)
+                                          allow_remember=allow_remember, durations=durations, default_once=default_once, locale=locale)
     controls = [_control_template(*item) for item in layout]
     # Expose the owned modal in the taskbar; Windows restores the original owner.
     extended_style = _WS_EX_TOPMOST | _WS_EX_APPWINDOW
     dialog = bytearray(struct.pack("<IIHhhhh", 0x80C808C0, extended_style, len(controls), 0, 0, width, height))
     dialog.extend(b"\0\0\0\0")
-    dialog.extend((_DIALOG_TITLE + "\0").encode("utf-16-le"))
+    dialog.extend((f"{BRAND_NAME} — {labels(locale)['title']}\0").encode("utf-16-le"))
     dialog.extend(struct.pack("<H", 10))
     dialog.extend("Microsoft YaHei UI\0".encode("utf-16-le"))
     for control in controls:
@@ -226,7 +246,7 @@ def _dialog_template(summary: str, *, application: bool = False, allow_remember:
 def _show_confirmation(
     summary: str, deadline: float, cancelled: Callable[[], bool] | None, *,
     application: bool = False, allow_remember: bool = False, durations=False,
-    prompt_info: dict | None = None,
+    prompt_info: dict | None = None, default_once: bool = False, locale: str = "zh-CN",
 ) -> int:
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     dialog_proc_type = ctypes.WINFUNCTYPE(
@@ -279,12 +299,12 @@ def _show_confirmation(
                     except TypeError:
                         step.dialog(hwnd)
                 if durations and not user32.CheckRadioButton(
-                    hwnd, _FIRST_DURATION, _FIRST_DURATION + 4, _FIRST_DURATION + _DURATIONS.index("30d")
+                    hwnd, _FIRST_DURATION, _FIRST_DURATION + 4, _FIRST_DURATION + _DURATIONS.index("once" if default_once else "30d")
                 ):
                     finish(hwnd, _CANCEL)
                     return 1
                 try:
-                    theme = ApprovalDialogTheme(hwnd, summary)
+                    theme = ApprovalDialogTheme(hwnd, summary, risk=_summary_risk(summary, locale))
                 except Exception:
                     theme = None
             if cancelled is not None and cancelled():
@@ -296,7 +316,7 @@ def _show_confirmation(
                     return brush
             if message in (_WM_INITDIALOG, _WM_TIMER):
                 remaining = math.ceil(deadline - time.monotonic())
-                caption = f"{max(0, remaining)} 秒后自动拒绝"
+                caption = labels(locale)["countdown_live"].format(seconds=max(0, remaining))
                 if remaining <= 0 or not user32.SetDlgItemTextW(hwnd, _COUNTDOWN, caption):
                     finish(hwnd, _CANCEL)
                 elif message == _WM_INITDIALOG and not user32.SetTimer(hwnd, _TIMER, 200, None):
@@ -331,7 +351,7 @@ def _show_confirmation(
             finish(hwnd, _CANCEL)
             return 1
 
-    template = ctypes.create_string_buffer(_dialog_template(summary, application=application, allow_remember=allow_remember, durations=durations))
+    template = ctypes.create_string_buffer(_dialog_template(summary, application=application, allow_remember=allow_remember, durations=durations, default_once=default_once, locale=locale))
     # A modal owner makes Windows restore the original application naturally on
     # dismissal. The caller retains responsibility for revalidating its target.
     try:

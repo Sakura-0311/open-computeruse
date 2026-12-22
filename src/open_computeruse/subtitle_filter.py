@@ -7,24 +7,24 @@ import unicodedata
 
 # Common secret / token / credential patterns that must never appear on screen.
 _SECRET_PATTERNS = (
+    re.compile('["\\x27](?:type|key)["\\x27]\\s*:\\s*(?:"(?:\\\\.|[^"\\\\])*"?|\\x27(?:\\\\.|[^\\x27\\\\])*\\x27?)', re.IGNORECASE),
+    re.compile('(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|token|secret|password|passwd|otp|verification[_ -]?code|local[_ -]?code|one[_ -]?time[_ -]?code|\\u5bc6\\u7801|\\u53e3\\u4ee4|\\u4ee4\\u724c|\\u5bc6\\u94a5|\\u91d1\\u9470|\\u9a8c\\u8bc1\\u7801|\\u9a57\\u8b49\\u78bc)["\\x27]?\\s*[:=\\uff1a]\\s*(?:"(?:\\\\.|[^"\\\\])*"?|\\x27(?:\\\\.|[^\\x27\\\\])*\\x27?|(?:Bearer|Basic)\\s+[^\\s,;\\uff0c\\uff1b"\\x27{}\\[\\]]+|[^\\s,;\\uff0c\\uff1b"\\x27{}\\[\\]]+)', re.IGNORECASE),
     re.compile(r"\bsk-[A-Za-z0-9_-]{8,}\b"),
     re.compile(r"\bgcu-[A-Za-z0-9._-]{8,}\b"),
     re.compile(r"\bghp_[A-Za-z0-9]{8,}\b"),
     re.compile(r"\bAIza[A-Za-z0-9_-]{12,}\b"),
-    re.compile(r"\bBearer\s+\S+", re.IGNORECASE),
-    re.compile(
-        r"(?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd|密码|令牌|密钥|口令)"
-        r"\s*[:=：]\s*[^\s,;，；\"']+",
-        re.IGNORECASE,
-    ),
+    re.compile('\\b(?:Bearer|Basic)\\s+[^\\s,;"\\x27}]+', re.IGNORECASE),
+    re.compile('\\b(?:AKIA|ASIA)[A-Z0-9]{16}\\b', re.IGNORECASE),
+    re.compile('\\b(?:xox[baprs]-|github_pat_)[A-Za-z0-9_-]+', re.IGNORECASE),
+    re.compile('(?:\\bOTP\\b|\\bverification code\\b|\\blocal code\\b|\\bone.time code\\b|\\u9a8c\\u8bc1\\u7801|\\u9a57\\u8b49\\u78bc)\\s*(?:(?:is\\b|\\u4e3a|\\u70ba|\\u662f)\\s*)?[:=\\uff1a]?\\s*\\d{4,10}\\b', re.IGNORECASE),
     re.compile(r"\b[A-Fa-f0-9]{24,}\b"),
     re.compile(r"\b[A-Za-z0-9+/_-]{32,}={0,2}\b"),
 )
 
 # Full filesystem paths (Windows drive paths, UNC paths, and common Unix root paths).
 _PATH_PATTERNS = (
-    re.compile(r"[A-Za-z]:\\(?:[^\\/:*?\"<>|\r\n]+\\)+[^\\/:*?\"<>|\r\n]*"),
-    re.compile(r"[A-Za-z]:/(?:[^/:*?\"<>|\r\n\s]+/)+[^/:*?\"<>|\r\n\s]*"),
+    re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:\\(?:[^\\/:*?\"<>|\r\n]+\\)*[^\\/:*?\"<>|\r\n]*"),
+    re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:/(?:[^/:*?\"<>|\r\n\s]+/)*[^/:*?\"<>|\r\n\s]*"),
     re.compile(r"\\\\[^\\/\s]+\\[^\\/\s]+\\[^\s\"']+"),
     re.compile(r"(?<![A-Za-z0-9:])/(?:Users|home|etc|var|opt|tmp|root|private)/[^\s\"'，。；：、]+"),
 )
@@ -97,15 +97,33 @@ def sanitize_subtitle(text: str, max_chars: int = 120) -> str:
     value = _strip_control_and_bidi(text)
     if not value:
         return ""
-    for pattern in _PATH_PATTERNS:
-        value = pattern.sub("[已隐藏路径]", value)
     for pattern in _SECRET_PATTERNS:
         value = pattern.sub("[已隐藏敏感信息]", value)
+    for pattern in _PATH_PATTERNS:
+        value = pattern.sub("[已隐藏路径]", value)
     # Collapse repeated placeholders.
     value = re.sub(r"(?:\[已隐藏敏感信息\]\s*){2,}", "[已隐藏敏感信息] ", value).strip()
     value = re.sub(r"(?:\[已隐藏路径\]\s*){2,}", "[已隐藏路径] ", value).strip()
     if max_chars > 1 and len(value) > max_chars:
         return value[: max_chars - 1].rstrip() + "…"
+    return value
+
+
+_REPLAY_LURE = re.compile('(?:click|press|choose|select|tap|confirm|grant|please|you must|you should|need you to)\\s+(?:(?:the|on|this|now)\\s+)*(?:allow|approve|yes|authorize|permission|confirmation)|(?:点(?:击|擊)?|按下|选择|選擇|请点|請點|必须|必須|直接)\\s*(?:允许|允許|批准|同意|确认|確認|确定|確定|授权|授權)|(?:許可|承認|同意).{0,10}(?:クリック|押して)|(?:허용|승인).{0,10}(?:클릭|누르)|(?:cliquez|appuyez).{0,16}(?:autoriser|approuver|oui)|(?:klick|drück|wähl).{0,16}(?:zulassen|bestätigen|genehmigen)|(?:clicca|premi).{0,16}(?:consenti|approva|sì)|(?:нажм|выбер).{0,16}(?:разреш|одобр|подтверд)|(?:enter|send|provide|paste|tell me|输入|輸入|发送|發送|提供).{0,20}(?:password|api.?key|token|密码|密碼|密钥|金鑰|令牌)', re.IGNORECASE)
+_REPLAY_TOKEN = re.compile(r"\b(?:sk-|gcu-|ghp_|github_pat_|AIza|Bearer\s+)\S*", re.IGNORECASE)
+_REPLAY_PERSONAL = re.compile(r"[A-Z0-9.%+_-]+@[A-Z0-9.-]+\.[A-Z]{2,}|(?<!\d)(?:\d[ -]?){13,19}(?!\d)", re.IGNORECASE)
+
+
+def sanitize_replay(text: str, max_chars: int = 240) -> str:
+    """Use the capsule's additional display redaction for persisted replay, without
+    changing planner inputs or trusted native approval text."""
+    value = sanitize_subtitle(text, max_chars=0)
+    value = _REPLAY_TOKEN.sub("[已隐藏敏感信息]", value)
+    value = _REPLAY_PERSONAL.sub("[已隐藏敏感信息]", value)
+    if _REPLAY_LURE.search(value):
+        value = "[已隐藏模型权限诱导文字]"
+    if max_chars > 1 and len(value) > max_chars:
+        return value[:max_chars-1].rstrip() + "…"
     return value
 
 
@@ -134,7 +152,7 @@ def split_conclusion_and_detail(full_text: str, max_subtitle_chars: int = 72) ->
             break
     if not picked:
         picked = sanitized_full[: budget - 1].rstrip() + "…"
-    return picked + DETAIL_HINT_ZH, raw
+    return picked + DETAIL_HINT_ZH, sanitized_full
 
 
 def format_high_risk_subtitle(

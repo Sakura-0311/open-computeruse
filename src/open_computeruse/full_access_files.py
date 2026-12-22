@@ -175,7 +175,8 @@ class FullAccessFiles:
     def _boundary(self, path: Path, *, change_tree: bool) -> None:
         system_path = (_drive_type(path.anchor) != _DRIVE_REMOVABLE if path == path.parent else
                        path.parts[1].casefold() in _SYSTEM_ROOT_NAMES)
-        if system_path or any(
+        from .state_migration import migration_artifact_path
+        if system_path or migration_artifact_path(path) or any(
             path.is_relative_to(item) or (change_tree and item.is_relative_to(path)) for item in self.protected
         ):
             raise ActionRejected("The path intersects a protected system or control-plane location.",
@@ -188,7 +189,7 @@ class FullAccessFiles:
             raise ActionRejected("The path is outside the configured data scope.", code="FILE_PATH_DENIED")
         return path
 
-    def run(self, operation: str, value: str, destination: str | None, text: str | None, check, confirm) -> dict:
+    def run(self, operation: str, value: str, destination: str | None, text: str | None, check, confirm, *, expected_before=None) -> dict:
         check()
         if (operation not in {"list", "read", "write", "mkdir", "move", "delete"}
                 or (text is not None) != (operation == "write")
@@ -226,7 +227,7 @@ class FullAccessFiles:
                     raise ActionRejected("The text file exceeds 256 KiB.", code="FILE_SIZE_LIMIT")
                 return {"kind": "text", "size": len(data), "text": content}
         if operation == "write":
-            return self._write(path, text, check)
+            return self._write(path, text, check, expected_before=expected_before) if expected_before is not None else self._write(path, text, check)
         if operation == "mkdir":
             with self._directories(path.parent):
                 check()
@@ -245,7 +246,7 @@ class FullAccessFiles:
             return {"moved": True}
         return self._delete(path, check, confirm)
 
-    def _write(self, path: Path, text: str, check) -> dict:
+    def _write(self, path: Path, text: str, check, *, expected_before=None) -> dict:
         data = text.encode("utf-8")
         if len(data) > TEXT_BYTES:
             raise ActionRejected("The text exceeds 256 KiB.", code="FILE_SIZE_LIMIT")
@@ -257,6 +258,10 @@ class FullAccessFiles:
                 original = path.lstat()
             except FileNotFoundError:
                 original = None
+            if expected_before is not None:
+                expected_id, _ = expected_before
+                if (None if original is None else _fingerprint(original)) != expected_id:
+                    raise ActionRejected("The edit target identity changed since the recovery snapshot.", code="FILE_PATH_DENIED")
             staged_id = None
             try:
                 with _open(temporary, _READ | _WRITE | _DELETE, create=True) as (handle, staged, info):
@@ -265,7 +270,10 @@ class FullAccessFiles:
                     staged.flush()
                     if not _flush(handle):
                         raise ct.WinError(ct.get_last_error())
-                self._publish(temporary, staged_id, data, path, original, check)
+                if expected_before is None:
+                    self._publish(temporary, staged_id, data, path, original, check)
+                else:
+                    self._publish(temporary, staged_id, data, path, original, check, expected_before=expected_before)
                 staged_id = None
             finally:
                 if staged_id is not None:
@@ -273,7 +281,7 @@ class FullAccessFiles:
         return {"bytes": len(data)}
 
     @staticmethod
-    def _publish(temporary: Path, staged_id: tuple, data: bytes, path: Path, original, check) -> None:
+    def _publish(temporary: Path, staged_id: tuple, data: bytes, path: Path, original, check, *, expected_before=None) -> None:
         with _open(temporary, _READ) as (_, source, staged):
             # The write timestamp may change when the writer closes on FAT.
             if ((staged.st_dev, staged.st_ino) != staged_id or staged.st_size != len(data)
@@ -285,8 +293,13 @@ class FullAccessFiles:
                 with _open(path, _READ) as (_, target, info):
                     if _fingerprint(original) != _fingerprint(info):
                         raise ActionRejected("The overwrite target changed before verification.", code="FILE_PATH_DENIED")
-                    if info.st_size > TEXT_BYTES or _text(target.read(TEXT_BYTES), path) is None:
+                    current = target.read(TEXT_BYTES + 1)
+                    if info.st_size > TEXT_BYTES or _text(current, path) is None:
                         raise ActionRejected("The existing file is not bounded UTF-8 text.", code="FILE_BINARY_DENIED")
+                    if expected_before is not None and (
+                        _fingerprint(info), sha256(current).hexdigest()
+                    ) != expected_before:
+                        raise ActionRejected("The edit target content changed since the recovery snapshot.", code="FILE_PATH_DENIED")
                     check()
                 flags |= _MOVEFILE_REPLACE_EXISTING
         # Close both file handles for portable rename. The directory chain

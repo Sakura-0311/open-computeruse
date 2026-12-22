@@ -38,8 +38,19 @@ class Scope:
             raise ValueError("Unverified approval scope")
 
     @property
+    def typed_local_launch(self):
+        return (self.action == "launch" and self.risk == "L3"
+                and self.boundary == "typed-installed-launch:no-args"
+                and re.fullmatch(r"MCP full-access-local_http [a-f0-9]{24}", self.source) is not None)
+
+    @property
     def reusable(self):
-        return self.risk in {"L1", "L2"} and self.action not in {"command", "drag"}
+        # Request-local / process-local nonces are deliberately not durable
+        # identities. The native confirmation receives reusable=False, and
+        # the store independently rejects attempts to persist these receipts.
+        ephemeral = self.source.startswith(("MCP HTTP unidentified ", "MCP stdio "))
+        return (not ephemeral and self.risk in {"L1", "L2"}
+                and self.action not in {"command", "drag"})
 
 
 def _timestamp(now):
@@ -73,11 +84,17 @@ class ScopeStore:
         try:
             encrypted = self.path.read_bytes()
         except FileNotFoundError:
-            return {"enabled": False, "revision": "", "grants": []}
+            return {"enabled": False, "revision": "", "grants": [], "allow_remembered_launch": False, "allow_trusted_sidekick": False}
         state = json.loads(dpapi(encrypted, protect=False))
         if (not isinstance(state, dict) or type(state.get("enabled")) is not bool
                 or not isinstance(state.get("revision"), str) or not isinstance(state.get("grants"), list)):
             raise ValueError("Invalid grant store")
+        if type(state.get("allow_remembered_launch", False)) is not bool:
+            raise ValueError("Invalid remembered launch consent")
+        state.setdefault("allow_remembered_launch", False)
+        if type(state.get("allow_trusted_sidekick", False)) is not bool:
+            raise ValueError("Invalid trusted local Sidekick consent")
+        state.setdefault("allow_trusted_sidekick", False)
         return state
 
     def _save(self, state):
@@ -88,12 +105,72 @@ class ScopeStore:
     def enabled(self):
         return os.name == "nt" and self._read()["enabled"]
 
+    @property
+    def trusted_sidekick_enabled(self):
+        return os.name == "nt" and self._read()["allow_trusted_sidekick"]
+
+    @property
+    def trusted_sidekick_revision(self):
+        if os.name != "nt":
+            return None
+        state = self._read()
+        return state["revision"] if state["allow_trusted_sidekick"] else None
+
+    @staticmethod
+    def _may_reuse(scope, state):
+        return bool(scope.reusable or (scope.typed_local_launch and state["allow_remembered_launch"]))
+
+    def may_reuse(self, scope):
+        return self._may_reuse(scope, self._read())
+
+    @staticmethod
+    def _remove_launch_grants(state):
+        state["grants"] = [row for row in state["grants"] if not (
+            row["scope"].get("risk") == "L3" and row["scope"].get("action") == "launch")]
+
     def manage(self, operation="list", entry=None):
+        consent_revision = None
+        if operation == "enable_remembered_launch":
+            # A CLI caller must not be able to silently opt in. Never hold the
+            # disk lock across the native user's confirmation.
+            from .approval import confirm
+            with self._transaction() as state:
+                consent_revision = state["revision"]
+            from .approval_locale import local_locale, labels
+            t = labels(local_locale())
+            if not confirm(t["optin_action"], t["optin_target"], t["optin_details"], "L3"):
+                raise PermissionError("Remembered launch consent denied")
+        if operation == "enable_trusted_sidekick":
+            from .approval import confirm
+            from .approval_locale import local_locale, trusted_sidekick_text
+            with self._transaction() as state:
+                consent_revision = state["revision"]
+            action, target, details = trusted_sidekick_text(local_locale())
+            if not confirm(action, target, details, "L3"):
+                raise PermissionError("Trusted local Sidekick consent denied")
         with self._transaction() as state:
             if operation in ("enable", "disable"):
                 state["enabled"] = operation == "enable"
+                if operation == "disable":
+                    state["allow_remembered_launch"] = False
+                    state["allow_trusted_sidekick"] = False
+                    self._remove_launch_grants(state)
+            elif operation == "enable_remembered_launch":
+                if state["revision"] != consent_revision or not state["enabled"]:
+                    raise PermissionError("Approvals changed while waiting or are disabled")
+                state["allow_remembered_launch"] = True
+            elif operation == "disable_remembered_launch":
+                state["allow_remembered_launch"] = False
+                self._remove_launch_grants(state)
+            elif operation == "enable_trusted_sidekick":
+                if state["revision"] != consent_revision:
+                    raise PermissionError("Approvals changed while waiting")
+                state["allow_trusted_sidekick"] = True
+            elif operation == "disable_trusted_sidekick":
+                state["allow_trusted_sidekick"] = False
             elif operation == "clear":
                 state["grants"].clear()
+                state["allow_trusted_sidekick"] = False
             elif operation == "revoke" and entry:
                 state["grants"] = [item for item in state["grants"] if item["id"] != entry]
             elif operation != "list":
@@ -109,7 +186,8 @@ class ScopeStore:
             if not state["enabled"]:
                 raise PermissionError("Scoped approvals disabled")
             revision = state["revision"]
-            if scope.reusable:
+            reusable = self._may_reuse(scope, state)
+            if reusable:
                 now = time.time()
                 for grant in state["grants"]:
                     if (grant["scope"] == asdict(scope) and grant["duration"] in DAYS
@@ -120,10 +198,10 @@ class ScopeStore:
                     return self._allow(state, cached, operation, now)
         duration = prompt(scope)
         check()
-        if duration not in {"once", "session", *DAYS} or (duration != "once" and not scope.reusable):
+        if duration not in {"once", "session", *DAYS} or (duration != "once" and not reusable):
             raise PermissionError("Approval denied or expired")
         with self._transaction() as state:
-            if not state["enabled"] or state["revision"] != revision:
+            if not state["enabled"] or state["revision"] != revision or (duration != "once" and not self._may_reuse(scope, state)):
                 raise PermissionError("Approvals changed while waiting")
             now = time.time()
             days = DAYS.get(duration)
@@ -148,9 +226,35 @@ class ScopeStore:
             stream.write(json.dumps(record, ensure_ascii=False) + "\n")
         return grant
 
+    @staticmethod
+    def _trusted_sidekick_scope(scope):
+        # A caller must also prove the actual active pinned local Step in
+        # ScopedActions. Receipt labels alone are never an authorization.
+        return (scope.source.startswith("Text bar ") and scope.boundary == "foreground"
+                and scope.risk in {"L1", "L2"}
+                and scope.action in {"observe", "click", "input", "navigate", "window"})
+
+    def resolve_trusted_sidekick(self, scope, operation):
+        """Issue an exact app/action receipt under the explicit local profile."""
+        with self._transaction() as state:
+            if not state["allow_trusted_sidekick"] or not self._trusted_sidekick_scope(scope):
+                raise PermissionError("Trusted local Sidekick consent unavailable")
+            now = time.time()
+            grant = dict(id=secrets.token_hex(16), scope=asdict(scope),
+                         duration="trusted_sidekick", created=now, expires=None)
+            return self._allow(state, grant, operation, now)
+
     def valid(self, grant):
         state = self._read()
+        if grant.get("duration") == "trusted_sidekick":
+            return bool(state["allow_trusted_sidekick"] and grant["revision"] == state["revision"]
+                        and self._trusted_sidekick_scope(Scope(**grant["scope"])))
         if not state["enabled"]:
+            return False
+        # Persistent/session launch receipts lose validity on opt-out.
+        saved_scope = grant["scope"]
+        if (grant["duration"] != "once" and saved_scope.get("risk") == "L3"
+                and (not Scope(**saved_scope).typed_local_launch or not state["allow_remembered_launch"])):
             return False
         if grant["duration"] not in DAYS:
             return grant["revision"] == state["revision"]

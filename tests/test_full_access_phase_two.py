@@ -505,7 +505,8 @@ class PrivateMcpPhaseTwoTests(TestCase):
                     client.request("DELETE")
 
     def test_parallel_task_end_and_emergency_stop_kill_jobs_and_redact_all_paths(self):
-        with instance(full=True, trace=True) as runtime, TemporaryDirectory() as folder, unelevated_fixture():
+        with (instance(full=True, trace=True) as runtime, TemporaryDirectory() as folder,
+              unelevated_fixture(), patch("open_computeruse.desktop.confirm", return_value=True)):
             marker = Path(folder) / "running.txt"
             first, second = (Client(runtime.port, runtime.credential) for _ in range(2))
             sensitive = "secret_phase_two_example_marker"

@@ -66,9 +66,20 @@ class TraceListenerTests(TestCase):
                     self.assertEqual(status, 404)
                     get_status, get_headers, _ = original.request("GET")
                     self.assertEqual(get_status, 404)
+                    # The trace is emitted when the ASGI request finishes, which
+                    # may be after the HTTP client has received its final bytes.
+                    # Wait for both exact request IDs, without relaxing any trace assertions.
+                    expected_ids = {headers[REQUEST_ID], get_headers[REQUEST_ID]}
+                    deadline = monotonic() + 5
+                    while True:
+                        rows = trace_rows(state)
+                        if expected_ids <= {row.get("request_id") for row in rows}:
+                            break
+                        if monotonic() >= deadline:
+                            self.fail("Expected both completed rejection traces")
+                        sleep(0.01)
                     with state.audit_lock:
                         self.assertNotIn(stored, state.transport_trace_path.read_text(encoding="utf-8"))
-                    rows = trace_rows(state)
                     issued = next(row for row in rows if row["pool"] == pool and row["mcp_method"] == "initialize")
                     rejected = [row for row in rows if row.get("request_id") == headers[REQUEST_ID]]
                     self.assertEqual(len(rejected), 1)

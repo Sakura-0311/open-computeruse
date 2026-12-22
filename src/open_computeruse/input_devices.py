@@ -12,10 +12,14 @@ from .phase_timing import timed
 class ActionRejected(RuntimeError):
     """A policy or input safety check rejected an operation."""
 
-    def __init__(self, message: str, *, code: str | None = None, outcome_unknown: bool = False):
+    def __init__(self, message: str, *, code: str | None = None, outcome_unknown: bool = False,
+                 pause_cause: str | None = None):
         super().__init__(message)
         self.code = code
         self.outcome_unknown = outcome_unknown
+        self.pause_cause = pause_cause if isinstance(pause_cause, str) and pause_cause in {
+            "mouse_motion", "mouse_button", "keyboard", "escape", "pointer_changed", "input_guard"
+        } else None
 
 
 class MouseInput(ct.Structure):
@@ -208,8 +212,9 @@ def send_input(events: list[Input]) -> None:
 
 def _guard_ready(guard, delivered: int) -> None:
     if guard.interrupted.is_set():
-        raise ActionRejected("The local user took over foreground input.", code="user_takeover",
-                             outcome_unknown=bool(delivered))
+        raise ActionRejected("Local foreground input interrupted the action.", code="user_takeover",
+                             outcome_unknown=bool(delivered),
+                             pause_cause=getattr(getattr(guard, "takeover", None), "reason", None))
     if not guard.healthy:
         raise OSError("The foreground guard stopped.")
 

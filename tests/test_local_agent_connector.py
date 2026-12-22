@@ -167,7 +167,7 @@ class Harness {
         Assert(!agBroken.Ok, "Broken JSON should fail");
         Assert(File.ReadAllText(agCfgPath) == brokenJson, "Broken JSON was mutated!");
 
-        // 5. Claude Code uses `claude mcp add` (stdio & HTTP) / `claude mcp remove` and never edits ~/.claude.json directly
+        // 5. Claude Code uses `claude mcp add` (stdio only) / `claude mcp remove` and never edits ~/.claude.json directly
         string claudeHome = Path.Combine(tmp, "claude-home");
         Directory.CreateDirectory(claudeHome);
         string claudeJsonPath = Path.Combine(claudeHome, ".claude.json");
@@ -182,15 +182,17 @@ class Harness {
         var clOn = LocalAgentConnector.EnableAgent(claudeAgents[0], LocalAgentTransport.Stdio, fakeUvx, null, null, bakDir);
         Assert(clOn.Ok, "Claude stdio enable failed: " + clOn.Message);
         var clHttp = LocalAgentConnector.EnableAgent(claudeAgents[0], LocalAgentTransport.LocalHttp, null, tok1, httpUrl, bakDir);
-        Assert(clHttp.Ok, "Claude HTTP enable failed: " + clHttp.Message);
+        Assert(!clHttp.Ok, "Claude HTTP must refuse plaintext bearer command-line arguments");
+        string beforeRemove = File.ReadAllText(claudeLog);
+        Assert(!beforeRemove.Contains(tok1), "Unsafe Claude HTTP path leaked token");
         var clOff = LocalAgentConnector.DisableAgent(claudeAgents[0], bakDir);
         Assert(clOff.Ok, "Claude disable failed: " + clOff.Message);
         Assert(File.ReadAllText(claudeJsonPath) == sentinelClaudeJson, "~/.claude.json must NOT be modified directly!");
         string logText = File.ReadAllText(claudeLog);
         Assert(logText.Contains("mcp add --scope user open-computeruse -- " + fakeUvx + " --from open-computeruse open-computeruse --stdio --no-bridge"),
             "Unexpected claude add args: " + logText);
-        Assert(logText.Contains("mcp add --transport http --scope user open-computeruse " + httpUrl),
-            "Unexpected claude http add args: " + logText);
+        Assert(!logText.Contains("mcp add --transport http") && !logText.Contains(tok1),
+            "Claude must never receive bearer credentials in argv");
         Assert(logText.Contains("mcp remove --scope user open-computeruse"),
             "Unexpected claude remove args: " + logText);
 
@@ -288,12 +290,16 @@ class LocalAgentConnectorTests(unittest.TestCase):
                     "/platform:x64",
                     "/langversion:5",
                     "/codepage:65001",
+                    "/utf8output",
                     f"/out:{harness_exe}",
                     f"/reference:{fw_dir / 'System.Web.Extensions.dll'}",
+                    f"/reference:{fw_dir / 'System.IO.Compression.dll'}",
                     f"/reference:{fw_dir / 'System.IO.Compression.FileSystem.dll'}",
+                    f"/resource:{REPO_ROOT / 'src/open_computeruse/update-worker.ps1'},OpenComputerUseDesktop.update-worker.ps1",
                     str(REPO_ROOT / "desktop" / "AppPaths.cs"),
                     *map(str, (REPO_ROOT / "desktop").glob("LocalAgentConnector*.cs")),
                     str(REPO_ROOT / "desktop" / "UpdateManager.cs"),
+                    str(REPO_ROOT / "desktop" / "UpdateHandoff.cs"),
                     str(REPO_ROOT / "tests" / "LocalAgentMatrix.cs"),
                     str(harness_cs),
                 ]
@@ -313,7 +319,7 @@ class ServeStdioFullAccessFallbackTests(unittest.TestCase):
         fake_server = MagicMock()
         fake_controls = MagicMock()
         fake_hotkey = MagicMock()
-        fake_hotkey.start.return_value = False
+        fake_hotkey.start.return_value = True
         with (
             patch.object(main_mod, "read_hub_runtime", return_value={"access_mode": "full", "port": 8001, "local_token": "tok"}),
             patch.object(main_mod, "probe_hub_daemon", return_value={"ok": True, "pid": 1234}),

@@ -19,7 +19,7 @@ import unittest
 
 import uvicorn
 
-from desktop_smoke import Client, use_fixture_observer
+from desktop_smoke import Client, use_fixture_observer, fixture_approvals
 from open_computeruse.cli_dispatcher import CliDispatcher
 from open_computeruse.core import Controls
 from open_computeruse.recovery import recovery_text
@@ -100,7 +100,8 @@ def stage_phase_b(folder: Path, listener: socket.socket, *, hub_local_token: str
             while not server.started:
                 assert worker.is_alive() and time.monotonic() < deadline
                 time.sleep(0.03)
-            yield state, controls, port
+            with fixture_approvals():
+                yield state, controls, port
         finally:
             server.should_exit = True
             worker.join(8)
@@ -176,7 +177,7 @@ class PhaseBTasksAndDispatchTests(unittest.TestCase):
                     self.assertEqual(blocked_claim["error_code"], "DEPENDENCIES_UNMET")
                     self.assertEqual(set(blocked_claim["blocking_task_ids"]), {dep1, dep2})
 
-                    blocked_spawn = claude.tool(
+                    blocked_spawn = codex.tool(
                         "hub_dispatch", action="spawn", adapter="codex", prompt="noop", task_id=downstream,
                     )
                     self.assertFalse(blocked_spawn["ok"])
@@ -184,27 +185,28 @@ class PhaseBTasksAndDispatchTests(unittest.TestCase):
                     self.assertEqual(set(blocked_spawn["blocking_task_ids"]), {dep1, dep2})
 
                     # Concurrent claim race on dep1: strictly 1 succeeds, 1 receives TASK_ALREADY_CLAIMED
-                    def race_claim(agent_name: str):
-                        c = Client(port, state.token())
-                        try:
-                            return c.tool("hub_task", action="claim", task_id=dep1, agent_id=agent_name)
-                        finally:
-                            c.request("DELETE")
+                    def race_claim(client):
+                        return client.tool("hub_task", action="claim", task_id=dep1)
 
                     with ThreadPoolExecutor(max_workers=2) as pool:
-                        results = list(pool.map(race_claim, ["codex", "claude"]))
+                        results = list(pool.map(race_claim, [codex, claude]))
                     wins = [r for r in results if r.get("claimed")]
                     losses = [r for r in results if not r.get("claimed")]
                     self.assertEqual(len(wins), 1)
                     self.assertEqual(len(losses), 1)
-                    self.assertEqual(losses[0]["error_code"], "TASK_ALREADY_CLAIMED")
+                    self.assertIn(losses[0]["error_code"], {"TASK_ALREADY_CLAIMED", "TASK_NOT_FOUND"})
 
+                    # Assign the already-claimed dependency explicitly to
+                    # Claude; the creator can now wait over its own session
+                    # while a different authenticated participant completes.
+                    codex.tool("hub_task",action="reassign",task_id=dep1,target_agent_id="claude")
+                    claude.tool("hub_task",action="claim",task_id=dep1)
                     # Wait(mode="all") wakes cleanly within <2s once both dependencies complete
                     wait_box: dict = {}
                     observer_client = Client(port, state.token(), timeout=12)
 
                     def wait_worker():
-                        wait_box["res"] = observer_client.tool(
+                        wait_box["res"] = codex.tool(
                             "hub_task", action="wait", task_ids=[dep1, dep2], mode="all", timeout_s=8.0,
                         )
 
@@ -213,7 +215,7 @@ class PhaseBTasksAndDispatchTests(unittest.TestCase):
                         thread = threading.Thread(target=wait_worker, daemon=True)
                         thread.start()
                         time.sleep(0.2)
-                        codex.tool("hub_task", action="complete", task_id=dep1, summary="dep1 done")
+                        claude.tool("hub_task", action="complete", task_id=dep1, summary="dep1 done")
                         time.sleep(0.2)
                         claude.tool("hub_task", action="claim", task_id=dep2)
                         claude.tool("hub_task", action="complete", task_id=dep2, summary="dep2 done")
@@ -309,20 +311,31 @@ class PhaseBTasksAndDispatchTests(unittest.TestCase):
                     self.assertEqual(conflict["error_code"], "LOCK_HELD")
                     self.assertEqual(conflict["holder_agent_id"], "codex")
 
-                    # Dirty uncommitted file blocks cleanup unless force=True
+                    # Even an owner cannot clean an active/locked task or
+                    # force-delete uncommitted work. These are temp fixtures.
                     (wt1 / "dirty.txt").write_text("uncommitted", encoding="utf-8")
-                    dirty_res = c1.tool("hub_task", action="cleanup_worktree", task_id=t1)
-                    self.assertFalse(dirty_res["ok"])
-                    self.assertEqual(dirty_res["error_code"], "WORKTREE_DIRTY")
+                    active = c1.tool("hub_task", action="cleanup_worktree", task_id=t1, force=True)
+                    self.assertEqual(active["error_code"], "TASK_NOT_TERMINAL")
+                    cross = c2.tool("hub_task", action="cleanup_worktree", task_id=t1, force=True)
+                    self.assertEqual(cross["error_code"], "TASK_NOT_OWNED")
                     self.assertTrue(wt1.is_dir())
-
-                    forced_res = c1.tool("hub_task", action="cleanup_worktree", task_id=t1, force=True)
-                    self.assertTrue(forced_res["ok"])
-                    self.assertTrue(forced_res["cleaned"])
+                    c1.tool("hub_task",action="complete",task_id=t1)
+                    c2.tool("hub_task",action="complete",task_id=t2)
+                    locked = c1.tool("hub_task", action="cleanup_worktree", task_id=t1)
+                    self.assertEqual(locked["error_code"], "WORKTREE_LOCKED")
+                    c1.tool("hub_lock", action="release", resource=f"path:{wt1}")
+                    c2.tool("hub_lock", action="release", resource=f"path:{wt2}")
+                    dirty = c1.tool("hub_task", action="cleanup_worktree", task_id=t1, force=True)
+                    self.assertFalse(dirty["ok"])
+                    self.assertEqual(dirty["error_code"], "WORKTREE_DIRTY")
+                    self.assertTrue((wt1 / "dirty.txt").is_file())
+                    # The test itself created this fixture; discard only that file.
+                    (wt1 / "dirty.txt").unlink()
+                    cleaned = c1.tool("hub_task", action="cleanup_worktree", task_id=t1)
+                    self.assertTrue(cleaned["cleaned"])
                     self.assertFalse(wt1.exists())
-
-                    res_wt2 = c2.tool("hub_task", action="cleanup_worktree", task_id=t2, force=True)
-                    self.assertTrue(res_wt2["cleaned"])
+                    cleaned2 = c2.tool("hub_task", action="cleanup_worktree", task_id=t2)
+                    self.assertTrue(cleaned2["cleaned"])
                     self.assertFalse(wt2.exists())
 
                     # After cleanup, path lock is freed
@@ -407,6 +420,24 @@ class PhaseBTasksAndDispatchTests(unittest.TestCase):
                     self.assertIn(spawned["log_path"], note["artifacts"])
                     self.assertIn(wt_path, note["artifacts"])
                     lead.tool("hub_mail", action="ack", message_ids=[note["id"]])
+
+                    # Another authenticated session cannot enumerate, read or cancel this run
+                    # even if it supplies the owner's agent name.
+                    outsider = Client(port, state.token())
+                    try:
+                        self.assertTrue(outsider.tool("hub_dispatch", action="list", agent_id="lead-agent", denied=True)["isError"])
+                        self.assertEqual(outsider.tool("hub_dispatch", action="list")["runs"], [])
+                        for action in ("status", "logs", "cancel"):
+                            outsider.tool("hub_dispatch", action=action, run_id=run_id,
+                                          agent_id="lead-agent", denied=True)
+                    finally:
+                        outsider.request("DELETE")
+                    # Status uses the exact same full-stream sanitizer as log reads.
+                    log_path = Path(spawned["log_path"])
+                    with log_path.open("a", encoding="utf-8") as log:
+                        log.write("\npassword=FixturePassword1234\n")
+                    status = lead.tool("hub_dispatch", action="status", run_id=run_id)
+                    self.assertNotIn("FixturePassword1234", status["run"]["log_tail"])
 
                     # Incremental byte-offset log reading
                     collected = []

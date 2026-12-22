@@ -384,15 +384,8 @@ namespace OpenComputerUseDesktop
 
         private static LocalAgentOpResult RunClaudeCliAddHttp(LocalAgentDescriptor desc, string httpUrl, string localToken)
         {
-            if (string.IsNullOrEmpty(desc.CliPath) || !File.Exists(desc.CliPath))
-                return new LocalAgentOpResult { Ok = false, Message = "未找到 Claude Code CLI（claude）；不会直接修改 ~/.claude.json。" };
-            // Remove existing entry first so re-syncing after token rotation is idempotent.
-            InvokeCliCommand(desc.CliPath, new string[] { "mcp", "remove", "--scope", "user", ServerKey }, "claude mcp remove");
-            return InvokeCliCommand(desc.CliPath, new string[]
-            {
-                "mcp", "add", "--transport", "http", "--scope", "user", ServerKey, httpUrl,
-                "--header", "Authorization: Bearer " + localToken
-            }, "claude mcp add --transport http");
+            // Do not put bearer tokens in process arguments or remove an existing entry before a safe replacement.
+            return new LocalAgentOpResult { Ok = false, Message = I18n.T("local_agent.claude_http_manual") };
         }
 
         private static LocalAgentOpResult RunClaudeCliRemove(LocalAgentDescriptor desc)
@@ -400,6 +393,22 @@ namespace OpenComputerUseDesktop
             if (string.IsNullOrEmpty(desc.CliPath) || !File.Exists(desc.CliPath))
                 return new LocalAgentOpResult { Ok = false, Message = "未找到 Claude Code CLI（claude）；不会直接修改 ~/.claude.json。" };
             return InvokeCliCommand(desc.CliPath, new string[] { "mcp", "remove", "--scope", "user", ServerKey }, "claude mcp remove");
+        }
+
+        private static void RemoveInheritedCredentials(ProcessStartInfo info)
+        {
+            var keys = new List<string>();
+            foreach (string key in info.EnvironmentVariables.Keys)
+            {
+                string upper = key.ToUpperInvariant();
+                if (upper.EndsWith("_API_KEY") || upper.EndsWith("_API_TOKEN") ||
+                    upper == "ANTHROPIC_AUTH_TOKEN" || upper == "OPENAI_ACCESS_TOKEN" ||
+                    upper == "GEMINI_MCP_LOCAL_TOKEN" || upper == "GEMINI_MCP_TOKEN" || upper == "OCU_TOKEN" ||
+                    upper == "GOOGLE_APPLICATION_CREDENTIALS" ||
+                    upper == "AWS_SECRET_ACCESS_KEY" || upper == "AWS_ACCESS_KEY_ID" || upper == "AWS_SESSION_TOKEN")
+                    keys.Add(key);
+            }
+            foreach (string key in keys) info.EnvironmentVariables.Remove(key);
         }
 
         private static LocalAgentOpResult InvokeCliCommand(string exePath, string[] args, string label,
@@ -446,6 +455,7 @@ namespace OpenComputerUseDesktop
                     foreach (string key in new[] { "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR" })
                         psi.EnvironmentVariables.Remove(key);
                 }
+                RemoveInheritedCredentials(psi);
                 using (var proc = Process.Start(psi))
                 {
                     if (proc == null)
@@ -659,7 +669,7 @@ namespace OpenComputerUseDesktop
                 return new LocalAgentOpResult { Ok = false, Message = "本地作用域长期令牌不存在或已撤销，无法验证 HTTP 连接。" };
             try
             {
-                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"3.7.1\"}}}";
+                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"3.8.0\"}}}";
                 int code;
                 string sessionId;
                 string initResp = PostJsonRpc(url, initBody, bearerToken, null, out code, out sessionId);
@@ -744,6 +754,7 @@ namespace OpenComputerUseDesktop
                     StandardOutputEncoding = Encoding.UTF8,
                     StandardErrorEncoding = Encoding.UTF8
                 };
+                RemoveInheritedCredentials(psi);
                 proc = Process.Start(psi);
                 if (proc == null)
                     return new LocalAgentOpResult { Ok = false, Message = "无法启动命令：" + command };
@@ -755,7 +766,7 @@ namespace OpenComputerUseDesktop
                 };
                 proc.BeginErrorReadLine();
 
-                proc.StandardInput.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"3.7.1\"}}}");
+                proc.StandardInput.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"3.8.0\"}}}");
                 proc.StandardInput.Flush();
                 string initLine = ReadLineWithTimeout(proc.StandardOutput, 30000);
                 if (initLine == null || initLine.IndexOf("\"result\"", StringComparison.Ordinal) < 0)

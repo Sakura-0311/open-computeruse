@@ -483,6 +483,9 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                     public_url="https://gemini.example.com/mcp",
                     oauth_clients_path=root / "oauth-clients.json",
                 )
+                from open_computeruse.oauth import OAuthClient
+                for cid in ("client-gemini-a", "client-gemini-b"):
+                    app.oauth._clients[cid] = OAuthClient(cid, ("http://127.0.0.1:9999/cb",), "Fixture", issuer=app.oauth.endpoints.issuer)
                 tok_a = json.loads(app.oauth._issue_token_pair("client-gemini-a", MCP_SCOPE, "https://gemini.example.com/mcp", "fam-a").body)["access_token"]
                 tok_b = json.loads(app.oauth._issue_token_pair("client-gemini-b", MCP_SCOPE, "https://gemini.example.com/mcp", "fam-b").body)["access_token"]
 
@@ -538,13 +541,51 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                     res_a2 = call_hub_lock(http_client, hdr_a, sid_a2, 3)
                     self.assertTrue(res_a2["acquired"])
                     self.assertEqual(res_a2["holder_agent_id"], res_a1["holder_agent_id"])
-                    self.assertEqual(res_a2["holder_agent_id"], "anon:oauth:client-gemini-a")
+                    self.assertTrue(res_a2["holder_agent_id"].startswith("anon:oauth-family:"))
+                    self.assertNotIn("client-gemini-a",res_a2["holder_agent_id"])
 
                     # Different OAuth client must still be blocked with LOCK_HELD
                     sid_b = init_session(http_client, hdr_b)
                     res_b = call_hub_lock(http_client, hdr_b, sid_b, 4)
                     self.assertFalse(res_b["acquired"])
                     self.assertEqual(res_b["error_code"], "LOCK_HELD")
+
+                    # B uses A's exact bridge ID and known registered Agent name.
+                    # The server-derived OAuth grant owns that identity, not the header.
+                    hdr_a["X-Gemini-Bridge-Id"] = hdr_b["X-Gemini-Bridge-Id"] = "shared-attacker-bridge"
+                    def tool(headers, sid, req_id, name, **args):
+                        response = http_client.post("/mcp", headers={**headers,"Mcp-Session-Id":sid,
+                            "Content-Type":"application/json","Accept":"application/json, text/event-stream"},
+                            json={"jsonrpc":"2.0","id":req_id,"method":"tools/call",
+                                  "params":{"name":name,"arguments":args}})
+                        self.assertEqual(response.status_code,200)
+                        for line in response.text.splitlines():
+                            if line.startswith("data:"):
+                                payload=json.loads(line[5:].strip())
+                                if "result" in payload:
+                                    return payload["result"]
+                        return response.json()["result"]
+                    self.assertFalse(tool(hdr_a,sid_a1,61,"agent_register",action="register",agent_id="oauth-a").get("isError"))
+                    self.assertFalse(tool(hdr_b,sid_b,62,"agent_register",action="register",agent_id="oauth-b").get("isError"))
+                    self.assertFalse(tool(hdr_b,sid_b,63,"hub_mail",action="send",to_agent="oauth-a",
+                                          subject="fixture",body="private-fixture-text").get("isError"))
+                    # Same verified grant across reconnect can read its inbox.
+                    own=tool(hdr_a,sid_a2,64,"hub_mail",action="inbox",agent_id="oauth-a")
+                    self.assertIn("private-fixture-text",own["content"][0]["text"])
+                    for name,args in [
+                        ("agent_register",{"action":"heartbeat","agent_id":"oauth-a"}),
+                        ("agent_register",{"action":"unregister","agent_id":"oauth-a"}),
+                        ("agent_register",{"action":"register","agent_id":"oauth-a"}),
+                        ("hub_mail",{"action":"inbox","agent_id":"oauth-a"}),
+                        ("hub_lock",{"action":"release","resource":"foreground_input","agent_id":"oauth-a"}),
+                        ("hub_task",{"action":"create","title":"forgery","created_by":"oauth-a"}),
+                    ]:
+                        denied = tool(hdr_b,sid_b,65,name,**args)
+                        self.assertTrue(denied.get("isError"),(name,denied))
+                        self.assertNotIn("private-fixture-text",denied["content"][0]["text"])
+                    self.assertFalse(tool(hdr_a,sid_a2,66,"agent_register",action="unregister",agent_id="oauth-a").get("isError"))
+                    self.assertTrue(tool(hdr_b,sid_b,67,"agent_register",action="register",agent_id="oauth-a").get("isError"))
+                    self.assertFalse(tool(hdr_a,sid_a1,68,"agent_register",action="register",agent_id="oauth-a").get("isError"))
 
                     # Local stdio bridge must also be isolated and blocked with LOCK_HELD
                     sid_br = init_session(http_client, hdr_bridge)
@@ -607,6 +648,7 @@ class MultiAgentCoordinationTests(unittest.TestCase):
 
                 def worker_call(worker_idx: int) -> list[tuple[str, dict]]:
                     cli = worker_clients[worker_idx]
+                    cli.tool("agent_register",action="register",agent_id=f"worker-{worker_idx}")
                     worker_results: list[tuple[str, dict]] = []
                     for step in range(6):
                         idx = worker_idx * 6 + step

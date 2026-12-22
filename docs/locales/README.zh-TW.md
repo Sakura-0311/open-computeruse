@@ -1,11 +1,11 @@
-# Open Computer Use MCP (v3.7.1) — 繁體中文使用指南
+# Open Computer Use MCP (v3.8.0) — 繁體中文使用指南
 
 > 本壓縮檔預設介面語言為 **繁體中文 (`zh-TW`)**（由同目錄 `package-locale.json` 指定）。您亦可隨時在 `Open Computer Use.exe` 頂部語言下拉選單切換至其他語言，偏好會儲存在 `%LOCALAPPDATA%\OpenComputerUse\`。
 
 ## 1. 快速啟動（桌面控制台 + 遠端 HTTPS 模式）
 
 1. 將壓縮檔解壓縮至固定目錄。
-2. 以 PowerShell 執行 `install.ps1` 初始化 `.venv` 環境（或執行 `uv sync`）。
+2. 以 PowerShell 執行 `install.ps1` 初始化 `.venv` 環境（或執行 `uv sync --frozen --extra browser --extra ocr --extra capture` + `uv run --no-sync python -m playwright install chromium`）。
 3. 啟動 **`Open Computer Use.exe`**，選擇 **安全日常**（預設）或 **完全存取** 模式，點擊 **啟動 MCP**。
 4. 點擊 **複製位址** 取得 HTTPS MCP 網址並貼上至 Gemini MCP 設定。
 
@@ -29,7 +29,7 @@
 
 ## 3. 安全機制
 
-- 按下 `Esc` 可觸發系統級緊急停止；密碼框保護、刪除確認與視窗 Lease 綁定始終啟用。
+- 安全日常全域急停使用 `Ctrl+Alt+F11`，完全存取使用 `Esc`；前景操作時 `Esc` 可中止後續輸入，但不能取代安全日常全域急停。 密碼框保護、刪除確認與視窗 Lease 綁定始終啟用。
 - **完全存取模式** 需在非系統管理員權限與 Windows Console Host 下執行，檔案存取仍受 `data_roots` 限制。
 
 ## 4. 常見疑難排解

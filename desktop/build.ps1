@@ -13,6 +13,7 @@ $assemblyPaths = @(
     (Join-Path $framework 'System.Drawing.dll'),
     (Join-Path $framework 'System.Windows.Forms.dll'),
     (Join-Path $framework 'System.IO.Compression.FileSystem.dll'),
+    (Join-Path $framework 'System.IO.Compression.dll'),
     (Join-Path $framework 'System.Security.dll'),
     (Join-Path $framework 'System.Net.Http.dll'),
     (Join-Path $framework 'System.Web.Extensions.dll')
@@ -33,7 +34,8 @@ if (Test-Path -LiteralPath $localesDir) {
 $options = @(
     '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/langversion:5', '/codepage:65001', '/utf8output',
     "/out:$output", "/win32manifest:$manifest", "/win32icon:$icon",
-    "/resource:$view,OpenComputerUseDesktop.View.xaml", "/resource:$icon,OpenComputerUseDesktop.App.ico"
+    "/resource:$view,OpenComputerUseDesktop.View.xaml", "/resource:$icon,OpenComputerUseDesktop.App.ico",
+    "/resource:$(Join-Path $PSScriptRoot '../src/open_computeruse/update-worker.ps1'),OpenComputerUseDesktop.update-worker.ps1"
 ) + $localeResources
 & $csc @options @references @sources
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

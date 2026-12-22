@@ -267,25 +267,25 @@ public final class HubAdminClient: Sendable {
         try await requestJSON(method: "GET", path: "/_hub/admin/tunnel-extension/preflight")
     }
 
-    public func startTunnelExtension() async throws -> TunnelExtensionActionResponse {
-        try await requestJSON(method: "POST", path: "/_hub/admin/tunnel-extension/start")
+    public func startTunnelExtension(runtime: HubRuntimeDescriptor? = nil) async throws -> TunnelExtensionActionResponse {
+        try await requestJSON(method: "POST", path: "/_hub/admin/tunnel-extension/start", runtime: runtime)
     }
 
-    public func stopTunnelExtension(keepConfig: Bool = false) async throws -> TunnelExtensionActionResponse {
+    public func stopTunnelExtension(keepConfig: Bool = false, runtime: HubRuntimeDescriptor? = nil) async throws -> TunnelExtensionActionResponse {
         let suffix = keepConfig ? "?keep_config=1" : ""
-        return try await requestJSON(method: "POST", path: "/_hub/admin/tunnel-extension/stop\(suffix)")
+        return try await requestJSON(method: "POST", path: "/_hub/admin/tunnel-extension/stop\(suffix)", runtime: runtime)
     }
 
-    public func releaseAllLocks() async throws -> ReleaseLocksResponse {
-        try await requestJSON(method: "POST", path: "/_hub/admin/release-all-locks")
+    public func releaseAllLocks(runtime: HubRuntimeDescriptor? = nil) async throws -> ReleaseLocksResponse {
+        try await requestJSON(method: "POST", path: "/_hub/admin/release-all-locks", runtime: runtime)
     }
 
-    public func emergencyStop() async throws -> EmergencyStopResponse {
-        try await requestJSON(method: "POST", path: "/_hub/admin/emergency-stop")
+    public func emergencyStop(runtime: HubRuntimeDescriptor? = nil) async throws -> EmergencyStopResponse {
+        try await requestJSON(method: "POST", path: "/_hub/admin/emergency-stop", runtime: runtime)
     }
 
-    public func stopTunnelSyncOnShutdown(keepConfig: Bool = true, timeout: TimeInterval = 2.0) {
-        guard let runtime = readRuntimeDescriptor(),
+    public func stopTunnelSyncOnShutdown(keepConfig: Bool = true, timeout: TimeInterval = 2.0, runtime pinnedRuntime: HubRuntimeDescriptor? = nil) {
+        guard let runtime = pinnedRuntime ?? readRuntimeDescriptor(),
               let req = buildRequest(runtime: runtime, method: "POST", path: "/_hub/admin/tunnel-extension/stop\(keepConfig ? "?keep_config=1" : "")") else {
             return
         }
@@ -312,8 +312,8 @@ public final class HubAdminClient: Sendable {
         return request
     }
 
-    private func requestJSON<T: Decodable>(method: String, path: String) async throws -> T {
-        guard let runtime = readRuntimeDescriptor(),
+    private func requestJSON<T: Decodable>(method: String, path: String, runtime pinnedRuntime: HubRuntimeDescriptor? = nil) async throws -> T {
+        guard let runtime = pinnedRuntime ?? readRuntimeDescriptor(),
               let request = buildRequest(runtime: runtime, method: method, path: path) else {
             throw HubAdminError.runtimeNotFound
         }

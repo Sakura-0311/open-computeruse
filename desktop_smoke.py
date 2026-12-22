@@ -479,6 +479,9 @@ def verify_mcp_task_scope(client, state, controls, approved, sent):
         running = True
         verified = False
 
+        def authorization_context(self):
+            return {"origin": "https://allowed.example", "epoch": 0}
+
         def watchdog_mark(self):
             return 0
 
@@ -514,7 +517,7 @@ def verify_mcp_task_scope(client, state, controls, approved, sent):
         def type_label(self, label, text, binding=None):
             return {"filled": True}
 
-        def scroll(self, delta_y):
+        def scroll(self, delta_y, **kwargs):
             return {"scrolled": delta_y}
 
         def download(self, url, *, check=None):

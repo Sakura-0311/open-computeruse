@@ -11,6 +11,11 @@ permissions:
   contents: write
   id-token: write
 
+# Publication of a tag must never race a second run of the same workflow.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-windows-and-wheel:
     runs-on: windows-latest
@@ -34,6 +39,21 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.13"
+
+      - name: Set up Node 22 for the DSH Host and extension tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run extension and optional DSH Host tests
+        shell: pwsh
+        run: |
+          node --test tests/test_tab_worker.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm --prefix dsh_host test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -NonInteractive -File .\dsh_host\test\installer.test.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Validate version and release commit
         shell: pwsh
@@ -141,15 +161,19 @@ jobs:
         run: |
           uv sync --frozen
           uv run --with pytest --with pyyaml python -m pytest \
-            tests/test_cross_platform_compat.py tests/test_macos_backend.py \
+            tests/test_cross_platform_compat.py tests/test_macos_backend.py tests/test_macos_shell_lifecycle.py \
             tests/test_multi_agent_coordination.py tests/test_phase_b_tasks_dispatch.py \
-            tests/test_tailscale_funnel_extension.py tests/test_oauth.py -v
+            tests/test_tailscale_funnel_extension.py tests/test_oauth.py tests/test_macos_packaging.py -v
           uv run python -m open_computeruse --mac-doctor
           swift test --package-path macos/GeminiMCPApp
 
-      - name: Build, Ad-hoc sign, and package Open-Computer-Use-macOS-Beta.zip
+      - name: Build and ad-hoc sign universal arm64+x86_64 macOS Beta launcher
         run: |
           bash macos/build_app.sh --version "${{ steps.meta.outputs.version }}" --output-dir dist
+
+      - name: Verify both launcher architectures in macOS archive
+        run: |
+          bash macos/verify_universal.sh --archive "dist/Open-Computer-Use-v${{ steps.meta.outputs.version }}-macOS-Beta.zip" "${{ steps.meta.outputs.version }}"
 
       - name: Upload macOS release artifact
         uses: actions/upload-artifact@v4
@@ -157,11 +181,15 @@ jobs:
           name: release-dist-macos
           path: dist/*.zip
 
-  publish-github-release:
+  freeze-release-assets:
     if: github.ref_type == 'tag'
     needs: [build-windows-and-wheel, build-macos]
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout immutable release source
+        uses: actions/checkout@v4
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
@@ -178,6 +206,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export LC_ALL=C
           cd dist
           version="${{ needs.build-windows-and-wheel.outputs.version }}"
           for loc in zh-CN zh-TW en-US ja-JP ko-KR fr-FR de-DE it-IT ru-RU; do
@@ -201,47 +230,91 @@ jobs:
           test "$(wc -l < SHA256SUMS.txt)" -eq 13
           cp SHA256SUMS.txt SHA256SUMS
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Verify complete local frozen release contract
+        run: python3 scripts/verify_frozen_release.py --version "${{ needs.build-windows-and-wheel.outputs.version }}" --dist dist --validate-local-release
+
+      - name: Freeze exact release assets before publication
+        uses: actions/upload-artifact@v4
         with:
-          files: |
-            dist/*.zip
-            dist/*.zip.sha256
-            dist/*.whl
-            dist/*.tar.gz
-            dist/SHA256SUMS.txt
-            dist/SHA256SUMS
-          fail_on_unmatched_files: true
-          generate_release_notes: true
-          draft: false
-          prerelease: false
-          make_latest: true
-          body: |
-            ## What's new in v3.7.1
+          name: release-frozen
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: false
 
-            - **Full Access in Chrome and Edge.** Enable the real-tab profile and specify trusted HTTPS origins. Matching read permissions can be reused. Each exposed webpage button click requires separate confirmation.
-            - **Independent plugin controls in nine languages.** Environment setup prepares Native Host and automatically launches the bundled offline installation guide in the selected Chrome/Edge when needed. Stable Windows Chrome/Edge block direct command-line opening of their internal extension manager; copy the displayed manager address into the browser address bar, turn on Developer mode, load the bundled unpacked folder, and refresh the console. The console distinguishes installation records from live bridge status. Manual installation confirmation and per-site consent are required (no verified store listing). Plugin access and Full Access default off; high-risk clicks require individual local approval or are denied. Turning the master switch off revokes active leases.
-            - **Native Host recovery.** The extension reconnects after an interruption. Refreshing the same site invalidates stale references. Closing the tab revokes access and requires a new binding.
-            - **Experimental EgoLite option (Windows, off by default).** Explicit risk acknowledgement required; local agents may invoke raw vendor CDP outside OCU, which OCU cannot govern. A guarded fixed offline synthetic test-page read and same-Space cleanup passed against the real Windows vendor runtime. Ordinary web navigation, external-site reads and writes remain unsupported; this is not a general browser backend. No automatic browser installation or profile import.
-            - **Native custom domain mode.** Configure an existing HTTPS endpoint in the console. Separate indicators show local service, tunnel and endpoint status. Diagnostics distinguish DNS, certificate, proxy, timeout and backend failures.
+  publish-github-release:
+    if: github.ref_type == 'tag'
+    needs: [build-windows-and-wheel, build-macos, freeze-release-assets]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build-windows-and-wheel.outputs.version }}
+    steps:
+      - name: Checkout immutable release source
+        uses: actions/checkout@v4
+      - name: Download original frozen release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-frozen
+          path: dist
 
-            Windows tests used temporary Chrome and Edge profiles and local test pages. Custom domain checks used a local TLS reverse proxy. Live Cloudflare and Gemini were outside this test. macOS remains in beta.
+      - name: Check existing release without mutation
+        id: freeze
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_frozen_release.py --version "$VERSION" --dist dist --validate-local-release
+          git fetch --no-tags origin "refs/tags/$GITHUB_REF_NAME"
+          [[ "$(git rev-parse FETCH_HEAD^{commit})" == "$(git rev-parse HEAD)" ]]
+          # List all releases (including authenticated drafts) and require exactly one matching tag.
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" |
+            jq --arg tag "$GITHUB_REF_NAME" '[.[][] | select(.tag_name == $tag)]' > "$RUNNER_TEMP/releases.json"
+          count="$(jq length "$RUNNER_TEMP/releases.json")"
+          if [[ "$count" == 0 ]]; then
+            echo "existing=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$count" == 1 ]]; then
+            jq '.[0]' "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/existing-release.json"
+            python3 scripts/verify_frozen_release.py --version "$VERSION" --dist dist --github-release "$RUNNER_TEMP/existing-release.json" --allow-partial --source-run-id "$GITHUB_RUN_ID"
+            echo "existing=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Multiple releases for the same tag; no changes made." >&2
+            exit 1
+          fi
 
-            ## 本版更新（v3.7.1）
+      - name: Create draft only (no assets)
+        if: steps.freeze.outputs.existing == 'false'
+        shell: bash
+        env:
+          RELEASE_BODY: |
+            ## What's new in v3.8.0
 
-            - **完全访问模式支持 Chrome 和 Edge 插件。** 显式开启真实标签页配置并填写可信 HTTPS 站点。匹配的读取授权可以复用，网页按钮点击逐次确认。
-            - **九语言插件独立权限。** 首次环境配置自动准备 Native Host，缺少安装时在所选 Chrome/Edge 自动打开本地安装指引。Windows 稳定版浏览器拒绝由启动参数直接打开内部扩展管理页，用户复制指引中的地址粘贴到地址栏，再开启开发者模式、加载已解压扩展、返回控制台刷新检测。安装记录不等于实时桥接；仍需用户确认安装（未验证商店发布）和逐站点授权。插件及完全访问默认关闭，高风险点击逐次本地确认或拒绝，关闭总开关立即撤销旧租约。
-            - **Native Host 掉线自动重连。** 同源刷新后旧引用失效。关页撤销授权，新标签页需重新绑定。
-            - **EgoLite 实验选项（Windows，默认关）。** 启用须明确风险确认：本机 Agent 可绕过 OCU 直调厂商原始 CDP，OCU 无法约束外部调用。已通过真实 Windows 厂商运行时的固定离线合成测试页读取及同一 Space 清理凭证验收；仍不支持普通网页导航、外部站点读取或写入，不是通用浏览器后端。不自动安装浏览器、不迁移用户数据。
-            - **原生自有域名模式。** 控制台可配置已有 HTTPS 入口，分别显示本机服务、隧道和入口验证状态，区分 DNS、证书、代理、超时和后端无响应五类故障。
+            - **A compact Sidekick capsule (Windows).** A 478 × 42 DIP dark, draggable top-of-screen capsule brings the current planning model, live status, voice waveform, streaming captions, progress, pause/stop and expandable details/history together. Ordinary idle, input, captions and window selection are capture-visible; credential editing, task execution, Guide and approval surfaces remain protected. Unexpected protection failure hides the capsule or keeps it protected, clears sensitive content and cancels work. Eligible one-time lower-risk approvals can appear inline, while high-risk L3 and reusable approvals retain the formal confirmation dialog.
+            - **Connect your planning model once.** Keyless local Agent pairing is the default route; API-key/custom endpoint routes are explicit alternatives. The new experimental native Codex option is off by default and requires risk confirmation; it uses the pinned Windows x64 Codex 0.163.0 CLI and its existing ChatGPT login (no API key). Codex itself may have tools or MCP servers outside OCU control; only actions executed by OCU are covered by its unchanged authorization gates. The experimental Codex route is text-only; voice uses a separately authorized ASR route or an optional installed local speech model. An optional dsh-Sidekick (DSH Host) plugin, also off by default, is included in the Windows ZIPs for the exact DSH versions 0.1.7-alpha.1 and 0.3.0-rc.3 (the latter verified against synthetic Desktop Host contracts and one live authenticated arithmetic reply (42); full task integration and voice remain unverified for both): use its current model and local SenseVoice without copying provider credentials; it requires explicit installation and enabling in DSH and OCU. Model/provider/effort or Host identity changes require reconnecting. Default/locked routes and DPAPI settings are retained; route changes cancel active tasks.
+            - **Cleaner console, nine settings pages.** Find Connection, Sidekick, Browser Extension, Isolated Browser, Authorization and Tokens, Remote Access, Local Agents, Advanced, and About in the Settings menu beside the language selector. The home screen keeps the essentials and one-release legacy shortcuts; existing settings and permission defaults are unchanged. Persistent local Sidekick trust is opt-in and revocable: ordinary foreground actions in verified selected windows can proceed without repeated approval; sensitive contexts and high-risk actions still require confirmation. Remote permission rules are unchanged.
 
-            Windows 使用 Chrome 和 Edge 临时配置及本地测试页验收。自有域名通过本机 TLS 反向代理验证，未实测外网 Cloudflare 与 Gemini 端到端链路。macOS 仍为 Beta。
+            - **Remember only the approvals you choose.** Scoped approvals have a direct management page, explicit source, target scope, duration and instant revocation. The optional high-risk exception is off by default, limited to exact verified, no-argument GUI application launches by the authenticated local client; a formal risk confirmation and current client generation are required. Arbitrary commands, remote high-risk operations and destructive/unknown actions remain individually confirmed. Remote access remains off by default; the user may explicitly choose 7 days, 30 days or permanent access with risk confirmation, persisted locally and revocable immediately.
+            - **More reliable stops and confirmations.** Guide confirmation is required for each candidate when enabled; if guidance cannot be shown, no action is dispatched. Stop states distinguish pending, unknown and confirmed retirement. The macOS Beta zsh backend has synthetic cancellation, timeout and bounded-output coverage only. Native per-command L3 confirmation is not implemented on macOS, so normal MCP Shell execution is unavailable there. POSIX process groups are not Windows Job isolation.
+
+            **Upgrade if you use Sidekick or configure OCU often.** Earlier Windows single-monitor 125% DPI tests covered placement and historical capture exclusion; the current capture-visible idle transition has dedicated fixture coverage. Controlled loopback model routing and nine-language responsive menu navigation were verified. The final Windows product API fixture performed a real click on a synthetic target with the physical pointer unchanged and confirmed stop; full capsule end-to-end interaction was blocked by computer-use permission. Experimental native Codex passed synthetic protocol and process-revocation tests; logged-in real model planning remains to be verified. The DSH Host bridge and OCU connector passed synthetic Host and local transport tests. Installation and protected discovery-file creation were verified on the actual 0.3.0-rc.3 desktop Host; a real authenticated arithmetic reply (42) on 0.3.0-rc.3 was verified; full Sidekick task integration, voice, and actual alpha.1 Host loading remain unverified. Offline Whisper ran on a synthetic WAV, but the strict speech-recognition/voice-to-task acceptance did not pass; native captions, actual microphone, physical mixed-DPI dual monitors and real human takeover remain unverified. macOS remains Beta with a required dual-architecture launcher build (arm64 and x86_64); the physical Mac/TCC acceptance remains pending. The console and Sidekick features are Windows changes. The existing experimental EgoLite option remains off by default and is not a general browser backend; stable Chrome/Edge still require guided manual extension installation and user consent.
+
+            ## 本版更新（v3.8.0）
+
+            - **伴行小胶囊框（Windows）。** 更小更清晰的 478 × 42 DIP 顶部深色可拖动椭圆框融合规划模型、状态点、语音波形、流式字幕、步数、暂停／停止及展开详情历史。待命、输入、普通字幕及窗口选择可截图；凭据编辑、任务执行、Guide 与审批仍受截图保护。保护异常时隐藏或保持保护、清空敏感内容并停止任务。符合条件的低风险单次批准可在框内确认；高风险 L3 与可复用授权仍走正式确认窗。
+            - **规划连接一次即可。** 默认使用无需 API Key 的本地 Agent 配对，API Key／自定义端点为主动选择的备选。新增实验性 Codex 原生直连，默认关闭，明确风险确认才开启；仅支持固定的 Windows x64 Codex 0.163.0 CLI，复用已登录 ChatGPT 账号。Codex 自有工具或 MCP 可能在 OCU 授权门之外运行；OCU 实际执行的操作仍全走原授权门。实验性 Codex 路线只接收文本；语音可选已授权的 ASR 或已安装的本地转写模型。Windows 语言包还附带默认关闭的 dsh-Sidekick（DSH Host）可选插件，仅适配两个精确版本 0.1.7-alpha.1 与 0.3.0-rc.3（后者已按 Desktop Host 厂商包接口完成合成兼容检查并验证真实登录模型返回算术答案 42，两个版本的完整任务联调与语音仍待验），复用其当前模型与本机 SenseVoice，不复制供应商凭据；须在 DSH 与 OCU 明确安装／启用。Host 身份、模型、供应商或推理参数变化后须重连。保留默认／锁定路线与 DPAPI，路线变化取消当前任务。
+            - **控制台清爽重构，九个独立设置页。** 语言选择旁的设置菜单含连接、伴行模式、浏览器插件、隔离浏览器、授权与令牌、远程访问、本地 Agent、高级设置、关于。主界面只保留主要控制和一版旧入口跳转，不改原有配置或授权默认值。本机伴行信任须主动开启，保留至撤销；经验证选定窗口的普通前台操作不必反复申请，敏感场景及高风险仍须确认，不改变远程权限规则。
+
+            - **长期授权由你选择。** 按范围授权提供独立管理入口，清楚标明来源、范围和期限，并可即时撤销。高风险的可选长期授权默认关闭，仅限已认证本机客户端启动经精确指纹验证、无参数的已安装图形应用，须正式风险确认且绑定当前客户端代次；任意命令、远程高风险、破坏性或未知操作仍逐次确认。远程总开关默认关闭，用户可风险确认后选择7天、30天或永久，本地持久化并可即时撤销。
+            - **停止与引导反馈更可靠。** 开启 Guide 确认后，每个候选动作都须确认，引导无法显示则不执行；停止明确区分等待、未知与已退役。macOS Beta zsh 后端仅有取消、超时及有界输出的合成验证；尚未实现 macOS 原生逐次 L3 确认，正常 MCP Shell 执行在 macOS 上不可用。POSIX 进程组不等同 Windows Job 隔离。
+
+            **如果经常使用伴行或配置控制台，推荐更新。** 早期 Windows 单屏 125% DPI 实测涵盖位置与旧版截图保护；现行待命可截图切换有专门夹具覆盖。受控本地接口规划及九语言响应式菜单已验证；最终 Windows 产品 API 对合成目标完成一次真实点击、实体鼠标不动、停止已确认；完整胶囊端到端交互被电脑操控权限阻挡。实验性 Codex 通过模拟协议与进程撤销测试，真实账号模型规划仍待验证。DSH Host 插件和 OCU 客户端已通过合成 Host 与本机连接测试；0.3.0-rc.3 桌面版已验证实际安装及本机受保护发现文件生成，0.3.0-rc.3 已验证真实登录模型返回算术答案 42；完整伴行任务联调、语音及 alpha.1 真机加载仍待验证。离线 Whisper 真实运行了合成 WAV，但严格语音识别及语音到任务未通过验收；原生字幕、真人麦克风、混合 DPI 双屏、真人手抢占尚待验证。macOS 仍为 Beta，归档启动器必须验证 arm64 与 x86_64 两个架构，实体 Mac/TCC 验收仍待完成；本版控制台与伴行功能以 Windows 为主。已有 EgoLite 仍是默认关闭的实验探针，不是通用浏览器后端；稳定版 Chrome/Edge 仍需安装引导及用户亲自确认授权。
 
             ---
 
-            **Verification scope:** the complete Windows suite (including standard-user native shell and private pinned P1 rollback) was verified locally. Hosted Windows CI runs the reproducible subset, and macOS CI runs its platform tests and Swift build.
+            **Verification scope:** release requires the complete Windows suite locally (including standard-user native shell and private pinned P1 rollback) on the final candidate. Hosted Windows CI runs the reproducible subset; macOS CI runs its platform tests, Swift build and dual-architecture verification. Cloud Linux differential/compile checks are not Windows/macOS runtime acceptance.
 
-            **验收范围：** Windows 本机完整回归（含普通用户原生 Shell 和本地 P1 回滚基线）；云端 Windows 运行可复现子集，macOS 运行平台测试及 Swift 构建。
+            **验收范围：** 正式发版须在最终候选上通过 Windows 本机完整回归（含普通用户原生 Shell 和本地 P1 回滚基线）；云端 Windows 运行可复现子集，macOS 运行平台测试、Swift 构建和双架构验证。Linux 云端差分及交叉编译不等于 Windows/macOS 真机通过。
 
             ### Multi-Language Windows Packages (9 Locales)
 
@@ -270,18 +343,54 @@ jobs:
             - PyPI: `pip install open-computeruse` or `uvx --from open-computeruse open-computeruse --stdio`
             - All checksums (`.zip`, `.whl`, `.tar.gz`) are verified in [`SHA256SUMS.txt`](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/SHA256SUMS.txt).
 
+        run: |
+          set -euo pipefail
+          manifest_digest="$(sha256sum dist/SHA256SUMS.txt | cut -d ' ' -f1)"
+          printf '%s\n\n<!-- OCU-FROZEN-RUN:%s:%s -->\n' "$RELEASE_BODY" "$GITHUB_RUN_ID" "$manifest_digest" > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$GITHUB_REF_NAME" --generate-notes --notes-file "$RUNNER_TEMP/release-notes.md"
+
+      - name: Upload only missing frozen assets, verify, then publish draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" |
+            jq --arg tag "$GITHUB_REF_NAME" '[.[][] | select(.tag_name == $tag)] | if length == 1 then .[0] else error("Ambiguous release") end' > "$RUNNER_TEMP/current-release.json"
+          release_id="$(jq -er '.id | select(type == "number")' "$RUNNER_TEMP/current-release.json")"
+          git fetch --no-tags origin "refs/tags/$GITHUB_REF_NAME"
+          [[ "$(git rev-parse FETCH_HEAD^{commit})" == "$(git rev-parse HEAD)" ]]
+          python3 scripts/verify_frozen_release.py --version "$VERSION" --dist dist --github-release "$RUNNER_TEMP/current-release.json" --allow-partial --source-run-id "$GITHUB_RUN_ID" > "$RUNNER_TEMP/missing.json"
+          jq -r '.[]' "$RUNNER_TEMP/missing.json" > "$RUNNER_TEMP/missing.txt"
+          while IFS= read -r asset; do
+            # No --clobber: a conflicting rename/upload is always a hard failure.
+            gh release upload "$GITHUB_REF_NAME" "dist/$asset" --repo "$GITHUB_REPOSITORY"
+          done < "$RUNNER_TEMP/missing.txt"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/$release_id" > "$RUNNER_TEMP/verified-release.json"
+          python3 scripts/verify_frozen_release.py --version "$VERSION" --dist dist --github-release "$RUNNER_TEMP/verified-release.json" --source-run-id "$GITHUB_RUN_ID"
+          if [[ "$(jq -r '.draft' "$RUNNER_TEMP/verified-release.json")" == true ]]; then
+            # Tag identity must remain unchanged since the checked build.
+            git fetch --no-tags origin "refs/tags/$GITHUB_REF_NAME"
+            [[ "$(git rev-parse FETCH_HEAD^{commit})" == "$(git rev-parse HEAD)" ]]
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/$release_id" -F draft=false -f make_latest=true > "$RUNNER_TEMP/published-release.json"
+          else
+            cp "$RUNNER_TEMP/verified-release.json" "$RUNNER_TEMP/published-release.json"
+          fi
+          python3 scripts/verify_frozen_release.py --version "$VERSION" --dist dist --github-release "$RUNNER_TEMP/published-release.json" --require-published
+          echo "GitHub release is public; all 26 frozen assets match." >> "$GITHUB_STEP_SUMMARY"
+
   publish-pypi:
-    needs: [publish-github-release]
+    needs: [publish-github-release, build-windows-and-wheel]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
       id-token: write
       contents: read
     steps:
+      - name: Checkout immutable release source
+        uses: actions/checkout@v4
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
-          name: release-dist
+          name: release-frozen
           path: release-dist
 
       - name: Keep only Python distributions
@@ -290,12 +399,34 @@ jobs:
           find release-dist -maxdepth 1 -type f \( -name '*.whl' -o -name '*.tar.gz' \) -exec cp {} dist/ \;
           ls -l dist
 
+      - name: Check PyPI version before publication
+        id: frozen-pypi
+        shell: bash
+        run: |
+          set -euo pipefail
+          status="$(python3 scripts/verify_frozen_release.py --version '${{ needs.build-windows-and-wheel.outputs.version }}' --dist dist --pypi-stage-missing pypi-upload)"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
       - name: Publish to PyPI (OIDC Trusted Publishing)
+        if: steps.frozen-pypi.outputs.status == 'absent' || steps.frozen-pypi.outputs.status == 'partial'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          packages-dir: dist
-          # A re-run of the same tag must not fail because 3.0.1 is already up.
-          skip-existing: true
+          packages-dir: pypi-upload
+          skip-existing: false
+
+      - name: Verify published PyPI bytes match release
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            status="$(python3 scripts/verify_frozen_release.py --version '${{ needs.build-windows-and-wheel.outputs.version }}' --dist dist)"
+            if [[ "$status" == identical ]]; then
+              echo "PyPI version is public; both frozen distributions match." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 6
+          done
+          exit 1
 
   publish-mcp-registry:
     needs: [publish-github-release, publish-pypi]
@@ -309,13 +440,25 @@ jobs:
 
       - name: Install mcp-publisher CLI
         run: |
-          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" -o mcp-publisher.tar.gz
+          set -euo pipefail
+          # Published digest: https://github.com/modelcontextprotocol/registry/releases/tag/v1.8.41
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.41/mcp-publisher_linux_amd64.tar.gz" -o mcp-publisher.tar.gz
+          echo "19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821  mcp-publisher.tar.gz" | sha256sum --check --strict
           tar -xzf mcp-publisher.tar.gz mcp-publisher
           chmod +x mcp-publisher
           sudo mv mcp-publisher /usr/local/bin/mcp-publisher
 
       - name: Validate and publish server.json to Official MCP Registry
         run: |
+          set -euo pipefail
+          python3 scripts/verify_registry_release.py --manifest server.json --version "${GITHUB_REF_NAME#v}" --manifest-only
           mcp-publisher validate server.json
           mcp-publisher login github-oidc
           mcp-publisher publish
+          echo "MCP Registry publisher reported success." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Independently verify published MCP Registry version
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_registry_release.py --manifest server.json --version "${GITHUB_REF_NAME#v}"
+          echo "MCP Registry service and package versions independently verified." >> "$GITHUB_STEP_SUMMARY"

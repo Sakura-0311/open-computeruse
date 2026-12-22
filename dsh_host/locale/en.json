@@ -1,0 +1,22 @@
+{
+  "meta": {
+    "title": "dsh-Sidekick",
+    "description": "Optional local installer; first check existing installation. Run install-ocu.ps1 locally; no model or remote can install it."
+  },
+  "install": {
+    "title": "Install Open Computer Use",
+    "download": "Download official Sakura-0311/open-computeruse v3.8.0 ({asset})? It is free to download; provider/OS costs are separate. Destination: {target}. Until the release is published it cannot be downloaded. No existing install or permissions are changed. You can cancel now or after verification; the synchronous download has no cancel button.",
+    "launch": "Checksums and version verified. Open the official OCU console from {target}? Its normal first-time environment setup remains in OCU. No automatic elevation/full access.",
+    "already_installed": "Open Computer Use is already installed or the target exists. Nothing was changed.",
+    "launched": "The verified official console was launched.",
+    "not_published": "Release not published or the asset is unavailable.",
+    "network_error": "Download/launch failed. Nothing else was installed automatically.",
+    "unsafe_path": "Unsafe path or redirect refused.",
+    "unsafe_redirect": "Unsafe path or redirect refused.",
+    "invalid_locale": "Unsafe path or redirect refused.",
+    "size_limit": "Size limit exceeded.",
+    "checksum_invalid": "Checksum mismatch or invalid checksum file.",
+    "unsafe_zip": "Unsafe archive refused.",
+    "version_invalid": "The executable version is not 3.8.0."
+  }
+}

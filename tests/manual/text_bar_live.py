@@ -24,7 +24,12 @@ from desktop_smoke import Client
 from open_computeruse.core import Controls
 from open_computeruse.server import create_app
 from open_computeruse.state import LocalState
-from open_computeruse.windows import enable_per_monitor_dpi
+from open_computeruse.windows import enable_per_monitor_dpi, _eligible_window
+from open_computeruse.target_identity import PinnedTarget
+
+
+def pin_fixture(hwnd):
+    return PinnedTarget.wire_from_window(_eligible_window(hwnd))
 
 
 def until(predicate, timeout=8):
@@ -101,7 +106,7 @@ def hub(folder, runtime=None, interactive=False):
 def run(folder, hwnd, call, controls):
     def observe():
         task = secrets.token_hex(16)
-        result = call("observe", task, hwnd=hwnd, pixels=True)
+        result = call("observe_pinned", task, hwnd=hwnd, pixels=True, target_identity=pin_fixture(hwnd))
         assert result["state"] == "planning", result
         view = result["view"]
         assert view["jpeg"]

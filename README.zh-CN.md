@@ -23,9 +23,13 @@ Python 包已改为 `open_computeruse`。旧名 `gemini_computer_use` 会转发�
 
 Windows v3.4.0 的[本地 Agent 连接](docs/local-agents-v3.4.0.md)新增 15 个可写目标；Qoder 国内版已核实使用 `~/.qoder-cn/settings.json` 并移除实验性标注。
 
-Windows v3.7.1 新增[完全访问模式下的 Chrome 和 Edge 插件、三项前置诊断与自动重连](docs/browser-tabs-v3.7.1.md)，并支持[原生自有域名模式](docs/custom-domain-v3.7.1-validation.md)。
+Windows v3.8.0 重做伴行胶囊框、支持共享规划模型连接及默认／锁定优先级，并将控制台详细设置归入九个独立菜单页。[3.8.0 Windows 指南](docs/sidekick-v3.8.0.md)。原 3.7.1 浏览器及自有域名功能仍保留。
 
 控制台插件及插件完全访问默认关闭；环境配置自动准备 Native Host，缺少安装时在所选浏览器打开本地安装指引。Windows 稳定版 Chrome/Edge 不接受通过启动参数直接打开内部扩展管理页，用户复制指引中的地址至浏览器地址栏、加载已解压扩展并刷新检测，仍须确认安装及逐站点授权。可选的 [EgoLite 实验探针](docs/egolite-optional-v3.7.1.md) 默认关闭，Windows 固定合成测试页的读取与清理已真机验收，不属于通用浏览器后端。
+
+**Shell 并不是操作系统沙箱。** 每条命令必须经过正式单次风险确认，明确非隔离系统身份、可能访问同用户数据和网络、可能继承管理员权限；data_roots 只约束文件工具。没有明确确认就不会执行。
+
+浏览器输入绑定来源：固定节点点击、有限文本框输入，隔离浏览器支持固定文档滚动。原始按键及 CDP 原始滚动不可用；有跨源 iframe 的页面在逐来源批准后仅可读取。固定 DOM 事件是合成事件；网站必须使用可信键鼠输入时，请切换真人接管。跨源下载重定向直接拒绝；不提供模型任意 JavaScript 执行。
 
 ## 📦 下载 / Downloads
 
@@ -33,17 +37,19 @@ Windows v3.7.1 新增[完全访问模式下的 Chrome 和 Edge 插件、三项�
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
-| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
-| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
-| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-win64.zip) | — |
-| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.7.1/Open-Computer-Use-v3.7.1-macOS-Beta.zip) | — |
+| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
+| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
+| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
+| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-win64.zip) | — |
+| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v3.8.0/Open-Computer-Use-v3.8.0-macOS-Beta.zip) | — |
+
+**macOS Beta 架构：** macOS ZIP 必须包含同时具备 Apple Silicon（arm64）和 Intel（x86_64）两个 Mach-O 架构的通用 Swift 启动器，目标系统为 macOS 13.0 及以上。任一架构无法用 SDK 交叉构建时，发版打包将失败，不以通用包名称发布单架构文件。Python 后端通过 uv 按本机架构安装；架构及构建校验不等于两种架构均完成实体 Mac 真机验收，也不代表所有功能在两种架构完全一致。
 
 - **最新版本 / Latest Release**：<https://github.com/Sakura-0311/open-computeruse/releases/latest>
 - **PyPI / `--stdio` CLI**：`pip install open-computeruse` → `open-computeruse --stdio`
@@ -83,7 +89,7 @@ uvx --from open-computeruse open-computeruse --stdio
    - **无域名模式**：先装 Tailscale 并登录，然后在控制台设置里开启无域名（Funnel）模式，控制台会给出公网 URL。这是最适合普通用户的路线。
    - **自备 VPS 反代**：按本文「公网反向代理配置」一节部署，需要用户自己的域名和服务器。
    - 没有公网入口时控制台的「启动 MCP」按钮是灰的，这是正常状态，不是故障。
-6. **连接客户端**：把公网 URL（形如 `https://<host>/mcp`）填进 Gemini 的自定义应用。授权时控制台会弹窗显示 **6 位一次性验证码**（5 分钟有效）：请让用户本人读出并输入，Agent 不要猜、不要复用旧码；每点一次「下一步」旧码立即作废，只用最新一轮的码。
+6. **连接客户端**：将公网 URL（形如 `https://<host>/mcp`）填入 Gemini 自定义应用。授权时本机控制台显示具体请求；请用户核对后点击“批准并显示验证码”，再亲自填入验证码（请求有效期 5 分钟）。重复点击不会覆盖待确认请求，须先批准、拒绝或等待过期。Agent 不得猜测或重复使用验证码。
 7. **装浏览器插件**（要操作用户真实 Chrome/Edge 标签页时）：按本文顶部「浏览器插件别漏装」的步骤加载包内 `extension\` 文件夹。这一步要在浏览器界面里点，Agent 应把步骤发给用户操作，不要试图改注册表绕过。
 8. **验收**：本地 `http://127.0.0.1:8001/mcp` 未授权请求返回 `401` 说明服务在跑；`http://127.0.0.1:8001/_hub/admin/status` 能返回状态 JSON；最后让客户端实际调一次截图类工具，拿到真实桌面状态才算装完。
 
@@ -131,6 +137,7 @@ uvx --from open-computeruse open-computeruse --stdio
 先调用 `begin_desktop_session`，再把任务令牌传给 `select_window`、`shell_run` 或 `filesystem`。窗口租约依附 15 分钟任务，显示布局或 DPI 变化后重新选择。可选择当前用户的常规非提权主窗口，服务控制台和确认弹窗、锁屏、安全桌面、凭据面和提权窗口受保护。隔离浏览器支持配置 HTTPS 允许域和上游代理。通过 `get_status` 的 `effective_capabilities` 查看实际范围，结束任务调用 `end_desktop_session`。
 
 - `shell_run` 接受 `engine`（`powershell` 或 `cmd`）、`command`、可选 `cwd` 和 `timeout_s`。默认工作目录为第一个数据根，未配置时使用当前用户主目录。整台独立实例同时执行一条 Shell 命令，Job 默认提交内存限额 1024 MiB、最多 16 个进程、30 秒超时，单次硬上限 180 秒。stdout 和 stderr 并发排空，各保留 128 KiB，并返回退出码、毫秒耗时和截断标志。急停、任务结束、取消、超时和服务退出会终止整棵进程树，根进程提前退出也会清理后代。动作已派发且结果无法确认时，先核对结果再重试。
+  macOS Beta 的 `zsh` 后端仅通过合成验证。macOS 尚未实现必需的逐次原生 L3 本机确认，因此本版无法通过正常的 macOS MCP 路径批准或执行 Shell 命令，不应视为用户可用的 Shell 功能。后端实现沿用任务授权、超时限制及每路 128 KiB 输出上限。急停和撤销会终止已登记的 POSIX 进程组；若无法确认清理，OCU 将报告结果未知，并禁止继续执行 Shell 直到重启。POSIX 进程组不同于 Windows Job Object，不能确保主动脱离进程组的进程受到约束，也不具有 Windows Job 的进程数及内存限额。
 - Shell 继承当前非提权 Windows 令牌。普通用户和使用 UAC 筛选令牌的管理员账户均可启动。提权、UIAccess 和高完整性令牌会被拒绝；已按「管理员（提权）会话下启动完全访问」开启 `GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS=1` 的机器除外，此时 Shell 继承提权令牌。规则拦截显式格式化、原始磁盘、关机重启、提权和控制面路径。间接脚本仍具有同用户读写能力，因此磁盘控制面存在已接受的残留风险。实例凭据仅在内存持有。审计和传输追踪仅记录操作元数据，命令、输出和文件内容由经过认证的 MCP 响应交付。
 - `filesystem` 接受 `operation`、绝对 `path`，写入时提供 `text`，移动时提供绝对 `destination`。只有本机配置的 `data_roots` 内可以访问。支持列表、读取、创建或覆盖文本、创建目录、同卷移动和删除。删除文件或空目录须逐次本机确认。文本最多 256 KiB，二进制读取只返回元数据和 SHA-256 摘要。大二进制摘要覆盖前 256 KiB，并标记摘要范围。写入使用同目录暂存文件，落盘并关闭后复核目标身份，再通过同卷原子替换提交。支持 NTFS、exFAT 和 FAT32。可移动本地卷仅在 `data_roots` 显式授权盘符根目录或子目录后开放。UNC、设备路径、备用数据流、重解析点、硬链接及系统和控制面路径受保护。
 
@@ -308,7 +315,7 @@ P0-b 的独立客户端凭据模式默认为关闭。可在本机交互终端用
 
 1. 未认证请求返回 `HTTP 401` 与 `WWW-Authenticate: Bearer resource_metadata="...", scope="mcp:tools"`。
 2. 支持 RFC 9728（`/.well-known/oauth-protected-resource`）、RFC 8414（`/.well-known/oauth-authorization-server`）、RFC 7591 动态客户端注册（`/register`）、CIMD、PKCE（仅 `S256`）、Resource Indicators（RFC 8707）与 `iss` 参数（RFC 9207）。
-3. 授权确认页（`/authorize`）强制要求用户显式批准并输入 **6 位一次性验证码**，防止公网链接泄露后被远程静默同意。完全访问模式的验证码显示在可见服务控制台；安全日常模式通过桌面 UI 启动时，验证码保存在本机 `.state/oauth-pending.json` 的 `local_code` 字段，有效期 300 秒。
+3. 授权确认页（`/authorize`）必须由用户本机明确同意再输入 **6 位一次性验证码**。Windows 控制台先展示客户端、回调地址、签发者、目标资源和连接对端；核对无误后点击“批准并显示验证码”。macOS 或本机交互式终端可在服务运行时执行 `open-computeruse oauth-consent`，核对后输入 `APPROVE`（拒绝请输入 `DENY`）。验证码不会自动输出，也不会保存在 pending 文件中；请在请求发起后 300 秒内填写。
 4. `safe` 模式下 `refresh_token` 经 DPAPI 加密持久化并支持轮换，后端重启不用重新关联。`full` 模式默认不持久化、重启即失效；用户可在控制台完全访问页打开「重启后保持连接」开关（或设环境变量 `GEMINI_MCP_PERSIST_FULL_TOKENS=1`、配置 `persist_full_access_tokens = true`）后才持久化：DPAPI 加密、与 safe 分文件存放、只能在 full 模式兑换、有效期 7 天（safe 为 30 天），紧急停止（Esc 或管理端点）会立即吊销并清除，关掉开关后下次启动会删掉已存文件。轮换响应若因网络中断没送达客户端，客户端在 60 秒内用刚换掉的旧令牌重试会被视为重试、在同一令牌族内重新兑换，不会误判为重放而吊销整组会话；超过 60 秒再用旧令牌仍按重放处理、整组吊销。控制台另有保活：服务运行期间阻止系统睡眠，后端意外退出会自动重启（10 分钟内最多 5 次，端口被占用等情形不重启、直接报错）。
 5. 最近一次授权走到了哪一步会记录在 `.state/oauth-progress.json`，本机管理状态的 `oauth_authorization` 字段同步可见：`authorize_rejected`（校验未过，`detail` 给出原因）、`consent_pending`（同意页已打开、等输验证码）、`code_rejected`（验证码错误）、`denied`（同意页被拒绝）、`code_accepted`（码已通过、等客户端换令牌）、`token_exchanged`（连接完成）。`consent_pending` 超过有效期仍未完成时，记录带 `expired: true`——客户端只报「关联失败」时，先看这里定位断点。
 

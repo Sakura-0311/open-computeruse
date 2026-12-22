@@ -63,7 +63,7 @@ class TabSetup(TestCase):
         grant = Mock(application=("browser", "digest"))
         Controls._authorize_tab_read(Mock(desktop=desktop), "task", grant, ORIGIN)
         options = desktop._authorize_scope.call_args.kwargs
-        self.assertEqual(options, dict(session="task", application=grant.application, risk="L1", boundary=ORIGIN))
+        self.assertEqual(options, dict(session="task", application=grant.application, risk="L1", boundary="Browser real_tab " + ORIGIN))
 
     def test_click_prompts_even_when_sensitive_scope_is_selected(self):
         bridge, lease = paired()

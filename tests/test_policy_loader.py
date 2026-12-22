@@ -156,7 +156,7 @@ class TestPathBoundaries(PolicyFixture):
         except (OSError, NotImplementedError):
             result = subprocess.run(
                 ["cmd", "/c", "mklink", "/J", str(link), str(target)],
-                capture_output=True, text=True, check=False,
+                capture_output=True, check=False,
             )
             return result.returncode == 0
 

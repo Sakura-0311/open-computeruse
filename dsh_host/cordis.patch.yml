@@ -1,0 +1,6 @@
+- insert:
+    - id: dsh-sidekick
+      name: dsh-sidekick
+      disabled: true
+      config:
+        enabled: true

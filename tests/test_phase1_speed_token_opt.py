@@ -103,6 +103,10 @@ class FakeIsolatedBrowser:
             from open_computeruse.browser import BrowserError
             raise BrowserError("Host is blocked.", code="browser_host_blocked")
 
+    def authorization_context(self):
+        from open_computeruse.browser import browser_origin
+        return {"origin": browser_origin(self.url), "epoch": 0}
+
     def navigate(self, url: str):
         self.url = url
         self.title = "Search Page"
@@ -146,7 +150,7 @@ class FakeIsolatedBrowser:
     def press_key(self, key: str):
         self.pressed_keys.append(key)
 
-    def scroll(self, delta_y: int):
+    def scroll(self, delta_y: int, **kwargs):
         return {"scrolled": delta_y}
 
     def screenshot(self) -> bytes:
@@ -281,6 +285,11 @@ def test_call_extended_tool_routing_validation_anti_recursion_and_audit() -> Non
             # 1. Valid hidden tool call
             created = _call_ext(client, "hub_task", {"action": "create", "title": "Extended task"})
             assert created["ok"] is True
+
+            # Known but disabled tools cannot be resurrected through the folded route.
+            for disabled in ("paste_text", "workspace_write", "browser_run", "background_invoke"):
+                denied = _call_ext(client, disabled, {}, denied=True)
+                assert "disabled" in denied["content"][0]["text"].lower()
 
             # 2. Audit log records actual target tool_name
             _call_ext(client, "get_audit_log", {"limit": 10})
@@ -428,6 +437,14 @@ def test_click_text_wait_text_coords_safety_and_batch_combo() -> None:
             assert denied_del.get("isError") is True
             assert "approval_unavailable" in denied_del["content"][0]["text"]
 
+            # OCR can be the only available label; Submit must still be L3.
+            with (patch("open_computeruse.desktop.confirm", return_value=False) as prompt,
+                  patch("open_computeruse.desktop.send_input") as send):
+                denied_submit = client.tool("click_text", denied=True, lease=lease, text="Submit")
+                assert "approval_unavailable" in denied_submit["content"][0]["text"]
+                assert prompt.call_args.args[3] == "L3"
+                send.assert_not_called()
+
             # 5. wait_text appears on 2nd poll and returns early
             obs.ocr_calls = 0
             obs.ocr_sequence = [
@@ -499,6 +516,16 @@ def test_browser_batch_auto_session_dom_dsl_password_and_esc_abort() -> None:
             assert "PAGE:Submitted Page|https://example.com/search" in res["dom_dsl"]
             assert "b1|inp|Query" in res["dom_dsl"]
             assert "b3|inp|Password|[REDACTED]" in res["dom_dsl"]
+
+            # A browser press is individually approved even when the session already exists.
+            with (patch("open_computeruse.desktop.confirm", return_value=False) as confirm,
+                  patch.object(fake_browser, "press_key") as dispatch):
+                denied = client.tool("browser_batch", desktop_session=res["desktop_session"],
+                                     steps=[{"action": "press", "key": "Enter"}])
+                assert denied["ok"] is False
+                assert denied["stop_reason"]["code"] == "approval_unavailable"
+                assert confirm.call_args.args[3] == "L3"
+                dispatch.assert_not_called()
 
             # Password field fill is blocked with Fail-Fast
             with fixture_approvals():

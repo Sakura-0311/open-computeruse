@@ -136,7 +136,7 @@ class UpdaterTests(unittest.TestCase):
 
             # Spawn a dummy target process that exits after 0.5s, and run detached updater against its PID
             dummy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.5)"])
-            spawn_detached_updater(
+            worker = spawn_detached_updater(
                 install_dir=install_dir,
                 staging_dir=staging_dir,
                 payload_dir=payload_dir,
@@ -145,7 +145,10 @@ class UpdaterTests(unittest.TestCase):
                 restart_exe=sys.executable,
                 restart_args=[
                     "-c",
-                    f"from pathlib import Path; Path({str(restart_marker)!r}).write_text((Path({str(install_dir)!r}) / 'src/open_computeruse/__init__.py').read_text(encoding='utf-8'), encoding='utf-8')",
+                    # Release the stub's temporary installation CWD before
+                    # publishing the restart receipt. The worker separately
+                    # waits for the short-lived stub and is joined below.
+                    f"import os, sys; from pathlib import Path; version = (Path({str(install_dir)!r}) / 'src/open_computeruse/__init__.py').read_text(encoding='utf-8'); os.chdir(Path(sys.executable).parent); Path({str(restart_marker)!r}).write_text(version, encoding='utf-8')",
                 ],
                 wait_timeout_seconds=15,
             )
@@ -154,6 +157,12 @@ class UpdaterTests(unittest.TestCase):
             while time.time() < deadline and not restart_marker.is_file():
                 time.sleep(0.2)
 
+            # The marker can appear before the detached PowerShell worker
+            # exits. Its CWD is the temporary root on Windows, so join the
+            # exact test-owned child processes before directory cleanup.
+            dummy.wait(timeout=5)
+            self.assertEqual(worker.wait(timeout=20), 0,
+                             msg=f"Updater failed. Log: {log_path.read_text(encoding='utf-8') if log_path.is_file() else 'missing'}")
             self.assertTrue(restart_marker.is_file(), msg=f"Updater did not restart process. Log: {log_path.read_text(encoding='utf-8') if log_path.is_file() else 'missing'}")
             self.assertIn('VERSION = "1.7.6"', restart_marker.read_text(encoding="utf-8"))
             self.assertTrue((install_dir / "NEW_FILE.txt").is_file())

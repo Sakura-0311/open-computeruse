@@ -41,6 +41,10 @@ fi
 
 VERSION="${VERSION#v}"
 VERSION="${VERSION#V}"
+if [[ ! "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  echo "Invalid package version" >&2
+  exit 2
+fi
 SHORT_VERSION="$(printf '%s' "$VERSION" | grep -Eo '^[0-9]+\.[0-9]+\.[0-9]+' || true)"
 if [[ -z "$SHORT_VERSION" ]]; then
   SHORT_VERSION="0.0.0"
@@ -49,18 +53,38 @@ fi
 mkdir -p "$OUTPUT_DIR"
 OUTPUT_DIR_ABS="$(cd "$OUTPUT_DIR" && pwd)"
 
-echo "[1/4] Building SwiftPM release target GeminiMCPApp..."
-swift build -c release --package-path "$PKG_DIR"
-BIN_DIR="$(swift build -c release --show-bin-path --package-path "$PKG_DIR")"
-BIN_PATH="$BIN_DIR/GeminiMCPApp"
+# The generic macOS-Beta archive denotes a universal launcher, not the
+# runner's host architecture. Build each slice separately, verify it, and
+# create a universal Mach-O before signing. No thin-archive fallback.
+TMP_BASE="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+STAGE_ROOT="$(mktemp -d "$TMP_BASE/gcu-mac-app-XXXXXX")"
+cleanup_stage() {
+  if [[ -d "$STAGE_ROOT" && ! -L "$STAGE_ROOT" && "$(dirname "$STAGE_ROOT")" == "$TMP_BASE" && "$(basename "$STAGE_ROOT")" == gcu-mac-app-* ]]; then
+    rm -rf -- "$STAGE_ROOT"
+  fi
+}
+trap cleanup_stage EXIT
 
-if [[ ! -f "$BIN_PATH" ]]; then
-  echo "Compiled binary not found at $BIN_PATH" >&2
-  exit 1
-fi
-
-STAGE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/gcu-mac-app-XXXXXX")"
-trap 'rm -rf "$STAGE_ROOT"' EXIT
+echo "[1/4] Building independent SwiftPM macOS arm64 and x86_64 release slices..."
+SLICE_BINS=()
+for ARCH in arm64 x86_64; do
+  SCRATCH="$STAGE_ROOT/swift-$ARCH"
+  if ! swift build -c release --arch "$ARCH" --scratch-path "$SCRATCH" --package-path "$PKG_DIR" --product GeminiMCPApp; then
+    echo "ERROR: Swift SDK/toolchain could not build macOS $ARCH; no universal macOS archive will be produced." >&2
+    exit 1
+  fi
+  BIN_DIR="$(swift build -c release --arch "$ARCH" --scratch-path "$SCRATCH" --package-path "$PKG_DIR" --show-bin-path)"
+  SLICE="$BIN_DIR/GeminiMCPApp"
+  if [[ ! -f "$SLICE" || "$(lipo -archs "$SLICE")" != "$ARCH" ]]; then
+    echo "ERROR: Missing or wrong architecture for macOS $ARCH; no universal archive will be produced." >&2
+    exit 1
+  fi
+  lipo "$SLICE" -verify_arch "$ARCH"
+  SLICE_BINS+=("$SLICE")
+done
+BIN_PATH="$STAGE_ROOT/GeminiMCPApp-universal"
+lipo -create "${SLICE_BINS[@]}" -output "$BIN_PATH"
+bash "$SCRIPT_DIR/verify_universal.sh" --binary "$BIN_PATH"
 
 PKG_FOLDER_NAME="Open-Computer-Use-v${VERSION}-macOS-Beta"
 PACKAGE_DIR="$STAGE_ROOT/$PKG_FOLDER_NAME"
@@ -118,11 +142,15 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 EOF
 
 echo "[3/4] Ad-hoc signing & verifying Open Computer Use.app..."
+bash "$SCRIPT_DIR/verify_universal.sh" --binary "$MACOS_DIR/GeminiMCPApp"
 codesign --force --deep --sign - "$APP_BUNDLE"
-codesign --verify --deep --strict "$APP_BUNDLE"
+bash "$SCRIPT_DIR/verify_universal.sh" --app "$APP_BUNDLE"
 
 cat > "$PACKAGE_DIR/README-macOS.md" <<EOF
-# Open Computer Use v${VERSION} (macOS)
+# Open Computer Use v${VERSION} (macOS Beta)
+
+## Architecture and support scope
+The menu-bar launcher in this archive is a **universal Mach-O (Apple Silicon arm64 + Intel x86_64)**. Both slices are required by the build and archive verification gates; a failed cross-build is not packaged under this universal asset name. The Swift package and app manifest target macOS 13.0 or later. The Python service is not bundled as a universal runtime: the launcher uses local uv to resolve the pinned Python package and native dependencies for the Mac's architecture. Building and verifying both launcher slices is not evidence of physical-Mac testing, successful TCC permission grants, or full feature parity on both architectures. macOS remains Beta.
 
 ## 1. First-Launch Quarantine Removal
 Because this macOS app is signed Ad-hoc without Apple Notarization, remove Gatekeeper quarantine after dragging \`Open Computer Use.app\` into \`/Applications\`:
@@ -152,20 +180,26 @@ Open both Privacy panes from the menu bar UI (or run below) and toggle **Open Co
 Use the **Run --mac-doctor & Copy** button inside the menu bar popover, or run directly in Terminal:
 
 \`\`\`bash
-uvx open-computeruse --mac-doctor
+uvx --from "open-computeruse==${SHORT_VERSION}" open-computeruse --mac-doctor
+
+# While the local service is running, inspect the exact OAuth request and
+# type APPROVE or DENY yourself in the local terminal.
+uvx --offline --from "open-computeruse==${SHORT_VERSION}" open-computeruse oauth-consent
 \`\`\`
 EOF
 
 ZIP_NAME="${PKG_FOLDER_NAME}.zip"
 ZIP_PATH="$OUTPUT_DIR_ABS/$ZIP_NAME"
-rm -f "$ZIP_PATH"
+STAGED_ZIP="$STAGE_ROOT/$ZIP_NAME"
 
-echo "[4/4] Archiving with ditto..."
-ditto -c -k --keepParent "$PACKAGE_DIR" "$ZIP_PATH"
-
-if unzip -l "$ZIP_PATH" | grep -Eq '(/\.git/|__pycache__/|\.pyc$|\.DS_Store$)'; then
-  echo "ERROR: Prohibited files found inside $ZIP_PATH" >&2
+echo "[4/4] Archiving and verifying the signed universal app..."
+ditto -c -k --keepParent "$PACKAGE_DIR" "$STAGED_ZIP"
+ZIP_ENTRIES="$(unzip -Z1 "$STAGED_ZIP")"
+if grep -Eq '(/\.git/|__pycache__/|\.pyc$|\.DS_Store$)' <<< "$ZIP_ENTRIES"; then
+  echo "ERROR: Prohibited files found inside staged macOS archive" >&2
   exit 1
 fi
-
-echo "Built macOS archive: $ZIP_PATH"
+bash "$SCRIPT_DIR/verify_universal.sh" --archive "$STAGED_ZIP" "$VERSION"
+# Only expose the generic asset after all gates have passed.
+mv -f "$STAGED_ZIP" "$ZIP_PATH"
+echo "Built verified universal macOS archive: $ZIP_PATH"

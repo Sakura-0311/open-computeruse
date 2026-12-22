@@ -163,6 +163,7 @@ class CustomDomainDesktopTests(unittest.TestCase):
                 str(DESKTOP / "McpEndpoint.cs"),
                 str(DESKTOP / "TunnelRecoverySettings.cs"),
                 str(DESKTOP / "RuntimeController.cs"),
+                str(DESKTOP / "ApprovalScopeSettings.cs"),
                 str(DESKTOP / "CustomDomainSettings.cs"),
             ]
             comp = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)

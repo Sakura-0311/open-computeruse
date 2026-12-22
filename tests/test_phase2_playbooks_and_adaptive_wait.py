@@ -246,10 +246,12 @@ def test_adaptive_wait_faster_than_fixed_and_probe_intervals() -> None:
                 fixture_approvals(),
                 patch("open_computeruse.desktop.send_input", return_value=1),
                 patch("open_computeruse.batch_control.ForegroundGuard", _FakeForegroundGuard),
+                patch("open_computeruse.desktop.time", wraps=time) as desktop_clock,
             ):
                 raw_sel = client.result("tools/call", {"name": "select_and_observe", "arguments": {"target": "foreground"}})
                 lease = json.loads(raw_sel["content"][0]["text"])["lease"]
 
+                desktop_clock.sleep.reset_mock()
                 t_adapt = client.tool(
                     "batch_actions",
                     lease=lease,
@@ -260,6 +262,8 @@ def test_adaptive_wait_faster_than_fixed_and_probe_intervals() -> None:
                         {"action": "press_keys", "key": "left"},
                     ],
                 )
+                adaptive_sleeps = [call.args[0] for call in desktop_clock.sleep.call_args_list]
+                desktop_clock.sleep.reset_mock()
                 t_fixed = client.tool(
                     "batch_actions",
                     lease=lease,
@@ -270,7 +274,15 @@ def test_adaptive_wait_faster_than_fixed_and_probe_intervals() -> None:
                         {"action": "press_keys", "key": "left"},
                     ],
                 )
-            assert t_adapt["elapsed_ms"] < t_fixed["elapsed_ms"]
+                fixed_sleeps = [call.args[0] for call in desktop_clock.sleep.call_args_list]
+            # Compare the actual requested settling delays instead of two
+            # independently scheduled wall-clock runs. CPU load may delay
+            # the first response by more than the 240ms saving.
+            assert t_adapt["failed_index"] is None and t_fixed["failed_index"] is None
+            assert len(t_adapt["completed_steps"]) == len(t_fixed["completed_steps"]) == 2
+            assert 0.06 in adaptive_sleeps and 0.3 not in adaptive_sleeps
+            assert 0.3 in fixed_sleeps
+            assert t_adapt["elapsed_ms"] >= 50.0
             assert t_fixed["elapsed_ms"] >= 280.0
 
             # Verify UIA probe (25ms) vs OCR probe (80-120ms) intervals are properly differentiated

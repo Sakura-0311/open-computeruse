@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
@@ -96,6 +96,7 @@ namespace OpenComputerUseDesktop
             Window window;
             using (var stream = code.GetManifestResourceStream("OpenComputerUseDesktop.View.xaml"))
                 window = (Window)XamlReader.Load(stream);
+            DesignSystem.Apply(window);
             using (var icon = code.GetManifestResourceStream("OpenComputerUseDesktop.App.ico"))
             {
                 if (icon != null)
@@ -220,7 +221,7 @@ namespace OpenComputerUseDesktop
         private TextBar textBar;
         private SidekickSettings sidekickSettings;
         private SidekickPage sidekickPage;
-        private SubtitleOverlay previewSubtitle;
+        private TextBar previewSubtitle;
         private bool showingSidekickPage;
         private readonly Button agentTransportStdioButton;
         private readonly Button agentTransportHttpButton;
@@ -245,6 +246,7 @@ namespace OpenComputerUseDesktop
         private readonly Button tunnelTokenRotateButton;
         private readonly Button tunnelTokenRevokeButton;
         private readonly TextBlock tokensFeedback;
+        private readonly TextBlock remoteFeedback;
         private bool suppressRemoteSwitchEvents;
         private List<LocalAgentDescriptor> detectedAgents = new List<LocalAgentDescriptor>();
         private readonly Dictionary<string, bool> agentTestingIds = new Dictionary<string, bool>(StringComparer.Ordinal);
@@ -418,6 +420,7 @@ namespace OpenComputerUseDesktop
             tunnelTokenRotateButton = Find<Button>("TunnelTokenRotateButton");
             tunnelTokenRevokeButton = Find<Button>("TunnelTokenRevokeButton");
             tokensFeedback = Find<TextBlock>("TokensFeedback");
+            remoteFeedback = Find<TextBlock>("RemoteFeedback");
             authorizationProgressTitle = Find<TextBlock>("AuthorizationProgressTitle");
             authorizationProgressStage = Find<TextBlock>("AuthorizationProgressStage");
             authorizationProgressDetail = Find<TextBlock>("AuthorizationProgressDetail");
@@ -537,19 +540,20 @@ namespace OpenComputerUseDesktop
             Find<Button>("DoubaoCopyButton").Click += delegate { CopyDoubaoConnection(); };
             sidekickSettings = SidekickSettings.Read();
             sidekickPage = new SidekickPage(sidekickSettings);
+            sidekickPage.LocalModelConnectionRequested += delegate { OpenLocalModelConnectionSettings(); };
+            sidekickPage.TrustedSidekickRequested += delegate {
+                if (runtime.Root != null) new GrantsWindow(window, runtime.Root).ShowDialog();
+                else MessageBox.Show(window, I18n.T("scope.no_env"), I18n.T("bar.remember"), MessageBoxButton.OK, MessageBoxImage.Information);
+            };
             sidekickPage.IsBarOpenQuery += delegate { return textBar != null; };
             sidekickPage.OpenBarRequested += delegate { OpenSidekickBar(); };
             sidekickPage.RunTemplateRequested += delegate(TaskTemplate tpl) {
-                if (!sidekickSettings.Enabled)
-                {
-                    sidekickSettings.Enabled = true;
-                    try { sidekickSettings.Save(); } catch { }
-                    sidekickPage.SyncExternalSettings(sidekickSettings, null, null, null);
-                }
+                if (!sidekickSettings.Enabled || (textBar != null && textBar.StopPending)) return;
                 OpenSidekickBar();
                 UpdateSidekickStatusPill();
                 if (textBar != null) textBar.RunTemplate(tpl);
             };
+            sidekickPage.SidekickEnableBlockReason = SidekickEnableBlockReason;
             sidekickPage.SubtitlePreviewRequested += delegate(string sample) { ShowSubtitlePreview(sample); };
             sidekickPage.SettingsChanged += delegate(SidekickSettings sk, PlannerSettings pl, VoiceSettings vo, SubtitleSettings sub)
             {
@@ -564,22 +568,23 @@ namespace OpenComputerUseDesktop
                 {
                     if (!wasEnabled && textBar == null) OpenSidekickBar();
                     if (textBar != null) textBar.ApplySidekickSettings(sidekickSettings, pl, vo, sub);
-                    if (previewSubtitle != null) previewSubtitle.ApplySettings(sub);
+                    if (previewSubtitle != null) previewSubtitle.ApplySidekickSettings(null, null, null, sub);
                 }
                 sidekickPage.UpdateSuiteSummary();
             };
             Find<ContentControl>("SidekickPageHost").Content = sidekickPage;
+            DesignSystem.NormalizeForm(sidekickPage);
+            InitializeSettingsNavigation();
             Find<Button>("NavConsoleTab").Click += delegate { SwitchPage(false); };
             Find<Button>("NavSidekickTab").Click += delegate { SwitchPage(true); };
-            Find<Border>("BarSidekickPill").MouseLeftButtonUp += delegate { SwitchPage(true); };
+            Find<Border>("BarSidekickPill").MouseLeftButtonUp += delegate {
+                SwitchPage(true);
+                if(textBar != null && textBar.StopPending) StopAllSidekickComponents();
+            };
             Find<Button>("TextBarButton").Click += delegate {
                 SwitchPage(true);
-                if (!sidekickSettings.Enabled)
-                {
-                    sidekickSettings.Enabled = true;
-                    try { sidekickSettings.Save(); } catch { }
-                    sidekickPage.SyncExternalSettings(sidekickSettings, null, null, null);
-                }
+                // The old entry navigates to settings; only an explicit master toggle enables Sidekick.
+                if (!sidekickSettings.Enabled) return;
                 OpenSidekickBar();
                 UpdateSidekickStatusPill();
             };
@@ -591,6 +596,7 @@ namespace OpenComputerUseDesktop
             agentTransportHttpButton.Click += delegate { SetAgentTransport(LocalAgentTransport.LocalHttp); };
             tokensRefreshButton.Click += delegate { RefreshFullAccessTokensUi(true); };
             remoteAccessSwitchToggle.Click += delegate { HandleRemoteSwitchToggle(remoteAccessSwitchToggle.IsChecked == true); };
+            remoteAccessHoursCombo.SelectionChanged += delegate { if (!suppressRemoteSwitchEvents) HandleRemoteSwitchToggle(remoteAccessSwitchToggle.IsChecked == true); };
             localTokenCopyButton.Click += delegate { HandleTokenCopy("local_http"); };
             localTokenRotateButton.Click += delegate { HandleTokenRotate("local_http"); };
             localTokenRevokeButton.Click += delegate { HandleTokenRevoke("local_http"); };
@@ -637,7 +643,8 @@ namespace OpenComputerUseDesktop
             window.Closing += OnClosing;
             window.Closed += delegate
             {
-                StopAllSidekickComponents();
+                // OnClosing has already confirmed the companion is retired.
+                if(previewSubtitle!=null){try{previewSubtitle.Close();}catch{} previewSubtitle=null;}
                 wakeupListenerStopping = true;
                 if (this.showWindowEvent != null)
                 {
@@ -702,6 +709,15 @@ namespace OpenComputerUseDesktop
                     MessageBox.Show(window, AppPaths.LastMigrationWarning, I18n.T("migration.warning_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 }));
             }
+        }
+
+        internal static void SetPrivateClipboardText(string value)
+        {
+            var data = new System.Windows.DataObject();
+            data.SetData(System.Windows.DataFormats.UnicodeText, value, false);
+            data.SetData("CanIncludeInClipboardHistory", new System.IO.MemoryStream(new byte[4]), false);
+            data.SetData("CanUploadClipboardDataToCloud", new System.IO.MemoryStream(new byte[4]), false);
+            System.Windows.Clipboard.SetDataObject(data, true);
         }
 
         private void InitializeLanguageSelector()
@@ -805,6 +821,7 @@ namespace OpenComputerUseDesktop
             Find<TextBlock>("TextBarLabel").Text = I18n.T("sidekick.open_bar");
             UpdateSidekickStatusPill();
             if (sidekickPage != null) sidekickPage.ApplyLanguage();
+            TranslateSettingsNavigation();
             Find<TextBlock>("LocalAgentTitle").Text = I18n.T("agent.title");
             Find<TextBlock>("LocalAgentHint").Text = I18n.T("agent.hint");
             Find<TextBlock>("LocalAgentRefreshLabel").Text = I18n.T("agent.refresh");
@@ -819,6 +836,14 @@ namespace OpenComputerUseDesktop
             Find<TextBlock>("TokensRefreshLabel").Text = I18n.T("agent.refresh");
             Find<TextBlock>("RemoteAccessSwitchLabel").Text = I18n.T("tokens.remote_switch_label");
             Find<TextBlock>("RemoteAutoCloseLabel").Text = I18n.T("tokens.auto_close_label");
+            AutomationProperties.SetName(remoteAccessSwitchToggle, I18n.T("tokens.remote_switch_label"));
+            AutomationProperties.SetName(remoteAccessHoursCombo, I18n.T("tokens.auto_close_label"));
+            foreach (var item in remoteAccessHoursCombo.Items)
+            {
+                var option = item as ComboBoxItem;
+                if (option != null && option.Tag != null)
+                    option.Content = I18n.T("tokens.hours_" + option.Tag.ToString());
+            }
             Find<TextBlock>("LocalTokenTitle").Text = I18n.T("tokens.local_title");
             Find<TextBlock>("TunnelTokenTitle").Text = I18n.T("tokens.tunnel_title");
             Find<TextBlock>("LocalTokenCopyLabel").Text = I18n.T("tokens.copy");
@@ -1052,6 +1077,7 @@ namespace OpenComputerUseDesktop
             }
 
             Find<TextBlock>("HeaderModeText").Text = full ? I18n.T("mode.full") : I18n.T("mode.safe");
+            SyncSettingsModeBadge();
             Find<TextBlock>("HeaderModeText").Foreground = Paint.Brush(full ? "#8A4A12" : "#28503F");
             Find<TextBlock>("HeroModeText").Text = full ? I18n.T("mode.full_dev") : I18n.T("mode.safe");
             Find<TextBlock>("HeroModeText").Foreground = Paint.Brush(full ? "#FFD9A0" : "#CFE3D4");
@@ -1112,18 +1138,21 @@ namespace OpenComputerUseDesktop
             var pageMargin = compact ? 18 : 28;
             var page = Find<Grid>("Page");
             page.Margin = new Thickness(pageMargin, 12, pageMargin, 28);
-            page.Width = Math.Min(960, Math.Max(260, width - pageMargin * 2 - 14));
+            page.Width = Math.Min(960, Math.Max(260, width - pageMargin * 2 - 24));
             Find<Grid>("Header").Margin = compact ? new Thickness(18, 0, 10, 0) : new Thickness(28, 0, 14, 0);
             Find<Border>("StatusBarStrip").Padding = compact ? new Thickness(18, 8, 18, 8) : new Thickness(28, 8, 28, 8);
+            ArrangeSettingsStatusBar(compact);
+            ArrangeLegacyHeaderLinks(width);
+            ArrangePolishedConnectionCard(compact);
             var iconOnly = width < 560;
             authorization.Width = iconOnly ? 36 : double.NaN;
             Find<TextBlock>("AuthorizationLabel").Visibility = iconOnly ? Visibility.Collapsed : Visibility.Visible;
-            Find<Border>("HeaderModeChip").Visibility = width < 720 ? Visibility.Collapsed : Visibility.Visible;
+            Find<Border>("HeaderModeChip").Visibility = Visibility.Collapsed;
 
             var heroContent = Find<StackPanel>("HeroContent");
-            heroContent.Margin = compact ? new Thickness(20, 18, 16, 16) : new Thickness(26, 20, 24, 18);
+            heroContent.Margin = compact ? new Thickness(20, 16, 16, 16) : new Thickness(24, 16, 24, 16);
             heroContent.MaxWidth = Math.Max(260, page.Width - 60);
-            Find<TextBlock>("HeroTitle").FontSize = compact ? 24 : 30;
+            Find<TextBlock>("HeroTitle").FontSize = compact ? 24 : 28;
             Find<Grid>("TraceHost").Width = compact ? 180 : Math.Min(340, width * 0.34);
             Find<Grid>("TraceHost").Opacity = compact ? 0.45 : 0.9;
 
@@ -1134,16 +1163,25 @@ namespace OpenComputerUseDesktop
             AnimateThumb(FullAccess, animate: false);
 
             var singleColumn = page.Width < 560;
-            var health = Find<Grid>("Health");
-            Grid.SetColumn(Find<Border>("TunnelTile"), singleColumn ? 0 : 1);
-            Grid.SetRow(Find<Border>("TunnelTile"), singleColumn ? 1 : 0);
-            Grid.SetRow(Find<Border>("LocalTile"), 0);
+            ArrangeHealthCards(Find<Grid>("Health"), Find<Border>("LocalTile"), Find<Border>("TunnelTile"), singleColumn);
+        }
+
+        internal static void ArrangeHealthCards(Grid health, Border local, Border tunnel, bool singleColumn)
+        {
+            Grid.SetColumn(local, 0);
+            Grid.SetColumn(tunnel, singleColumn ? 0 : 1);
+            Grid.SetRow(tunnel, singleColumn ? 1 : 0);
+            Grid.SetRow(local, 0);
+            // Each narrow, stacked card spans the full grid. Restore the
+            // original two-column layout on resizing up.
+            Grid.SetColumnSpan(local, singleColumn ? 2 : 1);
+            Grid.SetColumnSpan(tunnel, singleColumn ? 2 : 1);
             health.RowDefinitions.Clear();
             health.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             if (singleColumn)
                 health.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Find<Border>("LocalTile").Margin = singleColumn ? new Thickness(0) : new Thickness(0, 0, 6, 0);
-            Find<Border>("TunnelTile").Margin = singleColumn ? new Thickness(0, 8, 0, 0) : new Thickness(6, 0, 0, 0);
+            local.Margin = singleColumn ? new Thickness(0) : new Thickness(0, 0, 6, 0);
+            tunnel.Margin = singleColumn ? new Thickness(0, 8, 0, 0) : new Thickness(6, 0, 0, 0);
         }
 
         private void ArrangeBody(bool twoColumn)
@@ -1157,7 +1195,9 @@ namespace OpenComputerUseDesktop
             if (FullAccess)
             {
                 if (fullAccess.Mode == FullAccessMode.Idle || fullAccess.Mode == FullAccessMode.Faulted)
-                    fullAccess.Start();
+                {
+                    if (!updateInProgress) fullAccess.Start();
+                }
                 else if (fullAccess.Mode != FullAccessMode.Stopping)
                     await fullAccess.StopAsync();
                 return;
@@ -1165,6 +1205,7 @@ namespace OpenComputerUseDesktop
 
             if (runtime.Mode == LauncherMode.Idle || runtime.Mode == LauncherMode.Faulted)
             {
+                if (updateInProgress) return;
                 if (!runtime.HasSshConfig && RuntimeController.IsExtensionModeEnabled())
                 {
                     if (UpdateApprovalSettings(save: true))
@@ -1221,8 +1262,7 @@ namespace OpenComputerUseDesktop
             scopeChecks.IsEnabled = scopeOnly.IsChecked == true;
             if (loadingScopes)
                 return;
-            scopeStatus.Foreground = Muted;
-            scopeStatus.Text = I18n.T("scope.save_hint");
+            UpdateApprovalSettings(save: true);
         }
 
         private bool UpdateApprovalSettings(bool save)
@@ -1266,10 +1306,10 @@ namespace OpenComputerUseDesktop
 
         private void ToggleControl(object sender, RoutedEventArgs e)
         {
+            if (closing || FullAccess) return;
             if (!runtime.ToggleControl())
             {
-                controlStatus.Text = I18n.T("control.send_failed");
-                Notify(controlStatus);
+                SetControlStatus(I18n.T("control.send_failed"));
             }
         }
 
@@ -1333,6 +1373,7 @@ namespace OpenComputerUseDesktop
         private void RefreshAuthorizationLabel()
         {
             authorization.IsEnabled = runtime.Root != null;
+            Find<Button>("RememberedGrantsButton").IsEnabled = runtime.Root != null;
             if (runtime.Root == null)
                 return;
             try
@@ -1856,6 +1897,9 @@ namespace OpenComputerUseDesktop
 
             control.Visibility = Visibility.Collapsed;
             controlStatus.Visibility = Visibility.Collapsed;
+            control.IsEnabled = false;
+            SetControlLabel(I18n.T("control.pause"));
+            SetControlStatus(I18n.T(state == FullAccessMode.Running ? "control.full_running_unavailable" : "control.full_unavailable"));
             connectorStatus.Text = I18n.T("connector.full_shared");
             UpdateRequestCardVisibility(connectorStatus.Text);
 
@@ -2117,8 +2161,8 @@ namespace OpenComputerUseDesktop
             controlStatus.Visibility = control.Visibility;
             control.IsEnabled = !closing && runtime.CanToggleControl;
             var label = I18n.T("control.pause");
-            var text = I18n.T("control.connecting");
-            switch (runtime.Activity)
+            var text = I18n.T(visible ? "control.connecting" : "control.unavailable");
+            switch (visible ? runtime.Activity : ControlActivity.Unavailable)
             {
                 case ControlActivity.Active:
                     text = I18n.T("control.active");
@@ -2138,16 +2182,25 @@ namespace OpenComputerUseDesktop
                     text = I18n.T("control.emergency_stop");
                     break;
             }
-            if (!string.IsNullOrEmpty(runtime.ControlTarget))
+            if (visible && !string.IsNullOrEmpty(runtime.ControlTarget))
                 text += I18n.F("control.target_suffix", runtime.ControlTarget);
+            SetControlLabel(label);
+            SetControlStatus(text);
+        }
+
+        private void SetControlLabel(string label)
+        {
             Find<TextBlock>("ControlLabel").Text = label;
             AutomationProperties.SetName(control, label);
-            if (controlStatus.Text != text)
-            {
-                controlStatus.Text = text;
-                if (visible)
-                    Notify(controlStatus);
-            }
+        }
+
+        private void SetControlStatus(string text)
+        {
+            if (controlStatus.Text == text) return;
+            controlStatus.Text = text;
+            // The pinned status is visible on every route, while the original
+            // Advanced status remains the authoritative binding source.
+            Notify(Find<TextBlock>("PinnedControlStatus"));
         }
 
         private string Explain(string reason)
@@ -2157,12 +2210,14 @@ namespace OpenComputerUseDesktop
             switch (reason)
             {
                 case "missing-root": return I18n.T("explain.safe_missing_root");
+                case "update-recovery": return I18n.T("explain.update_recovery");
                 case "missing-env": return I18n.T("explain.safe_missing_env");
                 case "missing-public": return I18n.T("explain.safe_missing_public");
                 case "missing-config": return I18n.T("explain.safe_missing_config");
                 case "port-busy": return I18n.F("explain.safe_port_busy", fullAccess.LocalAddress);
                 case "already-running": return I18n.T("explain.safe_already_running");
                 case "backend-exited": return I18n.T("explain.safe_backend_exited");
+                case "emergency-hotkey-unavailable": return I18n.T("explain.safe_emergency_hotkey");
                 case "ssh-failed": return I18n.T("explain.safe_ssh_failed");
                 case "gateway-check": return I18n.T("explain.safe_gateway_check");
                 case "tunnel-blocked": return I18n.T("explain.safe_tunnel_blocked");
@@ -2178,11 +2233,13 @@ namespace OpenComputerUseDesktop
         {
             switch (reason)
             {
+                case "update-recovery": return I18n.T("explain.update_recovery");
                 case "missing-config": return I18n.T("explain.full_missing_config");
                 case "elevated": return I18n.T("explain.full_elevated");
                 case "port-busy": return I18n.F("explain.full_port_busy", fullAccess.LocalAddress);
                 case "start-failed": return I18n.T("explain.full_start_failed");
                 case "gates": return I18n.T("explain.full_gates");
+                case "emergency-hotkey-unavailable": return I18n.T("explain.full_emergency_hotkey");
                 case "exited": return I18n.T("explain.full_exited");
                 default: return I18n.T("explain.full_default");
             }
@@ -2310,24 +2367,76 @@ namespace OpenComputerUseDesktop
         {
             if (updateInProgress || closing)
                 return;
-            var snap = updateManager.Snapshot;
-            if (!snap.UpdateAvailable)
+            updateInProgress = true;
+            bool handedToWorker = false;
+            try
             {
-                updateLabel.Text = I18n.T("update.checking");
-                updateButton.IsEnabled = false;
-                snap = await updateManager.CheckSilentAsync();
-                RefreshUpdateButton();
-                if (!snap.UpdateAvailable)
+                await RunUpdateClickAsync(delegate { handedToWorker = true; });
+            }
+            catch (Exception ex)
+            {
+                // A launched worker owns staging and is waiting for this
+                // console to exit. Do not prepare a second update in parallel.
+                string key = handedToWorker ? "update.worker_waiting_exit" : "update.prepare_failed";
+                MessageBox.Show(window, I18n.F(key, ex.Message), I18n.T("update.error_title"),
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            finally
+            {
+                if (!handedToWorker)
                 {
-                    MessageBox.Show(window, I18n.F("update.already_latest", snap.CurrentVersion), I18n.T("update.title"),
-                        MessageBoxButton.OK, MessageBoxImage.Information);
-                    return;
+                    updateInProgress = false;
+                    RefreshUpdateButton();
                 }
             }
+        }
 
-            string blockReason;
+        private string GetUpdateBlockReason(bool requireClosedSidekick)
+        {
             bool safeActive = runtime.Mode != LauncherMode.Idle && runtime.Mode != LauncherMode.Faulted;
-            if (!UpdateManager.CanTriggerUpdate(runtime.Activity, safeActive, out blockReason))
+            string reason;
+            if (!UpdateManager.CanTriggerUpdate(runtime.Activity, safeActive, out reason)) return reason;
+            // Safe and full modes share the loopback port. Trust idle only
+            // from the console's own safe launcher, never an observed service.
+            bool ownedIdleSafeBackend = runtime.CanToggleControl && runtime.Activity == ControlActivity.Idle;
+            if (!fullAccess.HasStoppedForUpdate(ownedIdleSafeBackend)) return I18n.T("update.full_access_stop_required");
+            if (requireClosedSidekick && textBar != null) return I18n.T("update.busy_idle");
+            return null;
+        }
+
+        private async Task RunUpdateClickAsync(Action workerStarted)
+        {
+            updateLabel.Text = I18n.T("update.checking");
+            updateButton.IsEnabled = false;
+            UpdateStatusSnapshot snap;
+            try { snap = await updateManager.CheckManuallyAsync(); }
+            catch (Exception)
+            {
+                MessageBox.Show(window, I18n.T("update.check_failed"), I18n.T("update.error_title"),
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (snap == null)
+            {
+                MessageBox.Show(window, I18n.T("update.check_disabled"), I18n.T("update.title"),
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            if (!snap.UpdateAvailable)
+            {
+                MessageBox.Show(window, I18n.F("update.already_latest", snap.CurrentVersion), I18n.T("update.title"),
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            if (!updateManager.HasVerifiedUpdateAssets(snap))
+            {
+                MessageBox.Show(window, I18n.T("update.assets_unavailable"), I18n.T("update.error_title"),
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            string blockReason = GetUpdateBlockReason(false);
+            if (blockReason != null)
             {
                 MessageBox.Show(window, blockReason, I18n.T("update.wait_title"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -2360,31 +2469,28 @@ namespace OpenComputerUseDesktop
 
             var confirmResult = MessageBox.Show(
                 window,
-                I18n.F("update.confirm_body", snap.LatestVersion, snap.CurrentVersion),
+                I18n.F("update.confirm_body", snap.LatestVersion, snap.CurrentVersion) + "\n\n" + snap.ZipName,
                 I18n.T("update.confirm_title"),
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
             if (confirmResult != MessageBoxResult.Yes)
                 return;
 
-            updateInProgress = true;
             RefreshUpdateButton();
             string err = await updateManager.StageAndLaunchUpdateAsync(
-                delegate
-                {
-                    string reason;
-                    bool runningSafe = runtime.Mode != LauncherMode.Idle && runtime.Mode != LauncherMode.Faulted;
-                    return UpdateManager.CanTriggerUpdate(runtime.Activity, runningSafe, out reason);
-                },
+                snap,
+                StopSidekickAsync,
+                GetUpdateBlockReason,
                 async delegate
                 {
                     if (runtime.Mode != LauncherMode.Idle && runtime.Mode != LauncherMode.Faulted)
                         await runtime.StopAsync();
-                    if (fullAccess.IsRunning)
-                        await fullAccess.StopAsync();
+                    // Do not stop the full backend for an update. It has no
+                    // trusted idle signal, so only the user may stop it first.
                 },
                 delegate
                 {
+                    workerStarted();
                     explicitExitRequested = true;
                     DisposeTrayIcon();
                     closeApproved = true;
@@ -2394,8 +2500,6 @@ namespace OpenComputerUseDesktop
 
             if (!string.IsNullOrEmpty(err))
             {
-                updateInProgress = false;
-                RefreshUpdateButton();
                 MessageBox.Show(window, err, I18n.T("update.error_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
@@ -2579,6 +2683,9 @@ namespace OpenComputerUseDesktop
         {
             explicitExitRequested = true;
             closeApproved = true;
+            // OS session termination can forcibly end this process. Initiate
+            // cancellation first; no claim of a confirmed stop is made here.
+            if(textBar != null) StopAllSidekickComponents();
             DisposeTrayIcon();
             if (tailscaleExtensionActive)
             {
@@ -2598,12 +2705,30 @@ namespace OpenComputerUseDesktop
             catch { }
         }
 
+        private bool closingSidekickForExit;
         private async void OnClosing(object sender, CancelEventArgs e)
         {
             if (!explicitExitRequested && !closeApproved)
             {
                 e.Cancel = true;
                 HideToTray();
+                return;
+            }
+            if (textBar != null)
+            {
+                e.Cancel = true;
+                if (closingSidekickForExit) return;
+                closingSidekickForExit = true;
+                bool retired = false;
+                try { retired = await StopSidekickAsync(); }
+                finally { closingSidekickForExit = false; }
+                if (retired) window.Dispatcher.BeginInvoke(new Action(window.Close));
+                else
+                {
+                    window.Show();
+                    MessageBox.Show(window, I18n.T("capsule.stop_unconfirmed"), I18n.T("sidekick.master_switch"),
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
                 return;
             }
             var safeIdle = runtime.Mode == LauncherMode.Idle || runtime.Mode == LauncherMode.Faulted;
@@ -2685,7 +2810,14 @@ namespace OpenComputerUseDesktop
         {
             public string ReqId;
             public string ClientName;
-            public string LocalCode;
+            public string Nonce;
+            public string ClientId;
+            public string RedirectUri;
+            public string Issuer;
+            public string Resource;
+            public string Source;
+            public string AccessMode;
+            public bool Approved;
             public long ExpiresAt;
         }
 
@@ -3160,8 +3292,8 @@ namespace OpenComputerUseDesktop
 
         /// <summary>
         /// Drives the code popup from the same admin-status poll the console already runs.
-        /// consent_pending (with a readable oauth-pending.json) opens or refreshes it;
-        /// token_exchanged / denied end it; everything else only touches the progress card.
+        /// The local admin endpoint supplies the exact pending request without a code;
+        /// only an explicit local decision releases a code. Terminal status closes it.
         /// </summary>
         private void SyncOAuthConsentWindow(CoordinationSnapshot snapshot)
         {
@@ -3170,6 +3302,18 @@ namespace OpenComputerUseDesktop
             var stage = progress == null ? null : progress.Stage;
             var now = NowEpoch();
 
+            // The exact current server request takes priority over a status update
+            // from another client. Never replace or approve it based on status alone.
+            if (pending != null)
+            {
+                if (oauthPopup == null && string.Equals(oauthDismissedRequestId, pending.ReqId, StringComparison.Ordinal))
+                    return;
+                EnsureOAuthConsentWindow();
+                oauthPopup.ApplyConsent(pending.ReqId, pending.ClientName, pending.Nonce,
+                    pending.ClientId, pending.RedirectUri, pending.Issuer, pending.Resource,
+                    pending.Source, pending.AccessMode, pending.Approved, pending.ExpiresAt, now);
+                return;
+            }
             if (string.Equals(stage, "token_exchanged", StringComparison.Ordinal) ||
                 string.Equals(stage, "denied", StringComparison.Ordinal))
             {
@@ -3183,14 +3327,8 @@ namespace OpenComputerUseDesktop
                     oauthPopup.ApplyAccepted();
                 return;
             }
-            if (!string.Equals(stage, "consent_pending", StringComparison.Ordinal))
-                return;
-            if (pending == null || string.IsNullOrEmpty(pending.LocalCode))
-                return;
-            if (oauthPopup == null && string.Equals(oauthDismissedRequestId, pending.ReqId, StringComparison.Ordinal))
-                return;
-            EnsureOAuthConsentWindow();
-            oauthPopup.ApplyConsent(pending.ReqId, pending.ClientName, pending.LocalCode, pending.ExpiresAt, now);
+            if (oauthPopup != null && !oauthPopup.IsTerminal)
+                oauthPopup.ApplyTerminal(false);
         }
 
         private void EnsureOAuthConsentWindow()
@@ -3270,43 +3408,76 @@ namespace OpenComputerUseDesktop
         /// Reads the code the backend parked for the local UI. Values stay in memory only:
         /// nothing here writes the code back to disk, to a log, to the audit trail or to the network.
         /// </summary>
-        private static OAuthPendingSnapshot ReadOAuthPending(string root)
+        private static Dictionary<string, object> OAuthConsentRequest(string method, Dictionary<string, object> command)
         {
-            if (string.IsNullOrEmpty(root))
-                return null;
-            var path = System.IO.Path.Combine(root, ".state", "oauth-pending.json");
             try
             {
-                if (!System.IO.File.Exists(path))
-                    return null;
-                var info = new System.IO.FileInfo(path);
-                if (info.Length <= 0 || info.Length > 8192)
-                    return null;
-                var raw = System.IO.File.ReadAllText(path, Encoding.UTF8);
-                var data = new JavaScriptSerializer().DeserializeObject(raw) as Dictionary<string, object>;
-                if (data == null)
-                    return null;
-                var pending = new OAuthPendingSnapshot();
-                pending.ReqId = JsonString(data, "req_id");
-                pending.ClientName = JsonString(data, "client_name");
-                pending.LocalCode = JsonString(data, "local_code");
-                pending.ExpiresAt = JsonLong(data, "expires_at");
-                if (string.IsNullOrEmpty(pending.LocalCode))
-                    return null;
-                return pending;
+                int port;
+                string token;
+                if (!TryReadHubEndpoint(out port, out token) || port > 65535) return null;
+                var request = (HttpWebRequest)WebRequest.Create(string.Format(CultureInfo.InvariantCulture,
+                    "http://127.0.0.1:{0}/_hub/admin/oauth-consent", port));
+                request.Method = method;
+                request.Proxy = null;
+                request.AllowAutoRedirect = false;
+                request.Timeout = 1500;
+                request.ReadWriteTimeout = 1500;
+                request.Headers["Authorization"] = "Bearer " + token;
+                request.Accept = "application/json";
+                if (command != null)
+                {
+                    var payload = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(command));
+                    request.ContentType = "application/json";
+                    request.ContentLength = payload.Length;
+                    using (var stream = request.GetRequestStream()) stream.Write(payload, 0, payload.Length);
+                }
+                using (var response = (HttpWebResponse)request.GetResponse())
+                {
+                    if (response.StatusCode != HttpStatusCode.OK || response.ContentLength > 32768) return null;
+                    using (var stream = response.GetResponseStream())
+                    using (var reader = new System.IO.StreamReader(stream, Encoding.UTF8))
+                    {
+                        char[] chars = new char[32769];
+                        int count = reader.ReadBlock(chars, 0, chars.Length);
+                        if (count >= chars.Length) return null;
+                        return new JavaScriptSerializer().DeserializeObject(new string(chars, 0, count)) as Dictionary<string, object>;
+                    }
+                }
             }
-            catch (System.IO.IOException)
-            {
-                return null;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return null;
-            }
-            catch (ArgumentException)
-            {
-                return null;
-            }
+            catch (Exception) { return null; }
+        }
+
+        internal static bool ResolveOAuthConsent(string reqId, string nonce, string action, out string code)
+        {
+            code = null;
+            if (string.IsNullOrEmpty(reqId) || string.IsNullOrEmpty(nonce) || (action != "approve" && action != "deny")) return false;
+            var data = OAuthConsentRequest("POST", new Dictionary<string, object> {
+                {"req_id", reqId}, {"nonce", nonce}, {"action", action} });
+            if (data == null || !JsonBool(data, "ok")) return false;
+            if (action == "deny") return true;
+            code = JsonString(data, "local_code");
+            if (code.Length != 6) return false;
+            foreach (char digit in code) if (digit < '0' || digit > '9') return false;
+            return true;
+        }
+
+        private static OAuthPendingSnapshot ReadOAuthPending(string root)
+        {
+            var result = OAuthConsentRequest("GET", null);
+            object obj;
+            if (result == null || !result.TryGetValue("pending", out obj)) return null;
+            var data = obj as Dictionary<string, object>;
+            if (data == null) return null;
+            var pending = new OAuthPendingSnapshot {
+                ReqId = JsonString(data, "req_id"), Nonce = JsonString(data, "nonce"),
+                ClientName = JsonString(data, "client_name"), ClientId = JsonString(data, "client_id"),
+                RedirectUri = JsonString(data, "redirect_uri"), Issuer = JsonString(data, "issuer"),
+                Resource = JsonString(data, "resource"), Source = JsonString(data, "source"),
+                AccessMode = JsonString(data, "access_mode"), Approved = JsonBool(data, "approved"),
+                ExpiresAt = JsonLong(data, "expires_at")
+            };
+            if (pending.ReqId.Length != 32 || pending.Nonce.Length != 43 || pending.ExpiresAt <= NowEpoch()) return null;
+            return pending;
         }
 
         private static string JsonString(Dictionary<string, object> data, string key)
@@ -3751,20 +3922,20 @@ namespace OpenComputerUseDesktop
 
         private void SwitchPage(bool sidekick)
         {
-            showingSidekickPage = sidekick;
-            Find<Grid>("ConsolePage").Visibility = sidekick ? Visibility.Collapsed : Visibility.Visible;
-            Find<ContentControl>("SidekickPageHost").Visibility = sidekick ? Visibility.Visible : Visibility.Collapsed;
-            var consoleTab = Find<Button>("NavConsoleTab");
-            var sidekickTab = Find<Button>("NavSidekickTab");
-            consoleTab.Background = sidekick ? Brushes.Transparent : Paint.Brush("#FCFCF7");
-            consoleTab.BorderBrush = sidekick ? Brushes.Transparent : Paint.Brush("#C3CBB9");
-            sidekickTab.Background = sidekick ? Paint.Brush("#FCFCF7") : Brushes.Transparent;
-            sidekickTab.BorderBrush = sidekick ? Paint.Brush("#C3CBB9") : Brushes.Transparent;
-            if (sidekick && sidekickPage != null) sidekickPage.UpdateSuiteSummary();
+            NavigateSettings(sidekick ? "Sidekick" : "Home");
         }
 
-        private void OpenSidekickBar()
+        private async void OpenSidekickBar()
         {
+            if(updateInProgress || closingSidekickForExit || closing) return;
+            if(textBar != null && textBar.StopPending)
+            {
+                // Opening while retirement is pending is a Stop retry, never
+                // an implicit replacement of the original task/session.
+                await StopSidekickAsync();
+                return;
+            }
+            if (sidekickSettings == null || !sidekickSettings.Enabled) return;
             if (textBar == null)
             {
                 textBar = new TextBar { RuntimeRoot = runtime.Root };
@@ -3774,38 +3945,57 @@ namespace OpenComputerUseDesktop
                     window.Activate();
                     SwitchPage(true);
                 };
+                var ownedBar = textBar;
+                textBar.StopStateChanged += UpdateSidekickStatusPill;
                 textBar.Closed += delegate {
-                    textBar = null;
+                    ownedBar.StopStateChanged -= UpdateSidekickStatusPill;
+                    if (ReferenceEquals(textBar,ownedBar)) textBar = null;
                     UpdateSidekickStatusPill();
                     if (sidekickPage != null) sidekickPage.UpdateSuiteSummary();
                 };
                 textBar.Show();
             }
-            else
+            else if (!textBar.IsVisible)
             {
-                textBar.Activate();
+                textBar.Show();
             }
             UpdateSidekickStatusPill();
             if (sidekickPage != null) sidekickPage.UpdateSuiteSummary();
         }
 
-        private void StopAllSidekickComponents()
+        private string SidekickEnableBlockReason()
         {
-            if (textBar != null)
-            {
-                try { textBar.ForceStopAllAndClose(); } catch { }
-                textBar = null;
-            }
+            if (textBar != null && textBar.StopUnconfirmed) return I18n.T("capsule.stop_unconfirmed");
+            if (sidekickRetirement != null || (textBar != null && textBar.StopPending)) return I18n.T("state.stopping");
+            return null;
+        }
+
+        private Task<bool> sidekickRetirement;
+        private async void StopAllSidekickComponents()
+        {
+            await StopSidekickAsync();
+        }
+
+        private async Task<bool> StopSidekickAsync()
+        {
+            if(sidekickRetirement != null) { try { return await sidekickRetirement; } catch { return false; } }
+            var bar = textBar;
             if (previewSubtitle != null)
             {
                 try { previewSubtitle.Close(); } catch { }
                 previewSubtitle = null;
             }
-            UpdateSidekickStatusPill();
+            if(bar == null) return true;
+            var retirement = bar.ForceStopAllAndClose();
+            sidekickRetirement = retirement;
+            try { return await retirement; }
+            catch { return false; }
+            finally { sidekickRetirement = null; UpdateSidekickStatusPill(); }
         }
 
         private void ShowSubtitlePreview(string sample)
         {
+            if (sidekickSettings == null || !sidekickSettings.Enabled) return;
             var sub = SubtitleSettings.Read();
             if (textBar != null)
             {
@@ -3814,21 +4004,29 @@ namespace OpenComputerUseDesktop
                 return;
             }
             if (previewSubtitle == null)
-                previewSubtitle = new SubtitleOverlay(sub);
-            else
-                previewSubtitle.ApplySettings(sub);
-            previewSubtitle.ShowPreview(sample);
+            {
+                previewSubtitle = new TextBar(true);
+                previewSubtitle.Closed += delegate { previewSubtitle = null; };
+                previewSubtitle.Show();
+            }
+            previewSubtitle.ApplySidekickSettings(null, null, null, sub);
+            previewSubtitle.PreviewSubtitle(sample);
         }
 
         private void UpdateSidekickStatusPill()
         {
             bool on = sidekickSettings != null && sidekickSettings.Enabled;
+            bool pending = textBar != null && textBar.StopPending;
+            bool uncertain = textBar != null && textBar.StopUnconfirmed;
+            Find<TextBlock>("TextBarLabel").Text = I18n.T(on ? "sidekick.open_bar" : "sidekick.nav_tab");
+            SyncMainSidekickToggle();
+            Find<TextBlock>("MainSidekickFeedback").Text = uncertain ? I18n.T("capsule.stop_unconfirmed") : pending ? I18n.T("state.stopping") : "";
             ApplySemanticPill(
                 Find<Border>("BarSidekickPill"),
                 Find<Ellipse>("BarSidekickDot"),
                 Find<TextBlock>("BarSidekickValue"),
-                I18n.T(on ? "sidekick.state_on" : "sidekick.state_off"),
-                on ? SemanticTone.Ok : SemanticTone.Neutral);
+                I18n.T(uncertain ? "capsule.unknown" : pending ? "state.stopping" : on ? "sidekick.state_on" : "sidekick.state_off"),
+                pending ? SemanticTone.Warn : on ? SemanticTone.Ok : SemanticTone.Neutral);
         }
 
         private bool CustomDomainActive
@@ -3975,7 +4173,8 @@ namespace OpenComputerUseDesktop
             }
             RefreshCustomDomainUi();
             UpdateSafeOrFullView();
-            if (targetMode == "tailscale_funnel" && !tailscaleExtensionActive)
+            if ((targetMode == "tailscale_funnel" && !tailscaleExtensionActive) ||
+                (targetMode == "standard" && tailscaleExtensionActive))
                 ToggleTailscaleExtension(this, new RoutedEventArgs());
             FitLayout();
         }
@@ -4219,7 +4418,7 @@ namespace OpenComputerUseDesktop
             {
                 var item = (ComboBoxItem)remoteAccessHoursCombo.SelectedItem;
                 double h;
-                if (item.Tag != null && double.TryParse(item.Tag.ToString(), out h) && h > 0)
+                if (item.Tag != null && double.TryParse(item.Tag.ToString(), out h) && h >= 0)
                     return h;
             }
             return 8.0;
@@ -4231,12 +4430,13 @@ namespace OpenComputerUseDesktop
                 return;
             try
             {
-                var snap = FullAccessTokenClient.EnsureAndLoadStatus();
+                var snap = FullAccessTokenClient.EnsureAndLoadStatus(ensure);
                 ApplyTokensSnapshot(snap);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                ShowTokensFeedback(ex.Message, SemanticTone.Error);
+                ShowTokensFeedback(I18n.T("connector.tool_unknown"), SemanticTone.Error);
+                ShowRemoteFeedback(I18n.T("connector.tool_unknown"), SemanticTone.Error);
             }
         }
 
@@ -4247,7 +4447,19 @@ namespace OpenComputerUseDesktop
             try
             {
                 remoteAccessSwitchToggle.IsChecked = snap.RemoteEnabled && snap.RemoteAllowed;
-                if (snap.RemoteEnabled && snap.RemoteAllowed)
+                foreach (var entry in remoteAccessHoursCombo.Items)
+                {
+                    var option = entry as ComboBoxItem;
+                    double value;
+                    if (option != null && option.Tag != null && double.TryParse(option.Tag.ToString(), out value) && value == snap.AutoCloseHours)
+                    { remoteAccessHoursCombo.SelectedItem = option; break; }
+                }
+                if (snap.RemoteEnabled && snap.RemoteAllowed && snap.RemotePermanent)
+                {
+                    remoteAccessStatusText.Text = I18n.T("tokens.remote_permanent_status");
+                    remoteAccessStatusText.Foreground = SemanticFg(SemanticTone.Warn);
+                }
+                else if (snap.RemoteEnabled && snap.RemoteAllowed)
                 {
                     int mins = Math.Max(1, snap.RemoteRemainingSeconds / 60);
                     int hrs = mins / 60;
@@ -4309,7 +4521,7 @@ namespace OpenComputerUseDesktop
             {
                 var ans = MessageBox.Show(
                     window,
-                    I18n.F("tokens.confirm_remote_on", hours.ToString("0.#")),
+                    hours == 0 ? I18n.T("tokens.confirm_permanent") : I18n.F("tokens.confirm_remote_on", hours.ToString("0.#")),
                     I18n.T("tokens.confirm_remote_title"),
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Warning,
@@ -4320,11 +4532,18 @@ namespace OpenComputerUseDesktop
                     return;
                 }
             }
-            var snap = FullAccessTokenClient.SetRemoteSwitch(enable, hours);
-            ApplyTokensSnapshot(snap);
-            ShowTokensFeedback(
-                enable ? I18n.F("tokens.remote_enabled_msg", hours.ToString("0.#")) : I18n.T("tokens.remote_disabled_msg"),
-                enable ? SemanticTone.Ok : SemanticTone.Neutral);
+            try
+            {
+                var snap = FullAccessTokenClient.SetRemoteSwitch(enable, hours, enable && hours == 0);
+                ApplyTokensSnapshot(snap);
+                ShowRemoteFeedback(enable ? (hours == 0 ? I18n.T("tokens.remote_permanent_status") : I18n.F("tokens.remote_enabled_msg", hours.ToString("0.#"))) : I18n.T("tokens.remote_disabled_msg"),
+                    enable ? (hours == 0 ? SemanticTone.Warn : SemanticTone.Ok) : SemanticTone.Neutral);
+            }
+            catch (Exception)
+            {
+                RefreshFullAccessTokensUi(false);
+                ShowRemoteFeedback(I18n.T("connector.tool_unknown"), SemanticTone.Error);
+            }
         }
 
         private void HandleTokenCopy(string scope)
@@ -4337,7 +4556,7 @@ namespace OpenComputerUseDesktop
             }
             try
             {
-                Clipboard.SetText(tok);
+                SetPrivateClipboardText(tok);
                 ShowTokensFeedback(I18n.T("tokens.copied"), SemanticTone.Ok);
             }
             catch (Exception ex)
@@ -4359,8 +4578,18 @@ namespace OpenComputerUseDesktop
             if (ans != MessageBoxResult.Yes)
                 return;
 
-            var snap = FullAccessTokenClient.Rotate(scope);
-            ApplyTokensSnapshot(snap);
+            try
+            {
+                var snap = FullAccessTokenClient.Rotate(scope);
+                ApplyTokensSnapshot(snap);
+            }
+            catch (Exception)
+            {
+                // A sent request may have completed despite a timeout. Refresh only; never retry it.
+                RefreshFullAccessTokensUi(false);
+                ShowTokensFeedback(I18n.T("connector.tool_unknown"), SemanticTone.Error);
+                return;
+            }
             ShowTokensFeedback(I18n.F("tokens.rotated_msg", label), SemanticTone.Ok);
 
             if (scope == "local_http")
@@ -4412,8 +4641,17 @@ namespace OpenComputerUseDesktop
             if (ans != MessageBoxResult.Yes)
                 return;
 
-            var snap = FullAccessTokenClient.Revoke(scope);
-            ApplyTokensSnapshot(snap);
+            try
+            {
+                var snap = FullAccessTokenClient.Revoke(scope);
+                ApplyTokensSnapshot(snap);
+            }
+            catch (Exception)
+            {
+                RefreshFullAccessTokensUi(false);
+                ShowTokensFeedback(I18n.T("connector.tool_unknown"), SemanticTone.Error);
+                return;
+            }
             ShowTokensFeedback(I18n.F("tokens.revoked_msg", label), SemanticTone.Warn);
 
             if (scope == "local_http")
@@ -4425,6 +4663,15 @@ namespace OpenComputerUseDesktop
                 if (results.Count > 0)
                     ShowLocalAgentFeedback(I18n.F("agent.revoke_cleaned", string.Join("；", results.ToArray())), SemanticTone.Warn);
             }
+        }
+
+        private void ShowRemoteFeedback(string message, SemanticTone tone)
+        {
+            if (remoteFeedback == null) return;
+            remoteFeedback.Text = message ?? "";
+            remoteFeedback.Foreground = SemanticFg(tone);
+            remoteFeedback.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+            Notify(remoteFeedback);
         }
 
         private void ShowTokensFeedback(string message, SemanticTone tone)
@@ -4474,7 +4721,7 @@ namespace OpenComputerUseDesktop
                     ShowLocalAgentFeedback(I18n.T("agent.http_token_missing"), SemanticTone.Error);
                     return;
                 }
-                Clipboard.SetText(LocalAgentConnector.DefaultHttpUrl + "\r\nAuthorization: Bearer " + token);
+                SetPrivateClipboardText(LocalAgentConnector.DefaultHttpUrl + "\r\nAuthorization: Bearer " + token);
                 ShowLocalAgentFeedback(I18n.T("agent.doubao_copied"), SemanticTone.Ok);
             }
             catch (Exception ex) { ShowLocalAgentFeedback(ex.Message, SemanticTone.Error); }

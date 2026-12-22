@@ -129,7 +129,7 @@ class ApprovalScopeMcpTests(unittest.TestCase):
             clipboard_read.assert_not_called()
             dialog.assert_not_called()
 
-    def test_scope_only_select_window_explorer_full_mode_bypasses_l3_native_approval(self):
+    def test_scope_only_select_window_explorer_full_mode_requires_l3_native_approval(self):
         desktop_authorization = {
             "mode": "duration", "minutes": 30, "revision": "scope-l3-test",
             "permission_mode": "full", "bundled_actions": [],
@@ -142,7 +142,7 @@ class ApprovalScopeMcpTests(unittest.TestCase):
         with (scope_server(SCOPE_CONFIG, desktop_authorization=desktop_authorization) as (client, _, observer, _),
               patch.object(Desktop, "_approve_application", new=record_risk),
               patch("open_computeruse.desktop.confirm_application", wraps=approval.confirm_application) as application_prompt,
-              patch.object(approval, "_show_confirmation") as dialog):
+              patch.object(approval, "_show_confirmation", return_value=100) as dialog):
             observer.editor.update(process="explorer.exe", class_name="CabinetWClass", title="File Explorer")
             windows = client.tool("list_windows")["windows"]
             explorer = next(window for window in windows if window["process"] == "explorer.exe")
@@ -151,7 +151,7 @@ class ApprovalScopeMcpTests(unittest.TestCase):
             self.assertEqual(selected["process"], "explorer.exe")
             self.assertTrue(selected["lease"])
             application_prompt.assert_not_called()
-            dialog.assert_not_called()
+            dialog.assert_called_once()
 
     def test_scope_only_window_grant_does_not_authorize_destructive_click(self):
         with (scope_server(SCOPE_CONFIG) as (client, _, observer, _),

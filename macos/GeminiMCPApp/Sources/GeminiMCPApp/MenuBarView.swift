@@ -57,21 +57,49 @@ struct MenuBarView: View {
                 Text(localization.string("mac.status.title"))
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                if launcher.isRunning {
+                if launcher.isManagedDaemon {
                     Button(localization.string("mac.action.stop")) {
                         Task { await launcher.stopDaemon(keepTunnelConfig: true) }
                     }
                     .disabled(launcher.isTransitioning)
-                } else {
+                } else if launcher.startupCancellationUnconfirmed {
+                    Button(localization.string("mac.tcc.refresh")) {
+                        Task { _ = await launcher.refreshStatusFromHub() }
+                    }
+                    .disabled(launcher.isTransitioning)
+                } else if launcher.canCancelStartup {
+                    Button(localization.string("mac.action.cancel_startup")) {
+                        Task { await launcher.cancelStartup() }
+                    }
+                } else if launcher.isAwaitingBackend {
+                    Button(localization.string("mac.tcc.refresh")) {
+                        Task { _ = await launcher.refreshStatusFromHub() }
+                    }
+                    .disabled(launcher.isTransitioning)
+                } else if !launcher.isRunning {
                     Button(localization.string("mac.action.start")) {
                         Task { await launcher.startDaemon() }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(launcher.isTransitioning || !launcher.uvFound)
+                    .disabled(!launcher.canRequestStart || !launcher.hasLauncherExecutable)
                 }
             }
 
-            if !launcher.uvFound {
+            if launcher.startupCancellationUnconfirmed {
+                Text(localization.string("mac.status.startup_cancel_unconfirmed"))
+                    .font(.caption)
+                    .foregroundColor(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if launcher.isRunning && !launcher.isManagedDaemon {
+                Text(localization.string("mac.status.external_read_only"))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !launcher.isRunning && !launcher.hasLauncherExecutable {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(localization.string("mac.uv.missing"))
                         .font(.caption)
@@ -162,7 +190,7 @@ struct MenuBarView: View {
                     )
                 )
                 .labelsHidden()
-                .disabled(!launcher.isRunning || launcher.isTransitioning)
+                .disabled(!launcher.isManagedDaemon || launcher.isTransitioning)
             }
 
             if let mcpUrl = launcher.tunnelState?.mcpUrl, !mcpUrl.isEmpty {
@@ -219,14 +247,14 @@ struct MenuBarView: View {
                 Button(localization.string("mac.coord.release_locks")) {
                     Task { await launcher.releaseAllLocks() }
                 }
-                .disabled(!launcher.isRunning)
+                .disabled(!launcher.isManagedDaemon)
 
                 Spacer()
 
                 Button(localization.string("mac.action.emergency_stop"), role: .destructive) {
                     Task { await launcher.triggerEmergencyStop() }
                 }
-                .disabled(!launcher.isRunning)
+                .disabled(!launcher.isManagedDaemon)
             }
             .font(.caption)
         }
@@ -267,14 +295,18 @@ struct MenuBarView: View {
     }
 
     private var statusColor: Color {
-        if launcher.isTransitioning {
+        if launcher.startupCancellationUnconfirmed && !launcher.isRunning { return .yellow }
+        if launcher.isTransitioning || launcher.isAwaitingBackend {
             return .yellow
         }
         return launcher.isRunning ? .green : .gray
     }
 
     private var statusText: String {
-        if launcher.isTransitioning {
+        if launcher.startupCancellationUnconfirmed && !launcher.isRunning {
+            return localization.string("mac.status.startup_cancel_unknown")
+        }
+        if launcher.isTransitioning || launcher.isAwaitingBackend {
             return localization.string("mac.status.starting")
         }
         if launcher.isRunning, let port = launcher.adminClient.readRuntimeDescriptor()?.port {

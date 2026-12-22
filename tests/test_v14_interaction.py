@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
@@ -22,6 +23,11 @@ class InteractionTests(unittest.TestCase):
             root = Path(folder)
             fixture = FixtureObserver()
             fixture.edit.update(name="Draft tab", automation_id="", control_type="TabItem", enabled=True)
+            fixture.point_path = [fixture.edit.copy()]
+            guard = Mock(healthy=True, interrupted=Event(), changed=Event())
+            guard_context = Mock()
+            guard_context.__enter__ = Mock(return_value=guard)
+            guard_context.__exit__ = Mock(return_value=False)
             app = fixture.application_identity(fixture.editor)
             preferences = root / "desktop-applications.json"
             revision, _ = load_registered_apps(preferences)
@@ -32,12 +38,14 @@ class InteractionTests(unittest.TestCase):
             listener.bind(("127.0.0.1", 0))
             listener.listen()
 
-            def provider(operation, request, check):
+            def provider(operation, request, check, *, commit=None):
                 check()
                 self.assertEqual(request["runtime_id"], fixture.edit["runtime_id"])
                 if operation == "foreground_describe":
                     return {**fixture.edit, "native": True}
                 self.assertEqual(operation, "foreground_click")
+                self.assertIsNotNone(commit)
+                commit(lambda: None)
                 fixture.editor["title"] = "Draft tab - Notepad"
                 return {"delivered": True, "method": "Select"}
 
@@ -49,6 +57,8 @@ class InteractionTests(unittest.TestCase):
                 patch.dict(os.environ, {"GEMINI_MCP_TOOL_PROFILE": "full"}),
                 patch.object(FixtureObserver, "ocr_window", ocr, create=True),
                 patch.object(BatchControl, "start"),
+                patch("open_computeruse.desktop.ForegroundGuard", return_value=guard_context),
+                patch("open_computeruse.desktop.PHYSICAL_INPUTS", set()),
                 patch("desktop_smoke.FixtureObserver", return_value=fixture),
                 patch("open_computeruse.desktop.request_background", side_effect=provider) as worker,
                 patch("open_computeruse.desktop.send_input") as send_input,
@@ -78,14 +88,60 @@ class InteractionTests(unittest.TestCase):
                 self.assertEqual(result["failed_index"], 1)
                 send_input.assert_not_called()
 
-                def failed_delivery(operation, request, check):
+                def failed_delivery(operation, request, check, *, commit=None):
                     if operation == "foreground_click":
+                        commit(lambda: None)
                         raise BackgroundError("action_outcome_unknown", "The provider timed out.")
-                    return provider(operation, request, check)
+                    return provider(operation, request, check, commit=commit)
 
                 worker.side_effect = failed_delivery
                 unknown = client.tool("click_element", lease=lease, selector=selector, denied=True)
                 self.assertIn('"outcome":"unknown"', unknown["content"][0]["text"])
+                send_input.assert_not_called()
+
+                # A generic native OK button under an explicitly sensitive
+                # window root must reach the original L3 approval gate, not L2.
+                from open_computeruse.desktop import ActionRejected, Desktop
+                fixture.edit.update(name="OK", control_type="Button")
+                worker.side_effect = provider
+                for title, root_label, expected_scope in (
+                    ("Confirm payment", "Ordinary dialog", "sensitive_actions"),
+                    ("Ordinary dialog", "Delete account", "destructive_delete"),
+                ):
+                    fixture.editor["title"] = title
+                    fixture.point_path = [fixture.edit.copy(), {"runtime_id":[99], "control_type":"Window",
+                                                               "name":root_label, "automation_id":""}]
+                    worker.reset_mock()
+                    with patch.object(Desktop, "_approve_window_action", autospec=True,
+                                      side_effect=ActionRejected("Denied", code="approval_denied")) as gate:
+                        denied = client.tool("click_element", lease=lease, selector={"name":"OK","control_type":"Button"},
+                                             denied=True)
+                        self.assertIn("approval_denied", denied["content"][0]["text"])
+                    gate.assert_called_once()
+                    self.assertEqual(gate.call_args.kwargs["high_risk_scope"], expected_scope)
+                    self.assertEqual([call.args[0] for call in worker.call_args_list], ["foreground_describe"])
+
+                # Recognized sensitive contexts without an exact existing scope,
+                # and saturated labels with possibly lost sensitive suffixes,
+                # fail before approval or commit.
+                for title, root_label, root_id in (
+                    ("Payment confirmation", "Ordinary dialog", ""),
+                    ("Bank transfer", "Ordinary dialog", ""),
+                    ("Ordinary dialog", "Bank transfer", ""),
+                    ("Ordinary dialog", ("a"*256 + " payment")[:256], ""),
+                    ("Ordinary dialog", "Ordinary root", ("a"*128 + "Payment")[:128]),
+                    (("a"*256 + " payment")[:256], "Ordinary dialog", ""),
+                ):
+                    fixture.editor["title"] = title
+                    fixture.point_path = [fixture.edit.copy(), {"runtime_id":[99], "control_type":"Window",
+                                                               "name":root_label, "automation_id":root_id}]
+                    worker.reset_mock()
+                    with patch.object(Desktop, "_approve_window_action", autospec=True, return_value=None) as gate:
+                        denied = client.tool("click_element", lease=lease, selector={"name":"OK","control_type":"Button"},
+                                             denied=True)
+                        self.assertIn("unsupported_control", denied["content"][0]["text"])
+                    gate.assert_not_called()
+                    self.assertEqual([call.args[0] for call in worker.call_args_list], ["foreground_describe"])
                 send_input.assert_not_called()
                 client.tool("end_desktop_session", desktop_session=selected["desktop_session"])
                 expired = client.tool("observe_window", lease=lease, denied=True)

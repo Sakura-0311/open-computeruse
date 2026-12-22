@@ -15,6 +15,7 @@ from .windows import (
     WindowsObserver,
     _automation,
     _element_data,
+    _passive_hit_descendant,
     _foreground,
     _in_window,
     _provider_text,
@@ -24,6 +25,7 @@ from .windows import (
     _window_identity,
 )
 from .window_security import uia_target_code
+from .semantic_policy import foreground_hit_signature, semantic_button_allowed, native_context_scopes, FOREGROUND_HIT_FIELDS
 
 
 _display_affinity = _winapi(
@@ -139,7 +141,7 @@ def _control(automation, root, uia, pid: int, runtime_id: list[int], kind: str):
     return element, descriptor, pattern
 
 
-def _foreground_control(automation, root, uia, window, request, *, perform):
+def _foreground_control(automation, root, uia, window, request, *, perform, authorize=None, _committed=False):
     runtime_id = request["runtime_id"]
     condition = automation.CreatePropertyCondition(uia.UIA_RuntimeIdPropertyId, array("i", runtime_id))
     matches = root.FindAll(uia.TreeScope_Subtree, condition)
@@ -161,6 +163,7 @@ def _foreground_control(automation, root, uia, window, request, *, perform):
             pattern = raw.QueryInterface(getattr(uia, f"IUIAutomation{pattern_name}Pattern"))
             break
     descriptor["native"] = pattern is not None
+    descriptor["method"] = method if pattern is not None else None
     current = _window(window)
     focus = automation.GetFocusedElement()
     if (_foreground() != window["hwnd"] or current["rect"] != window["rect"]
@@ -172,6 +175,62 @@ def _foreground_control(automation, root, uia, window, request, *, perform):
         raise WindowsObservationError("control_changed", "The target control changed after approval.")
     if pattern is None:
         raise WindowsObservationError("unsupported_control", "The target no longer exposes the expected action.")
+    semantic = request.get("semantic_only") is True
+    expected_hit = request.get("expected_hit")
+    if (not isinstance(expected_hit, list) or not 1 <= len(expected_hit) <= 16
+            or any(not isinstance(item, dict) or set(item) != set(FOREGROUND_HIT_FIELDS) for item in expected_hit)):
+        raise WindowsObservationError("invalid_control", "Verified visible control ancestry is required.")
+    if native_context_scopes(window, expected_hit) is None:
+        raise WindowsObservationError("unsupported_control", "The native control context is ambiguous, sensitive, or incomplete.")
+    if semantic and (method != "Invoke" or not semantic_button_allowed(window, descriptor, expected_hit)):
+        raise WindowsObservationError("unsupported_control", "An unambiguous ordinary Button and non-sensitive context are required.")
+    if not _committed:
+        if authorize is None:
+            raise WindowsObservationError("background_cancelled", "Foreground commit was not granted.")
+        authorize()
+        # Re-resolve the exact control and pattern after the one commit.
+        return _foreground_control(automation, root, uia, window, request, perform=True, _committed=True)
+    left, top, right, bottom = descriptor["rect"]
+    x, y = (left + right) // 2, (top + bottom) // 2
+    if right <= left or bottom <= top:
+        raise WindowsObservationError("point_obscured", "The approved control is obscured.")
+    # Both native routes pin the full visible ancestry. UIA target membership
+    # alone cannot detect changed ancestor labels or a new non-activating overlay.
+    hit = automation.ElementFromPoint(uia.tagPOINT(x, y))
+    walker = automation.RawViewWalker
+    path = []
+    reached_root = False
+    for depth in range(16):
+        if not hit or hit.CurrentProcessId != window["pid"] or hit.CurrentIsPassword:
+            break
+        data = _element_data(hit, depth)
+        if data.get("control_type") in {"Text", "Image"}:
+            data["passive_descendant"] = _passive_hit_descendant(hit, data, uia)
+        path.append(data)
+        if automation.CompareElements(hit, root):
+            reached_root = True
+            break
+        hit = walker.GetParentElement(hit)
+    if (not reached_root or sum(item.get("runtime_id") == runtime_id for item in path) != 1
+            or foreground_hit_signature(path) != expected_hit):
+        raise WindowsObservationError("point_obscured", "The approved control ancestry changed.")
+    if native_context_scopes(window, path) is None:
+        raise WindowsObservationError("unsupported_control", "The native control context is ambiguous, sensitive, or incomplete.")
+    if semantic and not semantic_button_allowed(window, descriptor, path):
+        raise WindowsObservationError("unsupported_control", "The visible button context is sensitive.")
+    current = _window(window)
+    focus = automation.GetFocusedElement()
+    if (_foreground() != window["hwnd"] or current["rect"] != window["rect"]
+            or current["dpi"] != window["dpi"] or (focus and focus.CurrentIsPassword)):
+        raise WindowsObservationError("control_changed", "Foreground, geometry or protected focus changed.")
+    # Native Win32 WindowFromPoint + GA_ROOT, independent of the UIA provider.
+    # Take it immediately before delivery so a new non-activating overlay
+    # cannot be mistaken for the approved visible target.
+    at_point = WindowsObserver().window_at(x, y)
+    if (not at_point or _window_identity(at_point) != _window_identity(window)
+            or any(at_point.get(key) != window.get(key) for key in ("title", "process", "rect", "dpi"))
+            or _foreground() != window["hwnd"]):
+        raise WindowsObservationError("point_obscured", "The approved control is no longer the visible window at the point.")
     try:
         getattr(pattern, method)()
     except (COMError, OSError) as error:
@@ -296,7 +355,7 @@ def _perform(automation, root, uia, window: dict, control: tuple, expected: dict
     return {"foreground_changed": _foreground() != before}
 
 
-def dispatch(operation: str, request: dict) -> dict:
+def dispatch(operation: str, request: dict, *, authorize=None) -> dict:
     """Inspect, describe, or operate on one exact control in the authorized window."""
     foreground = operation in {"foreground_describe", "foreground_click"}
     if (operation not in {"inspect", "describe", "perform"} and not foreground) or not isinstance(request, dict):
@@ -325,6 +384,14 @@ def dispatch(operation: str, request: dict) -> dict:
         raise WindowsObservationError(
             denial, "Windows does not permit UI Automation access to this target process."
         )
+    committed = False
+    def guarded_authorize():
+        nonlocal committed
+        if committed or authorize is None:
+            raise WindowsObservationError("background_cancelled", "Foreground commit was not granted.")
+        authorize()
+        committed = True
+
     try:
         with _automation(sta=foreground) as automation:
             from comtypes.gen import UIAutomationClient as uia
@@ -342,7 +409,7 @@ def dispatch(operation: str, request: dict) -> dict:
             if operation == "inspect":
                 result = _inspect(automation, root, window, max_nodes, max_depth, include_offscreen=include_offscreen)
             elif foreground:
-                result = _foreground_control(automation, root, uia, window, request, perform=operation == "foreground_click")
+                result = _foreground_control(automation, root, uia, window, request, perform=operation == "foreground_click", authorize=guarded_authorize)
             else:
                 control = _control(automation, root, uia, window["pid"], runtime_id, kind)
                 if operation == "describe":
@@ -352,6 +419,10 @@ def dispatch(operation: str, request: dict) -> dict:
                     result = _perform(automation, root, uia, window, control, request["expected"], args)
                 del control
             del root, automation
-    except (COMError, ImportError, OSError) as error:
+    except Exception as error:
+        if committed:
+            raise WindowsObservationError("action_outcome_unknown", "The control may have received the action. Inspect before repeating it.") from error
+        if not isinstance(error, (COMError, ImportError, OSError)):
+            raise
         raise WindowsObservationError("uia_unavailable", "Windows UI Automation could not access the target window.") from error
     return result

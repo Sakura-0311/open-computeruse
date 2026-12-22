@@ -294,7 +294,7 @@ def test_real_proxycommand_stdio_and_socks5_loopback():
             port=int.from_bytes(net._read_exact(conn,2),"big")
             seen.append((host,port))
             conn.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
-            msg=net._read_exact(conn,len(b"isolated-proxy-test"))
+            msg=net._read_exact(conn,len(b"isolated-proxy-test\x00\x1a\r\n\xff"))
             conn.sendall(b"echo:"+msg)
     t=threading.Thread(target=serve,daemon=True);t.start()
     try:
@@ -302,9 +302,48 @@ def test_real_proxycommand_stdio_and_socks5_loopback():
              net.PROXY_KEY:"socks5h://127.0.0.1:"+str(listener.getsockname()[1]),
              "PYTHONUNBUFFERED":"1"}
         proc=subprocess.run([sys.executable,"-B","-m","open_computeruse.tunnel_network","fixture.invalid","22"],
-                            input=b"isolated-proxy-test",capture_output=True,timeout=10,env=env)
+                            input=b"isolated-proxy-test\x00\x1a\r\n\xff",capture_output=True,timeout=10,env=env)
         t.join(2)
         assert proc.returncode==0,proc.stderr
-        assert proc.stdout==b"echo:isolated-proxy-test"
+        assert proc.stdout==b"echo:isolated-proxy-test\x00\x1a\r\n\xff"
         assert seen==[(b"fixture.invalid",22)]
     finally: listener.close()
+
+def test_proxycommand_exits_when_peer_closes_before_stdin():
+    # OpenSSH may keep its write pipe open when the proxy connection dies.
+    # The helper must exit without a daemon holding a buffered stdin lock.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(5)
+        env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"),
+               net.PROXY_KEY: "socks5h://127.0.0.1:" + str(listener.getsockname()[1]),
+               "PYTHONUNBUFFERED": "1"}
+        proc = subprocess.Popen(
+            [sys.executable, "-B", "-m", "open_computeruse.tunnel_network", "fixture.invalid", "22"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+        )
+        try:
+            with listener.accept()[0] as conn:
+                conn.settimeout(5)
+                assert net._read_exact(conn, 3) == b"\x05\x01\x00"
+                conn.sendall(b"\x05\x00")
+                assert net._read_exact(conn, 4) == b"\x05\x01\x00\x03"
+                n = net._read_exact(conn, 1)[0]
+                assert net._read_exact(conn, n) == b"fixture.invalid"
+                assert net._read_exact(conn, 2) == b"\x00\x16"
+                conn.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
+                time.sleep(0.1)
+                conn.sendall(b"\x00\x1a\r\n\xff")
+            assert proc.stdin is not None and not proc.stdin.closed
+            assert proc.wait(timeout=5) == 0
+            stdout, stderr = proc.communicate(timeout=2)
+            assert stdout == b"\x00\x1a\r\n\xff"
+            assert stderr == b""
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+            for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                if pipe is not None:
+                    pipe.close()

@@ -232,6 +232,27 @@ def _hostname(value: str) -> str:
     return name
 
 
+
+def browser_origin(url: str) -> str:
+    """Exact HTTP(S) origin; never grant arbitrary internal or invalid URLs."""
+    if url == "about:blank":
+        return url
+    if not isinstance(url, str) or not url or "\\" in url or any(ch.isspace() or ord(ch)<32 for ch in url):
+        raise BrowserError("Invalid browser origin.", code="browser_origin_invalid")
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None or parsed.password is not None:
+            raise ValueError("invalid origin")
+        host = parsed.hostname.encode("idna").decode("ascii").lower()
+        port = parsed.port
+    except (ValueError, UnicodeError):
+        raise BrowserError("Invalid browser origin.", code="browser_origin_invalid") from None
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None and port != (443 if parsed.scheme == "https" else 80):
+        netloc += f":{port}"
+    return f"{parsed.scheme}://{netloc}"
+
+
 def _https_url(url: str, allowed_hosts: frozenset[str]) -> str:
     if not url or len(url) > 4096 or "\\" in url or any(char.isspace() or ord(char) < 32 for char in url):
         raise BrowserError("Expected an HTTPS URL on an allowed host.")
@@ -775,6 +796,23 @@ class IsolatedBrowser:
             _https_url(self._page.url, self.allowed_hosts)
         return self._page
 
+
+    def authorization_context(self) -> dict:
+        # Read only metadata here, never the page title, DOM, screenshot or URL path.
+        if not self.running:
+            raise BrowserError.disconnected()
+        url = self._page.url
+        if url != "about:blank":
+            _https_url(url, self.allowed_hosts)
+        frame_origins = set()
+        for frame in self._page.frames:
+            child = frame.url
+            if child != "about:blank":
+                _https_url(child, self.allowed_hosts)
+                frame_origins.add(browser_origin(child))
+        return {"origin": browser_origin(url), "epoch": self._page_epoch,
+                "frames": sorted(frame_origins)}
+
     def _gate_handoff(self) -> None:
         """Refuse scripted work while a human has taken over the visible session."""
         if self._handoff is None:
@@ -876,7 +914,7 @@ class IsolatedBrowser:
         self._console_errors.append({"type": "error", "text": _redact(" ".join(text.split()))["text"][:240]})
 
     def _frame_navigated(self, frame: Any) -> None:
-        if self._page is not None and frame == self._page.main_frame:
+        if self._page is not None:
             self._console_errors.clear()
             self._page_epoch += 1
             # Every short reference is bound to the page it described.
@@ -1003,13 +1041,11 @@ class IsolatedBrowser:
                     continue
                 frame = node.get("frameId")
                 if frame and main_frame and frame != main_frame:
-                    # Cross-origin OOPIF nodes are not addressable from this
-                    # session. Skip rather than risk resolving the wrong node.
-                    try:
-                        session.send("DOM.resolveNode", {"backendNodeId": backend})
-                    except Exception:
-                        unreachable += 1
-                        continue
+                    # Reference actions are bound only to the authorized main-document
+                    # target. Cross-frame contents require observation authorization;
+                    # never use a child-frame node as a main-document action target.
+                    unreachable += 1
+                    continue
                 editable = role in {"textbox", "searchbox", "combobox", "spinbutton"}
                 password = editable and self._is_password(self._node_attributes(session, backend))
                 item = _ElementRef("", role, name, backend, frame, password)
@@ -1170,14 +1206,37 @@ class IsolatedBrowser:
         except self._playwright_error as error:
             raise self._operation_error(error, "Could not capture the isolated page.") from None
 
-    def scroll(self, delta_y: int) -> dict[str, str | int]:
+    def press_key(self, key: str) -> None:
+        # Raw native keyboard input is not atomically bound to a document.
+        raise BrowserError("Raw keys are unavailable; use an approved element reference or human takeover.",
+                           code="browser_target_unbound")
+
+    def scroll(self, delta_y: int, *, expected_origin=None, expected_epoch=None) -> dict[str, str | int]:
         if not -2000 <= delta_y <= 2000 or not delta_y:
             raise BrowserError("Scroll distance must be within 2,000 pixels and nonzero.")
         page = self._active_page()
+        context = self.authorization_context()
+        if set(context.get("frames", ())) - {context["origin"]}:
+            raise BrowserError("Unbound scrolling requires a single-origin document.", code="browser_target_unbound")
+        if ((expected_origin is not None and expected_origin != context["origin"])
+                or (expected_epoch is not None and expected_epoch != context["epoch"])):
+            raise BrowserError("The scrolling document changed.", code="browser_origin_changed")
+        root = page.locator(":root").element_handle(timeout=self.timeout_ms)
+        if root is None:
+            raise BrowserError("No fixed document root is available.", code="browser_target_changed")
         try:
-            page.mouse.wheel(0, delta_y)
-        except self._playwright_error as error:
-            raise self._operation_error(error, "Could not scroll the isolated page.", action_started=True) from None
+            success = root.evaluate("""(element, args) => {
+                if (!element.isConnected || element !== document.documentElement ||
+                    location.origin !== args.origin) return false;
+                window.scrollBy(0, args.delta);
+                return true;
+            }""", {"origin": context["origin"], "delta": delta_y})
+        except Exception as exc:
+            raise BrowserError("The scrolling outcome is unknown.", code="browser_origin_changed", outcome_unknown=True) from exc
+        finally:
+            root.dispose()
+        if success is not True:
+            raise BrowserError("The scrolling document changed.", code="browser_origin_changed")
         return {**self._location(page), "requested_delta_y": delta_y}
 
     def _role(self, page: Any, role: str, name: str) -> Any:
@@ -1279,78 +1338,51 @@ class IsolatedBrowser:
             raise BrowserError("The selected element has no visible bounds.", code="browser_target_not_visible")
         return x, y, attributes
 
-    def click_ref(self, snapshot_id: str, element_ref: str, *, binding: BrowserTarget | None = None) -> dict[str, str]:
+    def _execute_bound_ref(self, snapshot_id, element_ref, action, binding, text=None):
         page = self._active_page()
         _, item = self._ref_item(snapshot_id, element_ref, page)
-        session = binding.cdp_session if binding is not None else self._cdp_session(page)
-        started = False
+        context = self.authorization_context()
+        if set(context.get("frames", ())) - {context["origin"]}:
+            raise BrowserError("Input requires a single-origin document.", code="browser_target_unbound")
+        owned = binding is None
+        if binding is None:
+            binding = self.bind_ref(snapshot_id, element_ref, action)
         try:
-            if binding is not None and (
-                binding.action != ("click", "ref", element_ref) or binding.page is not page
-                or binding.url != page.url or binding.backend_node_id != item.backend_node_id
-            ):
-                raise BrowserError("The browser target changed after confirmation was requested.",
-                                   code="browser_target_changed")
-            x, y, attributes = self._ref_position(session, item)
-            if attributes.get("href"):
-                _https_url(urljoin(page.url, attributes["href"]), self.allowed_hosts)
-            started = True
-            session.send("Input.dispatchMouseEvent", {
-                "type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1,
+            if (binding.action != (action, "ref", element_ref) or binding.page is not page
+                    or binding.url != page.url or binding.backend_node_id != item.backend_node_id):
+                raise BrowserError("The browser target changed after confirmation.", code="browser_target_changed")
+            args = [{"value": context["origin"]}]
+            if action == "type":
+                args.append({"value": text})
+            # Fixed browser-side functions check the exact CDP node, origin and
+            # document in one task. No raw coordinates or model-authored JS.
+            response = binding.cdp_session.send("Runtime.callFunctionOn", {
+                "objectId": binding.cdp_object_id,
+                "functionDeclaration": CdpAttachedBrowser._BOUND_CLICK if action == "click" else CdpAttachedBrowser._BOUND_FILL,
+                "arguments": args, "returnByValue": True, "userGesture": True,
             })
-            session.send("Input.dispatchMouseEvent", {
-                "type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1,
-            })
-        except self._playwright_error as error:
-            raise self._operation_error(error, "The isolated browser could not click the referenced element.",
-                                        action_started=started) from None
+            if response.get("exceptionDetails") or response.get("result", {}).get("value") is not True:
+                raise BrowserError("The fixed browser target is unavailable.", code="browser_target_changed", outcome_unknown=True)
+        except BrowserError:
+            raise
+        except Exception as exc:
+            raise BrowserError("The browser action outcome is unknown.", code="browser_target_changed", outcome_unknown=True) from exc
         finally:
-            if binding is None:
-                session.detach()
-        result = self._location(page)
-        self._verified_steps.add("click")
-        return result
+            if owned:
+                self.release_target(binding)
+        self._verified_steps.add(action)
+        return {**self._location(page), **({"verified": True} if action == "type" else {})}
 
-    def type_ref(
-        self, snapshot_id: str, element_ref: str, text: str, *, binding: BrowserTarget | None = None,
-    ) -> dict[str, str | bool]:
+    def click_ref(self, snapshot_id: str, element_ref: str, *, binding: BrowserTarget | None = None) -> dict[str, str]:
+        return self._execute_bound_ref(snapshot_id, element_ref, "click", binding)
+
+    def type_ref(self, snapshot_id: str, element_ref: str, text: str, *, binding: BrowserTarget | None = None) -> dict[str, str | bool]:
         if not text or len(text) > 2048 or "\x00" in text:
             raise BrowserError("Expected bounded, nonempty text.")
-        page = self._active_page()
-        _, item = self._ref_item(snapshot_id, element_ref, page)
-        if item.role not in {"textbox", "searchbox", "combobox", "spinbutton"}:
-            raise BrowserError("The referenced element is not a text field.", code="browser_invalid_selector")
-        session = binding.cdp_session if binding is not None else self._cdp_session(page)
-        started = False
-        try:
-            if binding is not None and (
-                binding.action != ("type", "ref", element_ref) or binding.page is not page
-                or binding.url != page.url or binding.backend_node_id != item.backend_node_id
-            ):
-                raise BrowserError("The browser target changed after confirmation was requested.",
-                                   code="browser_target_changed")
-            x, y, _ = self._ref_position(session, item)
-            started = True
-            session.send("Input.dispatchMouseEvent", {
-                "type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1,
-            })
-            session.send("Input.dispatchMouseEvent", {
-                "type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1,
-            })
-            session.send("Input.insertText", {"text": text})
-            verified = False
-            for node in session.send("Accessibility.getFullAXTree").get("nodes", ()):
-                if node.get("backendDOMNodeId") == item.backend_node_id:
-                    verified = (node.get("value") or {}).get("value") == text
-                    break
-            self._verified_steps.add("snapshot")
-            return {**self._location(page), "verified": verified}
-        except self._playwright_error as error:
-            raise self._operation_error(error, "The isolated browser could not fill the referenced element.",
-                                        action_started=started) from None
-        finally:
-            if binding is None:
-                session.detach()
+        _, item = self._ref_item(snapshot_id, element_ref, self._active_page())
+        if item.role not in {"textbox", "searchbox", "spinbutton"}:
+            raise BrowserError("The referenced element is not a supported text field.", code="browser_invalid_selector")
+        return self._execute_bound_ref(snapshot_id, element_ref, "type", binding, text)
 
     def ref_name(self, snapshot_id: str, element_ref: str) -> str:
         page = self._active_page()
@@ -1376,7 +1408,10 @@ class IsolatedBrowser:
         if locator.count() != 1:
             raise BrowserError("The selector must identify one element.")
         if binding is None:
-            return locator
+            handle = locator.element_handle(timeout=self.timeout_ms)
+            if handle is None:
+                raise BrowserError("The browser target could not be fixed.")
+            return handle
         if (
             binding.action != action or binding.page is not page or binding.url != page.url
             or not locator.evaluate("(current, previous) => current === previous", binding.handle, timeout=self.timeout_ms)
@@ -1387,6 +1422,7 @@ class IsolatedBrowser:
 
     def click_role(self, role: str, name: str, *, binding: BrowserTarget | None = None) -> dict[str, str]:
         page = self._active_page()
+        initial_context = self.authorization_context()
         locator = self._role(page, role, name)
         started = False
         try:
@@ -1394,8 +1430,16 @@ class IsolatedBrowser:
             reference = target.get_attribute("href")
             if reference:
                 _https_url(urljoin(page.url, reference), self.allowed_hosts)
+            origin = initial_context["origin"]
+            context = self.authorization_context()
+            if context != initial_context:
+                raise BrowserError("The browser document changed.", code="browser_origin_changed")
+            if set(context.get("frames", ())) - {context["origin"]}:
+                raise BrowserError("Browser input requires a single-origin document.", code="browser_target_unbound")
             started = True
-            target.click(timeout=self.timeout_ms)
+            fixed = "(element, origin) => (" + CdpAttachedBrowser._BOUND_CLICK + ").call(element, origin)"
+            if target.evaluate(fixed, origin) is not True:
+                raise BrowserError("The fixed browser target is unavailable.", code="browser_target_changed", outcome_unknown=True)
         except self._playwright_error as error:
             raise self._operation_error(error, "The isolated browser could not click the specified element.",
                                         action_started=started) from None
@@ -1409,18 +1453,23 @@ class IsolatedBrowser:
         if len(text) > 2048 or "\x00" in text:
             raise BrowserError("Expected a nonempty label and at most 2,048 characters of text.")
         page = self._active_page()
+        initial_context = self.authorization_context()
         locator = self._label(page, label)
         started = False
         try:
             target = self._resolve_target(page, locator, ("type", label), binding)
-            if locator.evaluate(_CREDENTIAL_ENTRY, timeout=self.timeout_ms):
+            if target.evaluate(_CREDENTIAL_ENTRY):
                 raise BrowserError("Complete credential and payment fields in the local browser window.")
+            context = self.authorization_context()
+            if context != initial_context:
+                raise BrowserError("The browser document changed.", code="browser_origin_changed")
+            if set(context.get("frames", ())) - {context["origin"]}:
+                raise BrowserError("Browser input requires a single-origin document.", code="browser_target_unbound")
             started = True
-            target.fill(text, timeout=self.timeout_ms)
-            verified = locator.evaluate(
-                "element => element.isContentEditable ? element.textContent : element.value",
-                timeout=self.timeout_ms,
-            ) == text
+            fixed = "(element, args) => (" + CdpAttachedBrowser._BOUND_FILL + ").call(element, args.origin, args.value)"
+            verified = target.evaluate(fixed, {"origin": context["origin"], "value": text}) is True
+            if not verified:
+                raise BrowserError("The fixed input target could not be verified.", code="browser_target_changed", outcome_unknown=True)
         except self._playwright_error as error:
             raise self._operation_error(error, "The isolated browser could not fill the specified element.",
                                         action_started=started) from None
@@ -1430,6 +1479,7 @@ class IsolatedBrowser:
         """Save an approved HTTPS file without using browser session cookies."""
 
         self.validate_download(url)
+        approved_origin = browser_origin(url)
         deadline = time.monotonic() + self.timeout_ms / 1000
         try:
             root = self._download_directory()
@@ -1460,7 +1510,10 @@ class IsolatedBrowser:
                         with connection.getresponse() as response:
                             location = response.getheader("Location")
                             if response.status in _REDIRECTS and location:
-                                url = urljoin(url, location)
+                                redirected = urljoin(url, location)
+                                if browser_origin(redirected) != approved_origin:
+                                    raise BrowserError("Download redirects to a different origin; authorize that URL separately.", code="browser_origin_changed")
+                                url = redirected
                                 continue
                             if response.status != 200:
                                 raise BrowserError(f"The file destination returned HTTP {response.status}.")
@@ -1580,6 +1633,7 @@ class CdpAttachedBrowser:
         self._browser = None
         self._page = None
         self._snapshots: dict[str, _SnapshotState] = {}
+        self._page_epoch = 0
         self._playwright_error = Exception
 
     @property
@@ -1589,8 +1643,7 @@ class CdpAttachedBrowser:
     def validate_navigation(self, url: str) -> str:
         if self.allowed_hosts:
             return _https_url(url, self.allowed_hosts)
-        parsed = urlsplit(url)
-        if parsed.scheme.lower() not in {"https", "http"} or not parsed.hostname:
+        if browser_origin(url) == "about:blank":
             raise BrowserError("Expected an HTTP/HTTPS URL.", code="browser_invalid_url")
         return url
 
@@ -1634,7 +1687,6 @@ class CdpAttachedBrowser:
             matches: list[tuple[int, Any]] = []
             all_labels: list[str] = []
             for idx, pg in enumerate(pages):
-                all_labels.append(_tab_label(idx, pg))
                 try:
                     t = str(pg.title() or "").casefold()
                 except Exception:
@@ -1645,14 +1697,13 @@ class CdpAttachedBrowser:
             if not matches:
                 self._disconnect_only(browser, pw)
                 raise BrowserError(
-                    json.dumps({"code": "TAB_NOT_FOUND", "message": f"No open tab matched {tab_hint!r}.", "tabs": all_labels[:15]}, ensure_ascii=False),
+                    json.dumps({"code": "TAB_NOT_FOUND", "message": "No open tab matched the supplied hint. Select the tab locally."}, ensure_ascii=False),
                     code="TAB_NOT_FOUND",
                 )
             if len(matches) > 1:
-                matched_labels = [_tab_label(i, p) for i, p in matches]
                 self._disconnect_only(browser, pw)
                 raise BrowserError(
-                    json.dumps({"code": "AMBIGUOUS_TAB", "message": f"Multiple tabs ({len(matches)}) matched {tab_hint!r}.", "tabs": matched_labels[:15]}, ensure_ascii=False),
+                    json.dumps({"code": "AMBIGUOUS_TAB", "message": "Multiple tabs matched the supplied hint. Select the tab locally."}, ensure_ascii=False),
                     code="AMBIGUOUS_TAB",
                 )
             chosen = matches[0][1]
@@ -1678,7 +1729,16 @@ class CdpAttachedBrowser:
         self._playwright = pw
         self._browser = browser
         self._page = chosen
-        return {"connected": True, "url": current_url}
+        self._page_epoch += 1
+        self._snapshots.clear()
+        chosen.on("framenavigated", self._frame_navigated)
+        try:
+            self.authorization_context()
+        except Exception:
+            self.close()
+            raise
+        # Initial URL is never exported before the core origin approval.
+        return {"connected": True}
 
     @staticmethod
     def _disconnect_only(browser: Any, pw: Any) -> None:
@@ -1697,15 +1757,37 @@ class CdpAttachedBrowser:
         self._disconnect_only(browser, pw)
         return {"state": "disconnected"}
 
-    def _active_page(self) -> Any:
-        if self._page is None:
+    def _frame_navigated(self, frame: Any) -> None:
+        if self._page is not None:
+            self._page_epoch += 1
+            self._snapshots.clear()
+
+    def authorization_context(self) -> dict:
+        if not self.running:
             raise BrowserError.disconnected()
+        url = self._page.url
+        if url != "about:blank":
+            self.validate_navigation(url)
+        frame_origins = set()
+        for frame in self._page.frames:
+            child = frame.url
+            if child != "about:blank":
+                self.validate_navigation(child)
+                frame_origins.add(browser_origin(child))
+        return {"origin": browser_origin(url), "epoch": self._page_epoch,
+                "frames": sorted(frame_origins)}
+
+    def _active_page(self) -> Any:
+        self.authorization_context()
         return self._page
 
     def navigate(self, url: str) -> dict[str, str]:
         page = self._active_page()
         self.validate_navigation(url)
         page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+        self._page_epoch += 1
+        self._snapshots.clear()
+        self.authorization_context()
         return {"url": page.url, "title": str(page.title() or "")}
 
     def snapshot(self, include_console_errors=False, network_idle_timeout_ms=None, check=None, selector=None) -> dict[str, Any]:
@@ -1716,6 +1798,10 @@ class CdpAttachedBrowser:
         helper = IsolatedBrowser.__new__(IsolatedBrowser)
         helper._snapshots = self._snapshots
         helper._playwright_error = self._playwright_error
+        helper._context = page.context
+        helper._page_epoch = self._page_epoch
+        helper.allowed_hosts = self.allowed_hosts
+        helper._location = lambda page: {"url": page.url}
         helper.timeout_ms = self.timeout_ms
         try:
             aria = page.locator(":root").aria_snapshot(timeout=self.timeout_ms)
@@ -1725,64 +1811,151 @@ class CdpAttachedBrowser:
             state = helper._build_snapshot(page)
         except Exception:
             state = None
+        from .clipboard import _redact
         elements = [
             {
                 "element_ref": ref,
                 "role": item.role,
-                "name": item.name,
+                "name": _redact(item.name)["text"],
                 **({"password": True} if item.password else {}),
             }
             for ref, item in (state.refs.items() if state else ())
         ]
+        # Do not return values of form fields from a real attached page.
+        lines = []
+        field_indent = None
+        for line in str(aria or "").splitlines():
+            indent = len(line) - len(line.lstrip())
+            if field_indent is not None and indent > field_indent:
+                continue
+            match = _FORM_FIELD.match(line)
+            if match is None:
+                field_indent = None
+                lines.append(line)
+                continue
+            field_indent = indent
+            label = f" {match[3]}" if match[3] else ""
+            lines.append(f"{match[1]}- {match[2]}{label}")
         return {
             "snapshot_id": state.snapshot_id if state else secrets.token_urlsafe(12),
             "url": page.url,
             "title": str(page.title() or ""),
             "elements": elements,
-            "accessibility_tree": str(aria or "")[:12000],
+            "accessibility_tree": _redact("\n".join(lines))["text"][:12000],
         }
 
+    def _cdp_ref(self, snapshot_id: str, element_ref: str):
+        page = self._active_page()
+        state = self._snapshots.get(snapshot_id)
+        if (state is None or state.epoch != self._page_epoch or state.url != page.url
+                or time.monotonic() - state.created > _SNAPSHOT_TTL or element_ref not in state.refs):
+            raise BrowserError("Read a fresh snapshot and use its references.", code="browser_ref_stale")
+        return state.refs[element_ref]
+
     def bind_ref(self, snapshot_id: str, element_ref: str, action: str):
-        return None
+        page = self._active_page()
+        item = self._cdp_ref(snapshot_id, element_ref)
+        if action not in {"type", "click"} or item.password:
+            raise BrowserError("Unsupported or protected reference.", code="browser_target_protected")
+        session = page.context.new_cdp_session(page)
+        try:
+            session.send("DOM.enable")
+            session.send("DOM.getDocument", {"pierce": True})
+            object_id = session.send("DOM.resolveNode", {"backendNodeId": item.backend_node_id})["object"]["objectId"]
+            described = session.send("DOM.describeNode", {"objectId": object_id})["node"]
+            if described.get("backendNodeId") != item.backend_node_id:
+                raise BrowserError("The browser target changed.", code="browser_target_changed")
+            return (page, page.url, self._page_epoch, action, item.backend_node_id, session, object_id)
+        except Exception:
+            session.detach()
+            raise
 
     def ref_name(self, snapshot_id: str, element_ref: str) -> str:
-        state = self._snapshots.get(snapshot_id)
-        if state and element_ref in state.refs:
-            return state.refs[element_ref].name
-        return ""
+        return self._cdp_ref(snapshot_id, element_ref).name
 
     def release_target(self, binding) -> None:
-        pass
+        binding[5].detach()
 
-    def click_ref(self, snapshot_id: str, element_ref: str) -> dict[str, str]:
-        page = self._active_page()
-        state = self._snapshots.get(snapshot_id)
-        if not state or element_ref not in state.refs:
-            raise BrowserError("Read a fresh snapshot and use its references.", code="browser_ref_stale")
-        item = state.refs[element_ref]
-        page.get_by_role(item.role, name=item.name).first.click(timeout=self.timeout_ms)
-        return {"url": page.url, "title": str(page.title() or "")}
+    # Fixed functions operate on the pinned remote node; no model-provided code,
+    # selectors, or locator re-resolution. Values are CDP data arguments.
+    _BOUND_CLICK = """function(origin) {
+        if (!this.isConnected || this.ownerDocument !== document ||
+            location.origin !== origin || !this.getClientRects().length ||
+            this.disabled || typeof this.click !== 'function') return false;
+        if (this.href && new URL(this.href, location.href).origin !== origin) return false;
+        this.click();
+        return true;
+    }"""
+    _BOUND_FILL = """function(origin, value) {
+        if (!this.isConnected || this.ownerDocument !== document ||
+            location.origin !== origin || !this.getClientRects().length ||
+            this.disabled || this.readOnly || this.type === 'password') return false;
+        const tokens = (this.getAttribute('autocomplete') || '').toLowerCase().split(/\\s+/);
+        if (tokens.some(t => t.startsWith('cc-') || ['current-password','new-password','one-time-code'].includes(t)))
+            return false;
+        const proto = this instanceof HTMLInputElement ? HTMLInputElement.prototype :
+                      this instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : null;
+        if (proto === null || !['text','search','email','url','tel','number','textarea'].includes(this.type))
+            return false;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+        setter.call(this, value);
+        this.dispatchEvent(new Event('input', {bubbles:true}));
+        this.dispatchEvent(new Event('change', {bubbles:true}));
+        return this.isConnected && this.value === value;
+    }"""
 
-    def type_ref(self, snapshot_id: str, element_ref: str, text: str) -> dict[str, Any]:
+    def _execute_pinned(self, snapshot_id, element_ref, action, binding, text=None):
         page = self._active_page()
-        state = self._snapshots.get(snapshot_id)
-        if not state or element_ref not in state.refs:
-            raise BrowserError("Read a fresh snapshot and use its references.", code="browser_ref_stale")
-        item = state.refs[element_ref]
-        if item.password:
-            raise BrowserError("Password input fields are protected.", code="browser_password_protected")
-        page.get_by_role(item.role, name=item.name).first.fill(text, timeout=self.timeout_ms)
-        return {"url": page.url, "title": str(page.title() or ""), "verified": True}
+        item = self._cdp_ref(snapshot_id, element_ref)
+        if binding is None:
+            raise BrowserError("A confirmed, fixed CDP node is required.", code="browser_target_changed")
+        bound_page, url, epoch, kind, node_id, session, object_id = binding
+        if (bound_page is not page or url != page.url or epoch != self._page_epoch
+                or action != kind or node_id != item.backend_node_id or item.password):
+            raise BrowserError("The browser target changed after confirmation.", code="browser_target_changed")
+        if action == "click" and item.role not in _ACTION_ROLES:
+            raise BrowserError("The referenced element is not actionable.", code="browser_invalid_selector")
+        if action == "type" and (item.role not in {"textbox", "searchbox", "spinbutton"}
+                                 or not text or len(text) > 2048 or "\x00" in text):
+            raise BrowserError("Expected a supported text field and bounded text.", code="browser_invalid_selector")
+        # Browser-side checks and the action execute on the same remote object, in
+        # the same JS task. A detached or replaced document cannot receive it.
+        args = [{"value": browser_origin(url)}]
+        if action == "type":
+            args.append({"value": text})
+        try:
+            response = session.send("Runtime.callFunctionOn", {
+                "objectId": object_id,
+                "functionDeclaration": self._BOUND_CLICK if action == "click" else self._BOUND_FILL,
+                "arguments": args, "returnByValue": True, "userGesture": True,
+            })
+        except Exception as exc:
+            raise BrowserError("The approved CDP node could not be reached; inspect before retrying.",
+                               code="browser_target_changed", outcome_unknown=True) from exc
+        if response.get("exceptionDetails") or response.get("result", {}).get("value") is not True:
+            raise BrowserError("The approved CDP target is unavailable or could not act.", code="browser_target_changed",
+                               outcome_unknown=True)
+        return {"url": page.url, **({"verified": True} if action == "type" else {})}
+
+    def click_ref(self, snapshot_id: str, element_ref: str, *, binding=None) -> dict[str, str]:
+        return self._execute_pinned(snapshot_id, element_ref, "click", binding)
+
+    def type_ref(self, snapshot_id: str, element_ref: str, text: str, *, binding=None) -> dict[str, Any]:
+        return self._execute_pinned(snapshot_id, element_ref, "type", binding, text)
 
     def press_key(self, key: str) -> None:
-        self._active_page().keyboard.press(key)
+        # An external CDP tab may change focus/document asynchronously; raw
+        # keyboard events cannot be bound to a previously approved DOM node.
+        raise BrowserError("Raw keyboard events are unsupported on attached CDP tabs; use an approved reference.",
+                           code="browser_target_unbound")
 
-    def scroll(self, delta_y: int) -> dict[str, int]:
-        self._active_page().mouse.wheel(0, delta_y)
-        return {"scrolled": delta_y}
+    def scroll(self, delta_y: int, *, expected_origin=None, expected_epoch=None) -> dict[str, int]:
+        raise BrowserError("Raw scrolling is unsupported on attached CDP tabs; use the local browser.",
+                           code="browser_target_unbound")
 
     def screenshot(self) -> bytes:
-        return self._active_page().screenshot(type="png")
+        page = self._active_page()
+        return page.screenshot(type="png", mask=[frame.locator(_FORM_ENTRY) for frame in page.frames])
 
     def watchdog_mark(self) -> int:
         return 0

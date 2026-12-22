@@ -326,7 +326,17 @@ def test_macos_phase3_swiftpm_bundle_and_workflows_layout() -> None:
     assert "com.sakura.opencomputeruse" in build_sh
     assert "LSUIElement" in build_sh
     assert "codesign --force --deep --sign -" in build_sh
-    assert "codesign --verify --deep --strict" in build_sh
+    # The actual signature verification moved to the shared universal-archive gate.
+    verify_sh_bytes = (repo_root / "macos" / "verify_universal.sh").read_bytes()
+    assert b"\r\n" not in verify_sh_bytes
+    verify_sh = verify_sh_bytes.decode("utf-8")
+    assert 'codesign --verify --deep --strict --all-architectures "$2"' in verify_sh
+    assert 'lipo "$binary" -verify_arch arm64 x86_64' in verify_sh
+    assert '"arm64 x86_64"|"x86_64 arm64"' in verify_sh
+    signed_app_gate = 'bash "$SCRIPT_DIR/verify_universal.sh" --app "$APP_BUNDLE"'
+    archive_gate = 'bash "$SCRIPT_DIR/verify_universal.sh" --archive "$STAGED_ZIP" "$VERSION"'
+    assert build_sh.index('codesign --force --deep --sign -') < build_sh.index(signed_app_gate)
+    assert build_sh.index(signed_app_gate) < build_sh.index(archive_gate) < build_sh.index('mv -f "$STAGED_ZIP" "$ZIP_PATH"')
     assert "ditto -c -k --keepParent" in build_sh
     assert 'xattr -cr "/Applications/Open Computer Use.app"' in build_sh
 
@@ -334,6 +344,7 @@ def test_macos_phase3_swiftpm_bundle_and_workflows_layout() -> None:
     ci_runs = " ".join(str(step.get("run", "")) for step in macos_ci["jobs"]["macos-verify"]["steps"])
     assert "swift test --package-path macos/GeminiMCPApp" in ci_runs
     assert "bash macos/build_app.sh" in ci_runs
+    assert "bash macos/verify_universal.sh --archive" in ci_runs
 
     release_wf = yaml.safe_load((repo_root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
     assert "build-macos" in release_wf["jobs"]

@@ -136,7 +136,8 @@ def clipboard_text(desktop: Desktop, enabled: bool, lease: str, text: str | None
     sequence = _sequence()
     action = "一次性批准读取并脱敏剪贴板" if data is None else "一次性批准替换系统剪贴板"
     details = "仅将脱敏后的 Unicode 文本返回请求客户端" if data is None else f"{len(text)} 个字符，替换现有剪贴板内容"
-    desktop.approve(action, window["process"], details, risk="L3")
+    desktop.approve(action, window["process"], details, risk="L3",
+                    scope="clipboard_read" if data is None else "clipboard_write")
     desktop._same_target(lease, window)
     _target(desktop, lease)
     if verify_target is not None:

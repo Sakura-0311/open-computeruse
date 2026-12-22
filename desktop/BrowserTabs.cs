@@ -10,6 +10,8 @@ namespace OpenComputerUseDesktop
     internal sealed partial class DesktopView
     {
         private bool? tabMode;
+        private readonly TabSiteDraft tabSiteDraft = new TabSiteDraft();
+        private bool renderingTabSites;
         private int tabRead;
         private Dictionary<string, object> tabChecks;
         private bool updatingTabControls;
@@ -19,8 +21,17 @@ namespace OpenComputerUseDesktop
         private string tabFeedbackKey;
         private readonly HashSet<string> tabGuideOpened = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        private void RenderTabSites(TextBox sites)
+        {
+            renderingTabSites = true;
+            try { if (sites.Text != tabSiteDraft.Text) sites.Text = tabSiteDraft.Text; }
+            finally { renderingTabSites = false; }
+        }
+
         private void InitializeTabs()
         {
+            var sites = Find<TextBox>("TabSites");
+            sites.TextChanged += delegate { if (!renderingTabSites) tabSiteDraft.Edit(sites.Text); };
             Find<Button>("TabGuide").Click += delegate { LoadTabs("guide"); };
             Find<Button>("TabCopyAddress").Click += delegate {
                 var address = Find<TextBox>("TabExtensionAddress").Text;
@@ -94,12 +105,14 @@ namespace OpenComputerUseDesktop
             tabBusy = true;
             var reconcile = false;
             var full = FullAccess;
-            if (tabMode != full) Find<TextBox>("TabSites").Clear();
+            var sites = Find<TextBox>("TabSites");
+            var request = tabSiteDraft.Begin(full);
+            RenderTabSites(sites);
             tabMode = full;
             var serial = ++tabRead;
             var root = runtime.Root;
-            var sites = Find<TextBox>("TabSites");
-            var value = sites.Text;
+            var value = action == "save" ? request.Text : "";
+            bool wasFullEnabled = TabFlag(tabChecks, "full_access_enabled");
             var browser = Find<ComboBox>("TabBrowser").SelectedIndex == 0 ? "edge" : "chrome";
             var feedback = Find<TextBlock>("TabFeedback");
             var card = Find<Border>("TabCard");
@@ -155,7 +168,7 @@ namespace OpenComputerUseDesktop
                     !String.Equals(result["extension_status"] as string, "connected", StringComparison.Ordinal) &&
                     tabGuideOpened.Add(guideKey))
                 {
-                    var guided = await Task.Run(() => new ApprovalScopeSettingsStore(root).Tabs(full, "guide", value, browser));
+                    var guided = await Task.Run(() => new ApprovalScopeSettingsStore(root).Tabs(full, "guide", "", browser));
                     if (serial != tabRead || closing) return;
                     if (!guided.ContainsKey("error")) result = guided;
                     tabFeedbackKey = TabFlag(guided, "guide_launch_requested") ? "tabs.guide_opened" : "tabs.guide_failed";
@@ -165,7 +178,13 @@ namespace OpenComputerUseDesktop
                 if (action == "guide")
                     tabFeedbackKey = TabFlag(result, "guide_launch_requested") ? "tabs.guide_opened" : "tabs.guide_failed";
                 tabChecks = result;
-                if (action != "register") sites.Text = (string)result["sites"];
+                // Each response reports persisted scope, not the editable text.
+                // Only a verified save/revocation may replace an existing draft.
+                bool revoked = action == "disable" ||
+                    (action == "set_switches" && ((!enabled && !TabFlag(result, "enabled")) ||
+                        (full && wasFullEnabled && !fullEnabled && !TabFlag(result, "full_access_enabled"))));
+                tabSiteDraft.Apply(request, (string)result["sites"], action == "save", revoked);
+                RenderTabSites(sites);
                 if (action == "save" && String.IsNullOrEmpty(tabFeedbackKey)) tabFeedbackKey = "tabs.restart";
                 else if (action == "disable")
                     tabFeedbackKey = "tabs.profile_restored";

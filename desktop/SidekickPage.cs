@@ -19,6 +19,9 @@ namespace OpenComputerUseDesktop
         private bool capturingHotkey;
         private DispatcherTimer downloadPollTimer;
         private int activeDownloadPct;
+        private readonly VoiceModelStatusView voiceModelView = new VoiceModelStatusView();
+        private string downloadingVoiceModel;
+        private bool voicePollPending;
 
         private SidekickSettings sidekickSettings;
         private PlannerSettings plannerSettings;
@@ -53,6 +56,10 @@ namespace OpenComputerUseDesktop
         private Button plannerSaveBtn;
         private Button plannerClearBtn;
         private TextBlock plannerTestResult;
+        private CancellationTokenSource plannerTestCancellation;
+        private TextBlock plannerCurrent;
+        private Button plannerLocalBtn;
+        private Button plannerUnlockBtn, plannerLockBtn;
 
         // Section 3: Voice
         private TextBlock voiceTitle;
@@ -65,6 +72,8 @@ namespace OpenComputerUseDesktop
         private ProgressBar voiceDownloadBar;
         private Button voiceDownloadBtn;
         private StackPanel voiceCloudPanel;
+        private StackPanel voiceProviderPanel;
+        private Button voiceProviderSaveBtn;
         private TextBlock voiceCloudUrlLabel;
         private TextBox voiceCloudEndpoint;
         private TextBlock voiceCloudModelLabel;
@@ -94,9 +103,7 @@ namespace OpenComputerUseDesktop
         private TextBlock subtitleOpacityLabel;
         private TextBlock subtitleOpacityVal;
         private Slider subtitleOpacitySlider;
-        private TextBlock subtitlePosLabel;
-        private Button subtitlePosTopBtn;
-        private Button subtitlePosBottomBtn;
+        private TextBlock subtitlePositionHint;
         private CheckBox subtitlePinnedToggle;
         private TextBlock subtitleFadeLabel;
         private TextBlock subtitleFadeVal;
@@ -113,6 +120,7 @@ namespace OpenComputerUseDesktop
         private Button guidePolicyConfirmBtn;
         private Button guidePolicyAutoBtn;
         private TextBlock guidePolicyHint;
+        private Button trustedSidekickBtn;
 
         // Section 6: Multi-step & safety
         private TextBlock safetyTitle;
@@ -135,7 +143,10 @@ namespace OpenComputerUseDesktop
 
         internal event Action<SidekickSettings, PlannerSettings, VoiceSettings, SubtitleSettings> SettingsChanged;
         internal event Action<string> SubtitlePreviewRequested;
+        internal Func<string> SidekickEnableBlockReason;
         internal event Action OpenBarRequested;
+        internal event Action LocalModelConnectionRequested;
+        internal event Action TrustedSidekickRequested;
         internal event Action<TaskTemplate> RunTemplateRequested;
         internal event Func<bool> IsBarOpenQuery;
         private TemplatesSectionView templatesView;
@@ -155,12 +166,20 @@ namespace OpenComputerUseDesktop
             downloadPollTimer.Tick += delegate { PollDownloadProgress(); };
 
             Content = rootStack;
-            BuildUi();
-            LoadAllToUi();
-            ApplyLanguage();
+            // Populate localized option lists before assigning stored selections.
+            // Initializing controls must not fire any persistence handlers.
+            loading = true;
+            try
+            {
+                BuildUi();
+                ApplyLanguage();
+                LoadAllToUi();
+            }
+            finally { loading = false; }
 
             PreviewKeyDown += OnCapturePreviewKeyDown;
-            Unloaded += delegate { downloadPollTimer.Stop(); };
+            Loaded += delegate { PlannerSettings.Changed -= RefreshPlannerSummary; PlannerSettings.Changed += RefreshPlannerSummary; UpdatePlannerDisclosure(); RefreshVoiceLocalStatus(); };
+            Unloaded += delegate { PlannerSettings.Changed -= RefreshPlannerSummary; ResetPlannerTestStatus(); voiceModelView.Select(null); downloadPollTimer.Stop(); };
         }
 
         private Border MakeCard(UIElement child)
@@ -283,7 +302,7 @@ namespace OpenComputerUseDesktop
             var masterTop = new DockPanel { LastChildFill = true };
             openBarBtn = MakeButton("", false);
             openBarBtn.Margin = new Thickness(8, 0, 0, 0);
-            openBarBtn.Click += delegate { if (OpenBarRequested != null) OpenBarRequested(); };
+            openBarBtn.Click += delegate { if (sidekickSettings.Enabled && OpenBarRequested != null) OpenBarRequested(); };
             DockPanel.SetDock(openBarBtn, Dock.Right);
             masterTop.Children.Add(openBarBtn);
             var masterHead = new StackPanel();
@@ -309,8 +328,20 @@ namespace OpenComputerUseDesktop
             if (masterToggleLabel != null) masterToggleLabel.FontWeight = FontWeights.SemiBold;
             masterToggle.Click += delegate {
                 if (loading) return;
-                sidekickSettings.Enabled = masterToggle.IsChecked == true;
-                SaveAndNotifySidekick();
+                var next = sidekickSettings.Clone();
+                next.Enabled = masterToggle.IsChecked == true;
+                string blocked = next.Enabled && SidekickEnableBlockReason != null ? SidekickEnableBlockReason() : null;
+                if (blocked != null)
+                {
+                    masterToggle.IsChecked = sidekickSettings.Enabled;
+                    ShowFeedback(blocked, true);
+                    return;
+                }
+                try { next.Save(); }
+                catch { masterToggle.IsChecked = sidekickSettings.Enabled; ShowFeedback(T("save_failed"), true); UpdateSuiteSummary(); return; }
+                sidekickSettings = next;
+                ShowFeedback("", false);
+                NotifyAll();
                 UpdateSuiteSummary();
             };
             toggleRow.Child = masterToggle;
@@ -333,6 +364,13 @@ namespace OpenComputerUseDesktop
             var plannerBody = new StackPanel();
             plannerTitle = MakeTitle("");
             plannerBody.Children.Add(plannerTitle);
+            plannerCurrent = MakeLabel(""); plannerCurrent.Margin = new Thickness(0, 4, 0, 6); plannerBody.Children.Add(plannerCurrent);
+            var plannerSources = new WrapPanel();
+            plannerLocalBtn = MakeButton("", false); plannerUnlockBtn = MakeButton("", false); plannerLockBtn = MakeButton("", false);
+            plannerLockBtn.Click += delegate { try { string failure; var active = PlannerSettings.ResolveEffective(out failure); if(active == null) { ShowFeedback(I18n.T(failure), true); return; } active.SaveLocked(); UpdatePlannerDisclosure(); NotifyAll(); } catch { ShowFeedback(I18n.T("model_connection.invalid_saved"), true); } };
+            plannerLocalBtn.Click += delegate { if (LocalModelConnectionRequested != null) LocalModelConnectionRequested(); else new LocalModelConnectionWindow(Window.GetWindow(this)).ShowDialog(); UpdatePlannerDisclosure(); };
+            plannerUnlockBtn.Click += delegate { try { PlannerSettings.ClearLocked(); UpdatePlannerDisclosure(); NotifyAll(); } catch { ShowFeedback(I18n.T("model_connection.invalid_saved"), true); } };
+            plannerSources.Children.Add(plannerLocalBtn); plannerSources.Children.Add(plannerLockBtn); plannerSources.Children.Add(plannerUnlockBtn); plannerBody.Children.Add(plannerSources);
             plannerProviderLabel = MakeLabel("");
             plannerProviderLabel.Margin = new Thickness(0, 10, 0, 3);
             plannerProvider = new ComboBox { MinHeight = 32, Padding = new Thickness(8, 4, 8, 4) };
@@ -340,7 +378,11 @@ namespace OpenComputerUseDesktop
                 if (loading || plannerProvider.SelectedIndex < 0) return;
                 plannerKey.Clear();
                 bool local = plannerProvider.SelectedIndex == 5;
-                plannerEndpoint.IsEnabled = plannerKey.IsEnabled = !local;
+                bool follow = plannerProvider.SelectedIndex == 0;
+                plannerEndpoint.IsEnabled = !local && !follow; plannerKey.IsEnabled = !follow;
+                plannerModel.IsEnabled = !local && !follow; plannerPixels.IsEnabled = !follow;
+                plannerModelLabel.Text = I18n.T("bar.model"); plannerKeyLabel.Text = I18n.T(local ? "bar.code" : "model_connection.key");
+                if (local) plannerModel.Clear();
                 plannerEndpoint.Text = new string[]
                 {
                     "",
@@ -350,7 +392,7 @@ namespace OpenComputerUseDesktop
                     "",
                     ""
                 }[plannerProvider.SelectedIndex];
-                UpdatePlannerDisclosure();
+                PlannerEditorChanged();
             };
             plannerBody.Children.Add(plannerProviderLabel);
             plannerBody.Children.Add(plannerProvider);
@@ -358,7 +400,7 @@ namespace OpenComputerUseDesktop
             plannerEndpointLabel = MakeLabel("URL · /chat/completions");
             plannerEndpointLabel.Margin = new Thickness(0, 8, 0, 3);
             plannerEndpoint = new TextBox { MaxLength = 400, MinHeight = 32, Padding = new Thickness(8, 5, 8, 5) };
-            plannerEndpoint.TextChanged += delegate { if (!loading) { plannerKey.Clear(); UpdatePlannerDisclosure(); } };
+            plannerEndpoint.TextChanged += delegate { if (!loading) { plannerKey.Clear(); PlannerEditorChanged(); } };
             plannerBody.Children.Add(plannerEndpointLabel);
             plannerBody.Children.Add(plannerEndpoint);
 
@@ -370,7 +412,7 @@ namespace OpenComputerUseDesktop
             plannerModelLabel = MakeLabel("");
             plannerModelLabel.Margin = new Thickness(0, 0, 0, 3);
             plannerModel = new TextBox { MaxLength = 120, MinHeight = 32, Padding = new Thickness(8, 5, 8, 5) };
-            plannerModel.TextChanged += delegate { if (!loading) UpdatePlannerDisclosure(); };
+            plannerModel.TextChanged += delegate { if (!loading) PlannerEditorChanged(); };
             leftCol.Children.Add(plannerModelLabel);
             leftCol.Children.Add(plannerModel);
             Grid.SetColumn(leftCol, 0);
@@ -380,6 +422,7 @@ namespace OpenComputerUseDesktop
             plannerKeyLabel = MakeLabel("API Key (DPAPI)");
             plannerKeyLabel.Margin = new Thickness(0, 0, 0, 3);
             plannerKey = new PasswordBox { MaxLength = 1024, MinHeight = 32, Padding = new Thickness(8, 5, 8, 5) };
+            plannerKey.PasswordChanged += delegate { if (!loading) PlannerEditorChanged(); };
             rightCol.Children.Add(plannerKeyLabel);
             rightCol.Children.Add(plannerKey);
             Grid.SetColumn(rightCol, 2);
@@ -388,7 +431,7 @@ namespace OpenComputerUseDesktop
 
             plannerPixels = MakeSwitch("");
             plannerPixels.Margin = new Thickness(0, 8, 0, 4);
-            plannerPixels.Click += delegate { if (!loading) UpdatePlannerDisclosure(); };
+            plannerPixels.Click += delegate { if (!loading) PlannerEditorChanged(); };
             plannerBody.Children.Add(plannerPixels);
 
             plannerDisclosure = MakeLabel("");
@@ -404,7 +447,7 @@ namespace OpenComputerUseDesktop
             plannerTestBtn.Click += delegate { TestPlannerConnection(); };
             plannerClearBtn = MakeButton("", false);
             plannerClearBtn.Click += delegate {
-                try { PlannerSettings.Clear(); plannerSettings = new PlannerSettings(); LoadPlannerToUi(); ShowFeedback(T("planner_cleared"), false); NotifyAll(); }
+                try { PlannerSettings.Clear(); plannerSettings = new PlannerSettings(); LoadPlannerToUi(); UpdatePlannerDisclosure(); ShowFeedback(T("planner_cleared"), false); NotifyAll(); }
                 catch { ShowFeedback(T("save_failed"), true); }
             };
             plannerBtns.Children.Add(plannerSaveBtn);
@@ -478,6 +521,18 @@ namespace OpenComputerUseDesktop
             voiceCloudPanel.Children.Add(voiceCloudKey);
             voiceCloudPanel.Children.Add(cloudSaveBtn);
             voiceBody.Children.Add(voiceCloudPanel);
+            voiceProviderPanel=new StackPanel{Margin=new Thickness(0,8,0,0)};
+            voiceProviderSaveBtn=MakeButton("",false);
+            voiceProviderSaveBtn.Click+=async delegate{
+                if(VoiceRoutePlan.FromIndex(voiceRoute.SelectedIndex)!=4){SaveVoiceFromUi(true);return;}
+                voiceProviderSaveBtn.IsEnabled=false;
+                try{var status=await DshHostClient.ProbeStatus(CancellationToken.None);if(VoiceRoutePlan.FromIndex(voiceRoute.SelectedIndex)!=4)return;
+                    if(!status.Asr||!status.AsrReady){ShowFeedback(I18n.T("dsh.asr_unavailable"),true);return;}SaveVoiceFromUi(true);}
+                catch(PlannerConnectionException ex){ShowFeedback(I18n.T(ex.ErrorKey),true);}
+                finally{UpdateVoiceDisclosure();}
+            };
+            voiceProviderPanel.Children.Add(voiceProviderSaveBtn);
+            voiceBody.Children.Add(voiceProviderPanel);
 
             voiceHotkeyToggle = MakeSwitch("");
             voiceHotkeyToggle.Margin = new Thickness(0, 8, 0, 4);
@@ -567,25 +622,13 @@ namespace OpenComputerUseDesktop
             };
             subBody.Children.Add(subtitleOpacitySlider);
 
-            var posRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 6) };
-            subtitlePosLabel = MakeLabel("");
-            subtitlePosLabel.Margin = new Thickness(0, 0, 10, 0);
-            subtitlePosTopBtn = MakeButton("", false);
-            subtitlePosBottomBtn = MakeButton("", false);
-            subtitlePosTopBtn.Click += delegate {
-                subtitleSettings.Position = "top";
-                UpdateSubtitlePosButtons();
-                SaveAndPreviewSubtitle();
-            };
-            subtitlePosBottomBtn.Click += delegate {
-                subtitleSettings.Position = "bottom";
-                UpdateSubtitlePosButtons();
-                SaveAndPreviewSubtitle();
-            };
-            posRow.Children.Add(subtitlePosLabel);
-            posRow.Children.Add(subtitlePosTopBtn);
-            posRow.Children.Add(subtitlePosBottomBtn);
-            subBody.Children.Add(posRow);
+            // Subtitles are now integrated into the draggable capsule. Preserve the
+            // old Position setting for backward compatibility; never reposition the
+            // capsule or pretend the legacy top/bottom toggle is still effective.
+            subtitlePositionHint = MakeLabel("");
+            subtitlePositionHint.TextWrapping = TextWrapping.Wrap;
+            subtitlePositionHint.Margin = new Thickness(0, 2, 0, 6);
+            subBody.Children.Add(subtitlePositionHint);
 
             subtitlePinnedToggle = MakeSwitch("");
             subtitlePinnedToggle.Click += delegate { if (!loading) SaveAndPreviewSubtitle(); };
@@ -622,7 +665,7 @@ namespace OpenComputerUseDesktop
             guideBody.Children.Add(guideTitle);
             guideEnableToggle = MakeSwitch("");
             guideEnableToggle.Margin = new Thickness(0, 8, 0, 6);
-            guideEnableToggle.Click += delegate { if (!loading) { sidekickSettings.GuideEnabled = guideEnableToggle.IsChecked == true; SaveAndNotifySidekick(); UpdateSuiteSummary(); } };
+            guideEnableToggle.Click += delegate { if (!loading) { SaveAndNotifySidekick(next => next.GuideEnabled = guideEnableToggle.IsChecked == true); UpdateSuiteSummary(); } };
             guideBody.Children.Add(guideEnableToggle);
 
             var colorRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 8) };
@@ -647,9 +690,7 @@ namespace OpenComputerUseDesktop
                 swBtn.Click += delegate(object s, RoutedEventArgs e)
                 {
                     string picked = Convert.ToString(((Button)s).Tag);
-                    sidekickSettings.GuideColor = picked;
-                    UpdateGuideColorSwatches();
-                    SaveAndNotifySidekick();
+                    SaveAndNotifySidekick(next => next.GuideColor = picked);
                 };
                 guideColorSwatches.Add(swBtn);
                 colorRow.Children.Add(swBtn);
@@ -663,14 +704,10 @@ namespace OpenComputerUseDesktop
             guidePolicyConfirmBtn = MakeButton("", false);
             guidePolicyAutoBtn = MakeButton("", false);
             guidePolicyConfirmBtn.Click += delegate {
-                sidekickSettings.GuideAutoExecuteLowRisk = false;
-                UpdateGuidePolicyButtons();
-                SaveAndNotifySidekick();
+                SaveAndNotifySidekick(next => next.GuideAutoExecuteLowRisk = false);
             };
             guidePolicyAutoBtn.Click += delegate {
-                sidekickSettings.GuideAutoExecuteLowRisk = true;
-                UpdateGuidePolicyButtons();
-                SaveAndNotifySidekick();
+                SaveAndNotifySidekick(next => next.GuideAutoExecuteLowRisk = true);
             };
             gpRow.Children.Add(guidePolicyConfirmBtn);
             gpRow.Children.Add(guidePolicyAutoBtn);
@@ -680,6 +717,10 @@ namespace OpenComputerUseDesktop
             guidePolicyHint.Foreground = BrushOf("#5F7067");
             guidePolicyHint.Margin = new Thickness(0, 4, 0, 0);
             guideBody.Children.Add(guidePolicyHint);
+            trustedSidekickBtn = MakeButton("", false);
+            trustedSidekickBtn.Margin = new Thickness(0, 8, 0, 0);
+            trustedSidekickBtn.Click += delegate { var handler = TrustedSidekickRequested; if (handler != null) handler(); };
+            guideBody.Children.Add(trustedSidekickBtn);
             rootStack.Children.Add(MakeCard(guideBody));
 
             // 6. Multi-step & safety card
@@ -697,12 +738,12 @@ namespace OpenComputerUseDesktop
             maxStepsSlider.ValueChanged += delegate {
                 int v = (int)Math.Round(maxStepsSlider.Value);
                 maxStepsVal.Text = v.ToString();
-                if (!loading) { sidekickSettings.MaxSteps = v; SaveAndNotifySidekick(); }
+                if (!loading) { SaveAndNotifySidekick(next => next.MaxSteps = v); }
             };
             safetyBody.Children.Add(maxStepsSlider);
 
             takeoverPauseToggle = MakeSwitch("");
-            takeoverPauseToggle.Click += delegate { if (!loading) { sidekickSettings.HumanTakeoverPause = takeoverPauseToggle.IsChecked == true; SaveAndNotifySidekick(); } };
+            takeoverPauseToggle.Click += delegate { if (!loading) { SaveAndNotifySidekick(next => next.HumanTakeoverPause = takeoverPauseToggle.IsChecked == true); } };
             safetyBody.Children.Add(takeoverPauseToggle);
 
             confirmModeLabel = MakeLabel("");
@@ -712,14 +753,10 @@ namespace OpenComputerUseDesktop
             confirmDialogBtn = MakeButton("", false);
             confirmSubtitleBtn = MakeButton("", false);
             confirmDialogBtn.Click += delegate {
-                sidekickSettings.HighRiskConfirmMode = "dialog";
-                UpdateConfirmModeButtons();
-                SaveAndNotifySidekick();
+                SaveAndNotifySidekick(next => next.HighRiskConfirmMode = "dialog");
             };
             confirmSubtitleBtn.Click += delegate {
-                sidekickSettings.HighRiskConfirmMode = "subtitle_bar";
-                UpdateConfirmModeButtons();
-                SaveAndNotifySidekick();
+                SaveAndNotifySidekick(next => next.HighRiskConfirmMode = "subtitle_bar");
             };
             cmRow.Children.Add(confirmDialogBtn);
             cmRow.Children.Add(confirmSubtitleBtn);
@@ -737,7 +774,7 @@ namespace OpenComputerUseDesktop
             recBody.Children.Add(recordsTitle);
             replayEnableToggle = MakeSwitch("");
             replayEnableToggle.Margin = new Thickness(0, 8, 0, 6);
-            replayEnableToggle.Click += delegate { if (!loading) { sidekickSettings.ReplayEnabled = replayEnableToggle.IsChecked == true; SaveAndNotifySidekick(); } };
+            replayEnableToggle.Click += delegate { if (!loading) { SaveAndNotifySidekick(next => next.ReplayEnabled = replayEnableToggle.IsChecked == true); } };
             recBody.Children.Add(replayEnableToggle);
 
             var retRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 8) };
@@ -746,8 +783,7 @@ namespace OpenComputerUseDesktop
             retentionCombo = new ComboBox { MinWidth = 100, MinHeight = 32, Padding = new Thickness(8, 4, 8, 4) };
             retentionCombo.SelectionChanged += delegate {
                 if (loading || retentionCombo.SelectedIndex < 0) return;
-                sidekickSettings.LogRetentionDays = retentionChoices[retentionCombo.SelectedIndex];
-                SaveAndNotifySidekick();
+                if (!SaveAndNotifySidekick(next => next.LogRetentionDays = retentionChoices[retentionCombo.SelectedIndex])) return;
                 try { SidekickReplayStore.PruneExpired(sidekickSettings.LogRetentionDays); } catch { }
                 if (replayView != null) replayView.RefreshTasks();
             };
@@ -762,7 +798,7 @@ namespace OpenComputerUseDesktop
 
             templatesView = new TemplatesSectionView();
             templatesView.RunTemplateRequested += delegate(TaskTemplate tpl) {
-                if (RunTemplateRequested != null) RunTemplateRequested(tpl);
+                if (sidekickSettings.Enabled && RunTemplateRequested != null) RunTemplateRequested(tpl);
             };
             ExtraSectionsHost.Children.Add(templatesView);
             replayView = new ReplaySectionView();
@@ -785,7 +821,7 @@ namespace OpenComputerUseDesktop
             if ((Keyboard.Modifiers & ModifierKeys.Alt) != 0) mods |= VoiceHotkeyHelper.MOD_ALT;
             if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) mods |= VoiceHotkeyHelper.MOD_SHIFT;
             uint vk = (uint)KeyInterop.VirtualKeyFromKey(key);
-            if (mods == 0 && !VoiceHotkeyHelper.IsFunctionKey(vk))
+            if (!VoiceHotkeyHelper.IsAllowed(mods, vk))
             {
                 ShowFeedback(T("voice_hotkey_invalid"), true);
                 return;
@@ -794,38 +830,80 @@ namespace OpenComputerUseDesktop
             voiceSettings.HotkeyModifiers = mods;
             voiceSettings.HotkeyVk = vk;
             voiceSettings.HotkeyLabel = lbl;
-            voiceHotkeyPreset.SelectedItem = lbl;
+            SetHotkeySelection(lbl);
             SaveVoiceFromUi(false);
             ShowFeedback(I18n.F("sidekick.voice_hotkey_set", lbl), false);
         }
 
+        private void SetHotkeySelection(string label)
+        {
+            // Display custom captured shortcuts too, without firing a second save.
+            bool prev = loading;
+            loading = true;
+            try
+            {
+                var choices = new List<string>(VoiceHotkeyHelper.Presets);
+                if (!choices.Contains(label)) choices.Add(label);
+                voiceHotkeyPreset.ItemsSource = choices;
+                voiceHotkeyPreset.SelectedItem = label;
+            }
+            finally { loading = prev; }
+        }
+
         private void LoadAllToUi()
         {
+            bool prev = loading;
             loading = true;
             try
             {
                 masterToggle.IsChecked = sidekickSettings.Enabled;
                 LoadPlannerToUi();
-                voiceRoute.SelectedIndex = voiceSettings.Configured ? voiceSettings.Route : 0;
+                voiceRoute.SelectedIndex = voiceSettings.Configured ? VoiceRoutePlan.ToIndex(voiceSettings.Route) : 0;
                 voiceLocalModel.SelectedItem = string.IsNullOrEmpty(voiceSettings.LocalModel) ? "tiny" : voiceSettings.LocalModel;
                 voiceCloudEndpoint.Text = voiceSettings.CloudEndpoint ?? "https://api.openai.com/v1/audio/transcriptions";
-                voiceCloudModel.Text = voiceSettings.CloudModel ?? "whisper-1";
+                voiceCloudModel.Text = voiceSettings.CloudModel ?? "gpt-transcribe";
                 voiceCloudKey.Clear();
+                voiceSettings.NormalizeHotkey();
                 voiceHotkeyToggle.IsChecked = voiceSettings.HotkeyEnabled;
-                string hkLabel = string.IsNullOrEmpty(voiceSettings.HotkeyLabel) ? "Ctrl+Shift+Space" : voiceSettings.HotkeyLabel;
-                voiceHotkeyPreset.SelectedItem = hkLabel;
+                SetHotkeySelection(voiceSettings.HotkeyLabel);
                 voiceStopToggle.IsChecked = voiceSettings.VoiceStopEnabled;
                 int langIdx = Array.IndexOf(voiceLangCodes, voiceSettings.LanguageMode ?? "follow_ui");
                 voiceLangCombo.SelectedIndex = langIdx >= 0 ? langIdx : 0;
 
+                LoadSubtitleToUi();
+                LoadSidekickToUi();
+            }
+            finally
+            {
+                loading = prev;
+            }
+            UpdateVoiceRoutePanels();
+            UpdatePlannerDisclosure();
+            UpdateSuiteSummary();
+        }
+
+        private void LoadSubtitleToUi()
+        {
+            bool prev = loading;
+            loading = true;
+            try
+            {
                 subtitleEnableToggle.IsChecked = subtitleSettings.Enabled;
                 subtitleFontSlider.Value = subtitleSettings.FontSize;
                 subtitleOpacitySlider.Value = subtitleSettings.Opacity;
                 subtitlePinnedToggle.IsChecked = subtitleSettings.Pinned;
                 subtitleFadeSlider.Value = subtitleSettings.AutoFadeSeconds;
                 subtitleStreamToggle.IsChecked = subtitleSettings.StreamingEnabled;
-                UpdateSubtitlePosButtons();
+            }
+            finally { loading = prev; }
+        }
 
+        private void LoadSidekickToUi()
+        {
+            bool prev = loading;
+            loading = true;
+            try
+            {
                 guideEnableToggle.IsChecked = sidekickSettings.GuideEnabled;
                 UpdateGuideColorSwatches();
                 UpdateGuidePolicyButtons();
@@ -839,24 +917,28 @@ namespace OpenComputerUseDesktop
                 int retIdx = Array.IndexOf(retentionChoices, sidekickSettings.LogRetentionDays);
                 retentionCombo.SelectedIndex = retIdx >= 0 ? retIdx : 3;
             }
-            finally
-            {
-                loading = false;
-            }
-            UpdateVoiceRoutePanels();
-            UpdatePlannerDisclosure();
-            UpdateSuiteSummary();
+            finally { loading = prev; }
         }
 
         private void LoadPlannerToUi()
         {
-            plannerProvider.SelectedIndex = plannerSettings.Provider;
-            plannerEndpoint.Text = plannerSettings.Endpoint ?? "";
-            plannerModel.Text = plannerSettings.Model ?? "";
-            plannerKey.Clear();
-            plannerPixels.IsChecked = plannerSettings.Pixels;
-            bool local = plannerSettings.Provider == 5;
-            plannerEndpoint.IsEnabled = plannerKey.IsEnabled = !local;
+            bool prev = loading;
+            loading = true;
+            try
+            {
+                plannerProvider.SelectedIndex = plannerSettings.Provider;
+                plannerEndpoint.Text = plannerSettings.Endpoint ?? "";
+                plannerModel.Text = plannerSettings.IsAgent ? "" : plannerSettings.Model ?? "";
+                plannerKey.Clear();
+                plannerPixels.IsChecked = plannerSettings.Pixels;
+                bool local = plannerSettings.Provider == 5;
+                bool follow = plannerSettings.Provider == 0;
+                plannerEndpoint.IsEnabled = !local && !follow; plannerKey.IsEnabled = !follow;
+                plannerModel.IsEnabled = !local && !follow; plannerPixels.IsEnabled = !follow;
+                plannerKeyLabel.Text = I18n.T(local ? "bar.code" : "model_connection.key");
+            }
+            finally { loading = prev; }
+            ResetPlannerTestStatus();
         }
 
         internal void ApplyLanguage()
@@ -871,11 +953,15 @@ namespace OpenComputerUseDesktop
                 openBarBtn.Content = T("open_bar");
 
                 plannerTitle.Text = T("planner_title");
+                plannerLocalBtn.Content = I18n.T("model_connection.title");
+                plannerUnlockBtn.Content = I18n.T("model_connection.unlock");
+                plannerLockBtn.Content = I18n.T("model_connection.lock_current");
                 plannerProviderLabel.Text = I18n.T("bar.provider");
                 int pIdx = plannerProvider.SelectedIndex;
-                plannerProvider.ItemsSource = new string[] { "—", "OpenAI", "DeepSeek", "Alibaba Cloud · 百炼", "OpenAI compatible", I18n.T("bar.agent") };
+                plannerProvider.ItemsSource = new string[] { I18n.T("model_connection.follow"), "OpenAI", "DeepSeek", "Alibaba Cloud", I18n.T("model_connection.custom"), I18n.T("bar.agent") };
                 plannerProvider.SelectedIndex = pIdx >= 0 ? pIdx : plannerSettings.Provider;
-                plannerModelLabel.Text = I18n.T(plannerProvider.SelectedIndex == 5 ? "bar.code" : "bar.model");
+                plannerModelLabel.Text = I18n.T("bar.model");
+                plannerKeyLabel.Text = I18n.T(plannerProvider.SelectedIndex == 5 ? "bar.code" : "model_connection.key");
                 SetSwitchText(plannerPixels, I18n.T("bar.pixels"));
                 plannerSaveBtn.Content = I18n.T("bar.save");
                 plannerTestBtn.Content = T("planner_test");
@@ -887,14 +973,17 @@ namespace OpenComputerUseDesktop
                 voiceRoute.ItemsSource = new string[]
                 {
                     I18n.T("bar.voice_route_none"),
+                    I18n.T("bar.voice_route_provider"),
+                    I18n.T("bar.voice_route_cloud"),
                     I18n.T("bar.voice_route_local"),
-                    I18n.T("bar.voice_route_cloud")
+                    I18n.T("dsh.asr_route")
                 };
-                voiceRoute.SelectedIndex = vrIdx >= 0 ? vrIdx : (voiceSettings.Configured ? voiceSettings.Route : 0);
+                voiceRoute.SelectedIndex = vrIdx >= 0 ? vrIdx : (voiceSettings.Configured ? VoiceRoutePlan.ToIndex(voiceSettings.Route) : 0);
                 voiceLocalModelLabel.Text = I18n.T("bar.voice_local_model");
                 voiceDownloadBtn.Content = I18n.T("bar.voice_download");
                 voiceCloudModelLabel.Text = I18n.T("bar.model");
-                if (voiceCloudSaveBtn != null) voiceCloudSaveBtn.Content = T("voice_save_cloud");
+                if (voiceCloudSaveBtn != null) voiceCloudSaveBtn.Content = I18n.T("bar.voice_consent_button");
+                if (voiceProviderSaveBtn != null) voiceProviderSaveBtn.Content = I18n.T("bar.voice_consent_button");
                 SetSwitchText(voiceHotkeyToggle, T("voice_hotkey_enable"));
                 voiceHotkeyLabel.Text = T("voice_hotkey_label");
                 voiceHotkeyCaptureBtn.Content = capturingHotkey ? T("voice_hotkey_listening") : T("voice_hotkey_capture");
@@ -908,15 +997,14 @@ namespace OpenComputerUseDesktop
                     "日本語 (ja-JP)", "한국어 (ko-KR)", "Français (fr-FR)",
                     "Deutsch (de-DE)", "Español (es)", "Italiano (it-IT)", "Русский (ru-RU)"
                 };
-                voiceLangCombo.SelectedIndex = lIdx >= 0 ? lIdx : 0;
+                int storedLang = Array.IndexOf(voiceLangCodes, voiceSettings.LanguageMode ?? "follow_ui");
+                voiceLangCombo.SelectedIndex = lIdx >= 0 ? lIdx : Math.Max(0, storedLang);
 
                 subtitleTitle.Text = T("subtitle_title");
                 SetSwitchText(subtitleEnableToggle, I18n.T("bar.subtitle_enable"));
                 subtitleFontLabel.Text = I18n.T("bar.subtitle_font_size");
                 subtitleOpacityLabel.Text = I18n.T("bar.subtitle_opacity");
-                subtitlePosLabel.Text = T("subtitle_position");
-                subtitlePosTopBtn.Content = T("subtitle_pos_top");
-                subtitlePosBottomBtn.Content = T("subtitle_pos_bottom");
+                subtitlePositionHint.Text = T("subtitle_follows_capsule");
                 SetSwitchText(subtitlePinnedToggle, I18n.T("bar.subtitle_pin_option"));
                 subtitleFadeLabel.Text = T("subtitle_fade_seconds");
                 SetSwitchText(subtitleStreamToggle, T("subtitle_streaming"));
@@ -928,7 +1016,8 @@ namespace OpenComputerUseDesktop
                 guidePolicyLabel.Text = T("guide_policy");
                 guidePolicyConfirmBtn.Content = T("guide_policy_confirm");
                 guidePolicyAutoBtn.Content = T("guide_policy_auto");
-                guidePolicyHint.Text = T("guide_policy_hint");
+                guidePolicyHint.Text = T("guide_policy_hint") + "\n" + T("guide_trusted_sidekick_hint");
+                trustedSidekickBtn.Content = I18n.T("grants.trusted_sidekick");
 
                 safetyTitle.Text = T("safety_title");
                 maxStepsLabel.Text = T("max_steps");
@@ -946,7 +1035,8 @@ namespace OpenComputerUseDesktop
                 for (int i = 0; i < retentionChoices.Length; i++)
                     retItems[i] = I18n.F("sidekick.days_fmt", retentionChoices[i]);
                 retentionCombo.ItemsSource = retItems;
-                retentionCombo.SelectedIndex = rIdx >= 0 ? rIdx : 3;
+                int storedRetention = Array.IndexOf(retentionChoices, sidekickSettings.LogRetentionDays);
+                retentionCombo.SelectedIndex = rIdx >= 0 ? rIdx : (storedRetention >= 0 ? storedRetention : 3);
                 openLogsBtn.Content = T("open_logs");
                 if (templatesView != null) templatesView.ApplyLanguage();
                 if (replayView != null) replayView.ApplyLanguage();
@@ -955,8 +1045,9 @@ namespace OpenComputerUseDesktop
             {
                 loading = prev;
             }
+            ResetPlannerTestStatus();
             UpdatePlannerDisclosure();
-            UpdateVoiceDisclosure();
+            UpdateVoiceRoutePanels();
             UpdateSuiteSummary();
         }
 
@@ -972,10 +1063,14 @@ namespace OpenComputerUseDesktop
         internal void UpdateSuiteSummary()
         {
             bool enabled = sidekickSettings.Enabled;
+            openBarBtn.IsEnabled = enabled;
+            subtitlePreviewBtn.IsEnabled = enabled;
+            if (templatesView != null) templatesView.SetRunEnabled(enabled);
             bool barOpen = IsBarOpenQuery != null && IsBarOpenQuery();
             suiteBarStatus.Text = T("suite_bar") + " · " + T(enabled && barOpen ? "state_on" : "state_off");
             suiteSubtitleStatus.Text = T("suite_subtitle") + " · " + T(enabled && subtitleSettings.Enabled ? "state_on" : "state_off");
-            suiteVoiceStatus.Text = T("suite_voice") + " · " + T(enabled && voiceSettings.Valid() ? "state_on" : "state_off");
+            string voiceError;var voicePlan=VoiceRoutePlan.Resolve(voiceSettings,out voiceError);
+            suiteVoiceStatus.Text = T("suite_voice") + " · " + T(enabled && voicePlan!=null ? "state_on" : "state_off");
             suiteGuideStatus.Text = T("suite_guide") + " · " + T(enabled && sidekickSettings.GuideEnabled ? "state_on" : "state_off");
         }
 
@@ -986,34 +1081,41 @@ namespace OpenComputerUseDesktop
             feedbackBanner.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
         }
 
+        private void RefreshPlannerSummary()
+        {
+            if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(RefreshPlannerSummary)); return; }
+            ResetPlannerTestStatus();
+            UpdatePlannerDisclosure();
+            UpdateVoiceDisclosure();
+            UpdateSuiteSummary();
+        }
+
         private void UpdatePlannerDisclosure()
         {
-            string target = plannerProvider.SelectedIndex == 5 ? I18n.T("bar.agent") + " " + plannerModel.Text : plannerEndpoint.Text.Trim();
+            string failure;
+            var active = PlannerSettings.ResolveEffective(out failure);
+            plannerCurrent.Text = active == null ? I18n.T(failure) : I18n.F("model_connection.current", active.DisplayModel, I18n.T("model_connection.source_" + active.ResolvedSource));
+            plannerUnlockBtn.IsEnabled = PlannerSettings.HasLock;
+            plannerLockBtn.IsEnabled = active != null && !PlannerSettings.HasLock;
+            if (plannerProvider.SelectedIndex == 0)
+            {
+                plannerDisclosure.Text = I18n.T("model_connection.follow_hint");
+                return;
+            }
+            string target = plannerProvider.SelectedIndex == 5 ? I18n.T("bar.agent") : plannerEndpoint.Text.Trim();
             plannerDisclosure.Text = I18n.F(plannerPixels.IsChecked == true ? "bar.shareImage" : "bar.shareText", target);
             if (plannerProvider.SelectedIndex != 5 && plannerSettings.Valid()
                 && plannerProvider.SelectedIndex == plannerSettings.Provider
                 && plannerEndpoint.Text.Trim() == plannerSettings.Endpoint)
-            {
                 plannerDisclosure.Text += " " + I18n.T("bar.keyHint");
-            }
         }
 
         private PlannerSettings BuildPlannerFromUi()
         {
-            var next = new PlannerSettings
-            {
-                Provider = plannerProvider.SelectedIndex,
-                Endpoint = plannerEndpoint.Text.Trim(),
-                Model = plannerModel.Text.Trim(),
-                Key = plannerKey.Password.Trim(),
-                Pixels = plannerPixels.IsChecked == true
-            };
-            if (next.Provider == plannerSettings.Provider && next.Endpoint == plannerSettings.Endpoint && next.Key.Length == 0)
-                next.Key = plannerSettings.Key;
-            bool same = next.Provider == plannerSettings.Provider && next.Endpoint == plannerSettings.Endpoint
-                && next.Model == plannerSettings.Model && next.Pixels == plannerSettings.Pixels && next.Key == plannerSettings.Key;
-            if (same) next.PlannerId = plannerSettings.PlannerId;
-            return next;
+            PlannerSettings previous = null;
+            try { var current = PlannerSettings.Read(); if (PlannerSettings.SameRoute(plannerSettings, current)) previous = current; } catch { }
+            return PlannerSettings.FromEditor(plannerProvider.SelectedIndex, plannerEndpoint.Text.Trim(), plannerModel.Text.Trim(),
+                plannerKey.Password.Trim(), plannerPixels.IsChecked == true, previous);
         }
 
         private void SavePlannerFromUi()
@@ -1021,10 +1123,11 @@ namespace OpenComputerUseDesktop
             var next = BuildPlannerFromUi();
             try
             {
+                if (next.Provider == 0) { PlannerSettings.Clear(); plannerSettings = new PlannerSettings(); LoadPlannerToUi(); UpdatePlannerDisclosure(); ShowFeedback(T("saved_ok"), false); NotifyAll(); return; }
                 if (!next.Valid()) { ShowFeedback(I18n.T("bar.invalid"), true); return; }
                 next.Save();
                 plannerSettings = next;
-                plannerKey.Clear();
+                LoadPlannerToUi();
                 UpdatePlannerDisclosure();
                 ShowFeedback(T("saved_ok"), false);
                 NotifyAll();
@@ -1035,54 +1138,184 @@ namespace OpenComputerUseDesktop
             }
         }
 
+        // Compare the editable, masked draft with the saved default editor.
+        // A typed credential is always a draft, even if it happens to equal the
+        // stored credential. A lock may override the default: testing must name
+        // the actual effective route, never claim to have tested the draft.
+        internal static bool PlannerDraftMatches(PlannerSettings saved, int provider, string endpoint, string model, bool pixels, bool typedSecret)
+        {
+            return saved != null && !typedSecret && provider == saved.Provider &&
+                String.Equals((endpoint ?? "").Trim(), saved.Endpoint ?? "", StringComparison.Ordinal) &&
+                String.Equals((model ?? "").Trim(), saved.IsAgent ? "" : saved.Model ?? "", StringComparison.Ordinal) &&
+                pixels == saved.Pixels;
+        }
+
+        private bool HasUnsavedPlannerDraft()
+        {
+            return !PlannerDraftMatches(plannerSettings, plannerProvider.SelectedIndex, plannerEndpoint.Text,
+                plannerModel.Text, plannerPixels.IsChecked == true, plannerKey.Password.Length != 0);
+        }
+
+        private void ResetPlannerTestStatus()
+        {
+            if (plannerTestCancellation != null)
+            {
+                var pending = plannerTestCancellation;
+                plannerTestCancellation = null;
+                pending.Cancel();
+            }
+            if (plannerTestBtn == null || plannerTestResult == null) return;
+            plannerTestBtn.IsEnabled = true;
+            plannerTestResult.Visibility = Visibility.Collapsed;
+            plannerTestResult.Text = "";
+            if (HasUnsavedPlannerDraft()) ShowPlannerDraftHint();
+        }
+
+        private void PlannerEditorChanged()
+        {
+            ResetPlannerTestStatus();
+            UpdatePlannerDisclosure();
+        }
+
+        private void ShowPlannerDraftHint()
+        {
+            plannerTestResult.Visibility = Visibility.Visible;
+            plannerTestResult.Foreground = BrushOf("#B33232");
+            plannerTestResult.Text = T("planner_test_save_first");
+        }
+
+        private static string PlannerTestRoute(PlannerSettings candidate)
+        {
+            if (candidate == null) return "";
+            string model = candidate.DisplayModel;
+            if (!candidate.IsAgent && !candidate.IsNativeCodex && !candidate.IsDsh)
+                model += " (" + candidate.Endpoint + ")";
+            return I18n.F("model_connection.current", model, I18n.T("model_connection.source_" + candidate.ResolvedSource));
+        }
+
         private async void TestPlannerConnection()
         {
-            var candidate = BuildPlannerFromUi();
-            plannerTestBtn.IsEnabled = false;
+            if (HasUnsavedPlannerDraft()) { ShowPlannerDraftHint(); return; }
+            if (plannerTestCancellation != null) return;
+            string failure;
+            var candidate = PlannerSettings.ResolveEffective(out failure);
             plannerTestResult.Visibility = Visibility.Visible;
+            if (candidate == null)
+            {
+                plannerTestResult.Foreground = BrushOf("#B33232");
+                plannerTestResult.Text = I18n.T(failure ?? "model_connection.connection_failed");
+                return;
+            }
+            var request = new CancellationTokenSource();
+            plannerTestCancellation = request;
+            plannerTestBtn.IsEnabled = false;
+            string testedRoute = PlannerTestRoute(candidate);
             plannerTestResult.Foreground = BrushOf("#1E5EA8");
-            plannerTestResult.Text = T("planner_testing");
+            plannerTestResult.Text = testedRoute + Environment.NewLine + T("planner_testing");
             try
             {
-                var res = await TextPlanner.TestConnection(candidate, CancellationToken.None);
+                var res = await TextPlanner.TestConnection(candidate, request.Token);
+                if (!ReferenceEquals(plannerTestCancellation, request) || request.IsCancellationRequested || HasUnsavedPlannerDraft()) return;
+                string currentFailure;
+                var current = PlannerSettings.ResolveEffective(out currentFailure);
+                if (!PlannerSettings.SameRoute(candidate, current) || candidate.ResolvedSource != current.ResolvedSource)
+                {
+                    ResetPlannerTestStatus();
+                    return;
+                }
                 plannerTestResult.Foreground = BrushOf(res.Ok ? "#1F6E47" : "#B33232");
-                plannerTestResult.Text = res.Message;
+                plannerTestResult.Text = testedRoute + Environment.NewLine + I18n.T(res.MessageKey ?? "model_connection.connection_failed");
             }
             catch
             {
+                if (!ReferenceEquals(plannerTestCancellation, request) || request.IsCancellationRequested || HasUnsavedPlannerDraft()) return;
+                string currentFailure;
+                var current = PlannerSettings.ResolveEffective(out currentFailure);
+                if (!PlannerSettings.SameRoute(candidate, current) || candidate.ResolvedSource != current.ResolvedSource)
+                {
+                    ResetPlannerTestStatus();
+                    return;
+                }
                 plannerTestResult.Foreground = BrushOf("#B33232");
-                plannerTestResult.Text = I18n.T("bar.failed");
+                plannerTestResult.Text = testedRoute + Environment.NewLine + I18n.T("bar.failed");
             }
             finally
             {
-                plannerTestBtn.IsEnabled = true;
+                if (ReferenceEquals(plannerTestCancellation, request))
+                {
+                    plannerTestCancellation = null;
+                    plannerTestBtn.IsEnabled = true;
+                }
+                request.Dispose();
             }
         }
 
         private void UpdateVoiceRoutePanels()
         {
-            int idx = voiceRoute.SelectedIndex;
+            int idx = VoiceRoutePlan.FromIndex(voiceRoute.SelectedIndex);
             voiceLocalPanel.Visibility = idx == 1 ? Visibility.Visible : Visibility.Collapsed;
             voiceCloudPanel.Visibility = idx == 2 ? Visibility.Visible : Visibility.Collapsed;
+            voiceProviderPanel.Visibility = idx == 3 || idx == 4 ? Visibility.Visible : Visibility.Collapsed;
             UpdateVoiceDisclosure();
-            if (idx == 1) RefreshVoiceLocalStatus();
+            RefreshVoiceLocalStatus();
         }
 
         private void UpdateVoiceDisclosure()
         {
-            int idx = voiceRoute.SelectedIndex;
+            int idx = VoiceRoutePlan.FromIndex(voiceRoute.SelectedIndex);
+            voiceLangCombo.IsEnabled = idx != 4;
+            voiceLangLabel.Text = idx == 4 ? I18n.T("dsh.asr_auto_only") : T("voice_lang_label");
+            voiceLangCombo.Visibility = idx == 4 ? Visibility.Collapsed : Visibility.Visible;
             if (idx == 1) voiceDisclosure.Text = I18n.T("bar.voice_privacy_local");
             else if (idx == 2)
             {
                 Uri uri;
                 string host = Uri.TryCreate(voiceCloudEndpoint.Text.Trim(), UriKind.Absolute, out uri) ? uri.Host : voiceCloudEndpoint.Text.Trim();
-                voiceDisclosure.Text = I18n.F("bar.voice_privacy_cloud", host);
+                voiceDisclosure.Text = I18n.F("bar.voice_privacy_cloud", host)+" · "+I18n.T(String.IsNullOrEmpty(voiceSettings.AudioConsent)?"bar.voice_consent_missing":"bar.voice_consent_ready");
+            }
+            else if(idx==3)
+            {
+                string error;var candidate=VoiceRoutePlan.CurrentCandidate(new VoiceSettings{Configured=true,Route=3},out error);
+                voiceProviderSaveBtn.Content=I18n.T("bar.voice_consent_button");
+                voiceProviderSaveBtn.IsEnabled=candidate!=null;
+                voiceDisclosure.Text=candidate==null?I18n.T("bar.voice_provider_unsupported"):
+                    I18n.F("bar.voice_provider_disclosure",candidate.ProviderLabel,candidate.Endpoint)+
+                    " · "+I18n.T(voiceSettings.AudioConsent==candidate.Fingerprint?"bar.voice_consent_ready":"bar.voice_consent_missing");
+            }
+            else if(idx==4)
+            {
+                string err;var candidate=VoiceRoutePlan.CurrentCandidate(new VoiceSettings{Configured=true,Route=4},out err);
+                voiceProviderSaveBtn.Content=I18n.T("dsh.asr_check_consent");
+                voiceProviderSaveBtn.IsEnabled=true;
+                voiceDisclosure.Text=I18n.T("dsh.asr_hint")+" · "+I18n.T(candidate==null?"dsh.asr_unavailable":voiceSettings.AudioConsent==candidate.Fingerprint?"bar.voice_consent_ready":"bar.voice_consent_missing");
             }
             else voiceDisclosure.Text = I18n.T("bar.voice_unconfigured");
         }
 
+        private string SelectedVoiceLocalModel()
+        {
+            return VoiceRoutePlan.FromIndex(voiceRoute.SelectedIndex) == 1
+                ? Convert.ToString(voiceLocalModel.SelectedItem ?? "tiny") : null;
+        }
+
         private async void RefreshVoiceLocalStatus()
         {
+            string model = IsLoaded ? SelectedVoiceLocalModel() : null;
+            long view = voiceModelView.Select(model);
+            downloadPollTimer.Stop();
+            voiceModelStatus.Text = "";
+            voiceDownloadBar.Visibility = Visibility.Collapsed;
+            if (model == null) return;
+
+            if (model == downloadingVoiceModel)
+            {
+                voiceDownloadBar.Visibility = Visibility.Visible;
+                voiceDownloadBar.Value = activeDownloadPct;
+                voiceModelStatus.Text = I18n.F("sidekick.voice_downloading_pct", activeDownloadPct);
+                downloadPollTimer.Start();
+                return;
+            }
+
             int port;
             string bearer;
             if (!DesktopView.TryReadHubEndpoint(out port, out bearer))
@@ -1090,29 +1323,32 @@ namespace OpenComputerUseDesktop
                 voiceModelStatus.Text = I18n.T("bar.offline");
                 return;
             }
-            string m = Convert.ToString(voiceLocalModel.SelectedItem ?? "tiny");
+            bool ready = false;
             try
             {
-                var st = await VoiceTranscriber.LocalStatus(port, bearer, m, CancellationToken.None);
-                bool ready = st != null && st.ContainsKey("model_ready") && (bool)st["model_ready"];
+                var st = await VoiceTranscriber.LocalStatus(port, bearer, model, CancellationToken.None);
+                ready = st != null && st.ContainsKey("model_ready") && (bool)st["model_ready"];
+            }
+            catch { }
+            if (voiceModelView.IsCurrent(view, model))
                 voiceModelStatus.Text = I18n.T(ready ? "bar.voice_model_ready" : "bar.voice_model_missing");
-                if (ready) voiceDownloadBar.Visibility = Visibility.Collapsed;
-            }
-            catch
-            {
-                voiceModelStatus.Text = I18n.T("bar.voice_model_missing");
-            }
         }
 
         private async void PollDownloadProgress()
         {
+            if (voicePollPending) return;
+            string model = downloadingVoiceModel;
+            long view = voiceModelView.Generation;
+            if (model == null || !voiceModelView.IsCurrent(view, model)) return;
             int port;
             string bearer;
             if (!DesktopView.TryReadHubEndpoint(out port, out bearer)) return;
-            string m = Convert.ToString(voiceLocalModel.SelectedItem ?? "tiny");
+
+            voicePollPending = true;
             try
             {
-                var st = await VoiceTranscriber.LocalStatus(port, bearer, m, CancellationToken.None);
+                var st = await VoiceTranscriber.LocalStatus(port, bearer, model, CancellationToken.None);
+                if (!voiceModelView.IsCurrent(view, model)) return;
                 if (st != null && st.ContainsKey("download"))
                 {
                     var dl = st["download"] as Dictionary<string, object>;
@@ -1126,111 +1362,130 @@ namespace OpenComputerUseDesktop
                 }
             }
             catch { }
+            finally { voicePollPending = false; }
         }
 
         private async void StartVoiceDownload()
         {
+            string model = SelectedVoiceLocalModel();
+            if (model == null || downloadingVoiceModel != null) return;
             int port;
             string bearer;
             if (!DesktopView.TryReadHubEndpoint(out port, out bearer))
             {
+                voiceModelView.Select(model); // Supersede any earlier readiness request.
                 voiceModelStatus.Text = I18n.T("bar.offline");
                 return;
             }
-            string m = Convert.ToString(voiceLocalModel.SelectedItem ?? "tiny");
+            downloadingVoiceModel = model;
+            voiceLocalModel.IsEnabled = false;
             voiceDownloadBtn.IsEnabled = false;
-            voiceDownloadBar.Visibility = Visibility.Visible;
-            voiceDownloadBar.Value = 0;
             activeDownloadPct = 0;
-            voiceModelStatus.Text = I18n.T("bar.voice_downloading");
-            downloadPollTimer.Start();
+            RefreshVoiceLocalStatus();
+            long view = voiceModelView.Generation;
+            bool ok = false;
             try
             {
-                var res = await VoiceTranscriber.DownloadLocalModel(port, bearer, m, CancellationToken.None);
-                bool ok = res != null && res.ContainsKey("ok") && (bool)res["ok"];
-                voiceDownloadBar.Value = ok ? 100 : 0;
-                voiceModelStatus.Text = I18n.T(ok ? "bar.voice_model_ready" : "bar.voice_download_failed");
+                var res = await VoiceTranscriber.DownloadLocalModel(port, bearer, model, CancellationToken.None);
+                ok = res != null && res.ContainsKey("ok") && (bool)res["ok"];
             }
-            catch
-            {
-                voiceModelStatus.Text = I18n.T("bar.voice_download_failed");
-            }
+            catch { }
             finally
             {
-                downloadPollTimer.Stop();
+                downloadingVoiceModel = null;
+                voiceLocalModel.IsEnabled = true;
                 voiceDownloadBtn.IsEnabled = true;
+                downloadPollTimer.Stop();
             }
+            if (!ok && voiceModelView.IsCurrent(view, model))
+            {
+                voiceModelView.Select(model); // Ignore a progress poll still in flight.
+                voiceDownloadBar.Visibility = Visibility.Collapsed;
+                voiceModelStatus.Text = I18n.T("bar.voice_download_failed");
+            }
+            else if (IsLoaded)
+                RefreshVoiceLocalStatus(); // Re-read readiness for the current route/model, not the completed download.
         }
 
         private void SaveVoiceFromUi(bool notifyCloudSave)
         {
-            int idx = voiceRoute.SelectedIndex;
-            string langMode = (voiceLangCombo.SelectedIndex >= 0 && voiceLangCombo.SelectedIndex < voiceLangCodes.Length)
-                ? voiceLangCodes[voiceLangCombo.SelectedIndex] : "follow_ui";
-            if (idx <= 0)
+            int idx=VoiceRoutePlan.FromIndex(voiceRoute.SelectedIndex);
+            string langMode=(voiceLangCombo.SelectedIndex>=0&&voiceLangCombo.SelectedIndex<voiceLangCodes.Length)
+                ?voiceLangCodes[voiceLangCombo.SelectedIndex]:"follow_ui";
+            var previousVoice=voiceSettings??new VoiceSettings();
+            // Publish revocation before any consent dialog or disk write. On a
+            // write failure the old disk file may still exist, but the current
+            // TextBar must not use that old consent or hotkey.
+            VoiceSettings.SuspendRuntime();
+            voiceSettings=previousVoice.DisabledForSession();
+            NotifyAll();UpdateSuiteSummary();
+            if(idx<=0)
             {
-                voiceSettings.Configured = false;
-                voiceSettings.Route = 0;
-                voiceSettings.HotkeyEnabled = voiceHotkeyToggle.IsChecked == true;
-                voiceSettings.VoiceStopEnabled = voiceStopToggle.IsChecked == true;
-                voiceSettings.LanguageMode = langMode;
-                try { VoiceSettings.Clear(); } catch { }
-                NotifyAll();
-                UpdateSuiteSummary();
-                return;
+                bool persisted = VoiceSettings.TrySaveOff(previousVoice, voiceHotkeyToggle.IsChecked == true,
+                    voiceStopToggle.IsChecked == true, langMode, out voiceSettings);
+                voiceCloudKey.Clear();
+                if (!persisted) ShowFeedback(I18n.T("bar.voice_save_not_revoked"), true);
+                UpdateVoiceDisclosure();NotifyAll();UpdateSuiteSummary();return;
             }
-            var next = new VoiceSettings
+            var next=new VoiceSettings
             {
-                Configured = true,
-                Route = idx,
-                LocalModel = Convert.ToString(voiceLocalModel.SelectedItem ?? "tiny"),
-                CloudEndpoint = voiceCloudEndpoint.Text.Trim(),
-                CloudModel = voiceCloudModel.Text.Trim(),
-                CloudKey = voiceCloudKey.Password.Trim(),
-                HotkeyEnabled = voiceHotkeyToggle.IsChecked == true,
-                HotkeyModifiers = voiceSettings.HotkeyModifiers,
-                HotkeyVk = voiceSettings.HotkeyVk,
-                HotkeyLabel = voiceSettings.HotkeyLabel,
-                VoiceStopEnabled = voiceStopToggle.IsChecked == true,
-                LanguageMode = langMode
+                Configured=true,Route=idx,
+                LocalModel=Convert.ToString(voiceLocalModel.SelectedItem??"tiny"),
+                CloudEndpoint=voiceCloudEndpoint.Text.Trim(),CloudModel=voiceCloudModel.Text.Trim(),
+                CloudKey=voiceCloudKey.Password.Trim(),HotkeyEnabled=voiceHotkeyToggle.IsChecked==true,
+                HotkeyModifiers=previousVoice.HotkeyModifiers,HotkeyVk=previousVoice.HotkeyVk,
+                HotkeyLabel=previousVoice.HotkeyLabel,VoiceStopEnabled=voiceStopToggle.IsChecked==true,
+                LanguageMode=langMode
             };
-            if (next.Route == 2 && next.CloudEndpoint == voiceSettings.CloudEndpoint && next.CloudKey.Length == 0)
-                next.CloudKey = voiceSettings.CloudKey;
-            if (next.Valid())
+            if(next.Route==2&&next.CloudEndpoint==previousVoice.CloudEndpoint&&next.CloudKey.Length==0)next.CloudKey=previousVoice.CloudKey;
+            if(next.Route!=2)next.CloudKey="";
+            string reason;var plan=VoiceRoutePlan.CurrentCandidate(next,out reason);
+            if(plan!=null&&next.Route!=1)
             {
-                try
-                {
-                    next.Save();
-                    voiceSettings = next;
-                    voiceCloudKey.Clear();
-                    if (notifyCloudSave) ShowFeedback(T("saved_ok"), false);
-                }
-                catch { if (notifyCloudSave) ShowFeedback(T("save_failed"), true); }
+                if(previousVoice.AudioConsent==plan.Fingerprint)next.AudioConsent=plan.Fingerprint;
+                else if(notifyCloudSave&&MessageBox.Show(next.Route==4?I18n.T("dsh.asr_consent"):I18n.F("bar.voice_consent_prompt",plan.Endpoint,plan.ProviderLabel+(String.IsNullOrEmpty(plan.Model)?"":" / "+plan.Model)),
+                    I18n.T("bar.voice_consent_button"),MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes)
+                    next.AudioConsent=plan.Fingerprint;
             }
-            else if (notifyCloudSave)
+            bool valid=next.Valid();
+            VoiceSettings active;
+            bool saved=VoiceSettings.TryPersistRuntime(next,v=>{if(valid)v.Save();else v.SaveDraft();},out active);
+            voiceSettings=active;
+            if(!saved)
             {
-                ShowFeedback(I18n.T("bar.voice_unconfigured"), true);
+                // Do not mask this warning on automatic route edits: old disk
+                // state could still be present next restart.
+                ShowFeedback(I18n.T("bar.voice_save_not_revoked"),true);
             }
-            NotifyAll();
-            UpdateSuiteSummary();
-        }
-
-        private void UpdateSubtitlePosButtons()
-        {
-            bool bottom = string.Equals(subtitleSettings.Position, "bottom", StringComparison.OrdinalIgnoreCase);
-            StyleSegment(subtitlePosTopBtn, !bottom);
-            StyleSegment(subtitlePosBottomBtn, bottom);
+            else if(notifyCloudSave)
+            {
+                var ready=valid&&(next.Route==1||!String.IsNullOrEmpty(next.AudioConsent));
+                ShowFeedback(I18n.T(ready?"bar.voice_consent_ready":valid?"bar.voice_consent_missing":"bar.voice_unconfigured"),!ready);
+            }
+            if(saved)voiceCloudKey.Clear();
+            UpdateVoiceDisclosure();NotifyAll();UpdateSuiteSummary();
         }
 
         private void SaveAndPreviewSubtitle()
         {
-            subtitleSettings.Enabled = subtitleEnableToggle.IsChecked == true;
-            subtitleSettings.FontSize = Math.Round(subtitleFontSlider.Value);
-            subtitleSettings.Opacity = subtitleOpacitySlider.Value;
-            subtitleSettings.Pinned = subtitlePinnedToggle.IsChecked == true;
-            subtitleSettings.AutoFadeSeconds = subtitleFadeSlider.Value;
-            subtitleSettings.StreamingEnabled = subtitleStreamToggle.IsChecked == true;
-            try { subtitleSettings.Save(); } catch { }
+            var next = new SubtitleSettings
+            {
+                Enabled = subtitleEnableToggle.IsChecked == true,
+                FontSize = Math.Round(subtitleFontSlider.Value),
+                Opacity = subtitleOpacitySlider.Value,
+                Pinned = subtitlePinnedToggle.IsChecked == true,
+                AutoFadeSeconds = subtitleFadeSlider.Value,
+                StreamingEnabled = subtitleStreamToggle.IsChecked == true,
+                Position = subtitleSettings.Position
+            };
+            try { next.Save(); }
+            catch
+            {
+                LoadSubtitleToUi();
+                ShowFeedback(T("save_failed"), true);
+                return;
+            }
+            subtitleSettings = next;
             NotifyAll();
             UpdateSuiteSummary();
             TriggerSubtitlePreview();
@@ -1238,7 +1493,7 @@ namespace OpenComputerUseDesktop
 
         private void TriggerSubtitlePreview()
         {
-            if (SubtitlePreviewRequested != null)
+            if (sidekickSettings.Enabled && SubtitlePreviewRequested != null)
                 SubtitlePreviewRequested(T("subtitle_preview_text"));
         }
 
@@ -1268,11 +1523,21 @@ namespace OpenComputerUseDesktop
             StyleSegment(confirmSubtitleBtn, inline);
         }
 
-        private void SaveAndNotifySidekick()
+        private bool SaveAndNotifySidekick(Action<SidekickSettings> edit)
         {
-            sidekickSettings.Clamp();
-            try { sidekickSettings.Save(); } catch { ShowFeedback(T("save_failed"), true); return; }
+            var next = sidekickSettings.Clone();
+            edit(next);
+            try { next.Save(); }
+            catch
+            {
+                LoadSidekickToUi();
+                ShowFeedback(T("save_failed"), true);
+                return false;
+            }
+            sidekickSettings = next;
+            LoadSidekickToUi();
             NotifyAll();
+            return true;
         }
 
         private void NotifyAll()

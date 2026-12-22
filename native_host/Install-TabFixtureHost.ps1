@@ -7,6 +7,39 @@ $descriptor = Join-Path $root 'instance.json'
 if (-not $Prepare -and -not (Test-Path -LiteralPath $descriptor -PathType Leaf)) { throw 'Start the private fixture first.' }
 $name = 'com.gemini_mcp.tab_fixture'
 $previous = if ($PreviousDirectory) { Join-Path $PreviousDirectory 'host.json' }
+# A previous-brand registration can be reclaimed only for the known, same-user
+# full-access directory. The old executable is never copied or executed.
+function Test-LegacyHostRegistration([string]$registered, [string]$destination, [string]$localBase) {
+    if (-not $localBase) { return $false }
+    $newRoot = Join-Path $localBase 'OpenComputerUse-FullAccess\tab-native'
+    $oldRoot = Join-Path $localBase 'GeminiComputerUse-FullAccess\tab-native'
+    $oldManifest = Join-Path $oldRoot 'host.json'
+    $oldExe = Join-Path $oldRoot 'TabFixtureHost.exe'
+    if ($destination -ne $newRoot -or $registered -ne $oldManifest) { return $false }
+    try {
+        foreach ($path in @($oldManifest, $oldExe, $oldRoot, (Split-Path -Parent $oldRoot), $localBase)) {
+            $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        }
+        $parent = Split-Path -Parent $localBase
+        while ($parent) {
+            $ancestor = Get-Item -LiteralPath $parent -Force -ErrorAction Stop
+            if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+            $parent = Split-Path -Parent $parent
+        }
+        if ((Get-Item -LiteralPath $oldManifest).Length -gt 16384 -or -not (Test-Path -LiteralPath $oldExe -PathType Leaf)) { return $false }
+        $record = Get-Content -LiteralPath $oldManifest -Raw -ErrorAction Stop | ConvertFrom-Json
+        return ($record.name -ceq 'com.gemini_mcp.tab_fixture' -and
+                $record.type -ceq 'stdio' -and $record.path -eq $oldExe -and
+                @($record.allowed_origins).Count -eq 1 -and
+                $record.allowed_origins[0] -ceq 'chrome-extension://mlpbfolfbhdcgikodafakfpgbcghgmgf/')
+    } catch { return $false }
+}
+$localBase = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+function Test-AllowedRegistration([string]$value) {
+    return ($value -eq $manifest -or ($previous -and $value -eq $previous) -or
+        (Test-LegacyHostRegistration $value $root $localBase))
+}
 foreach ($file in 'host.json','TabFixtureHost.exe') {
     $target = Get-Item -LiteralPath (Join-Path $root $file) -Force -ErrorAction SilentlyContinue
     if ($target -and ($target.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Redirected host file.' }
@@ -20,7 +53,7 @@ foreach ($view in ('Registry32', 'Registry64')) {
         foreach ($keyName in $keyNames) {
             $key = $base.OpenSubKey($keyName)
             if ($null -ne $key) {
-                try { if ($key.GetValue('') -ne $manifest -and (-not $previous -or $key.GetValue('') -ne $previous)) { throw "Conflicting Native Messaging registration in $view for $keyName." } }
+                try { if (-not (Test-AllowedRegistration ($key.GetValue('')))) { throw "Conflicting Native Messaging registration in $view for $keyName." } }
                 finally { $key.Dispose() }
             }
         }
@@ -46,11 +79,24 @@ $json = @{
     allowed_origins = @("chrome-extension://$extensionId/")
 } | ConvertTo-Json
 [IO.File]::WriteAllText($manifest, $json, [Text.UTF8Encoding]::new($false))
-$base = [Microsoft.Win32.RegistryKey]::OpenBaseKey('CurrentUser', 'Registry32')
-try {
-    foreach ($keyName in $keyNames) {
-        $key = $base.CreateSubKey($keyName)
-        try { $key.SetValue('', $manifest, [Microsoft.Win32.RegistryValueKind]::String) }
-        finally { $key.Dispose() }
-    }
-} finally { $base.Dispose() }
+# Update the canonical Registry32 registration and any pre-existing Registry64
+# entries after rechecking their identity. Do not create a new 64-bit entry.
+foreach ($view in ('Registry32', 'Registry64')) {
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey('CurrentUser', $view)
+    try {
+        foreach ($keyName in $keyNames) {
+            $key = $base.OpenSubKey($keyName, $true)
+            if ($null -eq $key) {
+                if ($view -ne 'Registry32') { continue }
+                $key = $base.CreateSubKey($keyName)
+            }
+            try {
+                $value = $key.GetValue('')
+                if ($null -ne $value -and -not (Test-AllowedRegistration $value)) {
+                    throw "Conflicting Native Messaging registration in $view for $keyName."
+                }
+                $key.SetValue('', $manifest, [Microsoft.Win32.RegistryValueKind]::String)
+            } finally { $key.Dispose() }
+        }
+    } finally { $base.Dispose() }
+}

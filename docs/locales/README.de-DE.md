@@ -1,11 +1,11 @@
-# Open Computer Use MCP (v3.7.1) — Schnellstartanleitung
+# Open Computer Use MCP (v3.8.0) — Schnellstartanleitung
 
 > Standardsprache dieses Pakets: **Deutsch (`de-DE`)** über `package-locale.json`. Sie können die Sprache jederzeit oben rechts in `Open Computer Use.exe` wechseln; Ihre Auswahl wird unter `%LOCALAPPDATA%\OpenComputerUse\` gespeichert.
 
 ## 1. Schnellstart (Desktop-Konsole & Remote-HTTPS)
 
 1. Entpacken Sie das Archiv in ein dauerhaftes Verzeichnis.
-2. Führen Sie `install.ps1` in PowerShell aus (oder `uv sync`), um `.venv` einzurichten.
+2. Führen Sie `install.ps1` in PowerShell aus (oder `uv sync --frozen --extra browser --extra ocr --extra capture` + `uv run --no-sync python -m playwright install chromium`), um `.venv` einzurichten.
 3. Starten Sie **`Open Computer Use.exe`**, wählen Sie **Sicherer Alltag** (Standard) oder **Vollzugriff** und klicken Sie auf **MCP starten**.
 4. Klicken Sie auf **URL kopieren** und fügen Sie den HTTPS-Endpunkt in Gemini ein.
 
@@ -29,7 +29,7 @@
 
 ## 3. Sicherheitsgrenzen
 
-- Mit `Esc` lösen Sie jederzeit einen systemweiten Not-Aus aus.
+- Globaler Not-Aus: `Ctrl+Alt+F11` im sicheren Alltag, `Esc` bei Vollzugriff. Während der Vordergrundeingabe stoppt `Esc` weitere Eingaben, ersetzt aber nicht den globalen Not-Aus im sicheren Alltag.
 - Fenster-Leasing, Passwortfeldschutz, Löschbestätigungen und `data_roots`-Grenzen bleiben durchgängig aktiv.
 
 ## 4. Fehlerbehebung

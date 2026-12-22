@@ -378,6 +378,9 @@ class V300BugfixRegressionTests(unittest.TestCase):
             listener.listen()
             with fixture_approvals(), stage_hub(root, listener) as (state, controls, observer, port):
                 client = Client(port, state.token())
+                for tag in ("shared", "unique"):
+                    registered = client.tool("agent_register", action="register", agent_id=f"conc-{tag}")
+                    self.assertEqual(registered["agent_id"], f"conc-{tag}")
                 raw = client.result("tools/call", {"name": "select_and_observe", "arguments": {"target": "foreground"}})
                 self.assertFalse(raw.get("isError", False), raw)
                 lease = _decode_multimodal_json(raw)[0]["lease"]
@@ -420,6 +423,9 @@ class V300BugfixRegressionTests(unittest.TestCase):
                         self.assertNotIn("error", payload, (label, name, payload))
                         self.assertFalse(payload["result"].get("isError", False), (label, name, payload))
                         self.assertNotIn(b"terminated", body.lower(), (label, name))
+                        if name == "hub_lock":
+                            lock_result = json.loads(payload["result"]["content"][0]["text"])
+                            self.assertTrue(lock_result["ok"], (label, lock_result))
 
     def test_observe_compact_returns_lean_dsl_and_full_tree_only_on_demand(self):
         with TemporaryDirectory() as tmp, socket.socket() as listener:

@@ -35,55 +35,6 @@
             <Setter Property="TextOptions.TextRenderingMode" Value="ClearType"/>
         </Style>
 
-        <Style x:Key="ScrollbarTrackButton" TargetType="RepeatButton">
-            <Setter Property="Focusable" Value="False"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="RepeatButton">
-                        <Border Background="Transparent"/>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <Style TargetType="ScrollBar">
-            <Setter Property="Width" Value="9"/>
-            <Setter Property="Margin" Value="0,4,4,4"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ScrollBar">
-                        <Grid Background="Transparent">
-                            <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" IsDirectionReversed="True">
-                                <Track.DecreaseRepeatButton>
-                                    <RepeatButton Style="{StaticResource ScrollbarTrackButton}" Command="{x:Static ScrollBar.PageUpCommand}"/>
-                                </Track.DecreaseRepeatButton>
-                                <Track.Thumb>
-                                    <Thumb>
-                                        <Thumb.Template>
-                                            <ControlTemplate TargetType="Thumb">
-                                                <Border x:Name="ThumbFace" Background="#A5B2A0" CornerRadius="3"
-                                                        Width="5" HorizontalAlignment="Right" Margin="0,0,3,0"/>
-                                                <ControlTemplate.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="ThumbFace" Property="Background" Value="#768B77"/>
-                                                    </Trigger>
-                                                    <Trigger Property="IsDragging" Value="True">
-                                                        <Setter TargetName="ThumbFace" Property="Background" Value="#607B68"/>
-                                                    </Trigger>
-                                                </ControlTemplate.Triggers>
-                                            </ControlTemplate>
-                                        </Thumb.Template>
-                                    </Thumb>
-                                </Track.Thumb>
-                                <Track.IncreaseRepeatButton>
-                                    <RepeatButton Style="{StaticResource ScrollbarTrackButton}" Command="{x:Static ScrollBar.PageDownCommand}"/>
-                                </Track.IncreaseRepeatButton>
-                            </Track>
-                        </Grid>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <Style x:Key="PlainButton" TargetType="Button">
             <Setter Property="Foreground" Value="{StaticResource Ink}"/>
             <Setter Property="Background" Value="Transparent"/>
@@ -143,7 +94,7 @@
         <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
             <Setter Property="Background" Value="#EAEFE2"/>
             <Setter Property="BorderBrush" Value="#D6DDD0"/>
-            <Setter Property="MinHeight" Value="36"/>
+            <Setter Property="MinHeight" Value="40"/>
             <Setter Property="MinWidth" Value="88"/>
             <Setter Property="Padding" Value="14,6,14,6"/>
             <Setter Property="FontSize" Value="12.5"/>
@@ -151,7 +102,7 @@
         <Style x:Key="SmallActionButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
             <Setter Property="Background" Value="#EAEFE2"/>
             <Setter Property="BorderBrush" Value="#D6DDD0"/>
-            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="MinHeight" Value="40"/>
             <Setter Property="MinWidth" Value="0"/>
             <Setter Property="Padding" Value="12,5,12,5"/>
             <Setter Property="FontSize" Value="12"/>
@@ -241,7 +192,8 @@
                                               ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
                                               ContentStringFormat="{Binding SelectionBoxItemStringFormat, RelativeSource={RelativeSource TemplatedParent}}"
                                               Margin="10,0,26,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-                            <Popup x:Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
+                            <Border x:Name="ComboFocusRing" CornerRadius="10" BorderThickness="2" BorderBrush="{DynamicResource FocusRingBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
+                            <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
                                 <Border Margin="0,4,0,0" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="320"
                                         Background="{StaticResource Paper}" BorderBrush="{StaticResource LineStrong}"
                                         BorderThickness="1" CornerRadius="10" Padding="3">
@@ -251,6 +203,7 @@
                                 </Border>
                             </Popup>
                         </Grid>
+                        <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="ComboFocusRing" Property="Visibility" Value="Visible"/></Trigger><Trigger Property="IsDropDownOpen" Value="True"><Setter TargetName="ComboFocusRing" Property="Visibility" Value="Visible"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.6"/></Trigger></ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -317,14 +270,17 @@
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <Border x:Name="Track" Width="40" Height="22" CornerRadius="11" Background="#D2D8C9"
+                            <Border x:Name="Track" Width="40" Height="24" CornerRadius="12" BorderThickness="1" BorderBrush="#AEBEAA" Background="#D2D8C9"
                                     VerticalAlignment="Center">
                                 <Border x:Name="Knob" Width="16" Height="16" CornerRadius="8" Background="#FCFCF7"
                                         HorizontalAlignment="Left" Margin="3,0,0,0"/>
                             </Border>
-                            <ContentPresenter Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                            <Border x:Name="SwitchFocusRing" Grid.Column="0" BorderBrush="{DynamicResource FocusRingBrush}" BorderThickness="2" CornerRadius="14" Width="44" Height="28" Visibility="Collapsed" IsHitTestVisible="False"/>
+                            <ContentPresenter Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center"/>
                         </Grid>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="SwitchFocusRing" Property="Visibility" Value="Visible"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="#35684F"/></Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Track" Property="Background" Value="#1F6E47"/>
                                 <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
@@ -353,7 +309,7 @@
         <!-- Card shell style -->
         <Style x:Key="SectionCard" TargetType="Border">
             <Setter Property="CornerRadius" Value="16"/>
-            <Setter Property="Padding" Value="20,16,20,16"/>
+            <Setter Property="Padding" Value="24,20,24,20"/>
             <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Background" Value="{StaticResource Paper}"/>
@@ -394,7 +350,7 @@
                     </Grid>
                 </Border>
                 <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="Open Computer Use" FontFamily="Segoe UI Variable Display, Segoe UI"
+                    <TextBlock x:Name="BrandTitle" Text="Open Computer Use" FontFamily="Segoe UI Variable Display, Segoe UI"
                                FontSize="15" FontWeight="Bold"/>
                     <TextBlock x:Name="HeaderSubtitle" Text="连接控制台" FontSize="12" Margin="0,1,0,0" Foreground="{StaticResource Muted}"/>
                 </StackPanel>
@@ -408,26 +364,24 @@
                 </Border>
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Menu x:Name="SettingsMenu" Background="Transparent" Foreground="{StaticResource Ink}" FontSize="13" Margin="0,0,8,0" VerticalAlignment="Center" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <MenuItem x:Name="SettingsMenuRoot" Header="Settings" Padding="10,8">
+                    <MenuItem x:Name="MenuConnection" Header="Connection"/>
+                    <MenuItem x:Name="MenuSidekick" Header="Sidekick"/>
+                    <MenuItem x:Name="MenuPlugin" Header="Plugin"/>
+                    <MenuItem x:Name="MenuIsolated" Header="Isolated"/>
+                    <MenuItem x:Name="MenuAuthorization" Header="Authorization"/>
+                    <MenuItem x:Name="MenuRemote" Header="Remote"/>
+                    <MenuItem x:Name="MenuLocalAgent" Header="LocalAgent"/>
+                    <MenuItem x:Name="MenuAdvanced" Header="Advanced"/>
+                    <MenuItem x:Name="MenuAbout" Header="About"/>
+                    </MenuItem>
+                    </Menu>
                 <ComboBox x:Name="LanguageSelector" Style="{StaticResource CompactLanguageCombo}"
                           Margin="0,0,8,0" DisplayMemberPath="NativeName" SelectedValuePath="Code" TabIndex="2"/>
-                <Button x:Name="UpdateButton" Style="{StaticResource PlainButton}" Height="34" Padding="11,0,11,0"
-                        Margin="0,0,8,0" Background="#EAEFE2" BorderBrush="#D6DDD0"
-                        TabIndex="3" shell:WindowChrome.IsHitTestVisibleInChrome="True"
-                        AutomationProperties.Name="检查或安装更新">
-                    <TextBlock x:Name="UpdateLabel" Text="检查更新" FontSize="12" VerticalAlignment="Center"/>
-                </Button>
-                <Button x:Name="AuthorizationButton" Style="{StaticResource PlainButton}" MinWidth="40" Height="34"
-                        Padding="12,0,12,0" Margin="0,0,8,0" Background="#EAEFE2" BorderBrush="#D6DDD0"
-                        TabIndex="4" shell:WindowChrome.IsHitTestVisibleInChrome="True"
-                        AutomationProperties.Name="桌面授权设置">
-                    <StackPanel Orientation="Horizontal">
-                        <Path Data="M 2,6 H 12 V 13 H 2 Z M 4,6 V 4 A 3,3 0 0 1 10,4 V 6"
-                              Stroke="#365747" StrokeThickness="1.2" StrokeLineJoin="Round"
-                              Width="12" Height="13" Stretch="Uniform" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="AuthorizationLabel" Text="授权设置" FontSize="12"
-                                   Margin="7,0,0,0" VerticalAlignment="Center"/>
-                    </StackPanel>
-                </Button>
+
+                <Button x:Name="LegacyHeaderUpdate" Style="{StaticResource PlainButton}" Height="34" Padding="8,0" Margin="0,0,6,0" shell:WindowChrome.IsHitTestVisibleInChrome="True" Visibility="Collapsed"/>
+                <Button x:Name="LegacyHeaderAuthorization" Style="{StaticResource PlainButton}" Height="34" Padding="8,0" Margin="0,0,6,0" shell:WindowChrome.IsHitTestVisibleInChrome="True" Visibility="Collapsed"/>
                 <Button x:Name="MinimizeButton" Style="{StaticResource ChromeButton}" IsTabStop="False"
                         ToolTip="最小化" AutomationProperties.Name="最小化">
                     <Path Data="M 1,5 H 11" Stroke="{StaticResource Ink}" StrokeThickness="1.2"/>
@@ -447,49 +401,63 @@
         <!-- Row 1: Pinned 4-item live status bar (replaces empty scrolled bar) -->
         <Border Grid.Row="1" x:Name="StatusBarStrip" Background="#ECEFE5" BorderBrush="{StaticResource Line}"
                 BorderThickness="0,1,0,1" Padding="28,8,28,8">
-            <Grid MaxWidth="960" HorizontalAlignment="Stretch">
+            <Grid x:Name="StatusBarGrid" MaxWidth="960" HorizontalAlignment="Stretch">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <Border x:Name="BarModePill" Grid.Column="0" Style="{StaticResource StatusChipPill}" Margin="0,0,6,0">
+                <Border x:Name="BarModePill" Visibility="Collapsed" Grid.Column="0" Style="{StaticResource StatusChipPill}" Margin="0,0,6,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Ellipse x:Name="BarModeDot" Width="8" Height="8" Margin="0,0,8,0" Fill="#1F6E47"/>
                         <TextBlock x:Name="BarModeLabel" Text="模式" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
                         <TextBlock x:Name="BarModeValue" Text="安全日常" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Ink}" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                 </Border>
-                <Border x:Name="BarLocalPill" Grid.Column="1" Style="{StaticResource StatusChipPill}" Margin="4,0,4,0">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse x:Name="BarLocalDot" Width="8" Height="8" Margin="0,0,8,0" Fill="#6B7D73"/>
-                        <TextBlock x:Name="BarLocalLabel" Text="本机服务" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
-                        <TextBlock x:Name="BarLocalValue" Text="未运行" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
-                    </StackPanel>
+                <Border x:Name="BarLocalPill" Grid.Column="0" Style="{StaticResource StatusChipPill}" Margin="4,0,4,0">
+                    <Grid x:Name="BarLocalLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+                        <Ellipse x:Name="BarLocalDot" Width="8" Height="8" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="#6B7D73"/>
+                        <TextBlock x:Name="BarLocalLabel" Grid.Column="1" TextWrapping="Wrap" Text="本机服务" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="BarLocalValue" Grid.Column="2" TextWrapping="Wrap" Text="未运行" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" />
+                    </Grid>
                 </Border>
-                <Border x:Name="BarTunnelPill" Grid.Column="2" Style="{StaticResource StatusChipPill}" Margin="4,0,4,0">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse x:Name="BarTunnelDot" Width="8" Height="8" Margin="0,0,8,0" Fill="#6B7D73"/>
-                        <TextBlock x:Name="BarTunnelLabel" Text="公网隧道" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
-                        <TextBlock x:Name="BarTunnelValue" Text="未连接" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
-                    </StackPanel>
+                <Border x:Name="BarTunnelPill" Grid.Column="1" Style="{StaticResource StatusChipPill}" Margin="4,0,4,0">
+                    <Grid x:Name="BarTunnelLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+                        <Ellipse x:Name="BarTunnelDot" Width="8" Height="8" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="#6B7D73"/>
+                        <TextBlock x:Name="BarTunnelLabel" Grid.Column="1" TextWrapping="Wrap" Text="公网隧道" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="BarTunnelValue" Grid.Column="2" TextWrapping="Wrap" Text="未连接" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" />
+                    </Grid>
                 </Border>
-                <Border x:Name="BarEntryPill" Grid.Column="3" Style="{StaticResource StatusChipPill}" Margin="4,0,4,0">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse x:Name="BarEntryDot" Width="8" Height="8" Margin="0,0,8,0" Fill="#6B7D73"/>
-                        <TextBlock x:Name="BarEntryLabel" Text="入口验证" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
-                        <TextBlock x:Name="BarEntryValue" Text="未验证" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
-                    </StackPanel>
+                <Border x:Name="BarEntryPill" Grid.Column="2" Style="{StaticResource StatusChipPill}" Margin="4,0,4,0">
+                    <Grid x:Name="BarEntryLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+                        <Ellipse x:Name="BarEntryDot" Width="8" Height="8" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="#6B7D73"/>
+                        <TextBlock x:Name="BarEntryLabel" Grid.Column="1" TextWrapping="Wrap" Text="入口验证" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="BarEntryValue" Grid.Column="2" TextWrapping="Wrap" Text="未验证" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" />
+                    </Grid>
                 </Border>
-                <Border x:Name="BarSidekickPill" Grid.Column="4" Style="{StaticResource StatusChipPill}" Margin="6,0,0,0" Cursor="Hand">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse x:Name="BarSidekickDot" Width="8" Height="8" Margin="0,0,8,0" Fill="#6B7D73"/>
-                        <TextBlock x:Name="BarSidekickLabel" Text="伴行模式" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
-                        <TextBlock x:Name="BarSidekickValue" Text="已关闭" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
-                    </StackPanel>
+                <Border x:Name="BarSidekickPill" Grid.Column="3" Style="{StaticResource StatusChipPill}" Margin="6,0,0,0" Cursor="Hand">
+                    <Grid x:Name="BarSidekickLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+                        <Ellipse x:Name="BarSidekickDot" Width="8" Height="8" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="#6B7D73"/>
+                        <TextBlock x:Name="BarSidekickLabel" Grid.Column="1" TextWrapping="Wrap" Text="伴行模式" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="BarSidekickValue" Grid.Column="2" TextWrapping="Wrap" Text="已关闭" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" />
+                    </Grid>
                 </Border>
+                <!-- Persistent local control, independent of the body/settings route. -->
+                <Grid x:Name="PinnedControlStrip" Grid.Row="1" Grid.ColumnSpan="4" Margin="4,7,4,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <Button x:Name="PinnedControlButton" Style="{StaticResource SecondaryButton}" MinHeight="34" MaxWidth="180" Padding="10,5" Margin="0,0,10,0"
+                            Background="#FFF2D7" BorderBrush="#D7AE69" Foreground="#624019" VerticalAlignment="Center"
+                            IsEnabled="{Binding IsEnabled, ElementName=ControlButton, FallbackValue=False}"
+                            AutomationProperties.Name="{Binding Text, ElementName=ControlLabel}"
+                            ToolTip="{Binding Text, ElementName=ControlStatus}">
+                        <TextBlock x:Name="PinnedControlLabel" Text="{Binding Text, ElementName=ControlLabel}" TextWrapping="Wrap" TextAlignment="Center"/>
+                    </Button>
+                    <TextBlock x:Name="PinnedControlStatus" Grid.Column="1" Text="{Binding Text, ElementName=ControlStatus}"
+                               TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Ink}" VerticalAlignment="Center"
+                               AutomationProperties.LiveSetting="Polite"/>
+                </Grid>
             </Grid>
         </Border>
 
@@ -501,19 +469,31 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <!-- Top page tabs: Console / Sidekick -->
-                <Border Grid.Row="0" HorizontalAlignment="Left" CornerRadius="10" Background="{StaticResource Inset}"
+                <Border Grid.Row="0" HorizontalAlignment="Stretch" CornerRadius="10" Background="{StaticResource Inset}"
                         BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="3" Margin="0,0,0,12">
-                    <StackPanel Orientation="Horizontal">
-                        <Button x:Name="NavConsoleTab" Style="{StaticResource SegmentButton}" Height="32" Padding="16,0,16,0" FontSize="12.5"
+                    <StackPanel>
+                        <WrapPanel x:Name="SettingsNavLinks" Orientation="Horizontal">
+                            <Button x:Name="NavConsoleTab" Style="{StaticResource SegmentButton}" Height="32" Padding="16,0,16,0" FontSize="12.5"
                                 Background="{StaticResource Paper}" BorderBrush="{StaticResource LineStrong}">
                             <TextBlock x:Name="NavConsoleTabLabel" Text="控制台" VerticalAlignment="Center"/>
                         </Button>
                         <Button x:Name="NavSidekickTab" Style="{StaticResource SegmentButton}" Height="32" Padding="16,0,16,0" FontSize="12.5">
                             <TextBlock x:Name="NavSidekickTabLabel" Text="伴行模式" VerticalAlignment="Center"/>
                         </Button>
+                            <Button x:Name="LegacyCompactAuthorization" Style="{StaticResource SegmentButton}" Height="32" Padding="10,0" FontSize="12"/>
+                            <Button x:Name="LegacyCompactUpdate" Style="{StaticResource SegmentButton}" Height="32" Padding="10,0" FontSize="12"/>
+                        </WrapPanel>
+                        <Grid x:Name="SettingsPageHeading" Margin="8,8,8,5" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBlock x:Name="SettingsPageTitle" FontWeight="SemiBold" FontSize="15" Margin="0,0,10,0" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <Border x:Name="SettingsModeBadge" Grid.Column="1" CornerRadius="10" Padding="8,5" MaxWidth="220" BorderThickness="1" VerticalAlignment="Center">
+                                <TextBlock x:Name="SettingsModeText" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            </Border>
+                        </Grid>
                     </StackPanel>
                 </Border>
 
@@ -524,7 +504,7 @@
                     </Grid.RowDefinitions>
 
                 <!-- Hero -->
-                <Border x:Name="Hero" MinHeight="168" CornerRadius="16" Background="#10382E"
+                <Border x:Name="Hero" MinHeight="148" CornerRadius="16" Background="#10382E"
                         BorderThickness="1" BorderBrush="#25483A">
                     <Grid x:Name="HeroGrid" ClipToBounds="True">
                         <Border CornerRadius="15">
@@ -538,7 +518,7 @@
                         </Border>
                         <Grid x:Name="TraceHost" HorizontalAlignment="Right" Width="340" Margin="0,1,1,1"
                               ClipToBounds="True" IsHitTestVisible="False"/>
-                        <StackPanel x:Name="HeroContent" Margin="26,20,24,18" MaxWidth="620" HorizontalAlignment="Left">
+                        <StackPanel x:Name="HeroContent" Margin="24,16,24,16" MaxWidth="620" HorizontalAlignment="Left">
                             <StackPanel Orientation="Horizontal">
                                 <Border x:Name="StatusBadge" HorizontalAlignment="Left" CornerRadius="12"
                                         Background="#274F3F" Height="26" Padding="10,0,12,0">
@@ -574,17 +554,12 @@
                                     </StackPanel>
                                     <TextBlock x:Name="FullAccessNoticeText" Margin="0,4,0,0" FontSize="12"
                                                Foreground="#F0D0A8" TextWrapping="Wrap"
-                                               Text="独立实例已开放窗口控制与完整 PowerShell；文件范围受 data_roots 限制，用完建议切回安全日常。"/>
-                                    <CheckBox x:Name="PersistFullTokensToggle" Style="{StaticResource SwitchToggle}"
-                                              Margin="0,8,0,0" VerticalAlignment="Center"
-                                              AutomationProperties.Name="重启后保持连接（持久化完全访问令牌）">
-                                        <TextBlock x:Name="PersistFullTokensLabel" TextWrapping="Wrap" FontSize="12"
-                                                   Foreground="#F0D0A8"
-                                                   Text="重启后保持连接（持久化完全访问令牌，默认关闭）"/>
-                                    </CheckBox>
+                                               Text="非隔离 Shell 使用 OCU 系统权限，每条命令须确认；data_roots 仅限制文件工具。"/>
+
                                 </StackPanel>
                             </Border>
-                            <WrapPanel x:Name="HeroActions" Margin="0,12,0,0">
+                            <WrapPanel x:Name="HeroActions" Margin="0,8,0,0">
+                    <Button x:Name="LegacyInstallLink" Visibility="{Binding Visibility, ElementName=InstallButton}" Style="{StaticResource GhostOnDark}" Margin="8,0,0,0"/>
                                 <Button x:Name="ActionButton" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left"
                                         TabIndex="0" AutomationProperties.Name="启动 MCP">
                                     <StackPanel Orientation="Horizontal">
@@ -594,22 +569,9 @@
                                         <TextBlock x:Name="ActionLabel" Text="启动 MCP"/>
                                     </StackPanel>
                                 </Button>
-                                <Button x:Name="ControlButton" Style="{StaticResource GhostOnDark}"
-                                        Margin="8,0,0,0" Visibility="Collapsed" AutomationProperties.Name="暂停控制">
-                                    <TextBlock x:Name="ControlLabel" Text="暂停控制"/>
-                                </Button>
-                                <Button x:Name="InstallButton" Style="{StaticResource GhostOnDark}"
-                                        Margin="8,0,0,0" Visibility="Collapsed" AutomationProperties.Name="一键安装环境">
-                                    <TextBlock x:Name="InstallLabel" Text="一键安装环境"/>
-                                </Button>
-                                <Button x:Name="InstallLogButton" Style="{StaticResource GhostOnDark}"
-                                        Margin="8,0,0,0" Visibility="Collapsed" AutomationProperties.Name="查看安装日志">
-                                    <TextBlock x:Name="InstallLogLabel" Text="查看安装日志"/>
-                                </Button>
+
                             </WrapPanel>
-                            <TextBlock x:Name="ControlStatus" Margin="0,8,0,0" FontSize="12" FontWeight="SemiBold"
-                                       Foreground="#E8F2E6" Visibility="Collapsed" TextWrapping="Wrap"
-                                       AutomationProperties.LiveSetting="Polite"/>
+
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -618,7 +580,54 @@
                 <Grid Grid.Row="1" x:Name="Body" Margin="0,14,0,0">
                     <StackPanel x:Name="LeftColumn">
                         <!-- Connection section: MCP Address -->
-                        <Border x:Name="AddressCard" Style="{StaticResource SectionCard}">
+                        <Border x:Name="ModeCard" Style="{StaticResource SectionCard}" Margin="0,8,0,0" Padding="20,12">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="ModeTitle" Text="运行模式" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                    <Border x:Name="ModeSwitchHost" Grid.Column="1" MinWidth="256" Height="42" CornerRadius="12"
+                                            Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}"
+                                            BorderThickness="1" Padding="3" VerticalAlignment="Center">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border x:Name="ModeThumb" Grid.Column="0" CornerRadius="9" Background="{StaticResource Paper}"
+                                                    BorderBrush="{StaticResource LineStrong}" BorderThickness="1" Margin="0">
+                                                <Border.RenderTransform>
+                                                    <TranslateTransform x:Name="ModeThumbTransform" X="0"/>
+                                                </Border.RenderTransform>
+                                            </Border>
+                                            <Button x:Name="SafeModeButton" Grid.Column="0" Style="{StaticResource SegmentButton}"
+                                                    TabIndex="5" AutomationProperties.Name="安全日常模式">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center" Fill="#1F6E47"/>
+                                                    <TextBlock x:Name="SafeModeLabel" Text="安全日常" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="FullModeButton" Grid.Column="1" Style="{StaticResource SegmentButton}"
+                                                    TabIndex="6" AutomationProperties.Name="完全访问模式">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center" Fill="#B26212"/>
+                                                    <TextBlock x:Name="FullModeLabel" Text="完全访问" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+                                <TextBlock x:Name="ModeDescription" Margin="0,10,0,0" FontSize="12.5"
+                                           Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                                           Text="安全日常：受控桌面与浏览器自动化、隔离工作区与固定诊断。"/>
+                                <TextBlock x:Name="ModeStatus" Margin="0,4,0,0" FontSize="12"
+                                           Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                        </Border>
+                        <Border x:Name="AddressCard" Style="{StaticResource SectionCard}" Margin="0,8,0,0" Padding="20,16">
                             <StackPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -626,7 +635,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock x:Name="AddressTitle" Text="MCP 地址" FontSize="16" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="AddressTitle" Text="MCP 地址" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                         <TextBlock x:Name="AddressHint" Text="将此地址粘贴到远程 MCP 客户端配置。"
                                                    FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                     </StackPanel>
@@ -638,69 +647,7 @@
                                         </StackPanel>
                                     </Border>
                                 </Grid>
-                                <Grid x:Name="PublicEntryModeRow" Margin="0,12,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="PublicEntryModeLabel" Text="公网入口模式" FontSize="12" FontWeight="SemiBold"
-                                               Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                    <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button x:Name="EntryModeStandardButton" Style="{StaticResource SmallActionButton}"
-                                                MinHeight="30" Padding="11,3,11,3" Margin="0,0,6,0">
-                                            <TextBlock x:Name="EntryModeStandardLabel" Text="内置隧道" FontSize="12"/>
-                                        </Button>
-                                        <Button x:Name="EntryModeCustomDomainButton" Style="{StaticResource SmallActionButton}"
-                                                MinHeight="30" Padding="11,3,11,3" Margin="0,0,6,0">
-                                            <TextBlock x:Name="EntryModeCustomDomainLabel" Text="自有域名" FontSize="12"/>
-                                        </Button>
-                                        <Button x:Name="EntryModeTailscaleButton" Style="{StaticResource SmallActionButton}"
-                                                MinHeight="30" Padding="11,3,11,3">
-                                            <TextBlock x:Name="EntryModeTailscaleLabel" Text="Tailscale Funnel" FontSize="12"/>
-                                        </Button>
-                                    </WrapPanel>
-                                </Grid>
-                                <Border x:Name="CustomDomainPanel" Visibility="Collapsed" Margin="0,10,0,0"
-                                        CornerRadius="10" Background="{StaticResource Inset}"
-                                        BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="12,10,12,10">
-                                    <StackPanel>
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <TextBox x:Name="CustomDomainUrlBox" Grid.Column="0" MinHeight="34" Margin="0,0,8,0"
-                                                     Padding="8,5,8,5" VerticalContentAlignment="Center"
-                                                     FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12"
-                                                     Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                                     AutomationProperties.Name="自有域名 HTTPS 地址"/>
-                                            <Button x:Name="CustomDomainSaveButton" Grid.Column="1" Style="{StaticResource PrimaryButton}"
-                                                    MinHeight="34" Padding="12,4,12,4" Margin="0,0,6,0">
-                                                <TextBlock x:Name="CustomDomainSaveLabel" Text="保存" FontSize="12"/>
-                                            </Button>
-                                            <Button x:Name="CustomDomainTestButton" Grid.Column="2" Style="{StaticResource SecondaryButton}"
-                                                    MinHeight="34" Padding="12,4,12,4">
-                                                <TextBlock x:Name="CustomDomainTestLabel" Text="检测连通" FontSize="12"/>
-                                            </Button>
-                                        </Grid>
-                                        <TextBlock x:Name="CustomDomainStatusText" Margin="0,7,0,0" FontSize="12"
-                                                   Foreground="{StaticResource Muted}" TextWrapping="Wrap"
-                                                   AutomationProperties.LiveSetting="Polite"/>
-                                        <Grid Margin="0,5,0,0">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock x:Name="CustomDomainHintText" Grid.Column="0" FontSize="11.5"
-                                                       Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,8,0"/>
-                                            <Button x:Name="CustomDomainLogButton" Grid.Column="1" Style="{StaticResource SmallActionButton}"
-                                                    MinHeight="28" Padding="10,2,10,2" VerticalAlignment="Center">
-                                                <TextBlock x:Name="CustomDomainLogLabel" Text="查看日志" FontSize="11.5"/>
-                                            </Button>
-                                        </Grid>
-                                    </StackPanel>
-                                </Border>
+
                                 <Grid x:Name="AddressRow" Margin="0,12,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
@@ -748,30 +695,480 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Connection section: Local Agent Switch Card -->
-                        <Border x:Name="LocalAgentCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+
+
+
+
+                        <!-- Runtime Mode -->
+
+
+                        <!-- Full Access Long-Lived Tokens & Remote Access Master Switch -->
+
+                        <!-- Permission scopes -->
+
+                        <!-- Swarm / Multi-Agent Coordination Card -->
+
+
+
+                    <Border Style="{StaticResource SectionCard}" Margin="0,8,0,0" Padding="20,12">
+                    <StackPanel><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><CheckBox x:Name="MainSidekickToggle" Style="{StaticResource SwitchToggle}"><TextBlock x:Name="MainSidekickToggleLabel" TextWrapping="Wrap"/></CheckBox>
+
+                    <Button x:Name="MainSidekickSettings" Grid.Column="1" Style="{StaticResource SmallActionButton}" HorizontalAlignment="Right" Margin="16,0,0,0"/></Grid><TextBlock x:Name="MainSidekickFeedback" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
+                    </StackPanel>
+                    </Border>
+<Expander x:Name="LegacySettingsLinks" IsExpanded="False" Margin="0,12,0,0">
+                    <WrapPanel Margin="0,8,0,0">
+                    <Button x:Name="LegacyConnection" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
+                    <Button x:Name="LegacySidekick" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
+                    <Button x:Name="LegacyPlugin" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
+                    <Button x:Name="LegacyIsolated" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
+                    <Button x:Name="LegacyAuthorization" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
+                    <Button x:Name="LegacyRemote" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
+                    <Button x:Name="LegacyLocalAgent" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
+                    <Button x:Name="LegacyAdvanced" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
+                    <Button x:Name="LegacyAbout" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
+                    </WrapPanel>
+                    </Expander>
+</StackPanel>
+                    <!-- Kept collapsed for compatibility with any legacy refs -->
+                    <StackPanel x:Name="RightColumn" Visibility="Collapsed"/>
+                </Grid>
+                </Grid>
+                <ContentControl x:Name="SidekickPageHost" Grid.Row="2" Visibility="Collapsed"/>
+<Grid x:Name="SettingsPages" Grid.Row="3" Visibility="Collapsed">
+                    <StackPanel x:Name="SettingsConnectionPage" Visibility="Collapsed">
+                    <Border Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                    <StackPanel>
+                    <WrapPanel>
+                    <Button x:Name="InstallButton" Style="{StaticResource SecondaryButton}"
+                                        Margin="8,0,0,0" Visibility="Collapsed" AutomationProperties.Name="一键安装环境">
+                                    <TextBlock x:Name="InstallLabel" Text="一键安装环境"/>
+                                </Button>
+                    <Button x:Name="InstallLogButton" Style="{StaticResource SecondaryButton}"
+                                        Margin="8,0,0,0" Visibility="Collapsed" AutomationProperties.Name="查看安装日志">
+                                    <TextBlock x:Name="InstallLogLabel" Text="查看安装日志"/>
+                                </Button>
+                    </WrapPanel>
+                    <Grid x:Name="LocalModelCardGrid"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                       <StackPanel x:Name="LocalModelCardCopy" Margin="0,0,16,0"><TextBlock x:Name="LocalModelCardTitle" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/><TextBlock x:Name="LocalModelCardDescription" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/></StackPanel><Button x:Name="LocalModelConnectionLauncher" Grid.Column="1" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    </Grid>
+                    </StackPanel>
+                    </Border>
+                    <Grid x:Name="Health" Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="LocalTile" Grid.Column="0" Margin="0,0,6,0" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                    CornerRadius="12" Background="{StaticResource Surface}" Padding="16,11,16,11">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="32" Height="32" CornerRadius="9" Background="#E7ECE0" Margin="0,0,12,0">
+                                        <Path Data="M 1,1 H 13 V 9 H 1 Z M 7,9 V 12 M 4,12 H 10" Width="15" Height="13" Stretch="Uniform"
+                                              Stroke="#365747" StrokeThickness="1.15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock x:Name="LocalLabel" Text="本机服务" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="LocalAddress" Text="127.0.0.1:8001"
+                                                   FontFamily="Cascadia Mono, Consolas, Segoe UI" Typography.NumeralAlignment="Tabular"
+                                                   FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="2" x:Name="LocalState" Text="未运行" FontSize="12" FontWeight="SemiBold"
+                                               VerticalAlignment="Center" Margin="8,0,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap" MaxWidth="160"/>
+                                </Grid>
+                            </Border>
+                            <Border x:Name="TunnelTile" Grid.Column="1" Margin="6,0,0,0" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                    CornerRadius="12" Background="{StaticResource Surface}" Padding="16,11,16,11">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="32" Height="32" CornerRadius="9" Background="#E7ECE0" Margin="0,0,12,0">
+                                        <Path Data="M 1,11 C 1,5 2,2 6,2 C 10,2 11,5 11,11 M 4,11 C 4,7 4,5 6,5 C 8,5 8,7 8,11"
+                                              Width="14" Height="13" Stretch="Uniform" Stroke="#365747" StrokeThickness="1.15"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock x:Name="TunnelLabel" Text="公网隧道" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="TunnelAddress" Text="共用 V2 隧道"
+                                                   FontFamily="Cascadia Mono, Consolas, Segoe UI" Typography.NumeralAlignment="Tabular"
+                                                   FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0"
+
+                                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="2" x:Name="TunnelState" Text="未连接" FontSize="12" FontWeight="SemiBold"
+                                               VerticalAlignment="Center" Margin="8,0,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap" MaxWidth="160"/>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+                    <StackPanel x:Name="SettingsPluginPage" Visibility="Collapsed">
+                    <Border x:Name="TabCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock x:Name="TabTitle" FontSize="16" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="TabStatus" Margin="0,6" TextWrapping="Wrap" FontSize="13"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock x:Name="TabHostStatus" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,5"/>
+                                <TextBlock x:Name="TabConfigStatus" TextWrapping="Wrap" FontSize="12" Foreground="#B33232" Margin="0,0,0,5"/>
+                                <TextBlock x:Name="TabHelp" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12"/>
+                                <StackPanel Margin="0,6,0,0">
+                                    <CheckBox x:Name="TabEnabled" Margin="0,2" IsEnabled="False"/>
+                                    <CheckBox x:Name="TabFullEnabled" Margin="0,2" IsEnabled="False"/>
+                                    <TextBlock x:Name="TabConfirmationLabel" Margin="0,8,0,8" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <ComboBox x:Name="TabConfirmation" SelectedIndex="0" IsEnabled="False" MinHeight="40">
+                                        <ComboBoxItem x:Name="TabLocalConfirmation"/>
+                                        <ComboBoxItem x:Name="TabDenyConfirmation"/>
+                                    </ComboBox>
+                                </StackPanel>
+                                <TextBox x:Name="TabSites" Margin="0,8" Padding="12,8" MinHeight="80" VerticalContentAlignment="Top" TextWrapping="Wrap"
+                                         MaxHeight="92" VerticalScrollBarVisibility="Auto" MaxLength="9000"
+                                         AutomationProperties.Name="real_tab_allowed_origins"/>
+                                <WrapPanel>
+                                    <ComboBox x:Name="TabBrowser" MinWidth="96" SelectedIndex="0" Margin="0,3,6,3" MinHeight="40">
+                                        <ComboBoxItem Content="Edge"/>
+                                        <ComboBoxItem Content="Chrome"/>
+                                    </ComboBox>
+                                    <Button x:Name="TabSave" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                    <Button x:Name="TabRegister" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                    <Button x:Name="TabRefresh" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                    <Button x:Name="TabDisable" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="TabGuideStatus" Margin="0,8,0,3" TextWrapping="Wrap" FontSize="12"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                                <TextBox x:Name="TabExtensionAddress" Padding="4" IsReadOnly="True" Margin="0,0,0,3" MinHeight="40"/>
+                                <TextBox x:Name="TabExtensionPath" Padding="4" IsReadOnly="True" TextWrapping="Wrap" MinHeight="40"/>
+                                <WrapPanel>
+                                    <Button x:Name="TabGuide" IsEnabled="False" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                    <Button x:Name="TabCopyAddress" IsEnabled="False" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                    <Button x:Name="TabCopyPath" IsEnabled="False" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="TabFeedback" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <StackPanel x:Name="SettingsIsolatedPage" Visibility="Collapsed">
+                    <Border x:Name="EgoCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock x:Name="EgoTitle" FontSize="16" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="EgoStatus" TextWrapping="Wrap" Margin="0,6"/>
+                                <TextBlock x:Name="EgoHelp" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12"/>
+                                <WrapPanel Margin="0,6,0,0">
+                                    <ComboBox x:Name="EgoBackend" MinWidth="180" SelectedIndex="0" Margin="0,3,6,3" MinHeight="40">
+                                        <ComboBoxItem x:Name="EgoBuiltinOption"/>
+                                        <ComboBoxItem x:Name="EgoExternalOption" IsEnabled="False"/>
+                                    </ComboBox>
+                                    <Button x:Name="EgoInstall" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                    <Button x:Name="EgoRefresh" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="EgoFeedback" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <StackPanel x:Name="SettingsAuthorizationPage" Visibility="Collapsed">
+                    <Border Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                    <StackPanel>
+                    <TextBlock x:Name="AuthorizationCardTitle" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/><TextBlock x:Name="AuthorizationCardDescription" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,16"/><Button x:Name="AuthorizationButton" Style="{StaticResource PlainButton}" MinWidth="40" MinHeight="40" HorizontalAlignment="Left"
+                        Padding="12,0,12,0" Margin="0,0,8,0" Background="#EAEFE2" BorderBrush="#D6DDD0"
+                        TabIndex="4" shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                        AutomationProperties.Name="桌面授权设置">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="M 2,6 H 12 V 13 H 2 Z M 4,6 V 4 A 3,3 0 0 1 10,4 V 6"
+                              Stroke="#365747" StrokeThickness="1.2" StrokeLineJoin="Round"
+                              Width="12" Height="13" Stretch="Uniform" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="AuthorizationLabel" Text="授权设置" FontSize="12"
+                                   Margin="7,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                    </StackPanel>
+                    </Border>
+                    <Border x:Name="RememberedGrantsCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                        <StackPanel>
+                            <TextBlock x:Name="RememberedGrantsTitle" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="RememberedGrantsHint" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,12"/>
+                            <Button x:Name="RememberedGrantsButton" Style="{StaticResource PlainButton}" HorizontalAlignment="Left" MinHeight="40" Padding="12,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="ScopeCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <StackPanel>
+
+                                    <TextBlock x:Name="ScopeTitle" Text="权限范围" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                    <CheckBox x:Name="ScopeOnlyToggle" Grid.Column="1" Style="{StaticResource SwitchToggle}" Margin="0,12,0,0"
+                                              VerticalAlignment="Center"
+                                              AutomationProperties.Name="关闭运行期弹窗（仅按已选范围静默执行）">
+                                        <TextBlock x:Name="SilentPromptLabel" Text="关闭运行期弹窗（仅按已选范围静默执行）" TextWrapping="Wrap" FontSize="12.5"/>
+                                    </CheckBox>
+                                </StackPanel>
+                                <WrapPanel x:Name="ApprovalScopeChecks" Margin="0,12,0,0"/>
+                                <TextBlock x:Name="ApprovalScopeStatus" FontSize="12" Margin="0,4,0,0"
+                                           Foreground="{StaticResource Muted}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                        </Border>
+                    <Border x:Name="FullAccessTokensCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0" Visibility="Collapsed">
                             <StackPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock x:Name="TokensCardTitle" Text="完全访问长期令牌与远程总开关" FontSize="16" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="TokensCardHint" Text="长期令牌经 DPAPI 加密保存，重启控制台不失效；本地 HTTP 与公网隧道分作用域隔离，互不通用。"
+                                                   FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <Button x:Name="TokensRefreshButton" Grid.Column="1" Style="{StaticResource SmallActionButton}"
+                                            MinHeight="32" Padding="11,4,11,4" VerticalAlignment="Top">
+                                        <TextBlock x:Name="TokensRefreshLabel" Text="刷新" FontSize="12"/>
+                                    </Button>
+                                </Grid>
+
+                                <!-- Remote Access Master Switch -->
+
+                                <!-- Scoped token row: local_http -->
+                                <Border CornerRadius="10" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                        Padding="12,9,12,9" Margin="0,10,0,0">
+                                    <StackPanel>
+
+                                        <StackPanel Margin="0,0,10,0">
+                                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock x:Name="LocalTokenTitle" Text="本地 HTTP 令牌（127.0.0.1）" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                                <Border x:Name="LocalTokenBadge" CornerRadius="9" Padding="8,2,8,2" Margin="8,0,0,0" BorderThickness="1"
+                                                        Background="#EFF2EA" BorderBrush="#DCE1D5">
+                                                    <TextBlock x:Name="LocalTokenBadgeText" Text="未生成" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource Muted}"/>
+                                                </Border>
+                                            </WrapPanel>
+                                            <TextBlock x:Name="LocalTokenPreview" Text="—" FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12"
+                                                       Foreground="{StaticResource Ink}" Margin="0,3,0,0"/>
+                                            <TextBlock x:Name="LocalTokenAudit" Text="尚未使用" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button x:Name="LocalTokenCopyButton" Style="{StaticResource SmallActionButton}" Margin="0,8,8,0">
+                                                <TextBlock x:Name="LocalTokenCopyLabel" Text="复制" FontSize="12"/>
+                                            </Button>
+                                            <Button x:Name="LocalTokenRotateButton" Style="{StaticResource SmallActionButton}" Margin="0,0,6,0">
+                                                <TextBlock x:Name="LocalTokenRotateLabel" Text="轮换" FontSize="12"/>
+                                            </Button>
+                                            <Button x:Name="LocalTokenRevokeButton" Style="{StaticResource SmallActionButton}">
+                                                <TextBlock x:Name="LocalTokenRevokeLabel" Text="撤销" FontSize="12" Foreground="#B33232"/>
+                                            </Button>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Scoped token row: public_tunnel -->
+                                <Border CornerRadius="10" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                        Padding="12,9,12,9" Margin="0,8,0,0">
+                                    <StackPanel>
+
+                                        <StackPanel Margin="0,0,10,0">
+                                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock x:Name="TunnelTokenTitle" Text="公网隧道令牌（受总开关控制）" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                                <Border x:Name="TunnelTokenBadge" CornerRadius="9" Padding="8,2,8,2" Margin="8,0,0,0" BorderThickness="1"
+                                                        Background="#EFF2EA" BorderBrush="#DCE1D5">
+                                                    <TextBlock x:Name="TunnelTokenBadgeText" Text="未生成" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource Muted}"/>
+                                                </Border>
+                                            </WrapPanel>
+                                            <TextBlock x:Name="TunnelTokenPreview" Text="—" FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12"
+                                                       Foreground="{StaticResource Ink}" Margin="0,3,0,0"/>
+                                            <TextBlock x:Name="TunnelTokenAudit" Text="尚未使用" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button x:Name="TunnelTokenCopyButton" Style="{StaticResource SmallActionButton}" Margin="0,8,8,0">
+                                                <TextBlock x:Name="TunnelTokenCopyLabel" Text="复制" FontSize="12"/>
+                                            </Button>
+                                            <Button x:Name="TunnelTokenRotateButton" Style="{StaticResource SmallActionButton}" Margin="0,0,6,0">
+                                                <TextBlock x:Name="TunnelTokenRotateLabel" Text="轮换" FontSize="12"/>
+                                            </Button>
+                                            <Button x:Name="TunnelTokenRevokeButton" Style="{StaticResource SmallActionButton}">
+                                                <TextBlock x:Name="TunnelTokenRevokeLabel" Text="撤销" FontSize="12" Foreground="#B33232"/>
+                                            </Button>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <TextBlock x:Name="TokensFeedback" Margin="0,8,0,0" FontSize="12" Foreground="{StaticResource Muted}"
+                                           Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock x:Name="LegacyCredsNoticeText" Margin="0,6,0,0" FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap"
+                                           Text="旧方式：一次性启动凭据路径仅作兼容保留一个版本，下一版移除。"/>
+                            <CheckBox x:Name="PersistFullTokensToggle" Style="{StaticResource SwitchToggle}"
+                                              Margin="0,8,0,0" VerticalAlignment="Center"
+                                              AutomationProperties.Name="重启后保持连接（持久化完全访问令牌）">
+                                        <TextBlock x:Name="PersistFullTokensLabel" TextWrapping="Wrap" FontSize="12"
+                                                   Foreground="{StaticResource Ink}"
+                                                   Text="重启后保持连接（持久化完全访问令牌，默认关闭）"/>
+                                    </CheckBox>
+                    </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <StackPanel x:Name="SettingsRemotePage" Visibility="Collapsed">
+                    <Border Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                    <StackPanel>
+                    <Grid x:Name="PublicEntryModeRow" Margin="0,12,0,0"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+
+                                    <TextBlock x:Name="PublicEntryModeLabel" Text="公网入口模式" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,10,0" TextWrapping="Wrap"/>
+                                    <WrapPanel Grid.Row="1" Margin="0,8,0,0" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button x:Name="EntryModeStandardButton" Style="{StaticResource SmallActionButton}"
+                                                MinHeight="30" Padding="11,3,11,3" Margin="0,0,6,0">
+                                            <TextBlock x:Name="EntryModeStandardLabel" Text="内置隧道" FontSize="12"/>
+                                        </Button>
+                                        <Button x:Name="EntryModeCustomDomainButton" Style="{StaticResource SmallActionButton}"
+                                                MinHeight="30" Padding="11,3,11,3" Margin="0,0,6,0">
+                                            <TextBlock x:Name="EntryModeCustomDomainLabel" Text="自有域名" FontSize="12"/>
+                                        </Button>
+                                        <Button x:Name="EntryModeTailscaleButton" Style="{StaticResource SmallActionButton}"
+                                                MinHeight="30" Padding="11,3,11,3">
+                                            <TextBlock x:Name="EntryModeTailscaleLabel" Text="Tailscale Funnel" FontSize="12"/>
+                                        </Button>
+                                    </WrapPanel>
+                                </Grid>
+                    <Border x:Name="CustomDomainPanel" Visibility="Collapsed" Margin="0,10,0,0"
+                                        CornerRadius="10" Background="{StaticResource Inset}"
+                                        BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="12,10,12,10">
+                                    <StackPanel>
+                                        <StackPanel>
+
+                                            <TextBox x:Name="CustomDomainUrlBox" Grid.Column="0" Margin="0,0,8,0"
+                                                     Padding="8,5,8,5" VerticalContentAlignment="Center"
+                                                     FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12"
+                                                     Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                                     AutomationProperties.Name="自有域名 HTTPS 地址" MinHeight="40"/>
+                                            <Button x:Name="CustomDomainSaveButton" Grid.Column="1" Style="{StaticResource PrimaryButton}"
+                                                    MinHeight="34" Padding="12,4,12,4" Margin="0,8,8,0">
+                                                <TextBlock x:Name="CustomDomainSaveLabel" Text="保存" FontSize="12"/>
+                                            </Button>
+                                            <Button x:Name="CustomDomainTestButton" Grid.Column="2" Style="{StaticResource SecondaryButton}"
+                                                    MinHeight="34" Padding="12,4,12,4" Margin="0,8,8,0">
+                                                <TextBlock x:Name="CustomDomainTestLabel" Text="检测连通" FontSize="12"/>
+                                            </Button>
+                                        </StackPanel>
+                                        <TextBlock x:Name="CustomDomainStatusText" Margin="0,7,0,0" FontSize="12"
+                                                   Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                                                   AutomationProperties.LiveSetting="Polite"/>
+                                        <StackPanel Margin="0,5,0,0">
+
+                                            <TextBlock x:Name="CustomDomainHintText" Grid.Column="0" FontSize="11.5"
+                                                       Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                                            <Button x:Name="CustomDomainLogButton" Grid.Column="1" Style="{StaticResource SmallActionButton}"
+                                                    MinHeight="28" Padding="10,2,10,2" VerticalAlignment="Center" Margin="0,8,8,0">
+                                                <TextBlock x:Name="CustomDomainLogLabel" Text="查看日志" FontSize="11.5"/>
+                                            </Button>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                    </StackPanel>
+                    </Border>
+                    <Border x:Name="RemoteMasterCard" Visibility="{Binding Visibility, ElementName=FullAccessTokensCard}" CornerRadius="11" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                        Padding="14,10,14,10" Margin="0,12,0,0">
+                                    <StackPanel>
+
+                                        <StackPanel Margin="0,0,12,0">
+                                            <CheckBox x:Name="RemoteAccessSwitchToggle" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
+                                                      AutomationProperties.Name="远程访问总开关">
+                                                <TextBlock x:Name="RemoteAccessSwitchLabel" Text="远程访问总开关（公网隧道放行）" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Ink}" TextWrapping="Wrap"/>
+                                            </CheckBox>
+                                            <TextBlock x:Name="RemoteAccessStatusText" Text="已关闭 · 即使令牌正确也拒绝公网连接" Margin="50,3,0,0"
+                                                       FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="RemoteAutoCloseLabel" Grid.Column="1" Text="自动关闭" FontSize="12" Foreground="{StaticResource Muted}"
+                                                   VerticalAlignment="Center" Margin="0,8,0,8" TextWrapping="Wrap"/>
+                                        <ComboBox x:Name="RemoteAccessHoursCombo" Grid.Column="2"
+                                                  MinWidth="120" HorizontalAlignment="Left" VerticalAlignment="Center" MinHeight="40">
+                                            <ComboBoxItem Content="1 小时" Tag="1"/>
+                                            <ComboBoxItem Content="4 小时" Tag="4"/>
+                                            <ComboBoxItem Content="8 小时" Tag="8" IsSelected="True"/>
+                                            <ComboBoxItem Content="24 小时" Tag="24"/>
+                                            <ComboBoxItem Content="7 days" Tag="168"/>
+                                            <ComboBoxItem Content="30 days" Tag="720"/>
+                                            <ComboBoxItem Content="Permanent" Tag="0"/>
+                                        </ComboBox>
+                                        <TextBlock x:Name="RemoteFeedback" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,8,0,0" FontSize="12"/>
+                                    </StackPanel>
+                                </Border>
+                    <Border Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                    <StackPanel>
+                    <Border x:Name="TailscaleExtensionCard"
+                                            BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                            CornerRadius="12" Background="{StaticResource Surface}" Padding="14,11,14,11">
+                                        <StackPanel>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Border Width="30" Height="30" CornerRadius="8" Background="#E7ECE0" Margin="0,0,10,0" VerticalAlignment="Top">
+                                                    <Path Data="M 7,1.5 A 5.5,5.5 0 1 0 12.5,7 A 5.5,5.5 0 1 0 7,1.5 Z M 2,7 H 12 M 7,1.5 C 9,3.5 9,10.5 7,12.5 M 7,1.5 C 5,3.5 5,10.5 7,12.5"
+                                                          Width="13" Height="13" Stretch="Uniform"
+                                                          Stroke="#365747" StrokeThickness="1.15"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                    <TextBlock x:Name="TailscaleTitle" Text="无域名扩展模式（Tailscale Funnel）" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                                    <TextBlock x:Name="TailscaleStatus" Text="未开启 · 保持标准自有域名模式" FontSize="12" Margin="0,2,0,0"
+                                                               Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <Button x:Name="TailscaleToggleButton" Grid.Column="2" Style="{StaticResource SmallActionButton}"
+                                                        VerticalAlignment="Center"
+                                                        IsEnabled="False" AutomationProperties.Name="开关 Tailscale Funnel 无域名扩展模式">
+                                                    <TextBlock x:Name="TailscaleToggleLabel" Text="开启扩展" FontSize="12"/>
+                                                </Button>
+                                            </Grid>
+                                            <StackPanel Margin="40,10,0,0">
+                                                <CheckBox x:Name="TunnelAutoFallbackToggle" IsChecked="True"
+                                                          Content="Automatically use Funnel on failure" FontSize="12"/>
+                                                <TextBlock x:Name="TunnelFallbackHint" TextWrapping="Wrap" FontSize="11.5"
+                                                           Foreground="{StaticResource Muted}" Margin="0,4,0,8"/>
+                                                <Button x:Name="TunnelLogButton" Style="{StaticResource SmallActionButton}"
+                                                        HorizontalAlignment="Left" Content="View tunnel log"/>
+                                            </StackPanel>
+                                            <Grid x:Name="TailscaleAddressRow" Margin="40,8,0,0" Visibility="Collapsed">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBox x:Name="TailscaleUrlText" Grid.Column="0" IsReadOnly="True"
+                                                         FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12"
+                                                         Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                                         Padding="8,5,8,5" VerticalContentAlignment="Center" Margin="0,0,8,0" MinHeight="40"/>
+                                                <Button x:Name="TailscaleCopyButton" Grid.Column="1" Style="{StaticResource SmallActionButton}"
+                                                        AutomationProperties.Name="复制 Tailscale 公网接入地址">
+                                                    <TextBlock x:Name="TailscaleCopyLabel" Text="复制" FontSize="12"/>
+                                                </Button>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                    </StackPanel>
+                    </Border>
+                    </StackPanel>
+                    <StackPanel x:Name="SettingsLocalAgentPage" Visibility="Collapsed">
+                    <Border x:Name="LocalAgentCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <StackPanel>
+
                                     <StackPanel Margin="0,0,12,0">
                                         <TextBlock x:Name="LocalAgentTitle" Text="本地 Agent 连接" FontSize="16" FontWeight="SemiBold"/>
                                         <TextBlock x:Name="LocalAgentHint" Text="自动检测本地 Agent。选择连接方式后开启对应开关。"
                                                    FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                    <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
                                         <Button x:Name="TextBarButton" Style="{StaticResource SmallActionButton}"
-                                                Padding="12,4" MinHeight="34" Margin="0,0,6,0">
+                                                Padding="12,4" MinHeight="34" Margin="0,8,8,0">
                                             <TextBlock x:Name="TextBarLabel" Text="文本悬浮栏" FontSize="12"/>
                                         </Button>
                                     <Button x:Name="LocalAgentRefreshButton" Style="{StaticResource SmallActionButton}"
-                                            MinHeight="34" Padding="12,4,12,4" VerticalAlignment="Top">
+                                            MinHeight="34" Padding="12,4,12,4" VerticalAlignment="Top" Margin="0,8,8,0">
                                         <TextBlock x:Name="LocalAgentRefreshLabel" Text="刷新" FontSize="12"/>
                                     </Button>
-                                    </StackPanel>
-                                </Grid>
+                                    </WrapPanel>
+                                </StackPanel>
                                 <Grid Margin="0,10,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
@@ -802,318 +1199,22 @@
                                            Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                             </StackPanel>
                         </Border>
-
-                        <!-- Health detail tiles (matching green for Running & Connected) -->
-                        <Grid x:Name="Health" Margin="0,12,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Border x:Name="LocalTile" Grid.Column="0" Margin="0,0,6,0" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                    CornerRadius="12" Background="{StaticResource Surface}" Padding="16,11,16,11">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Border Width="32" Height="32" CornerRadius="9" Background="#E7ECE0" Margin="0,0,12,0">
-                                        <Path Data="M 1,1 H 13 V 9 H 1 Z M 7,9 V 12 M 4,12 H 10" Width="15" Height="13" Stretch="Uniform"
-                                              Stroke="#365747" StrokeThickness="1.15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    </Border>
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock x:Name="LocalLabel" Text="本机服务" FontSize="13" FontWeight="SemiBold"/>
-                                        <TextBlock x:Name="LocalAddress" Text="127.0.0.1:8001"
-                                                   FontFamily="Cascadia Mono, Consolas, Segoe UI" Typography.NumeralAlignment="Tabular"
-                                                   FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0"/>
-                                    </StackPanel>
-                                    <TextBlock Grid.Column="2" x:Name="LocalState" Text="未运行" FontSize="12" FontWeight="SemiBold"
-                                               VerticalAlignment="Center" Margin="8,0,0,0" Foreground="{StaticResource Muted}"/>
-                                </Grid>
-                            </Border>
-                            <Border x:Name="TunnelTile" Grid.Column="1" Margin="6,0,0,0" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                    CornerRadius="12" Background="{StaticResource Surface}" Padding="16,11,16,11">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Border Width="32" Height="32" CornerRadius="9" Background="#E7ECE0" Margin="0,0,12,0">
-                                        <Path Data="M 1,11 C 1,5 2,2 6,2 C 10,2 11,5 11,11 M 4,11 C 4,7 4,5 6,5 C 8,5 8,7 8,11"
-                                              Width="14" Height="13" Stretch="Uniform" Stroke="#365747" StrokeThickness="1.15"
-                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    </Border>
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock x:Name="TunnelLabel" Text="公网隧道" FontSize="13" FontWeight="SemiBold"/>
-                                        <TextBlock x:Name="TunnelAddress" Text="共用 V2 隧道"
-                                                   FontFamily="Cascadia Mono, Consolas, Segoe UI" Typography.NumeralAlignment="Tabular"
-                                                   FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-                                    </StackPanel>
-                                    <TextBlock Grid.Column="2" x:Name="TunnelState" Text="未连接" FontSize="12" FontWeight="SemiBold"
-                                               VerticalAlignment="Center" Margin="8,0,0,0" Foreground="{StaticResource Muted}"/>
-                                </Grid>
-                            </Border>
-                        </Grid>
-
-                        <!-- Runtime Mode -->
-                        <Border x:Name="ModeCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
-                            <StackPanel>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="ModeTitle" Text="运行模式" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                    <Border x:Name="ModeSwitchHost" Grid.Column="1" MinWidth="256" Height="42" CornerRadius="12"
-                                            Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}"
-                                            BorderThickness="1" Padding="3" VerticalAlignment="Center">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="*"/>
-                                            </Grid.ColumnDefinitions>
-                                            <Border x:Name="ModeThumb" Grid.Column="0" CornerRadius="9" Background="{StaticResource Paper}"
-                                                    BorderBrush="{StaticResource LineStrong}" BorderThickness="1" Margin="0">
-                                                <Border.RenderTransform>
-                                                    <TranslateTransform x:Name="ModeThumbTransform" X="0"/>
-                                                </Border.RenderTransform>
-                                            </Border>
-                                            <Button x:Name="SafeModeButton" Grid.Column="0" Style="{StaticResource SegmentButton}"
-                                                    TabIndex="5" AutomationProperties.Name="安全日常模式">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center" Fill="#1F6E47"/>
-                                                    <TextBlock x:Name="SafeModeLabel" Text="安全日常" VerticalAlignment="Center"/>
-                                                </StackPanel>
-                                            </Button>
-                                            <Button x:Name="FullModeButton" Grid.Column="1" Style="{StaticResource SegmentButton}"
-                                                    TabIndex="6" AutomationProperties.Name="完全访问模式">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center" Fill="#B26212"/>
-                                                    <TextBlock x:Name="FullModeLabel" Text="完全访问" VerticalAlignment="Center"/>
-                                                </StackPanel>
-                                            </Button>
-                                        </Grid>
-                                    </Border>
-                                </Grid>
-                                <TextBlock x:Name="ModeDescription" Margin="0,10,0,0" FontSize="12.5"
-                                           Foreground="{StaticResource Muted}" TextWrapping="Wrap"
-                                           Text="安全日常：受控桌面与浏览器自动化、隔离工作区与固定诊断。"/>
-                                <TextBlock x:Name="ModeStatus" Margin="0,6,0,0" FontSize="12"
-                                           Foreground="{StaticResource Muted}" TextWrapping="Wrap"
-                                           AutomationProperties.LiveSetting="Polite"/>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Full Access Long-Lived Tokens & Remote Access Master Switch -->
-                        <Border x:Name="FullAccessTokensCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0" Visibility="Collapsed">
-                            <StackPanel>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock x:Name="TokensCardTitle" Text="完全访问长期令牌与远程总开关" FontSize="16" FontWeight="SemiBold"/>
-                                        <TextBlock x:Name="TokensCardHint" Text="长期令牌经 DPAPI 加密保存，重启控制台不失效；本地 HTTP 与公网隧道分作用域隔离，互不通用。"
-                                                   FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-                                    </StackPanel>
-                                    <Button x:Name="TokensRefreshButton" Grid.Column="1" Style="{StaticResource SmallActionButton}"
-                                            MinHeight="32" Padding="11,4,11,4" VerticalAlignment="Top">
-                                        <TextBlock x:Name="TokensRefreshLabel" Text="刷新" FontSize="12"/>
-                                    </Button>
-                                </Grid>
-
-                                <!-- Remote Access Master Switch -->
-                                <Border CornerRadius="11" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                        Padding="14,10,14,10" Margin="0,12,0,0">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Margin="0,0,12,0">
-                                            <CheckBox x:Name="RemoteAccessSwitchToggle" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
-                                                      AutomationProperties.Name="远程访问总开关">
-                                                <TextBlock x:Name="RemoteAccessSwitchLabel" Text="远程访问总开关（公网隧道放行）" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
-                                            </CheckBox>
-                                            <TextBlock x:Name="RemoteAccessStatusText" Text="已关闭 · 即使令牌正确也拒绝公网连接" Margin="50,3,0,0"
-                                                       FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-                                        </StackPanel>
-                                        <TextBlock x:Name="RemoteAutoCloseLabel" Grid.Column="1" Text="自动关闭" FontSize="12" Foreground="{StaticResource Muted}"
-                                                   VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <ComboBox x:Name="RemoteAccessHoursCombo" Grid.Column="2" Style="{StaticResource CompactLanguageCombo}"
-                                                  MinWidth="86" Height="32" VerticalAlignment="Center">
-                                            <ComboBoxItem Content="1 小时" Tag="1"/>
-                                            <ComboBoxItem Content="4 小时" Tag="4"/>
-                                            <ComboBoxItem Content="8 小时" Tag="8" IsSelected="True"/>
-                                            <ComboBoxItem Content="24 小时" Tag="24"/>
-                                        </ComboBox>
-                                    </Grid>
-                                </Border>
-
-                                <!-- Scoped token row: local_http -->
-                                <Border CornerRadius="10" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                        Padding="12,9,12,9" Margin="0,10,0,0">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Margin="0,0,10,0">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock x:Name="LocalTokenTitle" Text="本地 HTTP 令牌（127.0.0.1）" FontSize="13" FontWeight="SemiBold"/>
-                                                <Border x:Name="LocalTokenBadge" CornerRadius="9" Padding="8,2,8,2" Margin="8,0,0,0" BorderThickness="1"
-                                                        Background="#EFF2EA" BorderBrush="#DCE1D5">
-                                                    <TextBlock x:Name="LocalTokenBadgeText" Text="未生成" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource Muted}"/>
-                                                </Border>
-                                            </StackPanel>
-                                            <TextBlock x:Name="LocalTokenPreview" Text="—" FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12"
-                                                       Foreground="{StaticResource Ink}" Margin="0,3,0,0"/>
-                                            <TextBlock x:Name="LocalTokenAudit" Text="尚未使用" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0" TextWrapping="Wrap"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Button x:Name="LocalTokenCopyButton" Style="{StaticResource SmallActionButton}" Margin="0,0,6,0">
-                                                <TextBlock x:Name="LocalTokenCopyLabel" Text="复制" FontSize="12"/>
-                                            </Button>
-                                            <Button x:Name="LocalTokenRotateButton" Style="{StaticResource SmallActionButton}" Margin="0,0,6,0">
-                                                <TextBlock x:Name="LocalTokenRotateLabel" Text="轮换" FontSize="12"/>
-                                            </Button>
-                                            <Button x:Name="LocalTokenRevokeButton" Style="{StaticResource SmallActionButton}">
-                                                <TextBlock x:Name="LocalTokenRevokeLabel" Text="撤销" FontSize="12" Foreground="#B33232"/>
-                                            </Button>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-
-                                <!-- Scoped token row: public_tunnel -->
-                                <Border CornerRadius="10" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                        Padding="12,9,12,9" Margin="0,8,0,0">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Margin="0,0,10,0">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock x:Name="TunnelTokenTitle" Text="公网隧道令牌（受总开关控制）" FontSize="13" FontWeight="SemiBold"/>
-                                                <Border x:Name="TunnelTokenBadge" CornerRadius="9" Padding="8,2,8,2" Margin="8,0,0,0" BorderThickness="1"
-                                                        Background="#EFF2EA" BorderBrush="#DCE1D5">
-                                                    <TextBlock x:Name="TunnelTokenBadgeText" Text="未生成" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource Muted}"/>
-                                                </Border>
-                                            </StackPanel>
-                                            <TextBlock x:Name="TunnelTokenPreview" Text="—" FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12"
-                                                       Foreground="{StaticResource Ink}" Margin="0,3,0,0"/>
-                                            <TextBlock x:Name="TunnelTokenAudit" Text="尚未使用" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0" TextWrapping="Wrap"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Button x:Name="TunnelTokenCopyButton" Style="{StaticResource SmallActionButton}" Margin="0,0,6,0">
-                                                <TextBlock x:Name="TunnelTokenCopyLabel" Text="复制" FontSize="12"/>
-                                            </Button>
-                                            <Button x:Name="TunnelTokenRotateButton" Style="{StaticResource SmallActionButton}" Margin="0,0,6,0">
-                                                <TextBlock x:Name="TunnelTokenRotateLabel" Text="轮换" FontSize="12"/>
-                                            </Button>
-                                            <Button x:Name="TunnelTokenRevokeButton" Style="{StaticResource SmallActionButton}">
-                                                <TextBlock x:Name="TunnelTokenRevokeLabel" Text="撤销" FontSize="12" Foreground="#B33232"/>
-                                            </Button>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-
-                                <TextBlock x:Name="TokensFeedback" Margin="0,8,0,0" FontSize="12" Foreground="{StaticResource Muted}"
-                                           Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-                                <TextBlock x:Name="LegacyCredsNoticeText" Margin="0,6,0,0" FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap"
-                                           Text="旧方式：一次性启动凭据路径仅作兼容保留一个版本，下一版移除。"/>
-                            </StackPanel>
-                        </Border>
-
-                        <Border x:Name="EgoCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
-                            <StackPanel>
-                                <TextBlock x:Name="EgoTitle" FontSize="16" FontWeight="SemiBold"/>
-                                <TextBlock x:Name="EgoStatus" TextWrapping="Wrap" Margin="0,6"/>
-                                <TextBlock x:Name="EgoHelp" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12"/>
-                                <WrapPanel Margin="0,6,0,0">
-                                    <ComboBox x:Name="EgoBackend" MinWidth="180" SelectedIndex="0" Margin="0,3,6,3">
-                                        <ComboBoxItem x:Name="EgoBuiltinOption"/>
-                                        <ComboBoxItem x:Name="EgoExternalOption" IsEnabled="False"/>
-                                    </ComboBox>
-                                    <Button x:Name="EgoInstall" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
-                                    <Button x:Name="EgoRefresh" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
-                                </WrapPanel>
-                                <TextBlock x:Name="EgoFeedback" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"/>
-                            </StackPanel>
-                        </Border>
-
-                        <Border x:Name="TabCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
-                            <StackPanel>
-                                <TextBlock x:Name="TabTitle" FontSize="16" FontWeight="SemiBold"/>
-                                <TextBlock x:Name="TabStatus" Margin="0,6" TextWrapping="Wrap" FontSize="13"
-                                           AutomationProperties.LiveSetting="Polite"/>
-                                <TextBlock x:Name="TabHostStatus" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,5"/>
-                                <TextBlock x:Name="TabConfigStatus" TextWrapping="Wrap" FontSize="12" Foreground="#B33232" Margin="0,0,0,5"/>
-                                <TextBlock x:Name="TabHelp" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12"/>
-                                <StackPanel Margin="0,6,0,0">
-                                    <CheckBox x:Name="TabEnabled" Margin="0,2" IsEnabled="False"/>
-                                    <CheckBox x:Name="TabFullEnabled" Margin="0,2" IsEnabled="False"/>
-                                    <TextBlock x:Name="TabConfirmationLabel" Margin="0,5,0,2" TextWrapping="Wrap"/>
-                                    <ComboBox x:Name="TabConfirmation" SelectedIndex="0" IsEnabled="False">
-                                        <ComboBoxItem x:Name="TabLocalConfirmation"/>
-                                        <ComboBoxItem x:Name="TabDenyConfirmation"/>
-                                    </ComboBox>
-                                </StackPanel>
-                                <TextBox x:Name="TabSites" Margin="0,6" Padding="6" TextWrapping="Wrap"
-                                         MaxHeight="92" VerticalScrollBarVisibility="Auto" MaxLength="9000"
-                                         AutomationProperties.Name="real_tab_allowed_origins"/>
-                                <WrapPanel>
-                                    <ComboBox x:Name="TabBrowser" MinWidth="96" SelectedIndex="0" Margin="0,3,6,3">
-                                        <ComboBoxItem Content="Edge"/>
-                                        <ComboBoxItem Content="Chrome"/>
-                                    </ComboBox>
-                                    <Button x:Name="TabSave" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
-                                    <Button x:Name="TabRegister" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
-                                    <Button x:Name="TabRefresh" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
-                                    <Button x:Name="TabDisable" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
-                                </WrapPanel>
-                                <TextBlock x:Name="TabGuideStatus" Margin="0,8,0,3" TextWrapping="Wrap" FontSize="12"
-                                           AutomationProperties.LiveSetting="Polite"/>
-                                <TextBox x:Name="TabExtensionAddress" Padding="4" IsReadOnly="True" Margin="0,0,0,3"/>
-                                <TextBox x:Name="TabExtensionPath" Padding="4" IsReadOnly="True" TextWrapping="Wrap"/>
-                                <WrapPanel>
-                                    <Button x:Name="TabGuide" IsEnabled="False" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
-                                    <Button x:Name="TabCopyAddress" IsEnabled="False" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
-                                    <Button x:Name="TabCopyPath" IsEnabled="False" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
-                                </WrapPanel>
-                                <TextBlock x:Name="TabFeedback" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"
-                                           AutomationProperties.LiveSetting="Polite"/>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Permission scopes -->
-                        <Border x:Name="ScopeCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
-                            <StackPanel>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="ScopeTitle" Text="权限范围" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                    <CheckBox x:Name="ScopeOnlyToggle" Grid.Column="1" Style="{StaticResource SwitchToggle}" Margin="18,0,0,0"
-                                              VerticalAlignment="Center"
-                                              AutomationProperties.Name="关闭运行期弹窗（仅按已选范围静默执行）">
-                                        <TextBlock x:Name="SilentPromptLabel" Text="关闭运行期弹窗（仅按已选范围静默执行）" TextWrapping="Wrap" FontSize="12.5"/>
-                                    </CheckBox>
-                                </Grid>
-                                <WrapPanel x:Name="ApprovalScopeChecks" Margin="0,12,0,0"/>
-                                <TextBlock x:Name="ApprovalScopeStatus" FontSize="12" Margin="0,4,0,0"
-                                           Foreground="{StaticResource Muted}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Swarm / Multi-Agent Coordination Card -->
-                        <Border x:Name="CoordinationCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                    </StackPanel>
+                    <StackPanel x:Name="SettingsAdvancedPage" Visibility="Collapsed">
+                    <Border Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                    <StackPanel>
+                    <WrapPanel>
+                    <Button x:Name="ControlButton" Style="{StaticResource SecondaryButton}"
+                                        Margin="8,0,0,0" Visibility="Collapsed" IsEnabled="False" AutomationProperties.Name="暂停控制">
+                                    <TextBlock x:Name="ControlLabel" Text="暂停控制"/>
+                                </Button>
+                    </WrapPanel>
+                    <TextBlock x:Name="ControlStatus" Margin="0,8,0,0" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{StaticResource Ink}" Visibility="Collapsed" TextWrapping="Wrap"
+                                       AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
+                    </Border>
+                    <Border x:Name="CoordinationCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
                             <StackPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -1142,25 +1243,25 @@
                                     </Grid.ColumnDefinitions>
                                     <Border Grid.Column="0" CornerRadius="10" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="12,8,12,8" Margin="0,0,5,0">
                                         <StackPanel>
-                                            <TextBlock x:Name="SwarmKpiOnlineLabel" Text="在线" FontSize="12" Foreground="{StaticResource Muted}"/>
+                                            <TextBlock x:Name="SwarmKpiOnlineLabel" Text="在线" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                             <TextBlock x:Name="SwarmKpiOnlineValue" Text="0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource Ink}" Typography.NumeralAlignment="Tabular"/>
                                         </StackPanel>
                                     </Border>
                                     <Border Grid.Column="1" CornerRadius="10" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="12,8,12,8" Margin="3,0,3,0">
                                         <StackPanel>
-                                            <TextBlock x:Name="SwarmKpiLocksLabel" Text="锁" FontSize="12" Foreground="{StaticResource Muted}"/>
+                                            <TextBlock x:Name="SwarmKpiLocksLabel" Text="锁" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                             <TextBlock x:Name="SwarmKpiLocksValue" Text="0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource Ink}" Typography.NumeralAlignment="Tabular"/>
                                         </StackPanel>
                                     </Border>
                                     <Border Grid.Column="2" CornerRadius="10" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="12,8,12,8" Margin="3,0,3,0">
                                         <StackPanel>
-                                            <TextBlock x:Name="SwarmKpiTasksLabel" Text="任务" FontSize="12" Foreground="{StaticResource Muted}"/>
+                                            <TextBlock x:Name="SwarmKpiTasksLabel" Text="任务" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                             <TextBlock x:Name="SwarmKpiTasksValue" Text="0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource Ink}" Typography.NumeralAlignment="Tabular"/>
                                         </StackPanel>
                                     </Border>
                                     <Border Grid.Column="3" CornerRadius="10" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="12,8,12,8" Margin="5,0,0,0">
                                         <StackPanel>
-                                            <TextBlock x:Name="SwarmKpiDispatchLabel" Text="派活" FontSize="12" Foreground="{StaticResource Muted}"/>
+                                            <TextBlock x:Name="SwarmKpiDispatchLabel" Text="派活" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                             <TextBlock x:Name="SwarmKpiDispatchValue" Text="0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource Ink}" Typography.NumeralAlignment="Tabular"/>
                                         </StackPanel>
                                     </Border>
@@ -1208,9 +1309,7 @@
                                 </Border>
                             </StackPanel>
                         </Border>
-
-                        <!-- Collapsible Advanced section (default collapsed) -->
-                        <Border x:Name="AdvancedCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0" Padding="20,12,20,12">
+                    <Border x:Name="AdvancedCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0" Padding="20,12,20,12">
                             <Expander x:Name="AdvancedExpander" IsExpanded="False" Foreground="{StaticResource Ink}">
                                 <Expander.Header>
                                     <TextBlock x:Name="AdvancedTitle" Text="高级（授权记录、最近请求、Tailscale）"
@@ -1269,66 +1368,24 @@
                                         </Grid>
                                     </Border>
 
-                                    <Border x:Name="TailscaleExtensionCard"
-                                            BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                            CornerRadius="12" Background="{StaticResource Surface}" Padding="14,11,14,11">
-                                        <StackPanel>
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Border Width="30" Height="30" CornerRadius="8" Background="#E7ECE0" Margin="0,0,10,0" VerticalAlignment="Top">
-                                                    <Path Data="M 7,1.5 A 5.5,5.5 0 1 0 12.5,7 A 5.5,5.5 0 1 0 7,1.5 Z M 2,7 H 12 M 7,1.5 C 9,3.5 9,10.5 7,12.5 M 7,1.5 C 5,3.5 5,10.5 7,12.5"
-                                                          Width="13" Height="13" Stretch="Uniform"
-                                                          Stroke="#365747" StrokeThickness="1.15"
-                                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                </Border>
-                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
-                                                    <TextBlock x:Name="TailscaleTitle" Text="无域名扩展模式（Tailscale Funnel）" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                                    <TextBlock x:Name="TailscaleStatus" Text="未开启 · 保持标准自有域名模式" FontSize="12" Margin="0,2,0,0"
-                                                               Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-                                                </StackPanel>
-                                                <Button x:Name="TailscaleToggleButton" Grid.Column="2" Style="{StaticResource SmallActionButton}"
-                                                        VerticalAlignment="Center"
-                                                        IsEnabled="False" AutomationProperties.Name="开关 Tailscale Funnel 无域名扩展模式">
-                                                    <TextBlock x:Name="TailscaleToggleLabel" Text="开启扩展" FontSize="12"/>
-                                                </Button>
-                                            </Grid>
-                                            <StackPanel Margin="40,10,0,0">
-                                                <CheckBox x:Name="TunnelAutoFallbackToggle" IsChecked="True"
-                                                          Content="Automatically use Funnel on failure" FontSize="12"/>
-                                                <TextBlock x:Name="TunnelFallbackHint" TextWrapping="Wrap" FontSize="11.5"
-                                                           Foreground="{StaticResource Muted}" Margin="0,4,0,8"/>
-                                                <Button x:Name="TunnelLogButton" Style="{StaticResource SmallActionButton}"
-                                                        HorizontalAlignment="Left" Content="View tunnel log"/>
-                                            </StackPanel>
-                                            <Grid x:Name="TailscaleAddressRow" Margin="40,8,0,0" Visibility="Collapsed">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBox x:Name="TailscaleUrlText" Grid.Column="0" IsReadOnly="True"
-                                                         FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12"
-                                                         Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                                         Padding="8,5,8,5" VerticalContentAlignment="Center" Margin="0,0,8,0"/>
-                                                <Button x:Name="TailscaleCopyButton" Grid.Column="1" Style="{StaticResource SmallActionButton}"
-                                                        AutomationProperties.Name="复制 Tailscale 公网接入地址">
-                                                    <TextBlock x:Name="TailscaleCopyLabel" Text="复制" FontSize="12"/>
-                                                </Button>
-                                            </Grid>
-                                        </StackPanel>
-                                    </Border>
                                 </StackPanel>
                             </Expander>
                         </Border>
                     </StackPanel>
-                    <!-- Kept collapsed for compatibility with any legacy refs -->
-                    <StackPanel x:Name="RightColumn" Visibility="Collapsed"/>
-                </Grid>
-                </Grid>
-                <ContentControl x:Name="SidekickPageHost" Grid.Row="2" Visibility="Collapsed"/>
+                    <StackPanel x:Name="SettingsAboutPage" Visibility="Collapsed">
+                    <Border Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                    <StackPanel>
+                    <TextBlock x:Name="AboutVersionText" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                    <Button x:Name="UpdateButton" Style="{StaticResource PlainButton}" Height="34" Padding="11,0,11,0"
+                        Margin="0,0,8,0" Background="#EAEFE2" BorderBrush="#D6DDD0"
+                        TabIndex="3" shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                        AutomationProperties.Name="检查或安装更新">
+                    <TextBlock x:Name="UpdateLabel" Text="检查更新" FontSize="12" VerticalAlignment="Center"/>
+                </Button>
+                    </StackPanel>
+                    </Border>
+                    </StackPanel>
+                    </Grid>
             </Grid>
         </ScrollViewer>
     </Grid>

@@ -152,6 +152,39 @@ try {
         }
     }
 
+    # Package the optional DSH Host bridge from the local, reviewed package only.
+    # It ships inside each Windows ZIP and is not automatically installed.
+    $dshSource = Join-Path $RepoRoot 'dsh_host'
+    $dshManifest = Join-Path $dshSource 'package.json'
+    if (-not (Test-Path -LiteralPath $dshManifest -PathType Leaf)) {
+        throw 'Missing optional DSH Host plugin package'
+    }
+    $dshMeta = Get-Content -LiteralPath $dshManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($dshMeta.version -ne $SafeVersion) { throw 'DSH Host package version mismatch' }
+    if (-not $dshMeta.files -or @($dshMeta.files).Count -lt 1) {
+        throw 'DSH Host package requires an explicit files allowlist'
+    }
+    $dshTarget = Join-Path $BaseDir 'dsh_host'
+    New-Item -ItemType Directory -Force -Path $dshTarget | Out-Null
+    $npm = Get-Command npm.cmd -ErrorAction Stop
+    $packedJson = & $npm.Source pack --offline --ignore-scripts --json --pack-destination $dshTarget $dshSource
+    if ($LASTEXITCODE -ne 0) { throw 'DSH Host package build failed' }
+    $packed = @(($packedJson | Out-String) | ConvertFrom-Json)
+    if ($packed.Count -ne 1 -or $packed[0].name -ne $dshMeta.name -or $packed[0].version -ne $SafeVersion -or
+        $packed[0].filename -notmatch '^[A-Za-z0-9._-]+[.]tgz$') {
+        throw 'Unexpected DSH Host package identity'
+    }
+    foreach ($file in $packed[0].files) {
+        if ($file.path -match '(?i)(^|/)([.]git|[.]state|node_modules|tests?|fixtures?|[.]env)(/|$)|[.](log|dpapi|key|pem|sqlite|db)$') {
+            throw "Unexpected private or development file in DSH Host package: $($file.path)"
+        }
+    }
+    $dshZip = Join-Path $dshTarget $packed[0].filename
+    if (-not (Test-Path -LiteralPath $dshZip -PathType Leaf)) { throw 'DSH Host tarball was not created' }
+    $dshHash = Get-Sha256 $dshZip
+    [System.IO.File]::WriteAllText("$dshZip.sha256", "$dshHash  $($packed[0].filename)`n", $Utf8NoBom)
+    Write-Output "Built optional DSH Host plugin: $($packed[0].filename) ($dshHash)"
+
     $BuiltArchives = New-Object System.Collections.Generic.List[string]
 
     function New-ReleasePackage([string]$packageFolderName, [string]$zipName, [string]$locale, [string]$readmeText, [string]$quickStartText) {

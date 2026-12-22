@@ -1,11 +1,11 @@
-# Open Computer Use MCP (v3.7.1) — 한국어 빠른 시작
+# Open Computer Use MCP (v3.8.0) — 한국어 빠른 시작
 
 > 이 배포 패키지의 기본 UI 언어는 **한국어 (`ko-KR`)**입니다(`package-locale.json` 참조). `Open Computer Use.exe` 우측 상단 드롭다운에서 언제든 9개 언어로 전환할 수 있으며, 설정은 `%LOCALAPPDATA%\OpenComputerUse\`에 저장됩니다.
 
 ## 1. 빠른 시작 (데스크톱 콘솔 & 원격 HTTPS)
 
 1. 압축 파일을 영구 폴더에 압축 해제합니다.
-2. PowerShell에서 `install.ps1`(또는 `uv sync`)을 실행하여 `.venv` 환경을 준비합니다.
+2. PowerShell에서 `install.ps1`(또는 `uv sync --frozen --extra browser --extra ocr --extra capture` + `uv run --no-sync python -m playwright install chromium`)을 실행하여 `.venv` 환경을 준비합니다.
 3. **`Open Computer Use.exe`**를 실행하고 **안전 일상**(기본값) 또는 **전체 액세스** 모드를 선택한 후 **MCP 시작**을 클릭합니다.
 4. **주소 복사**를 눌러 HTTPS MCP URL을 Gemini MCP 커넥터에 붙여넣습니다.
 
@@ -29,7 +29,7 @@
 
 ## 3. 보안 가드레일
 
-- 언제든 `Esc` 키로 즉시 긴급 중지할 수 있습니다. 암호 필드 보호, 삭제 확인, 창 바인딩 및 `data_roots` 경계가 항상 적용됩니다.
+- 전역 긴급 중지는 안전 일상 모드에서 `Ctrl+Alt+F11`, 전체 액세스에서 `Esc`입니다. 전경 입력 중 `Esc`는 후속 입력을 중단하지만 안전 일상의 전역 긴급 중지를 대체하지 않습니다. 암호 필드 보호, 삭제 확인, 창 바인딩 및 `data_roots` 경계가 항상 적용됩니다.
 
 ## 4. 문제 해결
 

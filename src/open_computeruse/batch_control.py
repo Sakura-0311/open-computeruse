@@ -208,7 +208,8 @@ def run_batch(desktop, lease: str, steps: list[BatchStep], *, wait_mode: str = "
             except (ActionRejected, DesktopAuthorizationError, WindowsObservationError, MacOSPermissionError) as error:
                 desktop.invalidate_observations()
                 code = getattr(error, "code", None) or "batch_step_rejected"
-                unknown = getattr(error, "outcome_unknown", False) or (returned and step.writes and code != "emergency_stop")
+                # An emergency stop does not roll back a write already dispatched.
+                unknown = getattr(error, "outcome_unknown", False) or (returned and step.writes)
                 message, details = _failure_fields(error)
                 failure = {
                     "code": code,

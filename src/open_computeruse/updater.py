@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from base64 import b64encode
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -10,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import stat
 import shutil
 import subprocess
 import sys
@@ -136,6 +138,30 @@ def can_trigger_update(control_activity: str) -> tuple[bool, str]:
         False,
         f"当前服务处于 {control_activity} 状态（存在活跃或未结束的任务），请等待当前任务完成并恢复 idle 后再执行更新。",
     )
+
+
+def update_runtime_status(install_dir: Path) -> str:
+    """Report stopped only when the shared Windows worker probe confirms it."""
+    if sys.platform != "win32":
+        return "unknown"
+    try:
+        worker = Path(__file__).with_name("update-worker.ps1").read_text(encoding="utf-8-sig")
+        probe = worker.split("# BEGIN UPDATE RUNTIME PROBE\n", 1)[1].split("# END UPDATE RUNTIME PROBE", 1)[0]
+        root = b64encode(str(install_dir).encode("utf-16le")).decode("ascii")
+        script = probe + (
+            f"\n$root=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{root}'))"
+            f"\nGet-UpdateRuntimeStatus $root {os.getpid()}\n"
+        )
+        encoded = b64encode(script.encode("utf-16le")).decode("ascii")
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        status = result.stdout.strip()
+        return status if status in {"running", "stopped"} else "unknown"
+    except (OSError, UnicodeError, IndexError, subprocess.SubprocessError):
+        return "unknown"
 
 
 def _http_get_with_headers(
@@ -273,7 +299,7 @@ def _select_zip_asset(assets: list[dict], preferred_locale: str | None) -> dict 
     zip_assets = [
         asset for asset in assets
         if isinstance(asset, dict)
-        and str(asset.get("name", "")).lower().endswith(".zip")
+        and re.search(r"-win64(?:-[a-z]{2}-[a-z]{2})?\.zip$", str(asset.get("name", "")), re.I)
         and asset.get("browser_download_url")
     ]
     if not zip_assets:
@@ -321,17 +347,14 @@ def _parse_release_payload(
     )
     zip_asset = _select_zip_asset(assets, active_locale)
     sha_asset = None
-    for asset in assets:
-        if not isinstance(asset, dict):
-            continue
-        name = str(asset.get("name", ""))
-        lower = name.lower()
-        if lower == "sha256sums.txt":
-            sha_asset = asset
-        elif (lower == "sha256sums" or lower.endswith(".sha256")) and (
-            sha_asset is None or str(sha_asset.get("name", "")).lower() != "sha256sums.txt"
-        ):
-            sha_asset = asset
+    if zip_asset is not None:
+        exact = str(zip_asset["name"]).lower() + ".sha256"
+        for expected in ("sha256sums.txt", "sha256sums", exact):
+            sha_asset = next((a for a in assets if isinstance(a, dict) and
+                              str(a.get("name", "")).lower() == expected and
+                              a.get("browser_download_url")), None)
+            if sha_asset is not None:
+                break
 
     if zip_asset is None or not zip_asset.get("browser_download_url"):
         raise ValueError("Release does not contain a .zip asset.")
@@ -547,24 +570,28 @@ class UpdateMonitor:
 
 def parse_sha256_text(text: str, target_filename: str | None = None) -> str:
     """Extract the 64-char hex SHA256 digest from a .sha256 file."""
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    for line in lines:
+    named = False
+    bare = []
+    matches = []
+    for line in text.splitlines():
         parts = line.split()
-        if not parts:
+        if not parts or not re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
             continue
         digest = parts[0].lower()
-        if re.fullmatch(r"[0-9a-f]{64}", digest):
-            if len(parts) == 1 or target_filename is None:
-                return digest
-            listed_name = parts[-1].lstrip("*").rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
-            if listed_name == target_filename:
-                return digest
-    # Fallback to first valid 64-hex digest if filename did not match
-    for line in lines:
-        parts = line.split()
-        if parts and re.fullmatch(r"[0-9a-f]{64}", parts[0].lower()):
-            return parts[0].lower()
-    raise ValueError("No valid SHA256 digest found in checksum file.")
+        if target_filename is None:
+            return digest
+        if len(parts) == 1:
+            bare.append(digest)
+            continue
+        named = True
+        listed = parts[-1].lstrip("*").rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+        if listed.lower() == target_filename.lower():
+            matches.append(digest)
+    if matches and len(set(matches)) == 1:
+        return matches[0]
+    if not named and len(bare) == 1:
+        return bare[0]
+    raise ValueError("No unique matching SHA256 digest found in checksum file.")
 
 
 def verify_file_sha256(file_path: Path, expected_hex: str) -> bool:
@@ -616,20 +643,64 @@ def migrate_legacy_oauth_clients(install_dir: Path) -> Path | None:
     return migrated
 
 
+def _assert_lexical_update_path(path: Path) -> Path:
+    """Retain the caller's lexical root: resolving a junction loses its identity."""
+    full = Path(os.path.abspath(path))
+    if os.name == "nt" and str(full).startswith("\\\\"):
+        raise ValueError("UNC update path refused")
+    for part in (*reversed(full.parents), full):
+        try:
+            info = part.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if stat.S_ISLNK(info.st_mode) or (getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+            raise ValueError("Redirected update path refused")
+    return full
+
+
+def _safe_zip_components(raw: str) -> list[str]:
+    if "\\" in raw or raw.startswith("/") or not raw:
+        raise ValueError("Unsafe archive entry name")
+    parts = raw.removesuffix("/").split("/")
+    for part in parts:
+        if (not part or part in (".", "..") or part.endswith((".", " "))
+                or re.search(r'[<>:"|?*\x00-\x1f]', part)
+                or re.match(r"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", part, re.I)):
+            raise ValueError("Unsafe archive entry name")
+    return parts
+
+
 def _extract_release_zip(zip_path: Path, dest_dir: Path) -> Path:
-    """Safely extract zip_path into dest_dir (preventing zip-slip) and return the payload root."""
-    dest_resolved = dest_dir.resolve()
+    """Preflight all archive names before extracting into a private staging tree."""
+    dest = _assert_lexical_update_path(dest_dir)
+    names = {}
+    explicit = set()
     with zipfile.ZipFile(zip_path, "r") as zf:
         for info in zf.infolist():
-            member_path = (dest_resolved / info.filename).resolve()
-            if member_path != dest_resolved and not member_path.is_relative_to(dest_resolved):
-                raise ValueError(f"Unsafe path in release archive: {info.filename!r}")
-        zf.extractall(dest_resolved)
+            raw = info.filename
+            parts = _safe_zip_components(raw)
+            full = "/".join(parts)
+            key = full.casefold()
+            if key in explicit:
+                raise ValueError("Duplicate archive entry")
+            explicit.add(key)
+            # Reject UNIX links and special files, plus Windows reparse attributes.
+            mode = stat.S_IFMT(info.external_attr >> 16)
+            if (mode not in (0, stat.S_IFREG, stat.S_IFDIR) or info.external_attr & 0x400
+                    or mode == stat.S_IFDIR and not info.is_dir()
+                    or mode == stat.S_IFREG and info.is_dir()):
+                raise ValueError("Unsafe archive entry type")
+            for index in range(len(parts)):
+                current = "/".join(parts[:index+1])
+                kind = "directory" if index < len(parts)-1 or info.is_dir() else "file"
+                value = (current, kind)
+                previous = names.setdefault(current.casefold(), value)
+                if previous != value:
+                    raise ValueError("Conflicting archive entry name or type")
+        zf.extractall(dest)
 
-    entries = [p for p in dest_resolved.iterdir()]
-    if len(entries) == 1 and entries[0].is_dir():
-        return entries[0]
-    return dest_resolved
+    entries = list(dest.iterdir())
+    return entries[0] if len(entries) == 1 and entries[0].is_dir() else dest
 
 
 def download_and_stage_release(release: ReleaseInfo, *, staging_root: Path | None = None) -> tuple[Path, Path]:
@@ -638,7 +709,9 @@ def download_and_stage_release(release: ReleaseInfo, *, staging_root: Path | Non
     Returns (staging_dir, extracted_payload_dir). Cleans up staging_dir on any error.
     """
     base = staging_root or Path(tempfile.gettempdir())
-    staging_dir = (base / f"gcu-update-{release.version}-{secrets.token_hex(6)}").resolve()
+    staging_dir = _assert_lexical_update_path(base / f"gcu-update-{release.version}-{secrets.token_hex(6)}")
+    if len(_safe_zip_components(release.zip_name)) != 1:
+        raise ValueError("Unsafe archive asset name")
     staging_dir.mkdir(parents=True, exist_ok=True)
     try:
         zip_path = staging_dir / release.zip_name
@@ -682,7 +755,8 @@ def _build_worker_script(
     restart_args_ps = ", ".join(_quote_ps_arg(a) for a in restart_args)
     restart_exe_ps = "'" + restart_exe.replace("'", "''") + "'" if restart_exe else "''"
 
-    return f"""$ErrorActionPreference = 'Stop'
+    return f"""param([switch]$RecoverOnly)
+$ErrorActionPreference = 'Stop'
 $TargetPid = {target_pid}
 $InstallDir = '{str(install_dir).replace("'", "''")}'
 $PayloadDir = '{str(payload_dir).replace("'", "''")}'
@@ -696,130 +770,8 @@ $PreservedDirs = @({preserved_dirs_ps})
 $PreservedFiles = @({preserved_files_ps})
 $PreservedSuffixes = @({preserved_suffixes_ps})
 
-New-Item -ItemType Directory -Force -Path (Split-Path -Parent $LogPath) | Out-Null
-function Write-Log([string]$Msg) {{
-    $ts = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK')
-    Add-Content -LiteralPath $LogPath -Value "[$ts] $Msg" -Encoding UTF8
-}}
+""" + Path(__file__).with_name("update-worker.ps1").read_text(encoding="utf-8-sig")
 
-function Test-Preserved([string]$RelPath) {{
-    $norm = $RelPath.Replace('/', '\\').TrimStart('\\')
-    $parts = $norm.Split('\\')
-    if ($parts.Count -gt 0 -and ($PreservedDirs -contains $parts[0])) {{ return $true }}
-    $leaf = $parts[$parts.Count - 1]
-    if ($PreservedFiles -contains $leaf) {{ return $true }}
-    foreach ($suf in $PreservedSuffixes) {{
-        if ($leaf.EndsWith($suf, [System.StringComparison]::OrdinalIgnoreCase)) {{ return $true }}
-    }}
-    return $false
-}}
-
-Write-Log "Updater started (TargetPid=$TargetPid, InstallDir=$InstallDir)"
-if (Test-Path -LiteralPath (Join-Path $InstallDir '.git')) {{
-    Write-Log "WARN: InstallDir contains .git; proceeding only because overwrite was explicitly allowed."
-}}
-$TargetExes = @(
-    [IO.Path]::GetFullPath((Join-Path $InstallDir 'Open Computer Use.exe')),
-    [IO.Path]::GetFullPath((Join-Path $InstallDir 'Gemini MCP.exe'))
-)
-function Get-InstallExeProcs() {{
-    try {{
-        return @(Get-CimInstance Win32_Process -Filter "Name = 'Open Computer Use.exe' OR Name = 'Gemini MCP.exe'" -ErrorAction SilentlyContinue | Where-Object {{
-            $_.ExecutablePath -and ($TargetExes -contains [IO.Path]::GetFullPath($_.ExecutablePath))
-        }})
-    }} catch {{ return @() }}
-}}
-function Copy-WithRetry([string]$Src, [string]$Dst, [int]$MaxAttempts = 5, [int]$DelayMs = 200) {{
-    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {{
-        try {{
-            Copy-Item -LiteralPath $Src -Destination $Dst -Force
-            return
-        }} catch {{
-            if ($attempt -ge $MaxAttempts) {{ throw }}
-            Write-Log "WARN: Copy retry $attempt/$MaxAttempts for $Dst ($($_.Exception.Message))"
-            Start-Sleep -Milliseconds $DelayMs
-        }}
-    }}
-}}
-
-# 1. Wait for target process and other console processes in this installation to exit cleanly
-$deadline = (Get-Date).AddSeconds($TimeoutSec)
-while ($true) {{
-    $proc = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue
-    $sameExeProcs = @(Get-InstallExeProcs)
-    if (-not $proc -and $sameExeProcs.Count -eq 0) {{ break }}
-    if ((Get-Date) -gt $deadline) {{
-        Write-Log "ERROR: Timed out waiting for PID $TargetPid or the console ($($sameExeProcs.Count) running); aborting update."
-        exit 2
-    }}
-    Start-Sleep -Milliseconds 250
-}}
-Start-Sleep -Milliseconds 300
-
-# 2. Backup existing files that will be overwritten, then apply update with rollback on failure
-New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
-$copiedFiles = New-Object System.Collections.Generic.List[string]
-$backedUpFiles = New-Object System.Collections.Generic.List[string]
-
-try {{
-    $sourceFiles = Get-ChildItem -LiteralPath $PayloadDir -Recurse -File
-    foreach ($src in $sourceFiles) {{
-        $rel = $src.FullName.Substring($PayloadDir.Length).TrimStart('\\', '/')
-        if (Test-Preserved $rel) {{
-            Write-Log "Skipped preserved path: $rel"
-            continue
-        }}
-        $dst = Join-Path $InstallDir $rel
-        if (Test-Path -LiteralPath $dst) {{
-            $bak = Join-Path $BackupDir $rel
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $bak) | Out-Null
-            Copy-Item -LiteralPath $dst -Destination $bak -Force
-            $backedUpFiles.Add($rel)
-        }}
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
-        Copy-WithRetry $src.FullName $dst
-        $copiedFiles.Add($rel)
-    }}
-    Write-Log "Applied $($copiedFiles.Count) updated file(s); backed up $($backedUpFiles.Count) file(s)."
-
-    $launchExe = $RestartExe
-    $newExe = Join-Path $InstallDir 'Open Computer Use.exe'
-    $oldExe = Join-Path $InstallDir 'Gemini MCP.exe'
-    if (Test-Path -LiteralPath $newExe) {{
-        $launchExe = $newExe
-    }} elseif ((-not $launchExe -or -not (Test-Path -LiteralPath $launchExe)) -and (Test-Path -LiteralPath $oldExe)) {{
-        $launchExe = $oldExe
-    }}
-    if ($launchExe) {{
-        Write-Log "Relaunching: $launchExe $($RestartArgs -join ' ')"
-        if ($RestartArgs.Count -gt 0) {{
-            Start-Process -FilePath $launchExe -ArgumentList $RestartArgs -WorkingDirectory $InstallDir | Out-Null
-        }} else {{
-            Start-Process -FilePath $launchExe -WorkingDirectory $InstallDir | Out-Null
-        }}
-    }}
-    Write-Log "Update completed successfully."
-}} catch {{
-    Write-Log "ERROR: Update failed ($($_.Exception.Message)). Rolling back..."
-    foreach ($rel in $copiedFiles) {{
-        $dst = Join-Path $InstallDir $rel
-        $bak = Join-Path $BackupDir $rel
-        try {{
-            if (Test-Path -LiteralPath $bak) {{
-                Copy-WithRetry $bak $dst
-            }} elseif (Test-Path -LiteralPath $dst) {{
-                Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
-            }}
-        }} catch {{
-            Write-Log "WARN: Rollback error for ${{rel}}: $($_.Exception.Message)"
-        }}
-    }}
-    Write-Log "Rollback finished."
-    exit 1
-}} finally {{
-    Remove-Item -LiteralPath $StagingDir -Recurse -Force -ErrorAction SilentlyContinue
-}}
-"""
 
 
 def spawn_detached_updater(
@@ -836,12 +788,14 @@ def spawn_detached_updater(
 ) -> subprocess.Popen:
     """Launch a detached PowerShell updater that replaces files after target_pid exits."""
     pid = os.getpid() if target_pid is None else target_pid
-    resolved_install = install_dir.resolve()
+    resolved_install = _assert_lexical_update_path(install_dir)
     if is_git_working_tree(resolved_install) and not allow_git_overwrite:
         raise RuntimeError(
             f"检测到开发仓库目录（存在 .git）：{resolved_install}，已拒绝自动覆盖。"
             "请改用 git pull 或手动更新；如确需覆盖，请显式确认 allow_git_overwrite=True。"
         )
+    payload_dir = _assert_lexical_update_path(payload_dir)
+    staging_dir = _assert_lexical_update_path(staging_dir)
     migrate_legacy_oauth_clients(resolved_install)
 
     backup_dir = staging_dir / "backup"
@@ -850,9 +804,9 @@ def spawn_detached_updater(
     script_text = _build_worker_script(
         target_pid=pid,
         install_dir=resolved_install,
-        payload_dir=payload_dir.resolve(),
-        staging_dir=staging_dir.resolve(),
-        backup_dir=backup_dir.resolve(),
+        payload_dir=payload_dir,
+        staging_dir=staging_dir,
+        backup_dir=backup_dir,
         log_path=resolved_log,
         restart_exe=restart_exe,
         restart_args=restart_args or [],

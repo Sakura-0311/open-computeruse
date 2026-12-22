@@ -121,7 +121,7 @@ namespace OpenComputerUseDesktop
             return (Map)value;
         }
 
-        private static Map Entry(LocalAgentKind kind, string command, string url, string token)
+        private static Map Entry(LocalAgentKind kind, string command, string url, string token, string[] stdioArgs = null)
         {
             var entry = new Map();
             if (command != null)
@@ -130,7 +130,7 @@ namespace OpenComputerUseDesktop
                 {
                     entry["type"] = "local";
                     var argv = new List<string> { command };
-                    argv.AddRange(StdioArgs);
+                    argv.AddRange(stdioArgs ?? StdioArgs);
                     entry["command"] = argv;
                 }
                 else
@@ -138,7 +138,7 @@ namespace OpenComputerUseDesktop
                     if (kind == LocalAgentKind.VSCode || kind == LocalAgentKind.Continue || kind == LocalAgentKind.RooCode)
                         entry["type"] = "stdio";
                     entry["command"] = command;
-                    entry["args"] = StdioArgs;
+                    entry["args"] = stdioArgs ?? StdioArgs;
                 }
                 return entry;
             }
@@ -166,6 +166,45 @@ namespace OpenComputerUseDesktop
 
         // Keep Continue's other blocks and config.yaml untouched. JSON is valid YAML flow syntax.
         private const string ContinueHeader = "name: Open Computer Use\nversion: 1.0.0\nschema: v1\nmcpServers:\n  - ";
+        private const string PairServerKey = "ocu-text-agent";
+
+        internal static bool SupportsPairSnippet(LocalAgentKind kind)
+        {
+            switch (kind)
+            {
+                case LocalAgentKind.Codex:
+                case LocalAgentKind.VSCode:
+                case LocalAgentKind.Zed:
+                case LocalAgentKind.Continue:
+                case LocalAgentKind.Cursor:
+                case LocalAgentKind.Cline:
+                case LocalAgentKind.RooCode:
+                case LocalAgentKind.GeminiCli:
+                case LocalAgentKind.Windsurf:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        // Construct standalone configuration only; do not inspect or write any Agent files.
+        internal static string PairSnippet(LocalAgentKind kind, string python)
+        {
+            if (!SupportsPairSnippet(kind) || String.IsNullOrWhiteSpace(python) ||
+                python.IndexOfAny(new[] {'\r','\n','\0'}) >= 0) throw new ArgumentException();
+            var args = new[] { "-m", "open_computeruse.text_agent" };
+            if (kind == LocalAgentKind.Codex)
+                return UpsertTomlStdioSection("", PairServerKey, python, args);
+            var entry = Entry(kind, python, null, null, args);
+            var serializer = new JavaScriptSerializer();
+            if (kind == LocalAgentKind.Continue)
+            {
+                entry.Add("name", PairServerKey);
+                return ContinueHeader + serializer.Serialize(entry) + "\n";
+            }
+            var path = ServerPath(new LocalAgentDescriptor { Kind = kind }, new Map(), false);
+            return serializer.Serialize(new Map { { path[0], new Map { { PairServerKey, entry } } } });
+        }
 
         private static Map ReadServer(LocalAgentDescriptor agent, string content)
         {

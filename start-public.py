@@ -29,6 +29,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 APP_DIRECTORY = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIRECTORY / "src"))
 from open_computeruse.endpoint import ENDPOINT, validate_tailscale_public_base_url
+from open_computeruse.update_recovery import RECOVERY_MESSAGE, UPDATE_RECOVERY_EXIT, update_recovery_pending
 from open_computeruse.tunnel_network import (
     MAX_RECONNECTS, PROBE_TIMEOUT, PROXY_KEY, classify_failure, connect_via_proxy,
     fallback_enabled, http_failure, hub_funnel_call, proxy_settings, ssh_proxy,
@@ -310,6 +311,10 @@ def wait_for_backend(backend: subprocess.Popen | None, stop: threading.Event) ->
     deadline = time.monotonic() + 15
     while not stop.is_set():
         if backend is not None and backend.poll() is not None:
+            if backend.returncode == 23:  # emergency-stop registration failed
+                raise LauncherError("Emergency stop Ctrl+Alt+F11 is unavailable; release the shortcut and restart.", "emergency-hotkey-unavailable")
+            if backend.returncode == UPDATE_RECOVERY_EXIT:
+                raise LauncherError(RECOVERY_MESSAGE, "update-recovery")
             raise LauncherError("The local V2 service stopped before becoming ready.", "backend-exited")
         if backend_is_ready():
             return
@@ -985,6 +990,8 @@ def main() -> int:
     if os.name != "nt":
         raise LauncherError("The public launcher requires Windows.")
 
+    if update_recovery_pending(APP_DIRECTORY):
+        raise LauncherError(RECOVERY_MESSAGE, "update-recovery")
     state_dir = APP_DIRECTORY / ".state" / "ssh-v2"
     if args.show_url and not sys.stdout.isatty():
         raise LauncherError("Print the V2 URL only in a local interactive terminal.")

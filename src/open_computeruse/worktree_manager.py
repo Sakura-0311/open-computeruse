@@ -146,17 +146,20 @@ class WorktreeManager:
         safe_task = _SAFE_SLUG_RE.sub("-", task_id).strip("-.")
         if not safe_task:
             raise ValueError("Invalid task_id for worktree.")
-        target_dir = (self.worktrees_root / _repo_slug(repo_path) / safe_task).resolve()
+        target_dir = self.worktrees_root / _repo_slug(repo_path) / safe_task
+        if (not target_dir.is_relative_to(self.worktrees_root)
+                or _has_reparse_point(target_dir) or target_dir.is_symlink()
+                or target_dir.resolve(strict=False) != target_dir):
+            raise ValueError("The expected worktree path has been redirected.")
         target_dir.parent.mkdir(parents=True, exist_ok=True)
+        if _has_reparse_point(target_dir) or target_dir.resolve(strict=False) != target_dir:
+            raise ValueError("The expected worktree path changed before creation.")
         branch_name = f"agent/{safe_task}"
 
-        if target_dir.exists() and (target_dir / ".git").exists():
-            return target_dir, branch_name
-
         if target_dir.exists():
-            shutil.rmtree(target_dir, ignore_errors=False)
-
-        _run_git_sync(["worktree", "prune"], cwd=repo_path)
+            if _has_reparse_point(target_dir) or not self._registered_worktree(repo_path, target_dir, branch_name):
+                raise ValueError("Worktree target exists with unknown ownership; no directory was removed.")
+            return target_dir, branch_name
 
         # Check whether the branch already exists locally; reuse or attach cleanly.
         branch_check = _run_git_sync(["show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"], cwd=repo_path)
@@ -196,68 +199,69 @@ class WorktreeManager:
             return []
         return [line.rstrip() for line in proc.stdout.splitlines() if line.strip()]
 
-    def _cleanup_worktree_sync(
-        self, repo_path: Path, worktree_path: Path, branch_name: str, *, force: bool = False,
-    ) -> dict[str, Any]:
-        if worktree_path.is_dir():
-            porcelain = _run_git_sync(["status", "--porcelain"], cwd=worktree_path)
-            if porcelain.returncode == 0:
-                dirty_lines = [line.rstrip() for line in porcelain.stdout.splitlines() if line.strip()]
-                if dirty_lines and not force:
-                    return {
-                        "ok": False,
-                        "cleaned": False,
-                        "error_code": "WORKTREE_DIRTY",
-                        "worktree_path": str(worktree_path),
-                        "dirty_files": dirty_lines,
-                        "reason": f"Worktree has {len(dirty_lines)} uncommitted change(s); commit/discard them or pass force=true.",
-                    }
-            args = ["worktree", "remove"]
-            if force:
-                args.append("--force")
-            args.append(str(worktree_path))
-            proc = _run_git_sync(args, cwd=repo_path)
-            if proc.returncode != 0 and worktree_path.exists():
-                if not force:
-                    detail = (proc.stderr or proc.stdout or "").strip()
-                    return {
-                        "ok": False,
-                        "cleaned": False,
-                        "error_code": "WORKTREE_DIRTY",
-                        "worktree_path": str(worktree_path),
-                        "reason": detail or "git worktree remove refused without force=true.",
-                    }
-                shutil.rmtree(worktree_path, ignore_errors=True)
-        _run_git_sync(["worktree", "prune"], cwd=repo_path)
-        if branch_name:
-            branch_flag = "-D" if force else "-d"
-            _run_git_sync(["branch", branch_flag, branch_name], cwd=repo_path)
-        return {
-            "ok": True,
-            "cleaned": True,
-            "worktree_path": str(worktree_path),
-            "branch_name": branch_name,
-        }
+    def _registered_worktree(self, repo_path: Path, worktree_path: Path, branch_name: str) -> bool:
+        """Match Git's actual worktree registry, not an arbitrary filesystem path."""
+        registered = _run_git_sync(["worktree", "list", "--porcelain", "-z"], cwd=repo_path)
+        if registered.returncode:
+            return False
+        for block in registered.stdout.split("\x00\x00"):
+            fields = block.split("\x00")
+            if any(field.startswith(("locked", "prunable")) for field in fields):
+                continue
+            paths = [field[9:] for field in fields if field.startswith("worktree ")]
+            branches = [field[7:] for field in fields if field.startswith("branch ")]
+            if (len(paths) == 1 and Path(paths[0]).absolute() == worktree_path
+                    and branches == [f"refs/heads/{branch_name}"]):
+                return True
+        return False
 
-    async def cleanup_worktree_async(
-        self, *, repo_path: str, worktree_path: str, branch_name: str, force: bool = False,
-    ) -> dict[str, Any]:
-        repo = Path(repo_path).resolve()
-        wt = Path(worktree_path).resolve()
+    def _cleanup_worktree_sync(self, repo_path: Path, worktree_path: Path, branch_name: str, *,
+                               task_id: str, verify, force: bool = False) -> dict[str, Any]:
+        def denied(code, message, **extra):
+            return {"ok": False, "cleaned": False, "error_code": code, "reason": message, **extra}
+        verify()
+        slug = _SAFE_SLUG_RE.sub("-", task_id).strip("-.")
+        expected = self.worktrees_root / _repo_slug(repo_path) / slug
+        if (not slug or branch_name != f"agent/{slug}" or worktree_path != expected or worktree_path == repo_path
+                or _has_reparse_point(self.worktrees_root) or _has_reparse_point(worktree_path)
+                or worktree_path.is_symlink() or not worktree_path.is_dir()
+                or worktree_path.resolve(strict=True) != expected or not self._registered_worktree(repo_path, worktree_path, branch_name)):
+            return denied("WORKTREE_UNVERIFIED", "Worktree path, branch, or Git registration could not be verified.")
+        porcelain = _run_git_sync(["status", "--porcelain", "--untracked-files=all", "--ignored=matching"], cwd=worktree_path)
+        if porcelain.returncode != 0:
+            return denied("WORKTREE_UNVERIFIED", "Could not inspect worktree status.")
+        dirty = [line.rstrip() for line in porcelain.stdout.splitlines() if line.strip()]
+        if dirty:
+            return denied("WORKTREE_DIRTY", "Uncommitted, untracked or ignored worktree content must be preserved; force is not permitted.",
+                          dirty_files=dirty)
+        verify()
+        if _has_reparse_point(worktree_path) or worktree_path.resolve(strict=True) != expected or not self._registered_worktree(repo_path, worktree_path, branch_name):
+            return denied("WORKTREE_UNVERIFIED", "Worktree identity changed before cleanup.")
+        # Git's own non-force remove rechecks dirtiness and refuses unsafe changes.
+        # Never bypass Git with recursive deletion or prune unrelated worktrees.
+        remove = _run_git_sync(["worktree", "remove", str(worktree_path)], cwd=repo_path)
+        if remove.returncode or worktree_path.exists():
+            return denied("WORKTREE_REMOVE_FAILED", "Git did not confirm removal.", outcome_unknown=True)
+        # A clean checkout may still have unmerged commits. Keep its branch
+        # unless Git independently verifies that ordinary branch -d is safe.
+        verify()
+        deleted = _run_git_sync(["branch", "-d", "--", branch_name], cwd=repo_path)
+        return {"ok": True, "cleaned": True, "worktree_path": str(worktree_path),
+                "branch_name": branch_name, "branch_deleted": deleted.returncode == 0}
+
+    async def cleanup_worktree_async(self, *, repo_path: str, worktree_path: str, branch_name: str,
+                                     task_id: str, verify, force: bool = False) -> dict[str, Any]:
+        verify()
+        raw_repo, raw_wt = Path(repo_path), Path(worktree_path)
+        if (not raw_repo.is_absolute() or not raw_wt.is_absolute() or _has_reparse_point(raw_repo)
+                or _has_reparse_point(raw_wt) or raw_repo.is_symlink() or raw_wt.is_symlink()):
+            return {"ok":False,"cleaned":False,"error_code":"WORKTREE_UNVERIFIED"}
+        try:
+            repo = validate_repo_path(repo_path, worktrees_root=self.worktrees_root)
+            wt = raw_wt.absolute()
+        except (OSError, ValueError):
+            return {"ok": False,"cleaned":False,"error_code":"WORKTREE_UNVERIFIED"}
         lock = self._get_repo_lock(repo)
         async with lock:
-            if not repo.is_dir():
-                if wt.is_dir():
-                    if not force:
-                        return {
-                            "ok": False,
-                            "cleaned": False,
-                            "error_code": "WORKTREE_DIRTY",
-                            "worktree_path": str(wt),
-                            "reason": "Parent repository missing; pass force=true to remove leftover worktree.",
-                        }
-                    shutil.rmtree(wt, ignore_errors=True)
-                return {"ok": True, "cleaned": True, "worktree_path": str(wt), "branch_name": branch_name}
-            return await asyncio.to_thread(
-                self._cleanup_worktree_sync, repo, wt, branch_name, force=force,
-            )
+            return await asyncio.to_thread(self._cleanup_worktree_sync, repo, wt, branch_name,
+                                           task_id=task_id, verify=verify, force=force)

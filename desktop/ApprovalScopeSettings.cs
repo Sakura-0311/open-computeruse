@@ -54,7 +54,10 @@ namespace OpenComputerUseDesktop
 
         internal Dictionary<string, object> Grants(string operation, string id)
         {
-            return Run(new { operation = operation, id = id }, true);
+            // Only an opt-in can display an authoritative native 25-second
+            // local risk confirmation; never give routine settings or revoke
+            // operations this extended deadline.
+            return Run(new { operation = operation, id = id }, true, false, operation == "enable_remembered_launch" || operation == "enable_trusted_sidekick");
         }
 
         internal Dictionary<string, object> Tabs(bool full, string action, string sites, string browser, bool enabled = false, bool fullEnabled = false, bool confirmed = false, string method = "local")
@@ -62,7 +65,7 @@ namespace OpenComputerUseDesktop
             return Run(new { full, action, sites, browser, locale = I18n.CurrentLocale, enabled = enabled, full_access_enabled = fullEnabled, confirm_full = confirmed, confirmation_method = method }, false, true);
         }
 
-        private Dictionary<string, object> Run(object selection, bool grants = false, bool tabs = false)
+        private Dictionary<string, object> Run(object selection, bool grants = false, bool tabs = false, bool launchConsent = false)
         {
             var script = Path.Combine(root, "desktop", "approval_settings.py");
             var start = new ProcessStartInfo
@@ -92,7 +95,7 @@ namespace OpenComputerUseDesktop
                         input.BaseStream.Write(payload, 0, payload.Length);
                     }
                 }
-                if (!process.WaitForExit(tabs ? 25000 : 5000))
+                if (!process.WaitForExit(launchConsent ? 35000 : tabs ? 25000 : 5000))
                 {
                     try { process.Kill(); }
                     catch (InvalidOperationException) { }
