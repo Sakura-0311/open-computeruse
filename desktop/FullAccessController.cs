@@ -49,6 +49,7 @@ namespace OpenComputerUseDesktop
         private bool? portListeningCached;
         private long lastPortProbeTicks;
         private readonly LatestReadRefresh<bool?> portProbe;
+        private readonly DispatcherTimer idlePortPoll;
 
         internal FullAccessController(Dispatcher dispatcher, string root)
         {
@@ -65,6 +66,8 @@ namespace OpenComputerUseDesktop
             poll.Tick += Sample;
             portProbe = new LatestReadRefresh<bool?>(work =>
                 dispatcher.BeginInvoke(DispatcherPriority.Background, work), TimeSpan.FromSeconds(2));
+            idlePortPoll = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(900) };
+            idlePortPoll.Tick += ObserveIdlePort;
         }
 
         internal FullAccessMode Mode { get; private set; }
@@ -146,10 +149,29 @@ namespace OpenComputerUseDesktop
             get
             {
                 dispatcher.VerifyAccess();
-                if (Stopwatch.GetTimestamp() - lastPortProbeTicks > 2 * Stopwatch.Frequency)
+                if (Stopwatch.GetTimestamp() - lastPortProbeTicks >= Stopwatch.Frequency * 8 / 10)
                     RefreshPortListeningAsync();
                 return PortStatusKnown && portListeningCached == true;
             }
+        }
+
+        internal bool PortStatusApplicable { get { return endpoint != null; } }
+
+        internal void SetPortObservationEnabled(bool enabled)
+        {
+            dispatcher.VerifyAccess();
+            if (disposed) return;
+            if (enabled && endpoint != null)
+            {
+                if (!idlePortPoll.IsEnabled) { idlePortPoll.Start(); ObserveIdlePort(this, EventArgs.Empty); }
+            }
+            else idlePortPoll.Stop();
+        }
+
+        private void ObserveIdlePort(object sender, EventArgs args)
+        {
+            if (current == null && (Mode == FullAccessMode.Idle || Mode == FullAccessMode.Faulted))
+                RefreshPortListeningAsync();
         }
 
         internal bool PortStatusKnown
@@ -173,7 +195,10 @@ namespace OpenComputerUseDesktop
                 return;
             bool stale = portListeningCached.HasValue && !PortStatusKnown;
             if (stale) portListeningCached = null;
-            lastPortProbeTicks = Stopwatch.GetTimestamp();
+            long now = Stopwatch.GetTimestamp();
+            if (now - lastPortProbeTicks < Stopwatch.Frequency * 8 / 10)
+            { if (stale) NotifyChanged(); return; }
+            lastPortProbeTicks = now;
             var owner = current;
             var expectedMode = Mode;
             portProbe.Refresh(ProbePortListening,
@@ -778,6 +803,8 @@ namespace OpenComputerUseDesktop
                 return;
             disposed = true;
             portProbe.Dispose();
+            idlePortPoll.Stop();
+            idlePortPoll.Tick -= ObserveIdlePort;
             poll.Stop();
             poll.Tick -= Sample;
             if (current != null && !stopRequested)

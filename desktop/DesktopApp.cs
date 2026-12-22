@@ -1023,6 +1023,12 @@ namespace OpenComputerUseDesktop
                 Find<TextBlock>("ModeStatus").Foreground = AmberInk;
                 return;
             }
+            if (FullAccess && fullAccess.PortStatusApplicable && !fullAccess.PortStatusKnown && !fullAccess.IsRunning)
+            {
+                Find<TextBlock>("ModeStatus").Text = I18n.T("state.checking");
+                Find<TextBlock>("ModeStatus").Foreground = AmberInk;
+                return;
+            }
             if (AnythingRunning)
             {
                 Find<TextBlock>("ModeStatus").Text = I18n.T("mode.status_stop_first");
@@ -1060,6 +1066,7 @@ namespace OpenComputerUseDesktop
         private void ApplyMode(bool animate)
         {
             var full = FullAccess;
+            fullAccess.SetPortObservationEnabled(full);
             if (tabMode != full) LoadTabs("read");
             RefreshEgoBackend(false);
             heroBorder.To(full ? "#8A5528" : "#25483A", animate);
@@ -1759,7 +1766,8 @@ namespace OpenComputerUseDesktop
             installLogButton.Visibility = Visibility.Collapsed;
             var state = fullAccess.Mode;
             var externalListener = state == FullAccessMode.Idle && fullAccess.IsPortListening;
-            var portUnknown = (state == FullAccessMode.Idle || state == FullAccessMode.Running) && !fullAccess.PortStatusKnown;
+            var portUnknown = fullAccess.PortStatusApplicable && (state == FullAccessMode.Idle || state == FullAccessMode.Running) && !fullAccess.PortStatusKnown;
+            bool localReady = (state == FullAccessMode.Running || externalListener) && fullAccess.PortStatusKnown && fullAccess.IsPortListening;
             if (state == FullAccessMode.Running)
             {
                 if (!fullAccessTunnelTimer.IsEnabled)
@@ -1791,7 +1799,7 @@ namespace OpenComputerUseDesktop
                     stateText = I18n.T("state.waiting_confirm"); detail = I18n.T("detail.full_confirm");
                     badgeColor = "#6E441A"; dotColor = "#FFC46B"; signal = 0.4; break;
                 case FullAccessMode.Running:
-                    stateText = I18n.T("state.full_running");
+                    stateText = I18n.T(portUnknown ? "state.checking" : localReady ? "state.full_running" : "state.not_running");
                     detail = effectiveTunnel == FullAccessTunnelState.Connected
                         ? I18n.F("detail.full_running_connected", fullAccess.LocalAddress)
                         : effectiveTunnel == FullAccessTunnelState.Reconnecting
@@ -1842,20 +1850,20 @@ namespace OpenComputerUseDesktop
             dotTone.To(dotColor, animate: true);
 
             var local = Find<TextBlock>("LocalState");
-            local.Text = portUnknown ? I18n.T("state.checking") : state == FullAccessMode.Running || externalListener ? I18n.T("state.running") :
+            local.Text = portUnknown ? I18n.T("state.checking") : localReady ? I18n.T("state.running") :
                 state == FullAccessMode.Launching ? I18n.T("state.starting_short") :
                 state == FullAccessMode.Stopping ? I18n.T("state.stopping_short") :
                 state == FullAccessMode.Faulted ? I18n.T("state.failed") : I18n.T(portUnknown ? "state.checking" : "state.not_running");
-            local.Foreground = portUnknown ? PendingInk : state == FullAccessMode.Running || externalListener ? OnlineInk :
+            local.Foreground = portUnknown ? PendingInk : localReady ? OnlineInk :
                 state == FullAccessMode.Launching ? PendingInk :
                 state == FullAccessMode.Faulted ? ErrorInk : Muted;
 
-            var faLocalTone = portUnknown ? SemanticTone.Progress : (state == FullAccessMode.Running || externalListener) ? SemanticTone.Ok :
+            var faLocalTone = portUnknown ? SemanticTone.Progress : localReady ? SemanticTone.Ok :
                 state == FullAccessMode.Launching ? SemanticTone.Progress :
                 state == FullAccessMode.Faulted ? SemanticTone.Error : SemanticTone.Neutral;
             if (CustomDomainActive)
             {
-                bool faReady = state == FullAccessMode.Running || externalListener;
+                bool faReady = localReady;
                 if (faReady)
                 {
                     if (!customDomainTimer.IsEnabled)
@@ -1912,7 +1920,7 @@ namespace OpenComputerUseDesktop
             }
 
             bool fullRunning = state == FullAccessMode.Launching || state == FullAccessMode.Running;
-            SyncHeroActionButton(true, fullRunning, state == FullAccessMode.Stopping, externalListener, false, fullAccess.CanStart);
+            SyncHeroActionButton(true, fullRunning, state == FullAccessMode.Stopping, externalListener, false, fullAccess.CanStart && !portUnknown);
 
             control.Visibility = Visibility.Collapsed;
             controlStatus.Visibility = Visibility.Collapsed;
@@ -1934,7 +1942,8 @@ namespace OpenComputerUseDesktop
         private void UpdateModeControls()
         {
             var running = AnythingRunning;
-            var locked = running || closing;
+            var portChecking = FullAccess && fullAccess.PortStatusApplicable && !fullAccess.PortStatusKnown && !fullAccess.IsRunning;
+            var locked = running || closing || portChecking;
             safeModeButton.IsEnabled = !locked;
             fullModeButton.IsEnabled = !locked;
             var tip = locked ? I18n.T("mode.tip_locked") : I18n.T("mode.tip_ready");
@@ -1945,7 +1954,9 @@ namespace OpenComputerUseDesktop
 
             var status = Find<TextBlock>("ModeStatus");
             status.Foreground = Muted;
-            if (running)
+            if (portChecking)
+                status.Text = I18n.T("state.checking");
+            else if (running)
                 status.Text = I18n.T("mode.status_locked");
             else if (FullAccess)
                 status.Text = I18n.F("mode.status_full_shared", fullAccess.LocalAddress, fullAccess.TunnelDisplay);

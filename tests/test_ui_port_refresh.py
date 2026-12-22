@@ -10,6 +10,7 @@ CSC = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Microsoft.NET/Framewo
 HARNESS = r'''
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Reflection;
 using System.Threading;
 using System.Windows.Threading;
@@ -47,6 +48,25 @@ class Fixture {
     [STAThread] static int Main(string[] args){
       try {
         var assembly=Assembly.LoadFrom(args[0]);var controller=assembly.GetType("OpenComputerUseDesktop.FullAccessController");
+        var ego=assembly.GetType("OpenComputerUseDesktop.EgoBackendPreference");
+        var save=ego.GetMethod("Save",BindingFlags.Static|BindingFlags.NonPublic);
+        var enabled=ego.GetMethod("Enabled",BindingFlags.Static|BindingFlags.NonPublic,null,new[]{typeof(string),typeof(bool),typeof(string).MakeByRefType()},null);
+        string pref=Path.Combine(Path.GetDirectoryName(args[0]),"fixture-ego.json");
+        if(args.Length>1){save.Invoke(null,new object[]{pref,false,false,"ignored"});return 0;}
+        var before=new object[]{pref,true,null};enabled.Invoke(null,before);
+        using(var child=Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName, "\""+args[0]+"\" close"){UseShellExecute=false,CreateNoWindow=true})){
+          Check(child.WaitForExit(5000)&&child.ExitCode==0,"cross-process Ego close failed");
+        }
+        bool conflict=false;
+        try{save.Invoke(null,new object[]{pref,true,true,before[2]});}
+        catch(TargetInvocationException e){conflict=e.InnerException is InvalidOperationException;}
+        Check(conflict,"stale Ego enable overwrote close");
+        var after=new object[]{pref,true,null};Check(!(bool)enabled.Invoke(null,after),"Ego not disabled");
+        save.Invoke(null,new object[]{pref,true,true,after[2]});
+        Check((bool)enabled.Invoke(null,after),"fresh Ego enable rejected");
+        save.Invoke(null,new object[]{pref,false,false,"stale"});
+        Check(!(bool)enabled.Invoke(null,after),"unconditional Ego close rejected");
+        Console.WriteLine("PASS Ego cross-process CAS");
         guard=controller.GetMethod("AcceptPortObservation",BindingFlags.Static|BindingFlags.NonPublic);
         modeType=assembly.GetType("OpenComputerUseDesktop.FullAccessMode");
         ui=Dispatcher.CurrentDispatcher;
@@ -92,6 +112,11 @@ class PortProbeTests(unittest.TestCase):
         self.assertIn("owner.HasExited", apply)
         self.assertIn("StartTunnelSupervisor()", apply)
         self.assertIn("portProbe.Dispose()", code)
+        self.assertIn("idlePortPoll.Start()", code)
+        self.assertIn("idlePortPoll.Stop()", code)
+        app = (ROOT / "desktop/DesktopApp.cs").read_text(encoding="utf-8-sig")
+        self.assertIn("var locked = running || closing || portChecking", app)
+        self.assertIn("fullAccess.CanStart && !portUnknown", app)
         self.assertIn("ReferenceEquals(currentOwner, observedOwner)", apply)
 
     @unittest.skipUnless(os.name == "nt" and CSC.exists(), "Windows WPF dispatcher")
@@ -113,4 +138,5 @@ class PortProbeTests(unittest.TestCase):
             result = subprocess.run([str(exe),str(app)],capture_output=True,text=True,errors="replace",timeout=10)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             self.assertIn("PASS port lifecycle",result.stdout)
+            self.assertIn("PASS Ego cross-process CAS",result.stdout)
             print(result.stdout.strip())
