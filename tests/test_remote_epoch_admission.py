@@ -189,6 +189,7 @@ def test_saved_approvals_and_profile_identity_preserved_but_pending_and_session_
     import sys
     from dataclasses import replace
     from contextlib import contextmanager
+    from copy import deepcopy
     from types import SimpleNamespace
     from open_computeruse.scope_auth import ScopedActions
     from open_computeruse.scope_store import ScopeStore, Scope
@@ -197,7 +198,21 @@ def test_saved_approvals_and_profile_identity_preserved_but_pending_and_session_
     obj=ScopedActions(); obj.transport=old
     source=obj._source(); old_key=obj._scope_session_key("same-session")
     profile_key=_persistent_browser_profile_key(old,["example.invalid"])
-    scopes=ScopeStore(tmp_path/"approval-fixture"); scopes.manage("enable")
+    scopes=ScopeStore(tmp_path/"approval-fixture")
+    # Synthetic in-memory backing store (matches this module's offline synthetic-store design
+    # and test_remote_epoch_scope_commit.py): test grant-reuse logic without requiring Windows DPAPI.
+    scopes.folder.mkdir(parents=True, exist_ok=True)
+    persisted={"enabled":False,"revision":"","grants":[],"allow_remembered_launch":False,"allow_trusted_sidekick":False,"console_revoke_pending":False}
+    store_lock=scopes._lock
+    @contextmanager
+    def synthetic_transaction():
+        with store_lock:
+            yield deepcopy(persisted)
+    def synthetic_save(state):
+        with store_lock:
+            persisted.clear(); persisted.update(deepcopy(state))
+    scopes._transaction=synthetic_transaction; scopes._save=synthetic_save; scopes._read=lambda: deepcopy(persisted)
+    scopes.manage("enable")
     scope=Scope(sys.executable,"a"*64,"observe","L1",source,"fixture")
     persistent=scopes.resolve(scope,old_key,lambda _:"30d",lambda:ctl.verify_client(old),"fixture")
     session_scope=replace(scope,boundary="session")
