@@ -32,7 +32,7 @@ Windows v3.4.0 adds [local agent connections](docs/local-agents-v3.4.0.md) for 1
 
 Windows v4.0.0 improves background console responsiveness, remote generation and emergency-stop safeguards, and bounded image processing. Pillow remains the default; the native PNG and large-frame experiments are default off. macOS remains Beta; synthetic tests are not real desktop or provider acceptance.
 
-**Candidate status:** v4.0.0 links below identify intended release assets, not proof of publication or acceptance. The original Windows executable committed at `7bb6dbb` predates subsequent defensive source changes and is not the latest candidate. Its prior build or test results cannot validate newer source. Physical desktop, mixed-DPI, human takeover, and real provider integration require separate acceptance.
+**v4.0.0 is released.** Physical desktop, mixed-DPI, human takeover, and real provider integration still have unverified scenarios; see the release notes for the exact acceptance scope.
 
 Windows v3.9.0 adds opt-in experimental ACP native and Node entrypoint connections, and revocable one-step MCP pairing. Compatible installed Agents can reuse their supported local login; ACP is not a sandbox and no real vendor support is inferred from protocol fixtures. [Agent compatibility and risks](docs/agent-compatibility-roadmap-3.9-4.0.md).
 The local ACP route can now discover candidate installed CLI/known Node entrypoints and fill a unique path without launching or authorizing an Agent. Multiple or missing candidates remain an explicit choice; detection is not connection verification.
