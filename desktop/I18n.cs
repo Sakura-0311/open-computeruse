@@ -57,6 +57,8 @@ namespace OpenComputerUseDesktop
 
         private static string currentLocale;
         private static Dictionary<string, string> activeStrings;
+        private static bool lastPersistFailed;
+        private static string lastPersistErrorType;
 
         static I18n()
         {
@@ -74,6 +76,28 @@ namespace OpenComputerUseDesktop
                 lock (SyncRoot)
                 {
                     return currentLocale;
+                }
+            }
+        }
+
+        internal static bool LastPersistFailed
+        {
+            get
+            {
+                lock (SyncRoot)
+                {
+                    return lastPersistFailed;
+                }
+            }
+        }
+
+        internal static string LastPersistErrorType
+        {
+            get
+            {
+                lock (SyncRoot)
+                {
+                    return lastPersistErrorType;
                 }
             }
         }
@@ -114,18 +138,22 @@ namespace OpenComputerUseDesktop
             }
         }
 
-        internal static void SetLocale(string locale, bool persist)
+        internal static bool SetLocale(string locale, bool persist)
         {
             var normalized = NormalizeSupportedLocale(locale);
             if (normalized == null)
                 normalized = FallbackLocale;
 
+            bool persisted = true;
+            string persistErrorType = null;
             if (persist)
-                SaveUserPreference(normalized);
+                persisted = SaveUserPreference(normalized, out persistErrorType);
 
             bool changed = false;
             lock (SyncRoot)
             {
+                lastPersistFailed = persist && !persisted;
+                lastPersistErrorType = persist && !persisted ? persistErrorType : null;
                 if (!string.Equals(currentLocale, normalized, StringComparison.OrdinalIgnoreCase))
                 {
                     currentLocale = normalized;
@@ -140,6 +168,7 @@ namespace OpenComputerUseDesktop
                 if (handler != null)
                     handler(null, EventArgs.Empty);
             }
+            return persisted;
         }
 
         internal static string GetUserPreferencesPath()
@@ -247,53 +276,105 @@ namespace OpenComputerUseDesktop
             return null;
         }
 
-        private static void SaveUserPreference(string locale)
+        private static bool SaveUserPreference(string locale, out string errorType)
         {
+            errorType = null;
+            string tmp = null;
             try
             {
                 var path = GetUserPreferencesPath();
                 var dir = Path.GetDirectoryName(path);
                 if (string.IsNullOrEmpty(dir))
-                    return;
+                {
+                    errorType = "InvalidPreferencesPath";
+                    return false;
+                }
                 Directory.CreateDirectory(dir);
                 var payload = new Dictionary<string, object>(StringComparer.Ordinal);
                 payload["schema_version"] = 1;
                 payload["locale"] = locale;
                 var json = new JavaScriptSerializer().Serialize(payload);
-                var tmp = Path.Combine(dir, ".ui-preferences-" + Guid.NewGuid().ToString("N") + ".tmp");
+                tmp = Path.Combine(dir, ".ui-preferences-" + Guid.NewGuid().ToString("N") + ".tmp");
                 File.WriteAllText(tmp, json, new UTF8Encoding(false));
                 if (File.Exists(path))
                     File.Replace(tmp, path, null, true);
                 else
                     File.Move(tmp, path);
+                tmp = null;
+                return true;
             }
-            catch (Exception) { }
+            catch (Exception error)
+            {
+                errorType = error.GetType().Name;
+                return false;
+            }
+            finally
+            {
+                if (!string.IsNullOrEmpty(tmp))
+                {
+                    try
+                    {
+                        if (File.Exists(tmp))
+                            File.Delete(tmp);
+                    }
+                    catch (Exception) { }
+                }
+            }
         }
 
         private static Dictionary<string, string> LoadDictionary(string locale)
         {
+            // Always load the same-language embedded dictionary first so corrupt, oversized,
+            // non-string, or partial external locale files fall back to the same language
+            // before any en-US fallback.
             var result = new Dictionary<string, string>(StringComparer.Ordinal);
-            var json = ReadLocaleJson(locale);
-            if (string.IsNullOrEmpty(json))
-                return result;
+            Dictionary<string, string> embedded;
+            if (TryParseDictionary(ReadEmbeddedLocaleJson(locale), out embedded))
+            {
+                foreach (var pair in embedded)
+                    result[pair.Key] = pair.Value;
+            }
 
+            Dictionary<string, string> external;
+            if (TryParseDictionary(ReadExternalLocaleJson(locale), out external))
+            {
+                foreach (var pair in external)
+                    result[pair.Key] = pair.Value;
+            }
+            return result;
+        }
+
+        private static bool TryParseDictionary(string json, out Dictionary<string, string> result)
+        {
+            result = null;
+            if (string.IsNullOrEmpty(json))
+                return false;
             try
             {
                 var parsed = new JavaScriptSerializer { MaxJsonLength = 1048576, RecursionLimit = 8 }
                     .DeserializeObject(json.TrimStart('\uFEFF')) as Dictionary<string, object>;
-                if (parsed == null)
-                    return result;
+                if (parsed == null || parsed.Count == 0)
+                    return false;
+                var dict = new Dictionary<string, string>(StringComparer.Ordinal);
                 foreach (var pair in parsed)
                 {
-                    if (pair.Value != null)
-                        result[pair.Key] = pair.Value.ToString();
+                    var value = pair.Value as string;
+                    if (String.IsNullOrWhiteSpace(pair.Key) || String.IsNullOrWhiteSpace(value))
+                        return false;
+                    dict[pair.Key] = value;
                 }
+                if (dict.Count == 0)
+                    return false;
+                result = dict;
+                return true;
             }
-            catch (Exception) { }
-            return result;
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
-        private static string ReadLocaleJson(string locale)
+        private static string ReadExternalLocaleJson(string locale)
         {
             try
             {
@@ -302,11 +383,19 @@ namespace OpenComputerUseDesktop
                 {
                     var externalPath = Path.Combine(Path.Combine(installDir, "locales"), locale + ".json");
                     if (File.Exists(externalPath))
-                        return File.ReadAllText(externalPath, Utf8Strict);
+                    {
+                        var info = new FileInfo(externalPath);
+                        if (info.Length > 0 && info.Length <= 1048576)
+                            return File.ReadAllText(externalPath, Utf8Strict);
+                    }
                 }
             }
             catch (Exception) { }
+            return null;
+        }
 
+        private static string ReadEmbeddedLocaleJson(string locale)
+        {
             try
             {
                 var assembly = Assembly.GetExecutingAssembly();

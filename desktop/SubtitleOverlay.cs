@@ -544,7 +544,7 @@ namespace OpenComputerUseDesktop
             settings = initialSettings ?? new SubtitleSettings();
             settings.Clamp();
 
-            Title = "Open Computer Use Subtitle";
+            Title = "opencomputeruse Subtitle";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;

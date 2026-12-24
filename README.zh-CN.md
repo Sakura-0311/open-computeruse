@@ -4,8 +4,8 @@
 
 Python 包已改为 `open_computeruse`。旧名 `gemini_computer_use` 会转发到同一套模块并提示弃用，兼容期为一个版本。
 
-**Let Gemini operate your Windows desktop — file navigation, app control, UI interaction and QA testing, through one MCP endpoint.**
-**让 Gemini 通过一个 MCP 入口操控你的 Windows 桌面：文件、应用、界面交互与自动化测试。**
+**Open Computer Use（伴行）lets you operate your Windows desktop alongside your AI agent — file navigation, app control, UI interaction and QA testing, through one MCP endpoint with explicit user approval.**
+**让 Open Computer Use（伴行）陪你一起操作 Windows 桌面：文件导航、应用控制、界面交互与自动化测试，通过一个 MCP 入口并由你明确确认。**
 
 **Windows 为主要支持平台；macOS 为 Beta。**
 
@@ -44,7 +44,7 @@ Windows v3.8.0 重做伴行胶囊框、支持共享规划模型连接及默认�
 
 ## 📦 下载 / Downloads
 
-每个 Release 提供 9 个独立的 Windows x64 语言包，包内含本地化 `README.md` / `QuickStart.txt` 与 `package-locale.json`。`Open Computer Use.exe` 运行时可在 9 种语言间随时切换（保存在 `%LOCALAPPDATA%\OpenComputerUse\ui-preferences.json`），热更新按当前语言自动匹配对应包（回退 `en-US`），并以 `SHA256SUMS.txt` 校验完整性。
+每个 Release 提供 9 个独立的 Windows x64 语言包，包内含本地化 `README.md` / `QuickStart.txt` 与 `package-locale.json`。`opencomputeruse.exe` 运行时可在 9 种语言间随时切换（保存在 `%LOCALAPPDATA%\OpenComputerUse\ui-preferences.json`），热更新按当前语言自动匹配对应包（回退 `en-US`），并以 `SHA256SUMS.txt` 校验完整性。
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
@@ -94,10 +94,10 @@ uvx --from open-computeruse open-computeruse --stdio
 
 ### 路线 B / C：发行包安装（严格按顺序）
 
-1. **解压到固定文件夹**。从本仓库 Releases 下载对应语言的 Windows ZIP，完整解压到一个长期保留的目录（例如 `D:\OpenComputerUse`）。禁止在压缩包里直接运行，禁止只把 `Open Computer Use.exe` 单独拷出来运行——控制台靠同目录的 `start-public.py` 和 `src\` 定位项目，单独拷走必然报「未找到本机 V2 环境」。
+1. **解压到固定文件夹**。从本仓库 Releases 下载对应语言的 Windows ZIP，完整解压到一个长期保留的目录（例如 `D:\OpenComputerUse`）。禁止在压缩包里直接运行，禁止只把 `opencomputeruse.exe` 单独拷出来运行——控制台靠同目录的 `start-public.py` 和 `src\` 定位项目，单独拷走必然报「未找到本机 V2 环境」。
 2. **先装 uv**（`install.ps1` 的硬前置，缺了它第一步就失败）：`winget install astral-sh.uv`，装完**重开一个终端**再继续。验证：`uv --version` 有输出。
 3. **运行安装脚本**：在解压目录执行 `powershell -ExecutionPolicy Bypass -File .\install.ps1`。它用 uv 建 `.venv`（Python 3.13）并下载隔离浏览器，耗时几分钟，网络差时更久，不要中途杀掉。验证：`.venv\Scripts\python.exe` 存在。
-4. **启动控制台**：双击同目录的 `Open Computer Use.exe`（不要改名，更新器靠这个文件名定位）。本地 HTTP 路线也可以直接跑 `start.cmd`。
+4. **启动控制台**：双击同目录的 `opencomputeruse.exe`（不要改名，更新器靠这个文件名定位）。本地 HTTP 路线也可以直接跑 `start.cmd`。
 5. **（仅路线 B）配公网入口**，二选一：
    - **无域名模式**：先装 Tailscale 并登录，然后在控制台设置里开启无域名（Funnel）模式，控制台会给出公网 URL。这是最适合普通用户的路线。
    - **自备 VPS 反代**：按本文「公网反向代理配置」一节部署，需要用户自己的域名和服务器。
@@ -166,7 +166,7 @@ MCP 传输追踪默认关闭。需要排查会话 404 或瞬断时，在 `.state
 
 ## Windows 桌面应用
 
-双击 Windows 桌面的 `Open Computer Use.exe`，点击「启动 MCP」启动本机服务与独立公网隧道。公网 MCP 探测通过后显示「已连接」。「停止 MCP」或关闭窗口会关闭本应用启动的服务和隧道。
+双击 Windows 桌面的 `opencomputeruse.exe`，点击「启动 MCP」启动本机服务与独立公网隧道。公网 MCP 探测通过后显示「已连接」。「停止 MCP」或关闭窗口会关闭本应用启动的服务和隧道。
 
 「暂停控制」保持 MCP 连接，拒绝新的控制操作。已经派发给 Windows 或浏览器的操作可能完成，界面在当前调用退出后显示「已暂停」。只能在本机点击「继续控制」，恢复后需要重新观察窗口。`Ctrl+Alt+F11` 急停会终止控制子进程的 Windows Job Object，并阻止新的控制调用。状态查询仍可用，恢复控制需要本机重启 V2。
 

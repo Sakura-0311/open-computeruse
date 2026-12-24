@@ -1,12 +1,12 @@
 # Open Computer Use MCP (v4.0.0) — Guide de démarrage rapide
 
-> Langue par défaut de cette archive : **Français (`fr-FR`)** via `package-locale.json`. Vous pouvez changer de langue à tout moment depuis le menu déroulant en haut à droite de `Open Computer Use.exe` ; la préférence est conservée dans `%LOCALAPPDATA%\OpenComputerUse\`.
+> Langue par défaut de cette archive : **Français (`fr-FR`)** via `package-locale.json`. Vous pouvez changer de langue à tout moment depuis le menu déroulant en haut à droite de `opencomputeruse.exe` ; la préférence est conservée dans `%LOCALAPPDATA%\OpenComputerUse\`.
 
 ## 1. Démarrage rapide (Console Windows & HTTPS distant)
 
 1. Extrayez l'archive dans un dossier permanent.
 2. Exécutez `install.ps1` dans PowerShell pour initialiser `.venv` (ou lancez `uv sync --frozen --extra browser --extra ocr --extra capture` + `uv run --no-sync python -m playwright install chromium`).
-3. Lancez **`Open Computer Use.exe`**, choisissez **Quotidien sûr** (défaut) ou **Accès complet**, puis cliquez sur **Démarrer MCP**.
+3. Lancez **`opencomputeruse.exe`**, choisissez **Quotidien sûr** (défaut) ou **Accès complet**, puis cliquez sur **Démarrer MCP**.
 4. Cliquez sur **Copier** pour récupérer l'URL HTTPS MCP et l'ajouter à votre connecteur Gemini.
 
 ### Mode local `--stdio` (Claude Desktop / Cursor / Codex)
@@ -36,7 +36,7 @@ Les préautorisations stdio locales s'appliquent uniquement à la connexion dire
 
 ## 4. Dépannage
 
-- **Port occupé** : Vérifiez qu'aucune autre instance de `Open Computer Use.exe` ne tourne déjà en arrière-plan.
+- **Port occupé** : Vérifiez qu'aucune autre instance de `opencomputeruse.exe` ne tourne déjà en arrière-plan.
 - **Journaux de mise à jour** : Consultez `%LOCALAPPDATA%\OpenComputerUse\update.log`.
 
 ## Mode extension sans domaine (Tailscale Funnel)
@@ -45,7 +45,7 @@ Sans domaine ni VPS, Tailscale Funnel fournit une URL HTTPS publique fixe (`http
 
 1. Installez et connectez Tailscale sur ce PC.
 2. Activez HTTPS et Funnel pour ce nœud dans la console Tailscale.
-3. Démarrez le service local dans `Open Computer Use.exe`, activez **Mode extension sans domaine (Tailscale Funnel)** puis copiez l’URL.
+3. Démarrez le service local dans `opencomputeruse.exe`, activez **Mode extension sans domaine (Tailscale Funnel)** puis copiez l’URL.
 
 ## Extension pour les onglets réels · Pont déconnecté
 

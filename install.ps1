@@ -14,6 +14,10 @@ $rootPin = $null
 $statePin = $null
 $browserPin = $null
 $logReady = $false
+$uvWarmupProcess = $null
+$uvWarmupStopwatch = $null
+$uvWarmupTimeoutMs = 180000
+$uvWarmupHandled = $false
 
 # Use no-follow Win32 handles for every existing component. In particular,
 # directory junctions, dangling symlinks, wrong-type leaves and hardlinks
@@ -118,6 +122,105 @@ function Write-InstallLog {
     [OcuInstallIo]::WriteText($logPath, $line + [Environment]::NewLine, $true)
 }
 
+# OCU-UV-WARMUP-FINISH: bounded wait, mirror fallback and cache marker recording.
+function Complete-InstallUvWarmup {
+    if ($null -eq $uvWarmupProcess) { return }
+    try {
+        $proc = $uvWarmupProcess
+        $candidates = @()
+        if ($null -ne $uvWarmupIndexCandidates) { $candidates = @($uvWarmupIndexCandidates) }
+        if ($candidates.Count -eq 0) {
+            $candidates = @('https://mirrors.ustc.edu.cn/pypi/simple', 'https://pypi.tuna.tsinghua.edu.cn/simple', 'https://pypi.org/simple')
+        }
+        $attemptIdx = 0
+        if ($null -ne $uvWarmupAttemptIndex) { $attemptIdx = [int]$uvWarmupAttemptIndex }
+
+        while ($true) {
+            $elapsed = if ($null -ne $uvWarmupStopwatch) { [int]$uvWarmupStopwatch.ElapsedMilliseconds } else { 0 }
+            $remaining = [Math]::Max(0, $uvWarmupTimeoutMs - $elapsed)
+            if (-not $proc.HasExited -and $remaining -gt 0) {
+                [void]$proc.WaitForExit($remaining)
+            }
+            $proc.Refresh()
+            $elapsed = if ($null -ne $uvWarmupStopwatch) { [int]$uvWarmupStopwatch.ElapsedMilliseconds } else { $elapsed }
+            $currentIdxUrl = $candidates[[Math]::Min($attemptIdx, $candidates.Count - 1)]
+
+            if (-not $proc.HasExited) {
+                Write-InstallLog "警告: 本地 Agent uv 缓存预热超过 180 秒，已终止预热进程树（不影响安装）"
+                try {
+                    $taskkill = Join-Path $env:SystemRoot 'System32\taskkill.exe'
+                    if (Test-Path -LiteralPath $taskkill -PathType Leaf) {
+                        & $taskkill /PID $proc.Id /T /F 2>&1 | Out-Null
+                    }
+                } catch { }
+                try { if (-not $proc.HasExited) { $proc.Kill() } } catch { }
+                break
+            }
+
+            if ($proc.ExitCode -eq 0) {
+                Write-InstallLog "本地 Agent uv 缓存预热完成（镜像源 $currentIdxUrl，退出码 0，耗时 $([Math]::Round($elapsed / 1000.0, 1)) 秒）"
+                try {
+                    $hasIo = ($null -ne ('OcuInstallIo' -as [type]))
+                    if ($hasIo -and $uvWarmupIndexStatePath -and $uvWarmupMarkerPath) {
+                        [OcuInstallIo]::WriteText($uvWarmupIndexStatePath, ($currentIdxUrl + "`n"), $false)
+                        $markerBody = "open-computeruse --help`r`npreparedAtUtc=" + [DateTime]::UtcNow.ToString('O') + "`r`nindexUrl=" + $currentIdxUrl + "`r`n"
+                        [OcuInstallIo]::WriteText($uvWarmupMarkerPath, $markerBody, $false)
+                    }
+                } catch {
+                    Write-InstallLog ("提示: 记录本地 Agent 预热标记失败（不影响后续使用）: " + $_.Exception.Message)
+                }
+                break
+            }
+
+            Write-InstallLog "警告: 本地 Agent uv 缓存预热镜像源 $currentIdxUrl 退出码 $($proc.ExitCode)（已忽略，不影响安装）"
+            $nextIdx = $attemptIdx + 1
+            $remAfter = [int]($uvWarmupTimeoutMs - $elapsed)
+            $isRealProc = ($proc.GetType().FullName -eq 'System.Diagnostics.Process')
+            if ($null -eq $uvxSource -or $nextIdx -ge $candidates.Count -or $remAfter -lt 2000 -or -not $isRealProc) {
+                break
+            }
+
+            try { $proc.Dispose() } catch { }
+            $attemptIdx = $nextIdx
+            $uvWarmupAttemptIndex = $attemptIdx
+            $nextIndexUrl = $candidates[$attemptIdx]
+            Write-InstallLog "本地 Agent uv 缓存预热切换镜像源重试: $nextIndexUrl"
+            $oldIdx = $env:UV_DEFAULT_INDEX
+            $oldIdxUrl = $env:UV_INDEX_URL
+            $oldExcl = $env:UV_EXCLUDE
+            $oldOvr = $env:UV_OVERRIDE
+            $oldConc = $env:UV_CONCURRENT_DOWNLOADS
+            try {
+                $env:UV_DEFAULT_INDEX = $nextIndexUrl
+                $env:UV_INDEX_URL = $null
+                $env:UV_EXCLUDE = $null
+                if ($uvWarmupOverridesPath) { $env:UV_OVERRIDE = $uvWarmupOverridesPath }
+                $env:UV_CONCURRENT_DOWNLOADS = '50'
+                $proc = Start-Process -FilePath $uvxSource -ArgumentList @('--from', 'open-computeruse', 'open-computeruse', '--help') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru -ErrorAction Stop
+                $uvWarmupProcess = $proc
+            } finally {
+                $env:UV_DEFAULT_INDEX = $oldIdx
+                $env:UV_INDEX_URL = $oldIdxUrl
+                $env:UV_EXCLUDE = $oldExcl
+                $env:UV_OVERRIDE = $oldOvr
+                $env:UV_CONCURRENT_DOWNLOADS = $oldConc
+            }
+        }
+    } catch {
+        try { Write-InstallLog "警告: 本地 Agent uv 缓存预热结果记录失败（已忽略，不影响安装）: $($_.Exception.Message)" } catch { }
+        try { if (-not $uvWarmupProcess.HasExited) { $uvWarmupProcess.Kill() } } catch { }
+        try {
+            $taskkill = Join-Path $env:SystemRoot 'System32\taskkill.exe'
+            if (Test-Path -LiteralPath $taskkill -PathType Leaf -and $null -ne $uvWarmupProcess.Id) {
+                & $taskkill /PID $uvWarmupProcess.Id /T /F 2>&1 | Out-Null
+            }
+        } catch { }
+    } finally {
+        try { $uvWarmupProcess.Dispose() } catch { }
+    }
+}
+# OCU-UV-WARMUP-FINISH-END
+
 $exitCode = 0
 $oldEnvironment = $env:UV_PROJECT_ENVIRONMENT
 $oldBrowserPath = $env:PLAYWRIGHT_BROWSERS_PATH
@@ -149,7 +252,7 @@ try {
     [OcuInstallIo]::WriteText($markerPath, 'Environment setup in progress' + [Environment]::NewLine, $false)
     [OcuInstallIo]::WriteText($logPath, '', $false)
     $logReady = $true
-    Write-InstallLog "=== Open Computer Use 环境安装开始 ==="
+    Write-InstallLog "=== opencomputeruse 环境安装开始 ==="
     Write-InstallLog "目录: $PSScriptRoot"
     Write-InstallLog "PowerShell: $($PSVersionTable.PSVersion)"
 
@@ -185,6 +288,89 @@ try {
         throw "uv sync 执行失败（退出码 $syncCode）"
     }
 
+    # OCU-UV-WARMUP-START: run concurrently with the remaining installation steps.
+    # A missing/broken uvx or a network error is logged and deliberately ignored.
+    $uvWarmupTimeoutMs = 180000
+    $uvWarmupAttemptIndex = 0
+    $uvWarmupIndexCandidates = @('https://mirrors.ustc.edu.cn/pypi/simple', 'https://pypi.tuna.tsinghua.edu.cn/simple', 'https://pypi.org/simple')
+    $uvUserIndexPref = if ($env:UV_DEFAULT_INDEX) { $env:UV_DEFAULT_INDEX } elseif ($env:UV_INDEX_URL) { $env:UV_INDEX_URL } else { $null }
+    if ($uvUserIndexPref -and ($uvWarmupIndexCandidates -notcontains $uvUserIndexPref)) {
+        $uvWarmupIndexCandidates = @($uvUserIndexPref) + $uvWarmupIndexCandidates
+    }
+    $uvWarmupStateDir = if ($env:GEMINI_MCP_STATE_DIR) { $env:GEMINI_MCP_STATE_DIR } else { Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OpenComputerUse' }
+    $uvWarmupOverridesPath = Join-Path $uvWarmupStateDir 'local-agent-uv-overrides.txt'
+    $uvWarmupIndexStatePath = Join-Path $uvWarmupStateDir 'local-agent-uv-index.txt'
+    $uvWarmupMarkerPath = $null
+    try {
+        $uvxCmd = Get-Command uvx -ErrorAction Stop
+        $uvxSource = $uvxCmd.Source
+        if (-not [string]::IsNullOrWhiteSpace($uvxSource) -and (Test-Path -LiteralPath $uvxSource -PathType Leaf)) {
+            $uvWarmupCacheDir = $env:UV_CACHE_DIR
+            if (-not $uvWarmupCacheDir) {
+                $uvSiblingDir = Split-Path -Parent $uvxSource
+                $uvBinCandidate = Join-Path $uvSiblingDir 'uv.exe'
+                if (Test-Path -LiteralPath $uvBinCandidate -PathType Leaf) {
+                    $cacheOut = & $uvBinCandidate cache dir 2>$null
+                    if ($LASTEXITCODE -eq 0 -and $cacheOut) { $uvWarmupCacheDir = ([string]($cacheOut | Select-Object -First 1)).Trim() }
+                }
+            }
+            if (-not $uvWarmupCacheDir) { $uvWarmupCacheDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'uv\cache' }
+            $uvWarmupMarkerPath = Join-Path $uvWarmupCacheDir '.ocu-open-computeruse-warmup-v1'
+            try {
+                [OcuInstallIo]::ValidateDirectory($uvWarmupStateDir)
+                [OcuInstallIo]::WriteText($uvWarmupOverridesPath, ("opencv-python; python_version < `"0`"`n"), $false)
+            } catch {
+                Write-InstallLog ("提示: 本地 Agent uv 覆盖配置预写入跳过: " + $_.Exception.Message)
+            }
+
+            $uvWarmupSkipReady = $false
+            if ($null -ne $uvWarmupMarkerPath -and (Test-Path -LiteralPath $uvWarmupMarkerPath -PathType Leaf -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $uvWarmupIndexStatePath -PathType Leaf -ErrorAction SilentlyContinue)) {
+                try {
+                    $markerText = [IO.File]::ReadAllText($uvWarmupMarkerPath, [Text.Encoding]::UTF8)
+                    $mIdx = [regex]::Match($markerText, '(?m)^indexUrl=(.+)$')
+                    $recordedIdx = ([string](Get-Content -LiteralPath $uvWarmupIndexStatePath -Raw -Encoding UTF8 -ErrorAction Stop)).Trim()
+                    if ($mIdx.Success -and -not [string]::IsNullOrWhiteSpace($mIdx.Groups[1].Value) -and $recordedIdx) {
+                        $uvWarmupSkipReady = [string]::Equals($mIdx.Groups[1].Value.Trim(), $recordedIdx, [StringComparison]::OrdinalIgnoreCase)
+                    }
+                } catch { $uvWarmupSkipReady = $false }
+            }
+            if ($uvWarmupSkipReady) {
+                Write-InstallLog "本地 Agent uv 缓存已预热（缓存标记与索引记录一致），跳过重复预热"
+            } else {
+                if ($null -ne $uvWarmupMarkerPath -and (Test-Path -LiteralPath $uvWarmupMarkerPath -PathType Leaf -ErrorAction SilentlyContinue)) {
+                    Write-InstallLog "提示: 检测到旧版或不匹配的预热标记（缺少一致的 indexUrl 记录），重新执行预热以对齐缓存与索引"
+                }
+                $oldWarmupIdx = $env:UV_DEFAULT_INDEX
+                $oldWarmupIdxUrl = $env:UV_INDEX_URL
+                $oldWarmupExcl = $env:UV_EXCLUDE
+                $oldWarmupOvr = $env:UV_OVERRIDE
+                $oldWarmupConc = $env:UV_CONCURRENT_DOWNLOADS
+                try {
+                    $env:UV_DEFAULT_INDEX = $uvWarmupIndexCandidates[0]
+                    $env:UV_INDEX_URL = $null
+                    $env:UV_EXCLUDE = $null
+                    if ($uvWarmupOverridesPath) { $env:UV_OVERRIDE = $uvWarmupOverridesPath }
+                    $env:UV_CONCURRENT_DOWNLOADS = '50'
+                    $uvWarmupProcess = Start-Process -FilePath $uvxSource -ArgumentList @('--from', 'open-computeruse', 'open-computeruse', '--help') -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru -ErrorAction Stop
+                    $uvWarmupStopwatch = [Diagnostics.Stopwatch]::StartNew()
+                    Write-InstallLog "本地 Agent uv 缓存预热已在后台启动（PID: $($uvWarmupProcess.Id)，镜像源 $($uvWarmupIndexCandidates[0])，上限 180 秒）"
+                } finally {
+                    $env:UV_DEFAULT_INDEX = $oldWarmupIdx
+                    $env:UV_INDEX_URL = $oldWarmupIdxUrl
+                    $env:UV_EXCLUDE = $oldWarmupExcl
+                    $env:UV_OVERRIDE = $oldWarmupOvr
+                    $env:UV_CONCURRENT_DOWNLOADS = $oldWarmupConc
+                }
+            }
+        } else {
+            Write-InstallLog "警告: 未找到 uvx 绝对路径，跳过本地 Agent 缓存预热；不影响安装"
+        }
+    } catch {
+        $uvWarmupProcess = $null
+        Write-InstallLog "警告: 本地 Agent uv 缓存预热启动失败（已忽略，不影响安装）: $($_.Exception.Message)"
+    }
+    # OCU-UV-WARMUP-START-END
+
     # uv ran as a subprocess: inspect the browser destination and interpreter
     # again before any browser-cache creation or Python execution.
     [OcuInstallIo]::ValidateTree($browserPath)
@@ -212,9 +398,33 @@ try {
         throw "Playwright Chromium 安装失败（退出码 $pwCode）"
     }
 
+    $identityPath = Join-Path $stateDir 'ssh-v2\id_ed25519'
+    if (Test-Path -LiteralPath $identityPath -PathType Leaf) {
+        try {
+            [OcuInstallIo]::ValidateFile($identityPath)
+            $acl = Get-Acl -LiteralPath $identityPath
+            $acl.SetAccessRuleProtection($true, $false)
+            foreach ($rule in @($acl.Access)) { [void]$acl.RemoveAccessRuleSpecific($rule) }
+            $currentUserSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+            $systemSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-18')
+            $acl.SetAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+                $currentUserSid, [System.Security.AccessControl.FileSystemRights]::FullControl,
+                [System.Security.AccessControl.AccessControlType]::Allow)))
+            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+                $systemSid, [System.Security.AccessControl.FileSystemRights]::Read,
+                [System.Security.AccessControl.AccessControlType]::Allow)))
+            Set-Acl -LiteralPath $identityPath -AclObject $acl
+            Write-InstallLog "已收紧隧道身份文件 ACL（禁用继承，仅保留当前用户完全控制与 SYSTEM 读取）。"
+        } catch {
+            Write-InstallLog "警告：收紧隧道身份文件 ACL 失败：$($_.Exception.Message)"
+        }
+    }
+
     [OcuInstallIo]::ValidateTree($browserPath)
     [OcuInstallIo]::ValidateFile($markerPath)
     [OcuInstallIo]::DeleteFile($markerPath)
+    Complete-InstallUvWarmup
+    $uvWarmupHandled = $true
     Write-InstallLog "=== 环境安装完成 ==="
 } catch {
     if ($exitCode -eq 0) { $exitCode = 1 }
@@ -232,6 +442,8 @@ try {
         Write-Host 'Install log not written: destination preflight or initialization failed.' -ForegroundColor Yellow
     }
 } finally {
+    # Prewarm has its own timeout/catch and never changes the installer exit code.
+    if (-not $uvWarmupHandled) { Complete-InstallUvWarmup }
     $env:UV_PROJECT_ENVIRONMENT = $oldEnvironment
     $env:PLAYWRIGHT_BROWSERS_PATH = $oldBrowserPath
     if ($browserPin) { $browserPin.Dispose() }

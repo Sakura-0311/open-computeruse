@@ -15,6 +15,7 @@ from open_computeruse.state_migration import (
     CANONICAL_EXE_NAME,
     LEGACY_APP_DIR_NAME,
     LEGACY_EXE_NAME,
+    PREVIOUS_EXE_NAME,
     MIGRATION_MARKER,
     NEW_APP_DIR_NAME,
     resolve_and_migrate_state_dir,
@@ -165,6 +166,9 @@ assert coordination.__spec__.name == 'open_computeruse.coordination'
             old_exe = root / LEGACY_EXE_NAME
             old_exe.write_bytes(b"old")
             self.assertEqual(resolve_desktop_exe(root), old_exe.resolve())
+            previous_exe = root / PREVIOUS_EXE_NAME
+            previous_exe.write_bytes(b"previous")
+            self.assertEqual(resolve_desktop_exe(root), previous_exe.resolve())
             new_exe = root / CANONICAL_EXE_NAME
             new_exe.write_bytes(b"new")
             self.assertEqual(resolve_desktop_exe(root), new_exe.resolve())
@@ -180,6 +184,7 @@ assert coordination.__spec__.name == 'open_computeruse.coordination'
                 restart_args=[],
             )
             self.assertIn(CANONICAL_EXE_NAME, script)
+            self.assertIn(PREVIOUS_EXE_NAME, script)
             self.assertIn(LEGACY_EXE_NAME, script)
 
 

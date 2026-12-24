@@ -81,7 +81,7 @@ class EmergencyLaunchTests(unittest.TestCase):
         for locale in (ROOT/"desktop/locales").glob("*.json"):
             data=json.loads(locale.read_text(encoding="utf-8-sig"))
             for key in ("explain.safe_emergency_hotkey","sidekick.voice_hotkey_invalid","sidekick.voice_stop_enable"):
-                self.assertIn("Ctrl+Alt+F11",data[key],locale.name)
+                self.assertIn("Esc",data[key],locale.name)
             self.assertIn("Esc",data["explain.full_emergency_hotkey"],locale.name)
 
 

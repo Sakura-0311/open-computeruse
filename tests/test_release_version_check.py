@@ -86,6 +86,55 @@ class ReleaseVersionTest(unittest.TestCase):
                 check = gate.VersionCheck(ROOT, EXPECTED)
                 check.macos_zip(path)
                 self.assertEqual(not check.errors, should_pass)
+    def test_canonical_product_name_constant_and_source(self):
+        self.assertEqual(gate.PRODUCT_NAME, "opencomputeruse Console")
+        self.assertEqual(gate.VersionCheck(ROOT, EXPECTED).source(), [])
+
+    def test_assembly_product_and_installer_product_name_strict(self):
+        product_literal = 'AssemblyProduct("' + gate.PRODUCT_NAME + '")'
+        installer_literal = "$ver.ProductName -cne '" + gate.PRODUCT_NAME + "'"
+        for field, fragment, replacement in (
+            ("desktop/AssemblyInfo.cs", product_literal, 'AssemblyProduct("Open Computer Use Console")'),
+            (
+                "dsh_host/ocu-install.psm1",
+                installer_literal,
+                "($ver.ProductName -cne 'opencomputeruse Console' -or $ver.ProductName -cne 'Open Computer Use Console')",
+            ),
+            (
+                "dsh_host/ocu-install.psm1",
+                installer_literal,
+                "$ver.ProductName -cne 'Open Computer Use Console'",
+            ),
+        ):
+            with self.subTest(field=field, replacement=replacement):
+                check = gate.VersionCheck(ROOT, EXPECTED)
+                real = check.text
+                self.assertIn(fragment, real(field))
+                with patch.object(check, "text", side_effect=lambda query, field=field, replacement=replacement:
+                                  real(query).replace(fragment, replacement, 1)
+                                  if query == field else real(query)):
+                    self.assertTrue(check.source(), field)
+                    self.assertTrue(any("ProductName" in error or "AssemblyProduct" in error for error in check.errors))
+
+    def test_windows_exe_gate_rejects_legacy_or_empty_product_name(self):
+        import json
+        import sys
+        from types import SimpleNamespace
+        if sys.platform != "win32":
+            self.skipTest("--windows-exe gate requires Windows")
+        with tempfile.TemporaryDirectory() as directory:
+            dummy = Path(directory) / "opencomputeruse.exe"
+            dummy.write_bytes(b"MZ")
+            for product_name, expected_ok in (
+                (gate.PRODUCT_NAME, True),
+                ("Open Computer Use Console", False),
+                ("", False),
+            ):
+                check = gate.VersionCheck(ROOT, EXPECTED)
+                payload = json.dumps({"product": EXPECTED + ".0", "file": EXPECTED + ".0", "name": product_name})
+                with patch.object(gate.subprocess, "run", return_value=SimpleNamespace(stdout=payload)):
+                    check.windows_exe(dummy)
+                self.assertEqual(not check.errors, expected_ok, product_name)
 
 
 if __name__ == "__main__":

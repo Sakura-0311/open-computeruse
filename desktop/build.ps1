@@ -1,5 +1,5 @@
 param(
-    [string]$OutputPath = (Join-Path $PSScriptRoot '../Open Computer Use.exe')
+    [string]$OutputPath = (Join-Path $PSScriptRoot '../opencomputeruse.exe')
 )
 $ErrorActionPreference = 'Stop'
 $framework = Join-Path $env:SystemRoot 'Microsoft.NET/Framework64/v4.0.30319'

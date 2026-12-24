@@ -67,13 +67,13 @@ class ReleaseHardeningTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='ocu-release-') as temp:
             root=Path(temp); install=root/'app'; stage=root/'stage'; payload=stage/'payload'
             install.mkdir(); payload.mkdir(parents=True)
-            for name in ('Open Computer Use.exe','core.py','second.py'):
+            for name in ('opencomputeruse.exe','core.py','second.py'):
                 (install/name).write_text('old'); (payload/name).write_text('new')
             (payload/'new.txt').write_text('added')
             worker=root/'worker.ps1'; log=root/'update.log'
             worker.write_text(_build_worker_script(target_pid=2147483647, install_dir=install,
                 payload_dir=payload, staging_dir=stage, backup_dir=stage/'backup', log_path=log,
-                restart_exe=str(install/'Open Computer Use.exe'), restart_args=[]),encoding='utf-8-sig')
+                restart_exe=str(install/'opencomputeruse.exe'), restart_args=[]),encoding='utf-8-sig')
             host=root/'host.ps1'
             host.write_text('''$ErrorActionPreference='Stop'
 function Get-Process { param($Id,$ErrorAction); return $null }

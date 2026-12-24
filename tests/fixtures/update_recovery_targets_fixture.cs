@@ -33,13 +33,13 @@ internal static class RecoveryTargetFixture
         Directory.CreateDirectory(Path.GetDirectoryName(marker));
         Directory.CreateDirectory(desktop);
         var binary = new byte[] { 1, 2, 3 };
-        string canonical = "Open Computer Use.exe";
+        string canonical = "opencomputeruse.exe";
         string installed = Path.Combine(root, canonical);
         string hash = Hash(binary);
         string core = Row(canonical, hash, null);
         File.WriteAllBytes(installed, binary);
         Func<string> getDesktop = () => desktop;
-        foreach (string leaf in new[] { canonical, "Gemini MCP.exe" })
+        foreach (string leaf in new[] { canonical, "Open Computer Use.exe", "Gemini MCP.exe" })
         {
             string external = Path.Combine(desktop, leaf);
             string extra = Row(leaf, hash, external);

@@ -238,10 +238,10 @@ namespace OpenComputerUseDesktop
             return entry != null;
         }
 
-        private static string EditServer(LocalAgentDescriptor agent, string original, string command, string url, string token)
+        private static string EditServer(LocalAgentDescriptor agent, string original, string command, string url, string token, string[] stdioArgs = null)
         {
             bool remove = command == null && url == null;
-            var entry = remove ? null : Entry(agent.Kind, command, url, token);
+            var entry = remove ? null : Entry(agent.Kind, command, url, token, stdioArgs);
             if (agent.Kind == LocalAgentKind.Continue)
             {
                 ReadServer(agent, original);
@@ -253,7 +253,7 @@ namespace OpenComputerUseDesktop
             var root = ParseJsonObject(JsonSyntax(original));
             var path = ServerPath(agent, root, !remove);
             if (remove && ReadServer(agent, original) == null) return original;
-            ApplyCli(agent, path, command, url, entry);
+            ApplyCli(agent, path, command, url, entry, stdioArgs);
             return EditMember(original, path, 0, remove ? null : new JavaScriptSerializer().Serialize(entry));
         }
 

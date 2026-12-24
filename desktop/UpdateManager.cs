@@ -444,6 +444,7 @@ namespace OpenComputerUseDesktop
                     return false;
                 string leaf = Path.GetFileName(exe);
                 if (!String.Equals(leaf, AppPaths.CanonicalExeName, StringComparison.OrdinalIgnoreCase) &&
+                    !String.Equals(leaf, AppPaths.PreviousExeName, StringComparison.OrdinalIgnoreCase) &&
                     !String.Equals(leaf, AppPaths.LegacyExeName, StringComparison.OrdinalIgnoreCase))
                     return false;
                 string full = Path.GetFullPath(exe);

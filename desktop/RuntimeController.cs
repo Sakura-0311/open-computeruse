@@ -40,7 +40,7 @@ namespace OpenComputerUseDesktop
             "ssh-failed", "gateway-check", "already-running", "backend-timeout",
             "job-failed", "shutdown-timeout", "tunnel-blocked", "remote-port-busy",
             "reclaiming", "dns-failed", "connect-timeout", "tls-failed", "node-refused", "proxy-blocked",
-            "ssh-security", "remote-disabled", "fallback-trying", "fallback-disabled", "resume", "proxy-configured", "proxy-none",
+            "identity-acl-failed", "ssh-security", "remote-disabled", "fallback-trying", "fallback-disabled", "resume", "proxy-configured", "proxy-none",
             "fallback-not-installed", "fallback-not-logged-in", "fallback-busy", "fallback-unavailable", "fallback-failed"
         };
 
@@ -73,8 +73,10 @@ namespace OpenComputerUseDesktop
         private const int MaxWatchdogRestarts = 8;
         private readonly Random watchdogJitter = new Random();
         private static readonly TimeSpan WatchdogWindow = TimeSpan.FromMinutes(10);
+        private static readonly TimeSpan ControlConnectTimeout = TimeSpan.FromSeconds(10);
 
         private readonly Dispatcher dispatcher;
+        private readonly DispatcherTimer controlConnectTimer;
         private readonly List<DateTimeOffset> watchdogRestarts = new List<DateTimeOffset>();
         private Run current;
         private bool disposed;
@@ -87,6 +89,8 @@ namespace OpenComputerUseDesktop
             if (dispatcher == null)
                 throw new ArgumentNullException("dispatcher");
             this.dispatcher = dispatcher;
+            controlConnectTimer = new DispatcherTimer(ControlConnectTimeout, DispatcherPriority.Background, OnControlConnectTimeout, dispatcher);
+            controlConnectTimer.Stop();
             Root = FindRoot();
             Mode = CanStart ? LauncherMode.Idle : LauncherMode.Faulted;
             Reason = CanStart ? "" : MissingReason();
@@ -96,6 +100,7 @@ namespace OpenComputerUseDesktop
         public LauncherMode Mode { get; private set; }
         public bool LocalReady { get; private set; }
         public bool ObservingExternal { get; private set; }
+        public bool ControlConnectTimedOut { get; private set; }
         public ControlActivity Activity { get; private set; }
         public string ControlTarget { get; private set; }
         public string Reason { get; private set; }
@@ -214,6 +219,7 @@ namespace OpenComputerUseDesktop
                         if (desktopHash != null || !(desktop is string) ||
                             !row.TryGetValue("existed", out existed) || !(existed is bool) || !(bool)existed ||
                             pieces.Length != 1 || !(String.Equals(rel, AppPaths.CanonicalExeName, StringComparison.OrdinalIgnoreCase) ||
+                            String.Equals(rel, AppPaths.PreviousExeName, StringComparison.OrdinalIgnoreCase) ||
                             String.Equals(rel, AppPaths.LegacyExeName, StringComparison.OrdinalIgnoreCase)))
                             return false;
                         string folder = desktopDirectory();
@@ -620,6 +626,8 @@ namespace OpenComputerUseDesktop
                     break;
                 case "external":
                     ObservingExternal = true;
+                    ControlConnectTimedOut = false;
+                    controlConnectTimer.Stop();
                     SetState(LauncherMode.Connecting, true, "");
                     break;
                 case "local-ready":
@@ -687,6 +695,8 @@ namespace OpenComputerUseDesktop
                 current = null;
                 FallbackUrl = null;
                 ObservingExternal = false;
+                ControlConnectTimedOut = false;
+                controlConnectTimer.Stop();
                 Activity = ControlActivity.Unavailable;
                 ControlTarget = "";
                 if (!disposed)
@@ -835,13 +845,46 @@ namespace OpenComputerUseDesktop
             }
         }
 
+        private void OnControlConnectTimeout(object sender, EventArgs e)
+        {
+            controlConnectTimer.Stop();
+            if (disposed || !LocalReady || ObservingExternal || Mode == LauncherMode.Stopping || Activity != ControlActivity.Unavailable)
+                return;
+            if (!ControlConnectTimedOut)
+            {
+                ControlConnectTimedOut = true;
+                NotifyChanged();
+            }
+        }
+
+        private void SyncControlConnectTimer()
+        {
+            var waitingForControl = !disposed && LocalReady && !ObservingExternal &&
+                Mode != LauncherMode.Stopping && Activity == ControlActivity.Unavailable;
+            if (waitingForControl)
+            {
+                if (!ControlConnectTimedOut && !controlConnectTimer.IsEnabled)
+                    controlConnectTimer.Start();
+            }
+            else
+            {
+                if (controlConnectTimer.IsEnabled)
+                    controlConnectTimer.Stop();
+                ControlConnectTimedOut = false;
+            }
+        }
+
         private void SetState(LauncherMode mode, bool localReady, string reason)
         {
             if (Mode == mode && LocalReady == localReady && Reason == reason)
+            {
+                SyncControlConnectTimer();
                 return;
+            }
             Mode = mode;
             LocalReady = localReady;
             Reason = reason;
+            SyncControlConnectTimer();
             NotifyChanged();
         }
 
@@ -852,6 +895,7 @@ namespace OpenComputerUseDesktop
             Activity = activity;
             if (activity != ControlActivity.Active && activity != ControlActivity.Pausing)
                 ControlTarget = "";
+            SyncControlConnectTimer();
             NotifyChanged();
         }
 
@@ -1061,6 +1105,7 @@ namespace OpenComputerUseDesktop
             if (disposed)
                 return;
             disposed = true;
+            controlConnectTimer.Stop();
             restartPending = false;
             restartGeneration++;
             if (current != null && !current.StopRequested)

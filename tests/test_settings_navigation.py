@@ -6,7 +6,11 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1] / "desktop"
 NAME = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"
-ROUTES = ("Connection", "Sidekick", "Plugin", "Isolated", "Authorization", "Remote", "LocalAgent", "Advanced", "About")
+ROUTES = ("Connection", "Sidekick", "Plugin", "Isolated", "Authorization", "Remote", "LocalAgent", "Swarm", "Advanced", "About")
+# Primary destinations are first-level tabs; the settings dropdown keeps only secondary ones.
+MENU_ROUTES = ("Isolated", "Advanced", "About")
+TABS = ("NavConsoleTab", "NavSidekickTab", "NavLocalAgentTab", "NavSwarmTab", "NavPluginTab",
+        "NavAuthorizationTab", "NavRemoteTab")
 
 class SettingsNavigationTests(unittest.TestCase):
     def setUp(self):
@@ -19,11 +23,28 @@ class SettingsNavigationTests(unittest.TestCase):
     def test_menu_order_before_language_and_all_routes(self):
         parent = next(node for node in self.tree.iter() if self.named["LanguageSelector"] in list(node))
         self.assertLess(list(parent).index(self.named["SettingsMenu"]), list(parent).index(self.named["LanguageSelector"]))
-        self.assertEqual([node.attrib[NAME] for node in self.named["SettingsMenuRoot"]], ["Menu" + r for r in ROUTES])
+        self.assertEqual([node.attrib[NAME] for node in self.named["SettingsMenuRoot"]], ["Menu" + r for r in MENU_ROUTES])
         self.assertEqual(len(self.named), sum(NAME in node.attrib for node in self.tree.iter()))
         for r in ROUTES:
             self.assertIn("Legacy" + r, self.named)
             self.assertIn("SidekickPageHost" if r == "Sidekick" else "Settings" + r + "Page", self.named)
+
+    def test_primary_navigation_is_one_level(self):
+        for tab in TABS:
+            self.assertIn(tab, self.named)
+            self.assertIn(tab + "Label", self.named)
+        # Only the three secondary destinations stay in the dropdown.
+        for r in ROUTES:
+            if r in MENU_ROUTES:
+                self.assertIn("Menu" + r, self.named)
+            else:
+                self.assertNotIn("Menu" + r, self.named)
+        self.assertIn("NavScroll", self.named)
+        self.assertEqual(self.named["NavScroll"].attrib["HorizontalScrollBarVisibility"], "Auto")
+        nav = (ROOT / "SettingsNavigation.cs").read_text(encoding="utf-8")
+        self.assertIn("private static readonly string[] TabRoutes", nav)
+        self.assertIn("private bool TryNavigateTabShortcut(KeyEventArgs e)", nav)
+        self.assertIn("window.TryFindResource(\"DsTabActive\")", nav)
 
     def test_original_controls_partition_and_main(self):
         groups = {
@@ -33,7 +54,9 @@ class SettingsNavigationTests(unittest.TestCase):
             "SettingsAuthorizationPage": {"AuthorizationButton", "ScopeCard", "FullAccessTokensCard", "PersistFullTokensToggle", "LocalTokenRotateButton", "TunnelTokenRevokeButton"},
             "SettingsRemotePage": {"PublicEntryModeRow", "CustomDomainPanel", "RemoteAccessSwitchToggle", "RemoteAccessHoursCombo", "TailscaleExtensionCard", "TunnelAutoFallbackToggle", "TunnelLogButton"},
             "SettingsLocalAgentPage": {"LocalAgentCard", "LocalAgentRows", "TextBarButton"},
-            "SettingsAdvancedPage": {"ControlButton", "ControlStatus", "CoordinationCard", "AdvancedCard", "AuthorizationProgressCard", "RequestCard"},
+            "SettingsSwarmPage": {"CoordinationCard", "SwarmStateBadge", "SwarmStateDot", "SwarmAgentRows",
+                                 "SwarmEmptyState", "SwarmEmptyTitle", "SwarmEmptyHint", "PauseResumeSwarmButton"},
+            "SettingsAdvancedPage": {"ControlButton", "ControlStatus", "AdvancedCard", "AuthorizationProgressCard", "RequestCard"},
             "SettingsAboutPage": {"UpdateButton", "AboutVersionText"},
         }
         main = self.names("ConsolePage")
@@ -109,6 +132,10 @@ class SettingsNavigationTests(unittest.TestCase):
 
     def test_all_nine_locales(self):
         expected = {"navigation." + r for r in ROUTES + ("settings", "legacy", "legacy_install", "legacy_pause", "legacy_authorization", "legacy_update")}
+        expected |= {"navigation.tab_console", "navigation.tab_sidekick", "navigation.tab_local_agent",
+                     "navigation.tab_swarm", "navigation.tab_plugin", "navigation.tab_authorization",
+                     "navigation.tab_remote", "navigation.shortcut_hint", "navigation.tab_active"}
+        expected |= {"swarm.empty_title", "swarm.empty_hint"}
         locales=list((ROOT / "locales").glob("*.json"))
         self.assertEqual(len(locales), 9)
         for locale in locales:

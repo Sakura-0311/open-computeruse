@@ -278,12 +278,12 @@ namespace OpenComputerUseDesktop
                 CancelAcpDiscovery(); acpActionBusy = true; UpdateAcpDiscoveryControls();
                 var operation = modelProbe.Begin();
                 if (operation == null) { acpActionBusy = false; UpdateAcpDiscoveryControls(); return; }
-                test.IsEnabled = save.IsEnabled = remove.IsEnabled = false; result.Text = I18n.T("sidekick.planner_testing");
+                test.IsEnabled = save.IsEnabled = remove.IsEnabled = false; result.Text = candidate.IsNativeCodex ? T("codex_testing") : I18n.T("sidekick.planner_testing");
                 try
                 {
                     var check = await TextPlanner.TestConnection(candidate, operation.Token);
                     if (modelProbe.CanPublish(operation))
-                        result.Text = I18n.T(check.MessageKey ?? "model_connection.connection_failed");
+                        result.Text = I18n.T(check.MessageKey ?? "model_connection.connection_failed") + (candidate.IsNativeCodex && !String.IsNullOrEmpty(check.Message) ? ": " + check.Message : "");
                 }
                 catch { if (modelProbe.CanPublish(operation)) result.Text = T("connection_failed"); }
                 finally

@@ -1029,6 +1029,84 @@ class WindowsObserver:
             raise WindowsObservationError("window_changed", "The target window changed while it was inspected.")
         return result
 
+    def read_window_text(self, hwnd: int, max_items: int = 120, max_chars: int = 6000) -> list[str]:
+        # Read-only supplemental text for Q&A; never adds clickable refs or reads passwords.
+        out: list[str] = []
+        try:
+            window = self._target(hwnd)
+        except Exception:
+            return out
+        try:
+            with _automation() as automation:
+                from comtypes.gen import UIAutomationClient as uia
+                root = automation.ElementFromHandle(hwnd)
+                if not root or root.CurrentProcessId != window["pid"]:
+                    return out
+                pw_vis = automation.CreateAndCondition(
+                    automation.CreatePropertyCondition(uia.UIA_IsPasswordPropertyId, True),
+                    automation.CreatePropertyCondition(uia.UIA_IsOffscreenPropertyId, False))
+                if root.FindFirst(uia.TreeScope_Subtree, pw_vis):
+                    return out
+                vis_cond = automation.CreatePropertyCondition(uia.UIA_IsOffscreenPropertyId, False)
+                cr = automation.CreateCacheRequest()
+                for prop in (uia.UIA_NamePropertyId, uia.UIA_ControlTypePropertyId, uia.UIA_ProcessIdPropertyId, uia.UIA_IsPasswordPropertyId):
+                    cr.AddProperty(prop)
+                cr.TreeScope = uia.TreeScope_Subtree
+                els = root.FindAllBuildCache(uia.TreeScope_Subtree, vis_cond, cr)
+                allowed_types = {uia.UIA_TextControlTypeId, uia.UIA_ListItemControlTypeId, uia.UIA_HyperlinkControlTypeId}
+                seen = set()
+                used_chars = 0
+                for i in range(min(els.Length, 2000)):
+                    if len(out) >= max_items or used_chars >= max_chars:
+                        break
+                    el = els.GetElement(i)
+                    try:
+                        if el.GetCachedPropertyValue(uia.UIA_ProcessIdPropertyId) != window["pid"]:
+                            continue
+                        if el.GetCachedPropertyValue(uia.UIA_IsPasswordPropertyId):
+                            return []
+                        ct = el.GetCachedPropertyValue(uia.UIA_ControlTypePropertyId)
+                        nm = el.GetCachedPropertyValue(uia.UIA_NamePropertyId)
+                    except Exception:
+                        continue
+                    if ct in allowed_types and isinstance(nm, str) and nm.strip():
+                        clean = nm.strip()[:200]
+                        if clean not in seen:
+                            seen.add(clean)
+                            out.append(clean)
+                            used_chars += len(clean) + 1
+                # Bounded visible document text via TextPattern for editors (e.g. Notepad).
+                doc_text = None
+                doc_cond = automation.CreatePropertyCondition(uia.UIA_ControlTypePropertyId, uia.UIA_DocumentControlTypeId)
+                visible_doc_cond = automation.CreateAndCondition(doc_cond, vis_cond)
+                provider = root.FindFirst(uia.TreeScope_Subtree, visible_doc_cond)
+                if not provider:
+                    try:
+                        focused = automation.GetFocusedElement()
+                        if focused and focused.CurrentProcessId == window["pid"] and not focused.CurrentIsPassword and not focused.CurrentIsOffscreen:
+                            provider = focused
+                    except Exception:
+                        provider = None
+                if provider and not provider.CurrentIsPassword and not provider.CurrentIsOffscreen:
+                    try:
+                        doc_text, _ = _provider_text(automation, root, provider, window)
+                    except Exception:
+                        doc_text = None
+                if isinstance(doc_text, str) and doc_text.strip():
+                    head = doc_text.strip().replace("\x00", "")[:3000]
+                    out.insert(0, head)
+                # Final total cap
+                final_out = []
+                budget = max_chars
+                for item in out:
+                    if budget <= 0:
+                        break
+                    piece = item[:budget]
+                    final_out.append(piece)
+                    budget -= len(piece) + 1
+                return final_out
+        except Exception:
+            return out[:max_items]
     def _inspect_state_ui(
         self, automation, window: dict, max_nodes: int, max_depth: int, *, include_offscreen: bool = False,
         include_document_text: bool = True,

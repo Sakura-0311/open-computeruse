@@ -4,7 +4,7 @@
 
 Python now uses `open_computeruse`. The old import `gemini_computer_use` forwards to it for one release and issues a deprecation warning.
 
-**Let Gemini operate your Windows desktop — file navigation, app control, UI interaction and QA testing, through one MCP endpoint.**
+**Open Computer Use（伴行）lets you operate your Windows desktop alongside your AI agent — file navigation, app control, UI interaction and QA testing, through one MCP endpoint with explicit user approval.**
 
 **Windows is the primary platform; macOS is Beta.**
 
@@ -43,7 +43,7 @@ Windows v3.8.0 reorganizes Sidekick into a compact capsule visible in ordinary i
 
 The console now defaults plugin and plugin Full Access off. Environment setup prepares Native Host and launches the bundled offline installation guide when installation is needed. Stable Windows Chrome/Edge do not accept their internal extensions manager as a normal launch argument, so copy the shown address into the browser address bar, load the unpacked extension and refresh the console. User confirmation and separate per-site grants are required. The optional [experimental EgoLite probe](docs/egolite-optional-v3.7.1.md) is off by default; the fixed synthetic test-page read and cleanup were live-verified on Windows, not general browser operations.
 
-Each release ships 9 separate Windows x64 language packages, each containing a localized `README.md` / `QuickStart.txt` and `package-locale.json`. `Open Computer Use.exe` can switch between the 9 languages at runtime at any time (saved in `%LOCALAPPDATA%\OpenComputerUse\ui-preferences.json`); hot updates automatically match the package for the current language (falling back to `en-US`) and verify integrity against `SHA256SUMS.txt`.
+Each release ships 9 separate Windows x64 language packages, each containing a localized `README.md` / `QuickStart.txt` and `package-locale.json`. `opencomputeruse.exe` can switch between the 9 languages at runtime at any time (saved in `%LOCALAPPDATA%\OpenComputerUse\ui-preferences.json`); hot updates automatically match the package for the current language (falling back to `en-US`) and verify integrity against `SHA256SUMS.txt`.
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
@@ -93,10 +93,10 @@ Register the command above as a stdio server in the client's MCP configuration. 
 
 ### Routes B / C: release package install (follow the order strictly)
 
-1. **Extract to a fixed folder.** Download the Windows ZIP for the right language from this repo's Releases and extract it fully into a directory you will keep long-term (e.g. `D:\OpenComputerUse`). Never run it from inside the archive, and never copy `Open Computer Use.exe` out on its own — the console locates the project via `start-public.py` and `src\` in the same directory, so a lone copy will always report "local V2 environment not found".
+1. **Extract to a fixed folder.** Download the Windows ZIP for the right language from this repo's Releases and extract it fully into a directory you will keep long-term (e.g. `D:\OpenComputerUse`). Never run it from inside the archive, and never copy `opencomputeruse.exe` out on its own — the console locates the project via `start-public.py` and `src\` in the same directory, so a lone copy will always report "local V2 environment not found".
 2. **Install uv first** (a hard prerequisite of `install.ps1`; without it the first step fails): `winget install astral-sh.uv`, then **open a new terminal** before continuing. Verify: `uv --version` prints a version.
 3. **Run the install script**: in the extracted directory, run `powershell -ExecutionPolicy Bypass -File .\install.ps1`. It uses uv to create `.venv` (Python 3.13) and downloads the isolated browser; this takes a few minutes, longer on a poor network — do not kill it midway. Verify: `.venv\Scripts\python.exe` exists.
-4. **Start the console**: double-click `Open Computer Use.exe` in the same directory (do not rename it; the updater locates it by this filename). For the local HTTP route you can also run `start.cmd` directly.
+4. **Start the console**: double-click `opencomputeruse.exe` in the same directory (do not rename it; the updater locates it by this filename). For the local HTTP route you can also run `start.cmd` directly.
 5. **(Route B only) Set up the public entry point**, pick one:
    - **No-domain mode**: install Tailscale and sign in, then enable no-domain (Funnel) mode in the console settings; the console will show a public URL. This is the best route for most users.
    - **Your own VPS reverse proxy**: deploy per the "Public reverse proxy configuration" section below; requires the user's own domain and server.
@@ -165,7 +165,7 @@ Regular MCP and the Gemini connector each use independent HTTP session pools. Bo
 
 ## Windows desktop app
 
-Double-click `Open Computer Use.exe` on the Windows desktop and click "Start MCP" to start the local service and the standalone public tunnel. Once the public MCP probe passes it shows "Connected". "Stop MCP" or closing the window shuts down the service and tunnel started by this app.
+Double-click `opencomputeruse.exe` on the Windows desktop and click "Start MCP" to start the local service and the standalone public tunnel. Once the public MCP probe passes it shows "Connected". "Stop MCP" or closing the window shuts down the service and tunnel started by this app.
 
 "Pause control" keeps the MCP connection but refuses new control operations. Operations already dispatched to Windows or the browser may complete; the UI shows "Paused" after the current call exits. Only a local click on "Resume control" resumes, and the window must be re-observed afterwards. The `Ctrl+Alt+F11` emergency stop terminates the control subprocess's Windows Job Object and blocks new control calls. Status queries remain available; resuming control requires restarting V2 locally.
 

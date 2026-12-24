@@ -94,7 +94,7 @@ def _verified_handoff(path: Path) -> bool:
         if not isinstance(rows, list) or not rows:
             return False
         install = path.parent.parent.parent
-        canonical = _target_identity(install / "Open Computer Use.exe")
+        canonical = _target_identity(install / "opencomputeruse.exe")
         targets: dict[str, tuple[Path, str]] = {}
         desktop_digest = None
         for row in rows:
@@ -114,7 +114,7 @@ def _verified_handoff(path: Path) -> bool:
                 desktop = _desktop_directory()
                 recorded = row["desktopEntry"]
                 if (desktop_digest is not None or desktop is None or row.get("existed") is not True
-                        or len(pieces) != 1 or relative.casefold() not in {"open computer use.exe", "gemini mcp.exe"}
+                        or len(pieces) != 1 or relative.casefold() not in {"opencomputeruse.exe", "open computer use.exe", "gemini mcp.exe"}
                         or not isinstance(recorded, str)):
                     return False
                 target = desktop / relative

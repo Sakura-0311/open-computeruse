@@ -1,40 +1,52 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="Open Computer Use · 连接控制台" Width="1020" Height="820" MinWidth="580" MinHeight="580"
+        Title="opencomputeruse · 连接控制台" Width="1080" Height="860" MinWidth="580" MinHeight="580"
         WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize"
-        Background="#F4F2EA" Foreground="#182A23"
+        Background="#F1F1F3" Foreground="#18181B"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"
         SnapsToDevicePixels="True" UseLayoutRounding="True">
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="62" GlassFrameThickness="0" ResizeBorderThickness="7"
+        <shell:WindowChrome CaptionHeight="48" GlassFrameThickness="0" ResizeBorderThickness="7"
                             CornerRadius="0" UseAeroCaptionButtons="False"/>
     </shell:WindowChrome.WindowChrome>
     <Window.Resources>
-        <!-- Unified palette & semantic status colors -->
-        <SolidColorBrush x:Key="Ink" Color="#182A23"/>
-        <SolidColorBrush x:Key="Muted" Color="#44574E"/>
-        <SolidColorBrush x:Key="Faint" Color="#5F7067"/>
-        <SolidColorBrush x:Key="Paper" Color="#FCFCF7"/>
-        <SolidColorBrush x:Key="Surface" Color="#F7F8F1"/>
-        <SolidColorBrush x:Key="Inset" Color="#F2F4EB"/>
-        <SolidColorBrush x:Key="Line" Color="#D8DDD0"/>
-        <SolidColorBrush x:Key="LineStrong" Color="#C3CBB9"/>
-        <SolidColorBrush x:Key="Accent" Color="#E0F2A3"/>
-        <SolidColorBrush x:Key="AccentInk" Color="#182C22"/>
-        <SolidColorBrush x:Key="FocusRingBrush" Color="#35684F"/>
-        <SolidColorBrush x:Key="DeepTeal" Color="#173D33"/>
-
+        <!-- Design tokens. Neutral canvas + a single brand accent; colour only encodes status. -->
+        <SolidColorBrush x:Key="Ink" Color="#18181B"/>
+        <SolidColorBrush x:Key="Muted" Color="#52525B"/>
+        <SolidColorBrush x:Key="Faint" Color="#71717A"/>
+        <SolidColorBrush x:Key="Canvas" Color="#F1F1F3"/>
+        <SolidColorBrush x:Key="Paper" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="Surface" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="Inset" Color="#F4F4F5"/>
+        <SolidColorBrush x:Key="Hover" Color="#E9E9ED"/>
+        <SolidColorBrush x:Key="Pressed" Color="#DCDCE2"/>
+        <SolidColorBrush x:Key="Line" Color="#E4E4E7"/>
+        <SolidColorBrush x:Key="LineStrong" Color="#D4D4D8"/>
+        <!-- Single brand accent. -->
+        <SolidColorBrush x:Key="Accent" Color="#1F6E47"/>
+        <SolidColorBrush x:Key="AccentInk" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="AccentSoft" Color="#EAF3EE"/>
+        <SolidColorBrush x:Key="FocusRingBrush" Color="#1F6E47"/>
+        <SolidColorBrush x:Key="DeepTeal" Color="#18181B"/>
+        <!-- Status colours: dots and text only, never filled badges. -->
         <SolidColorBrush x:Key="StatusOk" Color="#1F6E47"/>
         <SolidColorBrush x:Key="StatusProgress" Color="#1E5EA8"/>
         <SolidColorBrush x:Key="StatusWarn" Color="#B26212"/>
         <SolidColorBrush x:Key="StatusError" Color="#B33232"/>
+        <SolidColorBrush x:Key="WarnSoft" Color="#FEF7EC"/>
+        <SolidColorBrush x:Key="WarnLine" Color="#E8C79A"/>
+        <SolidColorBrush x:Key="WarnInk" Color="#8A4A12"/>
+        <SolidColorBrush x:Key="IconInk" Color="#52525B"/>
+
+        <FontFamily x:Key="MonoFamily">Cascadia Mono, Consolas, Courier New</FontFamily>
 
         <Style TargetType="TextBlock">
             <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
             <Setter Property="TextOptions.TextRenderingMode" Value="ClearType"/>
         </Style>
 
+        <!-- Button family. Radius 6, 13px label, 1px hairline, no shadow. -->
         <Style x:Key="PlainButton" TargetType="Button">
             <Setter Property="Foreground" Value="{StaticResource Ink}"/>
             <Setter Property="Background" Value="Transparent"/>
@@ -42,7 +54,7 @@
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FontSize" Value="13"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontWeight" Value="Normal"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -50,27 +62,27 @@
                         <Grid>
                             <Border x:Name="Surface" Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="10"/>
-                            <Border x:Name="StateTint" Background="#001A382A" CornerRadius="10" IsHitTestVisible="False"/>
+                                    CornerRadius="6"/>
+                            <Border x:Name="StateTint" Background="#00000000" CornerRadius="6" IsHitTestVisible="False"/>
                             <ContentPresenter x:Name="Face" RecognizesAccessKey="True"
                                               HorizontalAlignment="Center" VerticalAlignment="Center"
                                               Margin="{TemplateBinding Padding}"/>
-                            <Border x:Name="FocusRing" BorderThickness="2" CornerRadius="10"
+                            <Border x:Name="FocusRing" BorderThickness="1" CornerRadius="6"
                                     BorderBrush="{DynamicResource FocusRingBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="StateTint" Property="Background" Value="#141A382A"/>
+                                <Setter TargetName="StateTint" Property="Background" Value="#0A18181B"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="StateTint" Property="Background" Value="#261A382A"/>
+                                <Setter TargetName="StateTint" Property="Background" Value="#1418181B"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Face" Property="Opacity" Value="0.5"/>
-                                <Setter TargetName="Surface" Property="Opacity" Value="0.62"/>
+                                <Setter TargetName="Face" Property="Opacity" Value="0.45"/>
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.6"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -78,53 +90,151 @@
             </Setter>
         </Style>
         <Style x:Key="ChromeButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
-            <Setter Property="Width" Value="38"/>
-            <Setter Property="Height" Value="34"/>
+            <Setter Property="Width" Value="34"/>
+            <Setter Property="Height" Value="32"/>
             <Setter Property="Cursor" Value="Arrow"/>
             <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
         </Style>
         <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
             <Setter Property="Background" Value="{StaticResource Accent}"/>
             <Setter Property="Foreground" Value="{StaticResource AccentInk}"/>
-            <Setter Property="MinHeight" Value="42"/>
-            <Setter Property="MinWidth" Value="148"/>
-            <Setter Property="Padding" Value="18,8,18,8"/>
-            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="MinWidth" Value="96"/>
+            <Setter Property="Padding" Value="14,6,14,6"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
         </Style>
         <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
-            <Setter Property="Background" Value="#EAEFE2"/>
-            <Setter Property="BorderBrush" Value="#D6DDD0"/>
-            <Setter Property="MinHeight" Value="40"/>
-            <Setter Property="MinWidth" Value="88"/>
-            <Setter Property="Padding" Value="14,6,14,6"/>
-            <Setter Property="FontSize" Value="12.5"/>
-        </Style>
-        <Style x:Key="SmallActionButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
-            <Setter Property="Background" Value="#EAEFE2"/>
-            <Setter Property="BorderBrush" Value="#D6DDD0"/>
-            <Setter Property="MinHeight" Value="40"/>
-            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Background" Value="{StaticResource Paper}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrong}"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="MinWidth" Value="72"/>
             <Setter Property="Padding" Value="12,5,12,5"/>
-            <Setter Property="FontSize" Value="12"/>
-        </Style>
-        <Style x:Key="GhostOnDark" TargetType="Button" BasedOn="{StaticResource PlainButton}">
-            <Setter Property="Background" Value="#00000000"/>
-            <Setter Property="BorderBrush" Value="#4F7C66"/>
-            <Setter Property="Foreground" Value="#E8F2E6"/>
-            <Setter Property="MinHeight" Value="42"/>
-            <Setter Property="MinWidth" Value="108"/>
-            <Setter Property="Padding" Value="16,8,16,8"/>
             <Setter Property="FontSize" Value="13"/>
         </Style>
+        <Style x:Key="SmallActionButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
+            <Setter Property="Background" Value="{StaticResource Paper}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrong}"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Padding" Value="10,4,10,4"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <Style x:Key="GhostOnDark" TargetType="Button" BasedOn="{StaticResource PlainButton}">
+            <Setter Property="Background" Value="{StaticResource Paper}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrong}"/>
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="MinWidth" Value="96"/>
+            <Setter Property="Padding" Value="14,6,14,6"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <!-- Destructive variant: same geometry, status colour on the label only. -->
+        <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
+            <Setter Property="Background" Value="{StaticResource Paper}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrong}"/>
+            <Setter Property="Foreground" Value="{StaticResource StatusError}"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Padding" Value="10,4,10,4"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+
+        <!-- Primary navigation tab. Active state = accent-soft fill + 2px accent underline. -->
+        <Style x:Key="DsTab" TargetType="Button" BasedOn="{StaticResource PlainButton}">
+            <Setter Property="MinHeight" Value="36"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Padding" Value="12,4,12,4"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Normal"/>
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="DsTabFill" Background="{TemplateBinding Background}" CornerRadius="6"/>
+                            <Border x:Name="DsTabUnderline" Height="2" VerticalAlignment="Bottom" Margin="8,0,8,0"
+                                    Background="{StaticResource Accent}" CornerRadius="1" Opacity="0"/>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              Margin="{TemplateBinding Padding}"/>
+                            <Border x:Name="DsTabFocusRing" BorderThickness="1" CornerRadius="6"
+                                    BorderBrush="{DynamicResource FocusRingBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="DsTabFill" Property="Background" Value="{StaticResource Hover}"/>
+                                <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="DsTabFocusRing" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DsTabActive" TargetType="Button" BasedOn="{StaticResource DsTab}">
+            <Setter Property="Background" Value="{StaticResource AccentSoft}"/>
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Border x:Name="DsTabActiveFill" Background="{TemplateBinding Background}" CornerRadius="6"/>
+                            <Border x:Name="DsTabActiveUnderline" Height="2" VerticalAlignment="Bottom" Margin="8,0,8,0"
+                                    Background="{StaticResource Accent}" CornerRadius="1"/>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              Margin="{TemplateBinding Padding}"/>
+                            <Border x:Name="DsTabActiveFocusRing" BorderThickness="1" CornerRadius="6"
+                                    BorderBrush="{DynamicResource FocusRingBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="DsTabActiveFocusRing" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Dropdown menu surfaces -->
+        <Style x:Key="DsMenuTop" TargetType="MenuItem">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        </Style>
+        <Style x:Key="DsMenuItem" TargetType="MenuItem">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="MinWidth" Value="168"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        </Style>
+
         <Style x:Key="CompactLanguageCombo" TargetType="ComboBox">
             <Setter Property="Foreground" Value="{StaticResource Ink}"/>
-            <Setter Property="Background" Value="#EAEFE2"/>
-            <Setter Property="BorderBrush" Value="#D6DDD0"/>
+            <Setter Property="Background" Value="{StaticResource Paper}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrong}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Height" Value="34"/>
-            <Setter Property="MinWidth" Value="108"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="MinWidth" Value="104"/>
+            <Setter Property="FontSize" Value="13"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="SnapsToDevicePixels" Value="True"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
@@ -133,21 +243,21 @@
                 <Setter.Value>
                     <Style TargetType="ComboBoxItem">
                         <Setter Property="Padding" Value="10,6,14,6"/>
-                        <Setter Property="FontSize" Value="12"/>
+                        <Setter Property="FontSize" Value="13"/>
                         <Setter Property="Foreground" Value="{StaticResource Ink}"/>
                         <Setter Property="Cursor" Value="Hand"/>
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="ComboBoxItem">
-                                    <Border x:Name="ItemBorder" Background="Transparent" CornerRadius="7" Padding="{TemplateBinding Padding}" Margin="2,1,2,1">
+                                    <Border x:Name="ItemBorder" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}" Margin="2,1,2,1">
                                         <ContentPresenter VerticalAlignment="Center"/>
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="ItemBorder" Property="Background" Value="#EAEFE2"/>
+                                            <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource Hover}"/>
                                         </Trigger>
                                         <Trigger Property="IsSelected" Value="True">
-                                            <Setter TargetName="ItemBorder" Property="Background" Value="#E0F2A3"/>
+                                            <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource AccentSoft}"/>
                                             <Setter Property="FontWeight" Value="SemiBold"/>
                                         </Trigger>
                                     </ControlTemplate.Triggers>
@@ -167,20 +277,20 @@
                                         <Border x:Name="Border" Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}"
                                                 BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}"
                                                 BorderThickness="{Binding BorderThickness, RelativeSource={RelativeSource AncestorType=ComboBox}}"
-                                                CornerRadius="10" Padding="10,0,9,0">
+                                                CornerRadius="6" Padding="10,0,9,0">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <Path Grid.Column="1" Data="M 1,1 L 4.5,4.5 L 8,1" Stroke="#365747" StrokeThickness="1.3"
+                                                <Path Grid.Column="1" Data="M 1,1 L 4.5,4.5 L 8,1" Stroke="{StaticResource IconInk}" StrokeThickness="1.2"
                                                       StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                                       Width="9" Height="5" Stretch="Uniform" VerticalAlignment="Center"/>
                                             </Grid>
                                         </Border>
                                         <ControlTemplate.Triggers>
                                             <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="Border" Property="BorderBrush" Value="#B9C3B4"/>
+                                                <Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource Muted}"/>
                                             </Trigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
@@ -192,11 +302,11 @@
                                               ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
                                               ContentStringFormat="{Binding SelectionBoxItemStringFormat, RelativeSource={RelativeSource TemplatedParent}}"
                                               Margin="10,0,26,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-                            <Border x:Name="ComboFocusRing" CornerRadius="10" BorderThickness="2" BorderBrush="{DynamicResource FocusRingBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
-                            <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
+                            <Border x:Name="ComboFocusRing" CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource FocusRingBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
+                            <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="None">
                                 <Border Margin="0,4,0,0" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="320"
                                         Background="{StaticResource Paper}" BorderBrush="{StaticResource LineStrong}"
-                                        BorderThickness="1" CornerRadius="10" Padding="3">
+                                        BorderThickness="1" CornerRadius="8" Padding="3">
                                     <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
                                         <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
                                     </ScrollViewer>
@@ -209,23 +319,23 @@
             </Setter>
         </Style>
 
-        <!-- Permission scope pill -->
+        <!-- Permission scope chip: 1px hairline, accent only when checked. -->
         <Style x:Key="ScopeChip" TargetType="ToggleButton">
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontSize" Value="13"/>
             <Setter Property="Foreground" Value="{StaticResource Muted}"/>
             <Setter Property="Margin" Value="0,0,8,8"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="Pill" CornerRadius="16" Padding="11,5,13,5" MinHeight="32"
-                                Background="#F2F4EB" BorderBrush="#DCE1D3" BorderThickness="1">
+                        <Border x:Name="Pill" CornerRadius="6" Padding="10,5,12,5" MinHeight="32"
+                                Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}" BorderThickness="1">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border x:Name="Mark" Width="14" Height="14" CornerRadius="7" Margin="0,0,8,0"
-                                        BorderBrush="#B9C3B4" BorderThickness="1" Background="Transparent">
-                                    <Path x:Name="Tick" Data="M 1,6 L 4.5,9.5 L 11,2.5" Stroke="#182C22"
-                                          StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                <Border x:Name="Mark" Width="14" Height="14" CornerRadius="6" Margin="0,0,8,0"
+                                        BorderBrush="{StaticResource LineStrong}" BorderThickness="1" Background="Transparent">
+                                    <Path x:Name="Tick" Data="M 1,6 L 4.5,9.5 L 11,2.5" Stroke="{StaticResource AccentInk}"
+                                          StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                           StrokeLineJoin="Round" Width="9" Height="9" Stretch="Uniform"
                                           HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0"/>
                                 </Border>
@@ -234,23 +344,22 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Pill" Property="BorderBrush" Value="#C6CFBE"/>
+                                <Setter TargetName="Pill" Property="BorderBrush" Value="{StaticResource LineStrong}"/>
+                                <Setter TargetName="Pill" Property="Background" Value="{StaticResource Hover}"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Pill" Property="Background" Value="#E7F1C4"/>
-                                <Setter TargetName="Pill" Property="BorderBrush" Value="#C9DB95"/>
-                                <Setter TargetName="Mark" Property="Background" Value="#D4EA8C"/>
-                                <Setter TargetName="Mark" Property="BorderBrush" Value="#B6CF6C"/>
+                                <Setter TargetName="Pill" Property="Background" Value="{StaticResource AccentSoft}"/>
+                                <Setter TargetName="Pill" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="Mark" Property="Background" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="Mark" Property="BorderBrush" Value="{StaticResource Accent}"/>
                                 <Setter TargetName="Tick" Property="Opacity" Value="1"/>
-                                <Setter Property="Foreground" Value="#182A23"/>
-                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="Foreground" Value="{StaticResource Ink}"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Pill" Property="BorderBrush" Value="#35684F"/>
-                                <Setter TargetName="Pill" Property="BorderThickness" Value="2"/>
+                                <Setter TargetName="Pill" Property="BorderBrush" Value="{StaticResource FocusRingBrush}"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Pill" Property="Opacity" Value="0.55"/>
+                                <Setter TargetName="Pill" Property="Opacity" Value="0.5"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -258,7 +367,7 @@
             </Setter>
         </Style>
 
-        <!-- Clean switch toggle -->
+        <!-- Switch toggle: 32x18 track, accent when on. -->
         <Style x:Key="SwitchToggle" TargetType="CheckBox">
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
@@ -270,24 +379,25 @@
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <Border x:Name="Track" Width="40" Height="24" CornerRadius="12" BorderThickness="1" BorderBrush="#AEBEAA" Background="#D2D8C9"
+                            <Border x:Name="Track" Width="32" Height="18" CornerRadius="6" BorderThickness="1" BorderBrush="{StaticResource LineStrong}" Background="{StaticResource Pressed}"
                                     VerticalAlignment="Center">
-                                <Border x:Name="Knob" Width="16" Height="16" CornerRadius="8" Background="#FCFCF7"
-                                        HorizontalAlignment="Left" Margin="3,0,0,0"/>
+                                <Border x:Name="Knob" Width="12" Height="12" CornerRadius="6" Background="{StaticResource Paper}"
+                                        HorizontalAlignment="Left" Margin="2,0,0,0"/>
                             </Border>
-                            <Border x:Name="SwitchFocusRing" Grid.Column="0" BorderBrush="{DynamicResource FocusRingBrush}" BorderThickness="2" CornerRadius="14" Width="44" Height="28" Visibility="Collapsed" IsHitTestVisible="False"/>
-                            <ContentPresenter Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                            <Border x:Name="SwitchFocusRing" Grid.Column="0" BorderBrush="{DynamicResource FocusRingBrush}" BorderThickness="1" CornerRadius="6" Width="36" Height="22" Visibility="Collapsed" IsHitTestVisible="False"/>
+                            <ContentPresenter Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center"/>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="SwitchFocusRing" Property="Visibility" Value="Visible"/></Trigger>
-                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="#35684F"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource Muted}"/></Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Track" Property="Background" Value="#1F6E47"/>
+                                <Setter TargetName="Track" Property="Background" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource Accent}"/>
                                 <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
-                                <Setter TargetName="Knob" Property="Margin" Value="0,0,3,0"/>
+                                <Setter TargetName="Knob" Property="Margin" Value="0,0,2,0"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Track" Property="Opacity" Value="0.55"/>
+                                <Setter TargetName="Track" Property="Opacity" Value="0.5"/>
                                 <Setter TargetName="Knob" Property="Opacity" Value="0.7"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -296,111 +406,219 @@
             </Setter>
         </Style>
 
-        <!-- Segmented switch button -->
+        <!-- Segmented control button (mode switch, transport switch). -->
         <Style x:Key="SegmentButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
-            <Setter Property="Height" Value="36"/>
-            <Setter Property="Padding" Value="12,0,12,0"/>
-            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="Padding" Value="12,4,12,4"/>
+            <Setter Property="FontSize" Value="13"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
         </Style>
 
-        <!-- Card shell style -->
+        <!-- Card shell: 1px hairline on paper, radius 8, 16px padding. No nested cards. -->
         <Style x:Key="SectionCard" TargetType="Border">
-            <Setter Property="CornerRadius" Value="16"/>
+            <Setter Property="CornerRadius" Value="10"/>
             <Setter Property="Padding" Value="24,20,24,20"/>
             <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Background" Value="{StaticResource Paper}"/>
         </Style>
 
-        <!-- Status bar item cell -->
+        <!-- Flat section: whitespace plus a 1px hairline. No card chrome, no nested cards. -->
+        <Style x:Key="SectionRule" TargetType="Border">
+            <Setter Property="CornerRadius" Value="0"/>
+            <Setter Property="Padding" Value="0,20,0,20"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+            <Setter Property="BorderThickness" Value="0,1,0,0"/>
+        </Style>
+
+        <!-- Inset block: replaces nested cards. Luminance step only, no border. -->
+        <Style x:Key="InsetBlock" TargetType="Border">
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="12,10,12,10"/>
+            <Setter Property="Background" Value="{StaticResource Inset}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+
+        <!-- Table row: bottom hairline only. -->
+        <Style x:Key="TableRow" TargetType="Border">
+            <Setter Property="CornerRadius" Value="0"/>
+            <Setter Property="Padding" Value="0,10,0,10"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+        </Style>
+
+        <!-- Status ribbon item: flat row on the canvas, no card chrome, 32px minimum. -->
         <Style x:Key="StatusChipPill" TargetType="Border">
-            <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="Padding" Value="11,6,11,6"/>
-            <Setter Property="Background" Value="#EFF2EA"/>
-            <Setter Property="BorderBrush" Value="#DCE1D5"/>
-            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="MinHeight" Value="32"/>
+        </Style>
+
+        <!-- Thin, non-decorative horizontal scrollbar for the nav strip. -->
+        <Style x:Key="NavScrollBar" TargetType="ScrollBar">
+            <Setter Property="Height" Value="6"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent">
+                            <Track x:Name="PART_Track" IsDirectionReversed="False"
+                                   Maximum="{TemplateBinding Maximum}" Minimum="{TemplateBinding Minimum}"
+                                   Value="{TemplateBinding Value}" ViewportSize="{TemplateBinding ViewportSize}">
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border Background="{StaticResource LineStrong}" CornerRadius="3" Margin="0,1,0,1"/>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="ScrollBar.PageRightCommand" Opacity="0" Focusable="False"/>
+                                </Track.IncreaseRepeatButton>
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="ScrollBar.PageLeftCommand" Opacity="0" Focusable="False"/>
+                                </Track.DecreaseRepeatButton>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Window.Resources>
 
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="62"/>
+            <RowDefinition MinHeight="48" Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
         <!-- Row 0: Window header -->
-        <Grid x:Name="Header" Margin="28,0,14,0">
+        <Grid x:Name="Header" Margin="20,0,12,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Border x:Name="BrandMark" Width="34" Height="34" CornerRadius="10" Background="#183E33">
-                    <Grid Width="22" Height="22">
-                        <Path Data="M 4,14 L 8,14 L 14,8 L 18,8" Stroke="#DDF39E" StrokeThickness="1.5"
+            <Grid VerticalAlignment="Center" Margin="0,4,8,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Border x:Name="BrandMark" Grid.Column="0" Width="26" Height="26" CornerRadius="6" Background="{StaticResource Accent}" VerticalAlignment="Center">
+                    <Grid Width="16" Height="16">
+                        <Path Data="M 4,14 L 8,14 L 14,8 L 18,8" Stroke="{StaticResource AccentInk}" StrokeThickness="1.5"
                               StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
                         <Ellipse Width="5" Height="5" Margin="1,12,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
-                                 Fill="#183E33" Stroke="#DDF39E" StrokeThickness="1.4"/>
+                                 Fill="{StaticResource Accent}" Stroke="{StaticResource AccentInk}" StrokeThickness="1.4"/>
                         <Ellipse Width="5" Height="5" Margin="0,5,1,0" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                 Fill="#DDF39E"/>
+                                 Fill="{StaticResource AccentInk}"/>
                     </Grid>
                 </Border>
-                <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
-                    <TextBlock x:Name="BrandTitle" Text="Open Computer Use" FontFamily="Segoe UI Variable Display, Segoe UI"
-                               FontSize="15" FontWeight="Bold"/>
-                    <TextBlock x:Name="HeaderSubtitle" Text="连接控制台" FontSize="12" Margin="0,1,0,0" Foreground="{StaticResource Muted}"/>
+                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" MinWidth="0">
+                    <TextBlock x:Name="BrandTitle" Text="opencomputeruse" FontFamily="Segoe UI Variable Display, Segoe UI"
+                               FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="HeaderSubtitle" Text="连接控制台" FontSize="12" Margin="0,1,0,0" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
-                <Border x:Name="HeaderModeChip" Margin="14,0,0,0" CornerRadius="12" Height="26" Padding="10,0,11,0"
-                        VerticalAlignment="Center" Background="#E5F2EB" BorderBrush="#B8DBC8" BorderThickness="1">
+                <Border x:Name="HeaderModeChip" Grid.Column="2" Margin="12,0,0,0" CornerRadius="6" MinHeight="24" Padding="8,2,10,2"
+                        VerticalAlignment="Center" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse x:Name="HeaderModeDot" Width="7" Height="7" Margin="0,0,7,0" Fill="#1F6E47"/>
-                        <TextBlock x:Name="HeaderModeText" Text="安全日常" FontSize="12" FontWeight="SemiBold"
-                                   Foreground="#1F6E47"/>
+                        <Ellipse x:Name="HeaderModeDot" Width="6" Height="6" Margin="0,0,6,0" Fill="{StaticResource StatusOk}"/>
+                        <TextBlock x:Name="HeaderModeText" Text="安全日常" FontSize="12"
+                                   Foreground="{StaticResource Muted}"/>
                     </StackPanel>
                 </Border>
-            </StackPanel>
+            </Grid>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- Settings dropdown: only three secondary destinations remain. -->
                 <Menu x:Name="SettingsMenu" Background="Transparent" Foreground="{StaticResource Ink}" FontSize="13" Margin="0,0,8,0" VerticalAlignment="Center" shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                    <MenuItem x:Name="SettingsMenuRoot" Header="Settings" Padding="10,8">
-                    <MenuItem x:Name="MenuConnection" Header="Connection"/>
-                    <MenuItem x:Name="MenuSidekick" Header="Sidekick"/>
-                    <MenuItem x:Name="MenuPlugin" Header="Plugin"/>
-                    <MenuItem x:Name="MenuIsolated" Header="Isolated"/>
-                    <MenuItem x:Name="MenuAuthorization" Header="Authorization"/>
-                    <MenuItem x:Name="MenuRemote" Header="Remote"/>
-                    <MenuItem x:Name="MenuLocalAgent" Header="LocalAgent"/>
-                    <MenuItem x:Name="MenuAdvanced" Header="Advanced"/>
-                    <MenuItem x:Name="MenuAbout" Header="About"/>
+                    <MenuItem x:Name="SettingsMenuRoot" Header="Settings" Style="{StaticResource DsMenuTop}">
+                        <MenuItem x:Name="MenuIsolated" Header="Isolated" Style="{StaticResource DsMenuItem}"/>
+                        <MenuItem x:Name="MenuAdvanced" Header="Advanced" Style="{StaticResource DsMenuItem}"/>
+                        <MenuItem x:Name="MenuAbout" Header="About" Style="{StaticResource DsMenuItem}"/>
                     </MenuItem>
-                    </Menu>
+                </Menu>
                 <ComboBox x:Name="LanguageSelector" Style="{StaticResource CompactLanguageCombo}"
-                          Margin="0,0,8,0" DisplayMemberPath="NativeName" SelectedValuePath="Code" TabIndex="2"/>
+                          Margin="0,0,8,0" DisplayMemberPath="NativeName" SelectedValuePath="Code" TabIndex="2"
+                          AutomationProperties.Name="Language"/>
 
-                <Button x:Name="LegacyHeaderUpdate" Style="{StaticResource PlainButton}" Height="34" Padding="8,0" Margin="0,0,6,0" shell:WindowChrome.IsHitTestVisibleInChrome="True" Visibility="Collapsed"/>
-                <Button x:Name="LegacyHeaderAuthorization" Style="{StaticResource PlainButton}" Height="34" Padding="8,0" Margin="0,0,6,0" shell:WindowChrome.IsHitTestVisibleInChrome="True" Visibility="Collapsed"/>
+                <Button x:Name="LegacyHeaderUpdate" Style="{StaticResource PlainButton}" MinHeight="30" Padding="8,3" Margin="0,0,6,0" shell:WindowChrome.IsHitTestVisibleInChrome="True" Visibility="Collapsed"/>
+                <Button x:Name="LegacyHeaderAuthorization" Style="{StaticResource PlainButton}" MinHeight="30" Padding="8,3" Margin="0,0,6,0" shell:WindowChrome.IsHitTestVisibleInChrome="True" Visibility="Collapsed"/>
                 <Button x:Name="MinimizeButton" Style="{StaticResource ChromeButton}" IsTabStop="False"
                         ToolTip="最小化" AutomationProperties.Name="最小化">
-                    <Path Data="M 1,5 H 11" Stroke="{StaticResource Ink}" StrokeThickness="1.2"/>
+                    <Path Data="M 1,5 H 11" Stroke="{StaticResource IconInk}" StrokeThickness="1.2"/>
                 </Button>
                 <Button x:Name="MaximizeButton" Style="{StaticResource ChromeButton}" IsTabStop="False"
                         ToolTip="最大化" AutomationProperties.Name="最大化">
-                    <Path x:Name="MaximizeIcon" Data="M 1,1 H 11 V 10 H 1 Z" Stroke="{StaticResource Ink}" StrokeThickness="1.14"/>
+                    <Path x:Name="MaximizeIcon" Data="M 1,1 H 11 V 10 H 1 Z" Stroke="{StaticResource IconInk}" StrokeThickness="1.14"/>
                 </Button>
                 <Button x:Name="CloseButton" Style="{StaticResource ChromeButton}" IsTabStop="False"
                         ToolTip="关闭窗口" AutomationProperties.Name="关闭窗口">
-                    <Path Data="M 1,1 L 10,10 M 10,1 L 1,10" Stroke="{StaticResource Ink}" StrokeThickness="1.18"
+                    <Path Data="M 1,1 L 10,10 M 10,1 L 1,10" Stroke="{StaticResource IconInk}" StrokeThickness="1.18"
                           StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 </Button>
             </StackPanel>
         </Grid>
 
-        <!-- Row 1: Pinned 4-item live status bar (replaces empty scrolled bar) -->
-        <Border Grid.Row="1" x:Name="StatusBarStrip" Background="#ECEFE5" BorderBrush="{StaticResource Line}"
-                BorderThickness="0,1,0,1" Padding="28,8,28,8">
+        <!-- Row 1: Primary navigation. Seven destinations on one level; scrolls horizontally when narrow. -->
+        <Border Grid.Row="1" x:Name="NavStrip" Background="{StaticResource Paper}"
+                BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,1">
+            <Grid Margin="20,0,12,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <ScrollViewer x:Name="NavScroll" Grid.Column="0" VerticalScrollBarVisibility="Disabled"
+                              HorizontalScrollBarVisibility="Auto" Focusable="False" VerticalAlignment="Center">
+                    <ScrollViewer.Resources>
+                        <Style TargetType="ScrollBar" BasedOn="{StaticResource NavScrollBar}"/>
+                    </ScrollViewer.Resources>
+                    <StackPanel x:Name="SettingsNavLinks" Orientation="Horizontal" Margin="0,6,0,6">
+                        <Button x:Name="NavConsoleTab" Style="{StaticResource DsTabActive}" TabIndex="10" AutomationProperties.Name="控制台">
+                            <TextBlock x:Name="NavConsoleTabLabel" Text="控制台" VerticalAlignment="Center"/>
+                        </Button>
+                        <Button x:Name="NavSidekickTab" Style="{StaticResource DsTab}" TabIndex="11" AutomationProperties.Name="伴行模式">
+                            <TextBlock x:Name="NavSidekickTabLabel" Text="伴行模式" VerticalAlignment="Center"/>
+                        </Button>
+                        <Button x:Name="NavLocalAgentTab" Style="{StaticResource DsTab}" TabIndex="12" AutomationProperties.Name="本地智能体">
+                            <TextBlock x:Name="NavLocalAgentTabLabel" Text="本地智能体" VerticalAlignment="Center"/>
+                        </Button>
+                        <Button x:Name="NavSwarmTab" Style="{StaticResource DsTab}" TabIndex="13" AutomationProperties.Name="蜂群模式">
+                            <TextBlock x:Name="NavSwarmTabLabel" Text="蜂群模式" VerticalAlignment="Center"/>
+                        </Button>
+                        <Button x:Name="NavPluginTab" Style="{StaticResource DsTab}" TabIndex="14" AutomationProperties.Name="浏览器插件">
+                            <TextBlock x:Name="NavPluginTabLabel" Text="浏览器插件" VerticalAlignment="Center"/>
+                        </Button>
+                        <Button x:Name="NavAuthorizationTab" Style="{StaticResource DsTab}" TabIndex="15" AutomationProperties.Name="授权与令牌">
+                            <TextBlock x:Name="NavAuthorizationTabLabel" Text="授权与令牌" VerticalAlignment="Center"/>
+                        </Button>
+                        <Button x:Name="NavRemoteTab" Style="{StaticResource DsTab}" TabIndex="16" AutomationProperties.Name="远程访问">
+                            <TextBlock x:Name="NavRemoteTabLabel" Text="远程访问" VerticalAlignment="Center"/>
+                        </Button>
+                        <Button x:Name="LegacyCompactAuthorization" Style="{StaticResource DsTab}" Visibility="Collapsed"/>
+                        <Button x:Name="LegacyCompactUpdate" Style="{StaticResource DsTab}" Visibility="Collapsed"/>
+                    </StackPanel>
+                </ScrollViewer>
+                <TextBlock x:Name="NavShortcutHint" Grid.Column="1" Text="Ctrl 1–7" FontSize="12"
+                           FontFamily="{StaticResource MonoFamily}" Foreground="{StaticResource Faint}"
+                           VerticalAlignment="Center" Margin="12,0,0,0"/>
+            </Grid>
+        </Border>
+
+        <!-- Row 2: Pinned 4-item live status bar -->
+        <Border Grid.Row="2" x:Name="StatusBarStrip" Background="{StaticResource Canvas}" BorderBrush="{StaticResource Line}"
+                BorderThickness="0,1,0,1" Padding="20,4,20,4">
             <Grid x:Name="StatusBarGrid" MaxWidth="960" HorizontalAlignment="Stretch">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
@@ -409,46 +627,46 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <Border x:Name="BarModePill" Visibility="Collapsed" Grid.Column="0" Style="{StaticResource StatusChipPill}" Margin="0,0,6,0">
+                <Border x:Name="BarModePill" Visibility="Collapsed" Grid.Column="0" Style="{StaticResource StatusChipPill}" Margin="0,0,24,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse x:Name="BarModeDot" Width="8" Height="8" Margin="0,0,8,0" Fill="#1F6E47"/>
-                        <TextBlock x:Name="BarModeLabel" Text="模式" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
-                        <TextBlock x:Name="BarModeValue" Text="安全日常" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Ink}" TextTrimming="CharacterEllipsis"/>
+                        <Ellipse x:Name="BarModeDot" Width="6" Height="6" Margin="0,0,8,0" Fill="{StaticResource StatusOk}"/>
+                        <TextBlock x:Name="BarModeLabel" Text="模式" FontSize="12" Foreground="{StaticResource Faint}" Margin="0,0,8,0"/>
+                        <TextBlock x:Name="BarModeValue" Text="安全日常" FontSize="12" FontFamily="{StaticResource MonoFamily}" Foreground="{StaticResource Ink}" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                 </Border>
-                <Border x:Name="BarLocalPill" Grid.Column="0" Style="{StaticResource StatusChipPill}" Margin="4,0,4,0">
+                <Border x:Name="BarLocalPill" Grid.Column="0" Style="{StaticResource StatusChipPill}" Margin="0,0,24,0">
                     <Grid x:Name="BarLocalLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
-                        <Ellipse x:Name="BarLocalDot" Width="8" Height="8" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="#6B7D73"/>
-                        <TextBlock x:Name="BarLocalLabel" Grid.Column="1" TextWrapping="Wrap" Text="本机服务" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
-                        <TextBlock x:Name="BarLocalValue" Grid.Column="2" TextWrapping="Wrap" Text="未运行" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" />
+                        <Ellipse x:Name="BarLocalDot" Width="6" Height="6" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{StaticResource Faint}"/>
+                        <TextBlock x:Name="BarLocalLabel" Grid.Column="1" TextWrapping="Wrap" Text="本机服务" FontSize="12" Foreground="{StaticResource Faint}" Margin="0,0,8,0"/>
+                        <TextBlock x:Name="BarLocalValue" Grid.Column="2" TextWrapping="Wrap" Text="未运行" FontSize="12" FontFamily="{StaticResource MonoFamily}" Foreground="{StaticResource Ink}" />
                     </Grid>
                 </Border>
-                <Border x:Name="BarTunnelPill" Grid.Column="1" Style="{StaticResource StatusChipPill}" Margin="4,0,4,0">
+                <Border x:Name="BarTunnelPill" Grid.Column="1" Style="{StaticResource StatusChipPill}" Margin="0,0,24,0">
                     <Grid x:Name="BarTunnelLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
-                        <Ellipse x:Name="BarTunnelDot" Width="8" Height="8" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="#6B7D73"/>
-                        <TextBlock x:Name="BarTunnelLabel" Grid.Column="1" TextWrapping="Wrap" Text="公网隧道" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
-                        <TextBlock x:Name="BarTunnelValue" Grid.Column="2" TextWrapping="Wrap" Text="未连接" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" />
+                        <Ellipse x:Name="BarTunnelDot" Width="6" Height="6" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{StaticResource Faint}"/>
+                        <TextBlock x:Name="BarTunnelLabel" Grid.Column="1" TextWrapping="Wrap" Text="公网隧道" FontSize="12" Foreground="{StaticResource Faint}" Margin="0,0,8,0"/>
+                        <TextBlock x:Name="BarTunnelValue" Grid.Column="2" TextWrapping="Wrap" Text="未连接" FontSize="12" FontFamily="{StaticResource MonoFamily}" Foreground="{StaticResource Ink}" />
                     </Grid>
                 </Border>
-                <Border x:Name="BarEntryPill" Grid.Column="2" Style="{StaticResource StatusChipPill}" Margin="4,0,4,0">
+                <Border x:Name="BarEntryPill" Grid.Column="2" Style="{StaticResource StatusChipPill}" Margin="0,0,24,0">
                     <Grid x:Name="BarEntryLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
-                        <Ellipse x:Name="BarEntryDot" Width="8" Height="8" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="#6B7D73"/>
-                        <TextBlock x:Name="BarEntryLabel" Grid.Column="1" TextWrapping="Wrap" Text="入口验证" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
-                        <TextBlock x:Name="BarEntryValue" Grid.Column="2" TextWrapping="Wrap" Text="未验证" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" />
+                        <Ellipse x:Name="BarEntryDot" Width="6" Height="6" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{StaticResource Faint}"/>
+                        <TextBlock x:Name="BarEntryLabel" Grid.Column="1" TextWrapping="Wrap" Text="入口验证" FontSize="12" Foreground="{StaticResource Faint}" Margin="0,0,8,0"/>
+                        <TextBlock x:Name="BarEntryValue" Grid.Column="2" TextWrapping="Wrap" Text="未验证" FontSize="12" FontFamily="{StaticResource MonoFamily}" Foreground="{StaticResource Ink}" />
                     </Grid>
                 </Border>
-                <Border x:Name="BarSidekickPill" Grid.Column="3" Style="{StaticResource StatusChipPill}" Margin="6,0,0,0" Cursor="Hand">
+                <Border x:Name="BarSidekickPill" Grid.Column="3" Style="{StaticResource StatusChipPill}" Margin="0" Cursor="Hand">
                     <Grid x:Name="BarSidekickLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
-                        <Ellipse x:Name="BarSidekickDot" Width="8" Height="8" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="#6B7D73"/>
-                        <TextBlock x:Name="BarSidekickLabel" Grid.Column="1" TextWrapping="Wrap" Text="伴行模式" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
-                        <TextBlock x:Name="BarSidekickValue" Grid.Column="2" TextWrapping="Wrap" Text="已关闭" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" />
+                        <Ellipse x:Name="BarSidekickDot" Width="6" Height="6" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{StaticResource Faint}"/>
+                        <TextBlock x:Name="BarSidekickLabel" Grid.Column="1" TextWrapping="Wrap" Text="伴行模式" FontSize="12" Foreground="{StaticResource Faint}" Margin="0,0,8,0"/>
+                        <TextBlock x:Name="BarSidekickValue" Grid.Column="2" TextWrapping="Wrap" Text="已关闭" FontSize="12" FontFamily="{StaticResource MonoFamily}" Foreground="{StaticResource Ink}" />
                     </Grid>
                 </Border>
                 <!-- Persistent local control, independent of the body/settings route. -->
                 <Grid x:Name="PinnedControlStrip" Grid.Row="1" Grid.ColumnSpan="4" Margin="4,7,4,0">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                    <Button x:Name="PinnedControlButton" Style="{StaticResource SecondaryButton}" MinHeight="34" MaxWidth="180" Padding="10,5" Margin="0,0,10,0"
-                            Background="#FFF2D7" BorderBrush="#D7AE69" Foreground="#624019" VerticalAlignment="Center"
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Button x:Name="PinnedControlButton" Style="{StaticResource SecondaryButton}" MinHeight="32" MaxWidth="180" Padding="10,5" Margin="0,0,10,0"
+                            VerticalAlignment="Center"
                             IsEnabled="{Binding IsEnabled, ElementName=ControlButton, FallbackValue=False}"
                             AutomationProperties.Name="{Binding Text, ElementName=ControlLabel}"
                             ToolTip="{Binding Text, ElementName=ControlStatus}">
@@ -457,14 +675,17 @@
                     <TextBlock x:Name="PinnedControlStatus" Grid.Column="1" Text="{Binding Text, ElementName=ControlStatus}"
                                TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Ink}" VerticalAlignment="Center"
                                AutomationProperties.LiveSetting="Polite"/>
+                    <Button x:Name="PinnedControlActionButton" Grid.Column="2" Style="{StaticResource SmallActionButton}"
+                            Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"
+                            Content="Connection settings"/>
                 </Grid>
             </Grid>
         </Border>
 
-        <!-- Row 2: Scrollable single-column priority body -->
-        <ScrollViewer Grid.Row="2" x:Name="BodyScroll" VerticalScrollBarVisibility="Auto"
+        <!-- Row 3: Scrollable single-column body -->
+        <ScrollViewer Grid.Row="3" x:Name="BodyScroll" VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled" Focusable="False" PanningMode="VerticalOnly">
-            <Grid x:Name="Page" Margin="28,14,28,28" MaxWidth="960" HorizontalAlignment="Stretch">
+            <Grid x:Name="Page" Margin="20,16,20,28" MaxWidth="960" HorizontalAlignment="Stretch">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
@@ -472,30 +693,17 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- Top page tabs: Console / Sidekick -->
-                <Border Grid.Row="0" HorizontalAlignment="Stretch" CornerRadius="10" Background="{StaticResource Inset}"
-                        BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="3" Margin="0,0,0,12">
-                    <StackPanel>
-                        <WrapPanel x:Name="SettingsNavLinks" Orientation="Horizontal">
-                            <Button x:Name="NavConsoleTab" Style="{StaticResource SegmentButton}" Height="32" Padding="16,0,16,0" FontSize="12.5"
-                                Background="{StaticResource Paper}" BorderBrush="{StaticResource LineStrong}">
-                            <TextBlock x:Name="NavConsoleTabLabel" Text="控制台" VerticalAlignment="Center"/>
-                        </Button>
-                        <Button x:Name="NavSidekickTab" Style="{StaticResource SegmentButton}" Height="32" Padding="16,0,16,0" FontSize="12.5">
-                            <TextBlock x:Name="NavSidekickTabLabel" Text="伴行模式" VerticalAlignment="Center"/>
-                        </Button>
-                            <Button x:Name="LegacyCompactAuthorization" Style="{StaticResource SegmentButton}" Height="32" Padding="10,0" FontSize="12"/>
-                            <Button x:Name="LegacyCompactUpdate" Style="{StaticResource SegmentButton}" Height="32" Padding="10,0" FontSize="12"/>
-                        </WrapPanel>
-                        <Grid x:Name="SettingsPageHeading" Margin="8,8,8,5" Visibility="Collapsed">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <TextBlock x:Name="SettingsPageTitle" FontWeight="SemiBold" FontSize="15" Margin="0,0,10,0" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                            <Border x:Name="SettingsModeBadge" Grid.Column="1" CornerRadius="10" Padding="8,5" MaxWidth="220" BorderThickness="1" VerticalAlignment="Center">
-                                <TextBlock x:Name="SettingsModeText" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                            </Border>
-                        </Grid>
-                    </StackPanel>
-                </Border>
+                <!-- Context heading for secondary pages: destination name + current run mode. -->
+                <Grid x:Name="SettingsPageHeading" Grid.Row="0" Margin="0,0,0,12" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <TextBlock x:Name="SettingsPageTitle" FontWeight="SemiBold" FontSize="15" Margin="0,0,10,0" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    <Border x:Name="SettingsModeBadge" Grid.Column="1" Background="Transparent" BorderThickness="0" Padding="0" MaxWidth="280" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse x:Name="SettingsModeDot" Width="6" Height="6" Margin="0,0,6,0" VerticalAlignment="Center" Fill="{StaticResource StatusOk}"/>
+                            <TextBlock x:Name="SettingsModeText" FontSize="12" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
 
                 <Grid x:Name="ConsolePage" Grid.Row="1">
                     <Grid.RowDefinitions>
@@ -503,92 +711,134 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                <!-- Hero -->
-                <Border x:Name="Hero" MinHeight="148" CornerRadius="16" Background="#10382E"
-                        BorderThickness="1" BorderBrush="#25483A">
-                    <Grid x:Name="HeroGrid" ClipToBounds="True">
-                        <Border CornerRadius="15">
-                            <Border.Background>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                    <GradientStop x:Name="HeroStop1" Offset="0" Color="#112E27"/>
-                                    <GradientStop x:Name="HeroStop2" Offset="0.53" Color="#13392E"/>
-                                    <GradientStop x:Name="HeroStop3" Offset="1" Color="#1A4737"/>
-                                </LinearGradientBrush>
-                            </Border.Background>
-                        </Border>
-                        <Grid x:Name="TraceHost" HorizontalAlignment="Right" Width="340" Margin="0,1,1,1"
-                              ClipToBounds="True" IsHitTestVisible="False"/>
-                        <StackPanel x:Name="HeroContent" Margin="24,16,24,16" MaxWidth="620" HorizontalAlignment="Left">
-                            <StackPanel Orientation="Horizontal">
-                                <Border x:Name="StatusBadge" HorizontalAlignment="Left" CornerRadius="12"
-                                        Background="#274F3F" Height="26" Padding="10,0,12,0">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Ellipse x:Name="StatusDot" Fill="#AEC4B2" Width="7" Height="7" Margin="0,0,7,0"/>
-                                        <TextBlock x:Name="HeroState" Text="未运行" FontSize="12" FontWeight="SemiBold"
-                                                   Foreground="#E8F2E6" AutomationProperties.LiveSetting="Polite"/>
-                                    </StackPanel>
-                                </Border>
-                                <Border x:Name="HeroModeBadge" Margin="8,0,0,0" CornerRadius="12" Height="26" Padding="11,0,12,0"
-                                        Background="#1F4A3B" BorderBrush="#2F6350" BorderThickness="1">
-                                    <TextBlock x:Name="HeroModeText" Text="安全日常" FontSize="12" FontWeight="SemiBold"
-                                               Foreground="#D6E8DB" VerticalAlignment="Center"/>
-                                </Border>
-                            </StackPanel>
-                            <TextBlock x:Name="HeroTitle" Text="连接你的电脑" Margin="0,10,0,0" FontSize="30"
-                                       FontWeight="SemiBold" Foreground="#F7F9EB" TextWrapping="Wrap"/>
+                <!-- Connection card: run state + primary action. No gradient, no decoration layer. -->
+                <Border x:Name="Hero" MinHeight="156" Style="{StaticResource SectionCard}" Padding="28,24,28,24">
+                    <Grid x:Name="HeroGrid">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel x:Name="HeroContent" MaxWidth="640" HorizontalAlignment="Left">
+                            <Border x:Name="StatusBadge" HorizontalAlignment="Left" Background="Transparent" BorderThickness="0" Padding="0">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Grid x:Name="StatusDotHost" Width="14" Height="14" Margin="0,0,12,0" VerticalAlignment="Center">
+                                        <Ellipse x:Name="StatusDot" Fill="{StaticResource Faint}" Width="12" Height="12"/>
+                                    </Grid>
+                                    <TextBlock x:Name="HeroState" Text="未运行" FontSize="28" FontWeight="SemiBold"
+                                               Foreground="{StaticResource Ink}" VerticalAlignment="Center"
+                                               AutomationProperties.LiveSetting="Polite"/>
+                                    <Path x:Name="StatusCheck" Data="M 1,6 L 4.5,9.5 L 11,2.5" Stroke="{StaticResource StatusOk}"
+                                          StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                          Width="16" Height="16" Stretch="Uniform" Opacity="0" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock x:Name="HeroTitle" Text="连接你的电脑" Margin="0,16,0,0" FontSize="16"
+                                       FontWeight="SemiBold" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                             <TextBlock x:Name="HeroDescription" Text="启动后，Gemini 与本地 Agent 可安全连接这台电脑。"
-                                       Margin="0,6,0,0" FontSize="13" Foreground="#D4E4D8"
-                                       TextWrapping="Wrap" MaxWidth="580" HorizontalAlignment="Left"/>
-                            <Border x:Name="FullAccessNotice" Margin="0,10,0,0" CornerRadius="10" Padding="12,8,12,8"
-                                    Background="#3A210E" BorderBrush="#8A4F1E" BorderThickness="1"
+                                       Margin="0,6,0,0" FontSize="14" Foreground="{StaticResource Muted}"
+                                       TextWrapping="Wrap" MaxWidth="620" HorizontalAlignment="Left"/>
+                            <Border x:Name="FullAccessNotice" Margin="0,14,0,0" CornerRadius="8" Padding="12,10,12,10"
+                                    Background="{StaticResource WarnSoft}" BorderBrush="{StaticResource WarnLine}" BorderThickness="1"
                                     Visibility="Collapsed">
                                 <StackPanel>
                                     <StackPanel Orientation="Horizontal">
                                         <Path Data="M 6,1 L 11,10 H 1 Z M 6,4.4 V 6.8 M 6,8.2 V 8.4"
-                                              Stroke="#FFC46B" StrokeThickness="1.2" StrokeLineJoin="Round"
+                                              Stroke="{StaticResource WarnInk}" StrokeThickness="1.2" StrokeLineJoin="Round"
                                               StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                               Width="12" Height="11" Stretch="Uniform" VerticalAlignment="Center"
                                               Margin="0,0,8,0"/>
                                         <TextBlock x:Name="FullAccessNoticeTitle" Text="完全访问 · 高权限" FontSize="12" FontWeight="SemiBold"
-                                                   Foreground="#FFD9A0" VerticalAlignment="Center"/>
+                                                   Foreground="{StaticResource WarnInk}" VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <TextBlock x:Name="FullAccessNoticeText" Margin="0,4,0,0" FontSize="12"
-                                               Foreground="#F0D0A8" TextWrapping="Wrap"
+                                               Foreground="{StaticResource WarnInk}" TextWrapping="Wrap"
                                                Text="非隔离 Shell 使用 OCU 系统权限，每条命令须确认；data_roots 仅限制文件工具。"/>
 
                                 </StackPanel>
                             </Border>
-                            <WrapPanel x:Name="HeroActions" Margin="0,8,0,0">
-                    <Button x:Name="LegacyInstallLink" Visibility="{Binding Visibility, ElementName=InstallButton}" Style="{StaticResource GhostOnDark}" Margin="8,0,0,0"/>
+                            <WrapPanel x:Name="HeroActions" Margin="0,20,0,0">
+                                <Button x:Name="LegacyInstallLink" Visibility="{Binding Visibility, ElementName=InstallButton}" Style="{StaticResource GhostOnDark}" Margin="8,0,0,0"/>
                                 <Button x:Name="ActionButton" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left"
+                                        MinHeight="40" MinWidth="180" Padding="22,0,22,0" FontSize="14"
                                         TabIndex="0" AutomationProperties.Name="启动 MCP">
                                     <StackPanel Orientation="Horizontal">
                                         <Path x:Name="ActionIcon" Data="M 2,1 L 12,7 L 2,13 Z"
                                               Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                              Width="12" Height="12" Stretch="Uniform" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="ActionLabel" Text="启动 MCP"/>
+                                              Width="13" Height="13" Stretch="Uniform" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ActionLabel" Text="启动 MCP" FontSize="14"/>
                                     </StackPanel>
                                 </Button>
 
                             </WrapPanel>
 
                         </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="28,0,0,0" VerticalAlignment="Center" MinWidth="180">
+                            <Border x:Name="HeroModeBadge" CornerRadius="8" MinHeight="28" Padding="12,3,14,3"
+                                    Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1">
+                                <TextBlock x:Name="HeroModeText" Text="安全日常" FontSize="13"
+                                           Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                            </Border>
+                        </StackPanel>
                     </Grid>
                 </Border>
 
                 <!-- Single-column priority stack -->
-                <Grid Grid.Row="1" x:Name="Body" Margin="0,14,0,0">
+                <Grid Grid.Row="1" x:Name="Body" Margin="0,20,0,0">
                     <StackPanel x:Name="LeftColumn">
+                        <!-- OAuth 授权码状态条：Hero 卡片下方、运行模式卡片上方 -->
+                        <Border x:Name="OAuthBarCard" Style="{StaticResource SectionCard}" Margin="0,0,0,0" Padding="24,20,24,20" Visibility="Visible">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Width="34" Height="32" CornerRadius="6" Background="{StaticResource Inset}" Margin="0,0,12,0" VerticalAlignment="Top">
+                                    <Path Data="M 6,1.5 C 3.8,1.5 2,3.3 2,5.5 C 2,7.1 3,8.5 4.4,9.1 L 4.4,11 L 6,11 L 6,9.4 L 7.6,9.4 L 7.6,7.8 L 6.2,7.8 C 5.6,7.8 5.2,7.4 5.2,6.8 C 5.2,6.2 5.6,5.8 6.2,5.8 L 8.6,5.8 C 9.4,5.8 10,5.2 10,4.4 C 10,2.7 8.3,1.5 6,1.5 Z M 8.4,3.4 A 0.9,0.9 0 1 1 8.4,5.2 A 0.9,0.9 0 0 1 8.4,3.4 Z"
+                                          Width="16" Height="16" Stretch="Uniform" Stroke="{StaticResource IconInk}" StrokeThickness="1.2"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="OAuthBarTitle" Text="" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="OAuthBarState" Grid.Column="1" FontSize="12" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                    </Grid>
+                                    <TextBlock x:Name="OAuthBarSource" Text="" FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                    <StackPanel x:Name="OAuthBarCodeRow" Orientation="Horizontal" Margin="0,10,0,0" Visibility="Collapsed">
+                                        <TextBlock x:Name="OAuthBarCode" FontFamily="{StaticResource MonoFamily}" FontSize="28" FontWeight="Bold"
+                                                   Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                                        <TextBlock x:Name="OAuthBarCountdown" FontSize="12" Margin="14,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+                                    </StackPanel>
+                                    <WrapPanel Margin="0,10,0,0">
+                                        <Button x:Name="OAuthBarApproveButton" Style="{StaticResource PrimaryButton}" MinWidth="0" MinHeight="32" Padding="14,4,14,4" Margin="0,0,8,0">
+                                            <TextBlock x:Name="OAuthBarApproveLabel" FontSize="13"/>
+                                        </Button>
+                                        <Button x:Name="OAuthBarDenyButton" Style="{StaticResource SecondaryButton}" MinWidth="0" MinHeight="32" Padding="14,4,14,4" Margin="0,0,8,0">
+                                            <TextBlock x:Name="OAuthBarDenyLabel" FontSize="13"/>
+                                        </Button>
+                                        <Button x:Name="OAuthBarCopyButton" Style="{StaticResource SecondaryButton}" MinWidth="0" MinHeight="32" Padding="14,4,14,4" Visibility="Collapsed">
+                                            <TextBlock x:Name="OAuthBarCopyLabel" FontSize="13"/>
+                                        </Button>
+                                    </WrapPanel>
+                                    <TextBlock x:Name="OAuthBarFeedback" Text="" FontSize="12" Margin="0,7,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
                         <!-- Connection section: MCP Address -->
-                        <Border x:Name="ModeCard" Style="{StaticResource SectionCard}" Margin="0,8,0,0" Padding="20,12">
+                        <Border x:Name="ModeCard" Style="{StaticResource SectionRule}" Margin="0,0,0,0">
                             <StackPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="ModeTitle" Text="运行模式" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                                    <Border x:Name="ModeSwitchHost" Grid.Column="1" MinWidth="256" Height="42" CornerRadius="12"
+                                    <TextBlock x:Name="ModeTitle" Text="运行模式" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                    <Border x:Name="ModeSwitchHost" Grid.Column="1" MinWidth="240" MinHeight="36" CornerRadius="8"
                                             Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}"
                                             BorderThickness="1" Padding="3" VerticalAlignment="Center">
                                         <Grid>
@@ -596,7 +846,7 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
-                                            <Border x:Name="ModeThumb" Grid.Column="0" CornerRadius="9" Background="{StaticResource Paper}"
+                                            <Border x:Name="ModeThumb" Grid.Column="0" CornerRadius="6" Background="{StaticResource Paper}"
                                                     BorderBrush="{StaticResource LineStrong}" BorderThickness="1" Margin="0">
                                                 <Border.RenderTransform>
                                                     <TranslateTransform x:Name="ModeThumbTransform" X="0"/>
@@ -605,21 +855,21 @@
                                             <Button x:Name="SafeModeButton" Grid.Column="0" Style="{StaticResource SegmentButton}"
                                                     TabIndex="5" AutomationProperties.Name="安全日常模式">
                                                 <StackPanel Orientation="Horizontal">
-                                                    <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center" Fill="#1F6E47"/>
+                                                    <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center" Fill="{StaticResource StatusOk}"/>
                                                     <TextBlock x:Name="SafeModeLabel" Text="安全日常" VerticalAlignment="Center"/>
                                                 </StackPanel>
                                             </Button>
                                             <Button x:Name="FullModeButton" Grid.Column="1" Style="{StaticResource SegmentButton}"
                                                     TabIndex="6" AutomationProperties.Name="完全访问模式">
                                                 <StackPanel Orientation="Horizontal">
-                                                    <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center" Fill="#B26212"/>
+                                                    <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center" Fill="{StaticResource StatusWarn}"/>
                                                     <TextBlock x:Name="FullModeLabel" Text="完全访问" VerticalAlignment="Center"/>
                                                 </StackPanel>
                                             </Button>
                                         </Grid>
                                     </Border>
                                 </Grid>
-                                <TextBlock x:Name="ModeDescription" Margin="0,10,0,0" FontSize="12.5"
+                                <TextBlock x:Name="ModeDescription" Margin="0,10,0,0" FontSize="13"
                                            Foreground="{StaticResource Muted}" TextWrapping="Wrap"
                                            Text="安全日常：受控桌面与浏览器自动化、隔离工作区与固定诊断。"/>
                                 <TextBlock x:Name="ModeStatus" Margin="0,4,0,0" FontSize="12"
@@ -627,7 +877,7 @@
                                            AutomationProperties.LiveSetting="Polite"/>
                             </StackPanel>
                         </Border>
-                        <Border x:Name="AddressCard" Style="{StaticResource SectionCard}" Margin="0,8,0,0" Padding="20,16">
+                        <Border x:Name="AddressCard" Style="{StaticResource SectionRule}" Margin="0,0,0,0">
                             <StackPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -635,14 +885,14 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock x:Name="AddressTitle" Text="MCP 地址" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="AddressTitle" Text="MCP 地址" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                         <TextBlock x:Name="AddressHint" Text="将此地址粘贴到远程 MCP 客户端配置。"
                                                    FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                     </StackPanel>
-                                    <Border x:Name="AddressEntryBadge" Grid.Column="1" CornerRadius="11" Height="26" Padding="10,0,10,0"
-                                            VerticalAlignment="Top" Background="#EFF2EA" BorderBrush="#DCE1D5" BorderThickness="1">
+                                    <Border x:Name="AddressEntryBadge" Grid.Column="1" CornerRadius="6" MinHeight="26" Padding="10,3,10,3"
+                                            VerticalAlignment="Top" Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}" BorderThickness="1">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Ellipse x:Name="AddressEntryDot" Width="7" Height="7" Margin="0,0,6,0" Fill="#6B7D73"/>
+                                            <Ellipse x:Name="AddressEntryDot" Width="7" Height="7" Margin="0,0,6,0" Fill="{StaticResource Faint}"/>
                                             <TextBlock x:Name="AddressEntryText" Text="未验证" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}"/>
                                         </StackPanel>
                                     </Border>
@@ -653,20 +903,20 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <Border x:Name="AddressField" Grid.Column="0" MinHeight="40" Padding="12,6,12,6" Margin="0,0,10,0"
-                                            CornerRadius="10" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1">
+                                    <Border x:Name="AddressField" Grid.Column="0" MinHeight="36" Padding="12,8,12,8" Margin="0,0,10,0"
+                                            CornerRadius="6" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="22"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
                                             <Path Data="M 7,3 L 9,1 C 11,-1 15,3 13,5 L 10,8 C 9,9 7,9 6,8 M 7,11 L 5,13 C 3,15 -1,11 1,9 L 4,6 C 5,5 7,5 8,6"
-                                                  Stroke="#4E655A" StrokeThickness="1.25" Width="13" Height="13" Stretch="Uniform"
+                                                  Stroke="{StaticResource IconInk}" StrokeThickness="1.25" Width="13" Height="13" Stretch="Uniform"
                                                   VerticalAlignment="Center" HorizontalAlignment="Left"/>
                                             <TextBlock Grid.Column="1" x:Name="AddressMask" Text="地址已隐藏" VerticalAlignment="Center"
-                                                       Foreground="{StaticResource Muted}" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
+                                                       Foreground="{StaticResource Muted}" FontSize="13" TextTrimming="CharacterEllipsis"/>
                                             <TextBox Grid.Column="1" x:Name="AddressText" Visibility="Collapsed" IsReadOnly="True"
-                                                     IsUndoEnabled="False" TabIndex="2" FontFamily="Cascadia Mono, Consolas, Segoe UI"
+                                                     IsUndoEnabled="False" TabIndex="2" FontFamily="{StaticResource MonoFamily}"
                                                      Foreground="{StaticResource Ink}" FontSize="12" Margin="0" Padding="0,1,0,1"
                                                      BorderThickness="0" Background="Transparent" VerticalContentAlignment="Center"
                                                      TextWrapping="Wrap" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled"
@@ -674,17 +924,17 @@
                                         </Grid>
                                     </Border>
                                     <StackPanel Grid.Column="1" x:Name="AddressActions" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button x:Name="RevealButton" Style="{StaticResource SecondaryButton}" MinHeight="40" MinWidth="92" Margin="0,0,8,0" TabIndex="1"
+                                        <Button x:Name="RevealButton" Style="{StaticResource SecondaryButton}" MinHeight="32" MinWidth="92" Margin="0,0,8,0" TabIndex="1"
                                                 AutomationProperties.Name="显示完整 MCP 地址">
-                                            <TextBlock x:Name="RevealLabel" Text="显示地址" FontSize="12.5"/>
+                                            <TextBlock x:Name="RevealLabel" Text="显示地址" FontSize="13"/>
                                         </Button>
-                                        <Button x:Name="CopyButton" Style="{StaticResource PrimaryButton}" MinHeight="40" MinWidth="104" Padding="14,6,14,6" TabIndex="3"
+                                        <Button x:Name="CopyButton" Style="{StaticResource SecondaryButton}" MinHeight="32" MinWidth="104" Padding="14,6,14,6" TabIndex="3"
                                                 AutomationProperties.Name="复制 MCP 地址">
                                             <StackPanel Orientation="Horizontal">
                                                 <Path x:Name="CopyIcon" Data="M 4,1 H 11 V 9 H 4 Z M 2,4 H 1 V 12 H 8 V 11"
-                                                      Stroke="#182C22" StrokeThickness="1.25" StrokeLineJoin="Round" Width="13" Height="13"
+                                                      Stroke="{StaticResource Ink}" StrokeThickness="1.25" StrokeLineJoin="Round" Width="13" Height="13"
                                                       Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                                <TextBlock x:Name="CopyLabel" Text="复制地址" FontSize="12.5"/>
+                                                <TextBlock x:Name="CopyLabel" Text="复制地址" FontSize="13"/>
                                             </StackPanel>
                                         </Button>
                                     </StackPanel>
@@ -710,8 +960,8 @@
 
 
 
-                    <Border Style="{StaticResource SectionCard}" Margin="0,8,0,0" Padding="20,12">
-                    <StackPanel><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><CheckBox x:Name="MainSidekickToggle" Style="{StaticResource SwitchToggle}"><TextBlock x:Name="MainSidekickToggleLabel" TextWrapping="Wrap"/></CheckBox>
+                    <Border Style="{StaticResource SectionRule}" Margin="0,0,0,0">
+                    <StackPanel><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><CheckBox x:Name="MainSidekickToggle" Style="{StaticResource SwitchToggle}"><TextBlock x:Name="MainSidekickToggleLabel" TextWrapping="Wrap" FontSize="14"/></CheckBox>
 
                     <Button x:Name="MainSidekickSettings" Grid.Column="1" Style="{StaticResource SmallActionButton}" HorizontalAlignment="Right" Margin="16,0,0,0"/></Grid><TextBlock x:Name="MainSidekickFeedback" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
                     </StackPanel>
@@ -725,6 +975,7 @@
                     <Button x:Name="LegacyAuthorization" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
                     <Button x:Name="LegacyRemote" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
                     <Button x:Name="LegacyLocalAgent" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
+                    <Button x:Name="LegacySwarm" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
                     <Button x:Name="LegacyAdvanced" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
                     <Button x:Name="LegacyAbout" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
                     </WrapPanel>
@@ -750,7 +1001,7 @@
                                 </Button>
                     </WrapPanel>
                     <Grid x:Name="LocalModelCardGrid"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                       <StackPanel x:Name="LocalModelCardCopy" Margin="0,0,16,0"><TextBlock x:Name="LocalModelCardTitle" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/><TextBlock x:Name="LocalModelCardDescription" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/></StackPanel><Button x:Name="LocalModelConnectionLauncher" Grid.Column="1" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                       <StackPanel x:Name="LocalModelCardCopy" Margin="0,0,16,0"><TextBlock x:Name="LocalModelCardTitle" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/><TextBlock x:Name="LocalModelCardDescription" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/></StackPanel><Button x:Name="LocalModelConnectionLauncher" Grid.Column="1" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                     </Grid>
                     </StackPanel>
                     </Border>
@@ -760,21 +1011,21 @@
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
                             <Border x:Name="LocalTile" Grid.Column="0" Margin="0,0,6,0" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                    CornerRadius="12" Background="{StaticResource Surface}" Padding="16,11,16,11">
+                                    CornerRadius="8" Background="{StaticResource Surface}" Padding="16,11,16,11">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <Border Width="32" Height="32" CornerRadius="9" Background="#E7ECE0" Margin="0,0,12,0">
+                                    <Border Width="32" Height="32" CornerRadius="6" Background="{StaticResource Inset}" Margin="0,0,12,0">
                                         <Path Data="M 1,1 H 13 V 9 H 1 Z M 7,9 V 12 M 4,12 H 10" Width="15" Height="13" Stretch="Uniform"
-                                              Stroke="#365747" StrokeThickness="1.15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                              Stroke="{StaticResource IconInk}" StrokeThickness="1.15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                         <TextBlock x:Name="LocalLabel" Text="本机服务" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                         <TextBlock x:Name="LocalAddress" Text="127.0.0.1:8001"
-                                                   FontFamily="Cascadia Mono, Consolas, Segoe UI" Typography.NumeralAlignment="Tabular"
+                                                   FontFamily="{StaticResource MonoFamily}" Typography.NumeralAlignment="Tabular"
                                                    FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                     <TextBlock Grid.Column="2" x:Name="LocalState" Text="未运行" FontSize="12" FontWeight="SemiBold"
@@ -782,22 +1033,22 @@
                                 </Grid>
                             </Border>
                             <Border x:Name="TunnelTile" Grid.Column="1" Margin="6,0,0,0" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                    CornerRadius="12" Background="{StaticResource Surface}" Padding="16,11,16,11">
+                                    CornerRadius="8" Background="{StaticResource Surface}" Padding="16,11,16,11">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <Border Width="32" Height="32" CornerRadius="9" Background="#E7ECE0" Margin="0,0,12,0">
+                                    <Border Width="32" Height="32" CornerRadius="6" Background="{StaticResource Inset}" Margin="0,0,12,0">
                                         <Path Data="M 1,11 C 1,5 2,2 6,2 C 10,2 11,5 11,11 M 4,11 C 4,7 4,5 6,5 C 8,5 8,7 8,11"
-                                              Width="14" Height="13" Stretch="Uniform" Stroke="#365747" StrokeThickness="1.15"
+                                              Width="14" Height="13" Stretch="Uniform" Stroke="{StaticResource IconInk}" StrokeThickness="1.15"
                                               StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                         <TextBlock x:Name="TunnelLabel" Text="公网隧道" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                         <TextBlock x:Name="TunnelAddress" Text="共用 V2 隧道"
-                                                   FontFamily="Cascadia Mono, Consolas, Segoe UI" Typography.NumeralAlignment="Tabular"
+                                                   FontFamily="{StaticResource MonoFamily}" Typography.NumeralAlignment="Tabular"
                                                    FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0"
 
                                                    ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" TextWrapping="Wrap"/>
@@ -811,17 +1062,17 @@
                     <StackPanel x:Name="SettingsPluginPage" Visibility="Collapsed">
                     <Border x:Name="TabCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
                             <StackPanel>
-                                <TextBlock x:Name="TabTitle" FontSize="16" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="TabTitle" FontSize="15" FontWeight="SemiBold"/>
                                 <TextBlock x:Name="TabStatus" Margin="0,6" TextWrapping="Wrap" FontSize="13"
                                            AutomationProperties.LiveSetting="Polite"/>
                                 <TextBlock x:Name="TabHostStatus" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,5"/>
-                                <TextBlock x:Name="TabConfigStatus" TextWrapping="Wrap" FontSize="12" Foreground="#B33232" Margin="0,0,0,5"/>
+                                <TextBlock x:Name="TabConfigStatus" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource StatusError}" Margin="0,0,0,5"/>
                                 <TextBlock x:Name="TabHelp" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12"/>
                                 <StackPanel Margin="0,6,0,0">
                                     <CheckBox x:Name="TabEnabled" Margin="0,2" IsEnabled="False"/>
                                     <CheckBox x:Name="TabFullEnabled" Margin="0,2" IsEnabled="False"/>
                                     <TextBlock x:Name="TabConfirmationLabel" Margin="0,8,0,8" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                    <ComboBox x:Name="TabConfirmation" SelectedIndex="0" IsEnabled="False" MinHeight="40">
+                                    <ComboBox x:Name="TabConfirmation" SelectedIndex="0" IsEnabled="False" MinHeight="32">
                                         <ComboBoxItem x:Name="TabLocalConfirmation"/>
                                         <ComboBoxItem x:Name="TabDenyConfirmation"/>
                                     </ComboBox>
@@ -830,7 +1081,7 @@
                                          MaxHeight="92" VerticalScrollBarVisibility="Auto" MaxLength="9000"
                                          AutomationProperties.Name="real_tab_allowed_origins"/>
                                 <WrapPanel>
-                                    <ComboBox x:Name="TabBrowser" MinWidth="96" SelectedIndex="0" Margin="0,3,6,3" MinHeight="40">
+                                    <ComboBox x:Name="TabBrowser" MinWidth="96" SelectedIndex="0" Margin="0,3,6,3" MinHeight="32">
                                         <ComboBoxItem Content="Edge"/>
                                         <ComboBoxItem Content="Chrome"/>
                                     </ComboBox>
@@ -841,8 +1092,8 @@
                                 </WrapPanel>
                                 <TextBlock x:Name="TabGuideStatus" Margin="0,8,0,3" TextWrapping="Wrap" FontSize="12"
                                            AutomationProperties.LiveSetting="Polite"/>
-                                <TextBox x:Name="TabExtensionAddress" Padding="4" IsReadOnly="True" Margin="0,0,0,3" MinHeight="40"/>
-                                <TextBox x:Name="TabExtensionPath" Padding="4" IsReadOnly="True" TextWrapping="Wrap" MinHeight="40"/>
+                                <TextBox x:Name="TabExtensionAddress" Padding="4" IsReadOnly="True" Margin="0,0,0,3" MinHeight="32"/>
+                                <TextBox x:Name="TabExtensionPath" Padding="4" IsReadOnly="True" TextWrapping="Wrap" MinHeight="32"/>
                                 <WrapPanel>
                                     <Button x:Name="TabGuide" IsEnabled="False" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
                                     <Button x:Name="TabCopyAddress" IsEnabled="False" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
@@ -856,11 +1107,11 @@
                     <StackPanel x:Name="SettingsIsolatedPage" Visibility="Collapsed">
                     <Border x:Name="EgoCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
                             <StackPanel>
-                                <TextBlock x:Name="EgoTitle" FontSize="16" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="EgoTitle" FontSize="15" FontWeight="SemiBold"/>
                                 <TextBlock x:Name="EgoStatus" TextWrapping="Wrap" Margin="0,6"/>
                                 <TextBlock x:Name="EgoHelp" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12"/>
                                 <WrapPanel Margin="0,6,0,0">
-                                    <ComboBox x:Name="EgoBackend" MinWidth="180" SelectedIndex="0" Margin="0,3,6,3" MinHeight="40">
+                                    <ComboBox x:Name="EgoBackend" MinWidth="180" SelectedIndex="0" Margin="0,3,6,3" MinHeight="32">
                                         <ComboBoxItem x:Name="EgoBuiltinOption"/>
                                         <ComboBoxItem x:Name="EgoExternalOption" IsEnabled="False"/>
                                     </ComboBox>
@@ -874,13 +1125,13 @@
                     <StackPanel x:Name="SettingsAuthorizationPage" Visibility="Collapsed">
                     <Border Style="{StaticResource SectionCard}" Margin="0,12,0,0">
                     <StackPanel>
-                    <TextBlock x:Name="AuthorizationCardTitle" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/><TextBlock x:Name="AuthorizationCardDescription" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,16"/><Button x:Name="AuthorizationButton" Style="{StaticResource PlainButton}" MinWidth="40" MinHeight="40" HorizontalAlignment="Left"
-                        Padding="12,0,12,0" Margin="0,0,8,0" Background="#EAEFE2" BorderBrush="#D6DDD0"
+                    <TextBlock x:Name="AuthorizationCardTitle" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/><TextBlock x:Name="AuthorizationCardDescription" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,16"/><Button x:Name="AuthorizationButton" Style="{StaticResource SecondaryButton}" MinWidth="40" MinHeight="32" HorizontalAlignment="Left"
+                        Padding="12,0,12,0" Margin="0,0,8,0"
                         TabIndex="4" shell:WindowChrome.IsHitTestVisibleInChrome="True"
                         AutomationProperties.Name="桌面授权设置">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="M 2,6 H 12 V 13 H 2 Z M 4,6 V 4 A 3,3 0 0 1 10,4 V 6"
-                              Stroke="#365747" StrokeThickness="1.2" StrokeLineJoin="Round"
+                              Stroke="{StaticResource IconInk}" StrokeThickness="1.2" StrokeLineJoin="Round"
                               Width="12" Height="13" Stretch="Uniform" VerticalAlignment="Center"/>
                         <TextBlock x:Name="AuthorizationLabel" Text="授权设置" FontSize="12"
                                    Margin="7,0,0,0" VerticalAlignment="Center"/>
@@ -890,20 +1141,20 @@
                     </Border>
                     <Border x:Name="RememberedGrantsCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
                         <StackPanel>
-                            <TextBlock x:Name="RememberedGrantsTitle" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="RememberedGrantsTitle" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
                             <TextBlock x:Name="RememberedGrantsHint" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,12"/>
-                            <Button x:Name="RememberedGrantsButton" Style="{StaticResource PlainButton}" HorizontalAlignment="Left" MinHeight="40" Padding="12,0"/>
+                            <Button x:Name="RememberedGrantsButton" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" MinHeight="32" Padding="12,0"/>
                         </StackPanel>
                     </Border>
                     <Border x:Name="ScopeCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
                             <StackPanel>
                                 <StackPanel>
 
-                                    <TextBlock x:Name="ScopeTitle" Text="权限范围" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="ScopeTitle" Text="权限范围" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                     <CheckBox x:Name="ScopeOnlyToggle" Grid.Column="1" Style="{StaticResource SwitchToggle}" Margin="0,12,0,0"
                                               VerticalAlignment="Center"
                                               AutomationProperties.Name="关闭运行期弹窗（仅按已选范围静默执行）">
-                                        <TextBlock x:Name="SilentPromptLabel" Text="关闭运行期弹窗（仅按已选范围静默执行）" TextWrapping="Wrap" FontSize="12.5"/>
+                                        <TextBlock x:Name="SilentPromptLabel" Text="关闭运行期弹窗（仅按已选范围静默执行）" TextWrapping="Wrap" FontSize="13"/>
                                     </CheckBox>
                                 </StackPanel>
                                 <WrapPanel x:Name="ApprovalScopeChecks" Margin="0,12,0,0"/>
@@ -919,7 +1170,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock x:Name="TokensCardTitle" Text="完全访问长期令牌与远程总开关" FontSize="16" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="TokensCardTitle" Text="完全访问长期令牌与远程总开关" FontSize="15" FontWeight="SemiBold"/>
                                         <TextBlock x:Name="TokensCardHint" Text="长期令牌经 DPAPI 加密保存，重启控制台不失效；本地 HTTP 与公网隧道分作用域隔离，互不通用。"
                                                    FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                     </StackPanel>
@@ -932,19 +1183,20 @@
                                 <!-- Remote Access Master Switch -->
 
                                 <!-- Scoped token row: local_http -->
-                                <Border CornerRadius="10" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                        Padding="12,9,12,9" Margin="0,10,0,0">
+                                <Border Style="{StaticResource TableRow}" Margin="0,8,0,0">
                                     <StackPanel>
 
                                         <StackPanel Margin="0,0,10,0">
                                             <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock x:Name="LocalTokenTitle" Text="本地 HTTP 令牌（127.0.0.1）" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                                <Border x:Name="LocalTokenBadge" CornerRadius="9" Padding="8,2,8,2" Margin="8,0,0,0" BorderThickness="1"
-                                                        Background="#EFF2EA" BorderBrush="#DCE1D5">
-                                                    <TextBlock x:Name="LocalTokenBadgeText" Text="未生成" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource Muted}"/>
+                                                <Border x:Name="LocalTokenBadge" Background="Transparent" BorderThickness="0" Padding="0" Margin="8,0,0,0" VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Ellipse x:Name="LocalTokenDot" Width="6" Height="6" Margin="0,0,6,0" VerticalAlignment="Center" Fill="{StaticResource Faint}"/>
+                                                        <TextBlock x:Name="LocalTokenBadgeText" Text="未生成" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                                                    </StackPanel>
                                                 </Border>
                                             </WrapPanel>
-                                            <TextBlock x:Name="LocalTokenPreview" Text="—" FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12"
+                                            <TextBlock x:Name="LocalTokenPreview" Text="—" FontFamily="{StaticResource MonoFamily}" FontSize="12"
                                                        Foreground="{StaticResource Ink}" Margin="0,3,0,0"/>
                                             <TextBlock x:Name="LocalTokenAudit" Text="尚未使用" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0" TextWrapping="Wrap"/>
                                         </StackPanel>
@@ -956,26 +1208,27 @@
                                                 <TextBlock x:Name="LocalTokenRotateLabel" Text="轮换" FontSize="12"/>
                                             </Button>
                                             <Button x:Name="LocalTokenRevokeButton" Style="{StaticResource SmallActionButton}">
-                                                <TextBlock x:Name="LocalTokenRevokeLabel" Text="撤销" FontSize="12" Foreground="#B33232"/>
+                                                <TextBlock x:Name="LocalTokenRevokeLabel" Text="撤销" FontSize="12" Foreground="{StaticResource StatusError}"/>
                                             </Button>
                                         </WrapPanel>
                                     </StackPanel>
                                 </Border>
 
                                 <!-- Scoped token row: public_tunnel -->
-                                <Border CornerRadius="10" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                        Padding="12,9,12,9" Margin="0,8,0,0">
+                                <Border Style="{StaticResource TableRow}">
                                     <StackPanel>
 
                                         <StackPanel Margin="0,0,10,0">
                                             <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock x:Name="TunnelTokenTitle" Text="公网隧道令牌（受总开关控制）" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                                <Border x:Name="TunnelTokenBadge" CornerRadius="9" Padding="8,2,8,2" Margin="8,0,0,0" BorderThickness="1"
-                                                        Background="#EFF2EA" BorderBrush="#DCE1D5">
-                                                    <TextBlock x:Name="TunnelTokenBadgeText" Text="未生成" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource Muted}"/>
+                                                <Border x:Name="TunnelTokenBadge" Background="Transparent" BorderThickness="0" Padding="0" Margin="8,0,0,0" VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Ellipse x:Name="TunnelTokenDot" Width="6" Height="6" Margin="0,0,6,0" VerticalAlignment="Center" Fill="{StaticResource Faint}"/>
+                                                        <TextBlock x:Name="TunnelTokenBadgeText" Text="未生成" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                                                    </StackPanel>
                                                 </Border>
                                             </WrapPanel>
-                                            <TextBlock x:Name="TunnelTokenPreview" Text="—" FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12"
+                                            <TextBlock x:Name="TunnelTokenPreview" Text="—" FontFamily="{StaticResource MonoFamily}" FontSize="12"
                                                        Foreground="{StaticResource Ink}" Margin="0,3,0,0"/>
                                             <TextBlock x:Name="TunnelTokenAudit" Text="尚未使用" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0" TextWrapping="Wrap"/>
                                         </StackPanel>
@@ -987,7 +1240,7 @@
                                                 <TextBlock x:Name="TunnelTokenRotateLabel" Text="轮换" FontSize="12"/>
                                             </Button>
                                             <Button x:Name="TunnelTokenRevokeButton" Style="{StaticResource SmallActionButton}">
-                                                <TextBlock x:Name="TunnelTokenRevokeLabel" Text="撤销" FontSize="12" Foreground="#B33232"/>
+                                                <TextBlock x:Name="TunnelTokenRevokeLabel" Text="撤销" FontSize="12" Foreground="{StaticResource StatusError}"/>
                                             </Button>
                                         </WrapPanel>
                                     </StackPanel>
@@ -995,7 +1248,7 @@
 
                                 <TextBlock x:Name="TokensFeedback" Margin="0,8,0,0" FontSize="12" Foreground="{StaticResource Muted}"
                                            Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-                                <TextBlock x:Name="LegacyCredsNoticeText" Margin="0,6,0,0" FontSize="11.5" Foreground="{StaticResource Faint}" TextWrapping="Wrap"
+                                <TextBlock x:Name="LegacyCredsNoticeText" Margin="0,6,0,0" FontSize="12" Foreground="{StaticResource Faint}" TextWrapping="Wrap"
                                            Text="旧方式：一次性启动凭据路径仅作兼容保留一个版本，下一版移除。"/>
                             <CheckBox x:Name="PersistFullTokensToggle" Style="{StaticResource SwitchToggle}"
                                               Margin="0,8,0,0" VerticalAlignment="Center"
@@ -1030,22 +1283,22 @@
                                     </WrapPanel>
                                 </Grid>
                     <Border x:Name="CustomDomainPanel" Visibility="Collapsed" Margin="0,10,0,0"
-                                        CornerRadius="10" Background="{StaticResource Inset}"
+                                        CornerRadius="6" Background="{StaticResource Inset}"
                                         BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="12,10,12,10">
                                     <StackPanel>
                                         <StackPanel>
 
                                             <TextBox x:Name="CustomDomainUrlBox" Grid.Column="0" Margin="0,0,8,0"
                                                      Padding="8,5,8,5" VerticalContentAlignment="Center"
-                                                     FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12"
+                                                     FontFamily="{StaticResource MonoFamily}" FontSize="12"
                                                      Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                                     AutomationProperties.Name="自有域名 HTTPS 地址" MinHeight="40"/>
+                                                     AutomationProperties.Name="自有域名 HTTPS 地址" MinHeight="32"/>
                                             <Button x:Name="CustomDomainSaveButton" Grid.Column="1" Style="{StaticResource PrimaryButton}"
-                                                    MinHeight="34" Padding="12,4,12,4" Margin="0,8,8,0">
+                                                    MinHeight="32" Padding="12,4,12,4" Margin="0,8,8,0">
                                                 <TextBlock x:Name="CustomDomainSaveLabel" Text="保存" FontSize="12"/>
                                             </Button>
                                             <Button x:Name="CustomDomainTestButton" Grid.Column="2" Style="{StaticResource SecondaryButton}"
-                                                    MinHeight="34" Padding="12,4,12,4" Margin="0,8,8,0">
+                                                    MinHeight="32" Padding="12,4,12,4" Margin="0,8,8,0">
                                                 <TextBlock x:Name="CustomDomainTestLabel" Text="检测连通" FontSize="12"/>
                                             </Button>
                                         </StackPanel>
@@ -1054,18 +1307,18 @@
                                                    AutomationProperties.LiveSetting="Polite"/>
                                         <StackPanel Margin="0,5,0,0">
 
-                                            <TextBlock x:Name="CustomDomainHintText" Grid.Column="0" FontSize="11.5"
+                                            <TextBlock x:Name="CustomDomainHintText" Grid.Column="0" FontSize="12"
                                                        Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,8,0"/>
                                             <Button x:Name="CustomDomainLogButton" Grid.Column="1" Style="{StaticResource SmallActionButton}"
                                                     MinHeight="28" Padding="10,2,10,2" VerticalAlignment="Center" Margin="0,8,8,0">
-                                                <TextBlock x:Name="CustomDomainLogLabel" Text="查看日志" FontSize="11.5"/>
+                                                <TextBlock x:Name="CustomDomainLogLabel" Text="查看日志" FontSize="12"/>
                                             </Button>
                                         </StackPanel>
                                     </StackPanel>
                                 </Border>
                     </StackPanel>
                     </Border>
-                    <Border x:Name="RemoteMasterCard" Visibility="{Binding Visibility, ElementName=FullAccessTokensCard}" CornerRadius="11" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                    <Border x:Name="RemoteMasterCard" Visibility="{Binding Visibility, ElementName=FullAccessTokensCard}" CornerRadius="6" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1"
                                         Padding="14,10,14,10" Margin="0,12,0,0">
                                     <StackPanel>
 
@@ -1080,7 +1333,7 @@
                                         <TextBlock x:Name="RemoteAutoCloseLabel" Grid.Column="1" Text="自动关闭" FontSize="12" Foreground="{StaticResource Muted}"
                                                    VerticalAlignment="Center" Margin="0,8,0,8" TextWrapping="Wrap"/>
                                         <ComboBox x:Name="RemoteAccessHoursCombo" Grid.Column="2"
-                                                  MinWidth="120" HorizontalAlignment="Left" VerticalAlignment="Center" MinHeight="40">
+                                                  MinWidth="120" HorizontalAlignment="Left" VerticalAlignment="Center" MinHeight="32">
                                             <ComboBoxItem Content="1 小时" Tag="1"/>
                                             <ComboBoxItem Content="4 小时" Tag="4"/>
                                             <ComboBoxItem Content="8 小时" Tag="8" IsSelected="True"/>
@@ -1093,11 +1346,7 @@
                                         <TextBlock x:Name="RemoteFeedback" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,8,0,0" FontSize="12"/>
                                     </StackPanel>
                                 </Border>
-                    <Border Style="{StaticResource SectionCard}" Margin="0,12,0,0">
-                    <StackPanel>
-                    <Border x:Name="TailscaleExtensionCard"
-                                            BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                            CornerRadius="12" Background="{StaticResource Surface}" Padding="14,11,14,11">
+                    <Border x:Name="TailscaleExtensionCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
                                         <StackPanel>
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
@@ -1105,10 +1354,10 @@
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <Border Width="30" Height="30" CornerRadius="8" Background="#E7ECE0" Margin="0,0,10,0" VerticalAlignment="Top">
+                                                <Border Width="30" Height="30" CornerRadius="8" Background="{StaticResource Inset}" Margin="0,0,10,0" VerticalAlignment="Top">
                                                     <Path Data="M 7,1.5 A 5.5,5.5 0 1 0 12.5,7 A 5.5,5.5 0 1 0 7,1.5 Z M 2,7 H 12 M 7,1.5 C 9,3.5 9,10.5 7,12.5 M 7,1.5 C 5,3.5 5,10.5 7,12.5"
                                                           Width="13" Height="13" Stretch="Uniform"
-                                                          Stroke="#365747" StrokeThickness="1.15"
+                                                          Stroke="{StaticResource IconInk}" StrokeThickness="1.15"
                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Border>
                                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
@@ -1125,10 +1374,15 @@
                                             <StackPanel Margin="40,10,0,0">
                                                 <CheckBox x:Name="TunnelAutoFallbackToggle" IsChecked="True"
                                                           Content="Automatically use Funnel on failure" FontSize="12"/>
-                                                <TextBlock x:Name="TunnelFallbackHint" TextWrapping="Wrap" FontSize="11.5"
+                                                <TextBlock x:Name="TunnelFallbackHint" TextWrapping="Wrap" FontSize="12"
                                                            Foreground="{StaticResource Muted}" Margin="0,4,0,8"/>
-                                                <Button x:Name="TunnelLogButton" Style="{StaticResource SmallActionButton}"
-                                                        HorizontalAlignment="Left" Content="View tunnel log"/>
+                                                <WrapPanel Orientation="Horizontal">
+                                                    <Button x:Name="TunnelLogButton" Style="{StaticResource SmallActionButton}"
+                                                            HorizontalAlignment="Left" Content="View tunnel log"/>
+                                                    <Button x:Name="TunnelFixAclButton" Style="{StaticResource SmallActionButton}"
+                                                            HorizontalAlignment="Left" Margin="8,0,0,0" Visibility="Collapsed"
+                                                            Content="Fix identity file ACL"/>
+                                                </WrapPanel>
                                             </StackPanel>
                                             <Grid x:Name="TailscaleAddressRow" Margin="40,8,0,0" Visibility="Collapsed">
                                                 <Grid.ColumnDefinitions>
@@ -1136,9 +1390,9 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
                                                 <TextBox x:Name="TailscaleUrlText" Grid.Column="0" IsReadOnly="True"
-                                                         FontFamily="Cascadia Mono, Consolas, Segoe UI" FontSize="12"
+                                                         FontFamily="{StaticResource MonoFamily}" FontSize="12"
                                                          Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                                         Padding="8,5,8,5" VerticalContentAlignment="Center" Margin="0,0,8,0" MinHeight="40"/>
+                                                         Padding="8,5,8,5" VerticalContentAlignment="Center" Margin="0,0,8,0" MinHeight="32"/>
                                                 <Button x:Name="TailscaleCopyButton" Grid.Column="1" Style="{StaticResource SmallActionButton}"
                                                         AutomationProperties.Name="复制 Tailscale 公网接入地址">
                                                     <TextBlock x:Name="TailscaleCopyLabel" Text="复制" FontSize="12"/>
@@ -1147,25 +1401,23 @@
                                         </StackPanel>
                                     </Border>
                     </StackPanel>
-                    </Border>
-                    </StackPanel>
                     <StackPanel x:Name="SettingsLocalAgentPage" Visibility="Collapsed">
                     <Border x:Name="LocalAgentCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
                             <StackPanel>
                                 <StackPanel>
 
                                     <StackPanel Margin="0,0,12,0">
-                                        <TextBlock x:Name="LocalAgentTitle" Text="本地 Agent 连接" FontSize="16" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="LocalAgentTitle" Text="本地 Agent 连接" FontSize="15" FontWeight="SemiBold"/>
                                         <TextBlock x:Name="LocalAgentHint" Text="自动检测本地 Agent。选择连接方式后开启对应开关。"
                                                    FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                     </StackPanel>
                                     <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
                                         <Button x:Name="TextBarButton" Style="{StaticResource SmallActionButton}"
-                                                Padding="12,4" MinHeight="34" Margin="0,8,8,0">
+                                                Padding="12,4" MinHeight="32" Margin="0,8,8,0">
                                             <TextBlock x:Name="TextBarLabel" Text="文本悬浮栏" FontSize="12"/>
                                         </Button>
                                     <Button x:Name="LocalAgentRefreshButton" Style="{StaticResource SmallActionButton}"
-                                            MinHeight="34" Padding="12,4,12,4" VerticalAlignment="Top" Margin="0,8,8,0">
+                                            MinHeight="32" Padding="12,4,12,4" VerticalAlignment="Top" Margin="0,8,8,0">
                                         <TextBlock x:Name="LocalAgentRefreshLabel" Text="刷新" FontSize="12"/>
                                     </Button>
                                     </WrapPanel>
@@ -1175,13 +1427,13 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <Border Grid.Column="0" CornerRadius="9" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="2">
+                                    <Border Grid.Column="0" CornerRadius="6" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="2">
                                         <StackPanel Orientation="Horizontal">
-                                            <Button x:Name="AgentTransportStdioButton" Style="{StaticResource SegmentButton}" Height="30" Padding="12,0,12,0" FontSize="12"
+                                            <Button x:Name="AgentTransportStdioButton" Style="{StaticResource SegmentButton}" MinHeight="30" Padding="12,3,12,3" FontSize="12"
                                                     Background="{StaticResource Paper}" BorderBrush="{StaticResource LineStrong}">
                                                 <TextBlock x:Name="AgentTransportStdioLabel" Text="stdio 直连" VerticalAlignment="Center"/>
                                             </Button>
-                                            <Button x:Name="AgentTransportHttpButton" Style="{StaticResource SegmentButton}" Height="30" Padding="12,0,12,0" FontSize="12">
+                                            <Button x:Name="AgentTransportHttpButton" Style="{StaticResource SegmentButton}" MinHeight="30" Padding="12,3,12,3" FontSize="12">
                                                 <TextBlock x:Name="AgentTransportHttpLabel" Text="本地 HTTP" VerticalAlignment="Center"/>
                                             </Button>
                                         </StackPanel>
@@ -1189,15 +1441,137 @@
                                 </Grid>
                                 <TextBlock x:Name="LocalAgentTransportNote" Margin="0,8,0,0" FontSize="12" Foreground="{StaticResource Faint}" TextWrapping="Wrap"
                                            Text="固定写入本机 uvx 绝对路径并启动独立安全 stdio 实例，不依赖完全访问凭据；未安装 uvx 时不修改配置。"/>
-                                <StackPanel x:Name="LocalAgentRows" Margin="0,10,0,0"/>
+                                <TextBlock x:Name="LocalAgentWarmupStatus" Margin="0,8,0,0" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{StaticResource Muted}" Visibility="Collapsed" TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                                <Grid Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="LocalAgentFeedback" Grid.Column="0" Margin="0,0,10,0" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource Muted}"
+                                               Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                    <Button x:Name="LocalAgentOpenLogButton" Grid.Column="1" Style="{StaticResource SmallActionButton}" MinHeight="28" Padding="10,3" VerticalAlignment="Center">
+                                        <TextBlock x:Name="LocalAgentOpenLogLabel" Text="查看测试日志" FontSize="12"/>
+                                    </Button>
+                                </Grid>
+                                <StackPanel x:Name="LocalAgentRows" Margin="0,8,0,0"/>
                                 <TextBlock x:Name="LocalAgentEmptyText" Margin="0,6,0,0" FontSize="12" Foreground="{StaticResource Muted}"
                                            Visibility="Collapsed" Text="未检测到支持的本地 Agent。"/>
                                 <Button x:Name="DoubaoCopyButton" Style="{StaticResource SmallActionButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Padding="12,5">
                                     <TextBlock x:Name="DoubaoCopyLabel" Text="复制豆包连接信息" FontSize="12"/>
                                 </Button>
                                 <TextBlock x:Name="DoubaoHint" Margin="0,6,0,0" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-                                <TextBlock x:Name="LocalAgentFeedback" Margin="0,8,0,0" FontSize="12" Foreground="{StaticResource Muted}"
-                                           Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <StackPanel x:Name="SettingsSwarmPage" Visibility="Collapsed">
+                    <Border x:Name="CoordinationCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock x:Name="CoordinationTitle" Text="蜂群模式 · 多 Agent 协同" FontSize="15" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="CoordinationSummary" Text="本地协调守护进程未运行" FontSize="13" FontWeight="SemiBold"
+                                                   Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <Border x:Name="SwarmStateBadge" Grid.Column="1" Background="Transparent" BorderThickness="0" Padding="0"
+                                            VerticalAlignment="Top">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Ellipse x:Name="SwarmStateDot" Width="6" Height="6" Margin="0,0,6,0" VerticalAlignment="Center" Fill="{StaticResource Faint}"/>
+                                            <TextBlock x:Name="SwarmStateBadgeText" Text="离线" FontSize="12"
+                                                       Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <!-- 4 KPI tiles -->
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource InsetBlock}" Margin="0,0,5,0">
+                                        <StackPanel>
+                                            <TextBlock x:Name="SwarmKpiOnlineLabel" Text="在线" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="SwarmKpiOnlineValue" Text="0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource Ink}" Typography.NumeralAlignment="Tabular"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="1" Style="{StaticResource InsetBlock}" Margin="3,0,3,0">
+                                        <StackPanel>
+                                            <TextBlock x:Name="SwarmKpiLocksLabel" Text="锁" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="SwarmKpiLocksValue" Text="0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource Ink}" Typography.NumeralAlignment="Tabular"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="2" Style="{StaticResource InsetBlock}" Margin="3,0,3,0">
+                                        <StackPanel>
+                                            <TextBlock x:Name="SwarmKpiTasksLabel" Text="任务" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="SwarmKpiTasksValue" Text="0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource Ink}" Typography.NumeralAlignment="Tabular"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="3" Style="{StaticResource InsetBlock}" Margin="5,0,0,0">
+                                        <StackPanel>
+                                            <TextBlock x:Name="SwarmKpiDispatchLabel" Text="派活" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="SwarmKpiDispatchValue" Text="0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource Ink}" Typography.NumeralAlignment="Tabular"/>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <!-- Dedicated progress row -->
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Height="8" CornerRadius="4" Background="{StaticResource Pressed}" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <Border x:Name="SwarmProgressFill" HorizontalAlignment="Left" Width="0" Height="8" CornerRadius="4" Background="{StaticResource Accent}"/>
+                                    </Border>
+                                    <TextBlock x:Name="SwarmProgressSummary" Grid.Column="1" Text="0%" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{StaticResource Muted}" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center"/>
+                                </Grid>
+
+                                <!-- Aligned agent list -->
+                                <StackPanel x:Name="SwarmAgentRows" Margin="0,10,0,0"/>
+                                <!-- Empty state: no agent has joined the coordinator yet. -->
+                                <Border x:Name="SwarmEmptyState" Style="{StaticResource InsetBlock}" Margin="0,10,0,0" Padding="16,14" Visibility="Collapsed">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <TextBlock x:Name="SwarmEmptyTitle" Text="暂无 Agent 接入" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource Ink}" HorizontalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="SwarmEmptyHint" Text="协调守护进程运行后，已连接的 Agent 会在这里列出状态、任务与锁。"
+                                                   FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0"
+                                                   HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="420"/>
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock x:Name="CoordinationDetails" FontSize="12" Margin="0,6,0,0"
+                                           Foreground="{StaticResource Muted}" TextWrapping="Wrap" MaxHeight="110"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+
+                                <!-- Separated action bar -->
+                                <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,12,0,0">
+                                    <WrapPanel>
+                                        <Button x:Name="PauseResumeSwarmButton" Style="{StaticResource SecondaryButton}"
+                                                MinWidth="104" MinHeight="32" Padding="12,4,12,4" Margin="0,0,8,0"
+                                                IsEnabled="False" AutomationProperties.Name="暂停或恢复蜂群模式全部新任务派发">
+                                            <TextBlock x:Name="PauseResumeSwarmLabel" Text="暂停全部" FontSize="12"/>
+                                        </Button>
+                                        <Button x:Name="ReleaseAllLocksButton" Style="{StaticResource SecondaryButton}"
+                                                MinWidth="112" MinHeight="32" Padding="12,4,12,4" Margin="0,0,8,0"
+                                                IsEnabled="False" AutomationProperties.Name="释放多 Agent 协同资源锁">
+                                            <TextBlock x:Name="ReleaseAllLocksLabel" Text="一键释放全部锁" FontSize="12"/>
+                                        </Button>
+                                        <Button x:Name="CancelAllDispatchesButton" Style="{StaticResource SecondaryButton}"
+                                                MinWidth="104" MinHeight="32" Padding="12,4,12,4"
+                                                IsEnabled="False" AutomationProperties.Name="中止所有正在运行的 CLI 派活进程">
+                                            <TextBlock x:Name="CancelAllDispatchesLabel" Text="中止全部派活" FontSize="12"/>
+                                        </Button>
+                                    </WrapPanel>
+                                </Border>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -1215,101 +1589,6 @@
                                        AutomationProperties.LiveSetting="Polite"/>
                     </StackPanel>
                     </Border>
-                    <Border x:Name="CoordinationCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
-                            <StackPanel>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock x:Name="CoordinationTitle" Text="蜂群模式 · 多 Agent 协同" FontSize="16" FontWeight="SemiBold"/>
-                                        <TextBlock x:Name="CoordinationSummary" Text="本地协调守护进程未运行" FontSize="12.5" FontWeight="SemiBold"
-                                                   Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-                                    </StackPanel>
-                                    <Border x:Name="SwarmStateBadge" Grid.Column="1" CornerRadius="11" Height="26" Padding="10,0,10,0"
-                                            VerticalAlignment="Top" Background="#EFF2EA" BorderBrush="#DCE1D5" BorderThickness="1">
-                                        <TextBlock x:Name="SwarmStateBadgeText" Text="离线" FontSize="12" FontWeight="SemiBold"
-                                                   Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
-                                    </Border>
-                                </Grid>
-
-                                <!-- 4 KPI tiles -->
-                                <Grid Margin="0,12,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Border Grid.Column="0" CornerRadius="10" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="12,8,12,8" Margin="0,0,5,0">
-                                        <StackPanel>
-                                            <TextBlock x:Name="SwarmKpiOnlineLabel" Text="在线" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-                                            <TextBlock x:Name="SwarmKpiOnlineValue" Text="0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource Ink}" Typography.NumeralAlignment="Tabular"/>
-                                        </StackPanel>
-                                    </Border>
-                                    <Border Grid.Column="1" CornerRadius="10" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="12,8,12,8" Margin="3,0,3,0">
-                                        <StackPanel>
-                                            <TextBlock x:Name="SwarmKpiLocksLabel" Text="锁" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-                                            <TextBlock x:Name="SwarmKpiLocksValue" Text="0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource Ink}" Typography.NumeralAlignment="Tabular"/>
-                                        </StackPanel>
-                                    </Border>
-                                    <Border Grid.Column="2" CornerRadius="10" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="12,8,12,8" Margin="3,0,3,0">
-                                        <StackPanel>
-                                            <TextBlock x:Name="SwarmKpiTasksLabel" Text="任务" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-                                            <TextBlock x:Name="SwarmKpiTasksValue" Text="0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource Ink}" Typography.NumeralAlignment="Tabular"/>
-                                        </StackPanel>
-                                    </Border>
-                                    <Border Grid.Column="3" CornerRadius="10" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="12,8,12,8" Margin="5,0,0,0">
-                                        <StackPanel>
-                                            <TextBlock x:Name="SwarmKpiDispatchLabel" Text="派活" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-                                            <TextBlock x:Name="SwarmKpiDispatchValue" Text="0" FontSize="20" FontWeight="Bold" Foreground="{StaticResource Ink}" Typography.NumeralAlignment="Tabular"/>
-                                        </StackPanel>
-                                    </Border>
-                                </Grid>
-
-                                <!-- Dedicated progress row -->
-                                <Grid Margin="0,12,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Border Grid.Column="0" Height="8" CornerRadius="4" Background="#E4E9DD" VerticalAlignment="Center" Margin="0,0,12,0">
-                                        <Border x:Name="SwarmProgressFill" HorizontalAlignment="Left" Width="0" Height="8" CornerRadius="4" Background="#1F6E47"/>
-                                    </Border>
-                                    <TextBlock x:Name="SwarmProgressSummary" Grid.Column="1" Text="0%" FontSize="12" FontWeight="SemiBold"
-                                               Foreground="{StaticResource Muted}" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center"/>
-                                </Grid>
-
-                                <!-- Aligned agent list -->
-                                <StackPanel x:Name="SwarmAgentRows" Margin="0,10,0,0"/>
-                                <TextBlock x:Name="CoordinationDetails" FontSize="12" Margin="0,6,0,0"
-                                           Foreground="{StaticResource Muted}" TextWrapping="Wrap" MaxHeight="110"
-                                           TextTrimming="CharacterEllipsis"
-                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-
-                                <!-- Separated action bar -->
-                                <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,12,0,0">
-                                    <WrapPanel>
-                                        <Button x:Name="PauseResumeSwarmButton" Style="{StaticResource SecondaryButton}"
-                                                MinWidth="104" MinHeight="34" Padding="12,4,12,4" Margin="0,0,8,0"
-                                                IsEnabled="False" AutomationProperties.Name="暂停或恢复蜂群模式全部新任务派发">
-                                            <TextBlock x:Name="PauseResumeSwarmLabel" Text="暂停全部" FontSize="12"/>
-                                        </Button>
-                                        <Button x:Name="ReleaseAllLocksButton" Style="{StaticResource SecondaryButton}"
-                                                MinWidth="112" MinHeight="34" Padding="12,4,12,4" Margin="0,0,8,0"
-                                                IsEnabled="False" AutomationProperties.Name="释放多 Agent 协同资源锁">
-                                            <TextBlock x:Name="ReleaseAllLocksLabel" Text="一键释放全部锁" FontSize="12"/>
-                                        </Button>
-                                        <Button x:Name="CancelAllDispatchesButton" Style="{StaticResource SecondaryButton}"
-                                                MinWidth="104" MinHeight="34" Padding="12,4,12,4"
-                                                IsEnabled="False" AutomationProperties.Name="中止所有正在运行的 CLI 派活进程">
-                                            <TextBlock x:Name="CancelAllDispatchesLabel" Text="中止全部派活" FontSize="12"/>
-                                        </Button>
-                                    </WrapPanel>
-                                </Border>
-                            </StackPanel>
-                        </Border>
                     <Border x:Name="AdvancedCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0" Padding="20,12,20,12">
                             <Expander x:Name="AdvancedExpander" IsExpanded="False" Foreground="{StaticResource Ink}">
                                 <Expander.Header>
@@ -1317,19 +1596,17 @@
                                                FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Ink}" VerticalAlignment="Center"/>
                                 </Expander.Header>
                                 <StackPanel Margin="0,12,0,4">
-                                    <Border x:Name="AuthorizationProgressCard" Margin="0,0,0,10"
-                                            BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                            CornerRadius="12" Background="{StaticResource Surface}" Padding="14,11,14,11"
+                                    <Border x:Name="AuthorizationProgressCard" Style="{StaticResource InsetBlock}" Margin="0,0,0,8"
                                             Visibility="Collapsed">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
-                                            <Border Width="30" Height="30" CornerRadius="8" Background="#E7ECE0" Margin="0,0,10,0" VerticalAlignment="Top">
+                                            <Border Width="30" Height="30" CornerRadius="8" Background="{StaticResource Inset}" Margin="0,0,10,0" VerticalAlignment="Top">
                                                 <Path Data="M 7,1.5 C 10.03,1.5 12.5,3.97 12.5,7 C 12.5,10.03 10.03,12.5 7,12.5 C 3.97,12.5 1.5,10.03 1.5,7 C 1.5,3.97 3.97,1.5 7,1.5 Z M 7,3.8 V 7.3 L 9.6,9"
                                                       Width="13" Height="13" Stretch="Uniform"
-                                                      Stroke="#365747" StrokeThickness="1.15"
+                                                      Stroke="{StaticResource IconInk}" StrokeThickness="1.15"
                                                       StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
@@ -1346,18 +1623,16 @@
                                         </Grid>
                                     </Border>
 
-                                    <Border x:Name="RequestCard" Margin="0,0,0,10"
-                                            BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                            CornerRadius="12" Background="{StaticResource Surface}" Padding="14,11,14,11"
+                                    <Border x:Name="RequestCard" Style="{StaticResource InsetBlock}" Margin="0,0,0,8"
                                             Visibility="Collapsed">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
-                                            <Border Width="30" Height="30" CornerRadius="8" Background="#E7ECE0" Margin="0,0,10,0">
+                                            <Border Width="30" Height="30" CornerRadius="8" Background="{StaticResource Inset}" Margin="0,0,10,0">
                                                 <Path Data="M 2,1 H 12 V 9 H 2 Z M 5,4 H 9 M 5,6.5 H 9" Width="13" Height="12" Stretch="Uniform"
-                                                      Stroke="#365747" StrokeThickness="1.15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                      Stroke="{StaticResource IconInk}" StrokeThickness="1.15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                 <TextBlock x:Name="ConnectorTitle" Text="最近 Gemini 请求" FontSize="13" FontWeight="SemiBold"/>
@@ -1376,9 +1651,9 @@
                     <StackPanel x:Name="SettingsAboutPage" Visibility="Collapsed">
                     <Border Style="{StaticResource SectionCard}" Margin="0,12,0,0">
                     <StackPanel>
-                    <TextBlock x:Name="AboutVersionText" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10"/>
-                    <Button x:Name="UpdateButton" Style="{StaticResource PlainButton}" Height="34" Padding="11,0,11,0"
-                        Margin="0,0,8,0" Background="#EAEFE2" BorderBrush="#D6DDD0"
+                    <TextBlock x:Name="AboutVersionText" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                    <Button x:Name="UpdateButton" Style="{StaticResource PlainButton}" MinHeight="32" Padding="11,4,11,4"
+                        Margin="0,0,8,0" Background="{StaticResource Paper}" BorderBrush="{StaticResource LineStrong}"
                         TabIndex="3" shell:WindowChrome.IsHitTestVisibleInChrome="True"
                         AutomationProperties.Name="检查或安装更新">
                     <TextBlock x:Name="UpdateLabel" Text="检查更新" FontSize="12" VerticalAlignment="Center"/>

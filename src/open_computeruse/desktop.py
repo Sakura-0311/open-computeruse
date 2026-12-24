@@ -378,7 +378,7 @@ class Desktop(ScopedActions):
             raise ActionRejected("Emergency stop is active. Restart V2 locally to resume.", code="emergency_stop")
         if self.paused is not None and self.paused.is_set():
             raise ActionRejected(
-                "Computer control is paused. Resume it in the local Open Computer Use console.", code="control_paused",
+                "Computer control is paused. Resume it in the local opencomputeruse console.", code="control_paused",
             )
         if self.cancelled.is_set():
             raise ActionRejected("The calling client cancelled the operation.", code="operation_cancelled")
@@ -413,7 +413,7 @@ class Desktop(ScopedActions):
         settings = self.approval_settings
         if settings.scope_only and scope not in settings.scopes:
             raise ActionRejected(
-                f"Select '{scope}' in the Open Computer Use console and restart the service.",
+                f"Select '{scope}' in the opencomputeruse console and restart the service.",
                 code="scope_not_granted",
             )
 

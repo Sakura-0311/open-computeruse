@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Web.Script.Serialization;
 
@@ -64,6 +66,7 @@ namespace OpenComputerUseDesktop
                 case "tls-failed": return I18n.T("tunnel.tls");
                 case "node-refused": return I18n.T("tunnel.refused");
                 case "proxy-blocked": return I18n.T("tunnel.proxy");
+                case "identity-acl-failed": return I18n.T("tunnel.identity_acl_failed");
                 case "ssh-security": return I18n.T("tunnel.security");
                 case "remote-disabled": return I18n.T("tunnel.remote_disabled");
                 case "fallback-trying": return I18n.T("tunnel.trying");
@@ -96,6 +99,41 @@ namespace OpenComputerUseDesktop
             if (!File.Exists(path)) return false;
             try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); return true; }
             catch { return false; }
+        }
+
+        internal static string ManualAclFixCommand(string root)
+        {
+            var keyPath = String.IsNullOrEmpty(root)
+                ? @".state\ssh-v2\id_ed25519"
+                : Path.Combine(root, ".state", "ssh-v2", "id_ed25519");
+            return "icacls \"" + keyPath + "\" /inheritance:r /grant:r \"%USERNAME%:(F)\" \"SYSTEM:(R)\"";
+        }
+
+        internal static bool TryRepairIdentityAcl(string root, out string command)
+        {
+            command = ManualAclFixCommand(root);
+            if (String.IsNullOrEmpty(root)) return false;
+            var keyPath = Path.Combine(root, ".state", "ssh-v2", "id_ed25519");
+            if (!File.Exists(keyPath)) return false;
+            try
+            {
+                if ((File.GetAttributes(keyPath) & FileAttributes.ReparsePoint) != 0) return false;
+                var security = File.GetAccessControl(keyPath);
+                security.SetAccessRuleProtection(true, false);
+                var existing = security.GetAccessRules(true, true, typeof(SecurityIdentifier));
+                foreach (FileSystemAccessRule rule in existing)
+                    security.RemoveAccessRuleSpecific(rule);
+                var currentUser = WindowsIdentity.GetCurrent().User;
+                var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                security.SetAccessRule(new FileSystemAccessRule(currentUser, FileSystemRights.FullControl, AccessControlType.Allow));
+                security.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.Read, AccessControlType.Allow));
+                File.SetAccessControl(keyPath, security);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
     }
 }

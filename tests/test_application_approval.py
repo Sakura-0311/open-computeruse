@@ -8,14 +8,14 @@ from open_computeruse import approval
 
 
 class ApplicationApprovalTests(unittest.TestCase):
-    def test_stop_shortcut_defaults_to_daily_f11_and_can_select_full_access_escape(self):
+    def test_stop_shortcut_defaults_to_escape_for_both_daily_and_full_access(self):
         daily = approval.StopHotkey(lambda: None)
         full_access = approval.StopHotkey(
             lambda: None, modifiers=0x4000, virtual_key=0x1B,
             label=approval.FULL_ACCESS_STOP_HOTKEY_LABEL,
         )
         self.assertEqual((daily._modifiers, daily._virtual_key, daily.label),
-                         (0x4003, 0x7A, "Ctrl+Alt+F11"))
+                         (0x4000, 0x1B, "Esc"))
         self.assertEqual((full_access._modifiers, full_access._virtual_key, full_access.label),
                          (0x4000, 0x1B, "Esc"))
 

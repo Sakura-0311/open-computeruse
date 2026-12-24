@@ -386,11 +386,13 @@ class LocalWhisperEngine:
         try:
             with self._lock:
                 engine = self._get_offline_model(model_name, directory)
+                # Filter non-speech/noise before decoding so background hum or fan noise
+                # cannot trigger multi-temperature Whisper retries lasting 50-90s on CPU.
                 segments, info = engine.transcribe(
                     audio,
                     language=lang,
                     beam_size=1,
-                    vad_filter=False,
+                    vad_filter=True,
                     condition_on_previous_text=False,
                 )
                 text = "".join(seg.text for seg in segments).strip()

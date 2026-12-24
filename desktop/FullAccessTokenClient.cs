@@ -647,7 +647,9 @@ namespace OpenComputerUseDesktop
         private static double StrictNumber(object raw)
         {
             if (!(raw is int || raw is long || raw is double || raw is decimal || raw is float)) throw new InvalidDataException();
-            var value = Convert.ToDouble(raw);
+            var value = raw is decimal
+                ? double.Parse(((decimal)raw).ToString(System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture)
+                : Convert.ToDouble(raw, System.Globalization.CultureInfo.InvariantCulture);
             if (Double.IsNaN(value) || Double.IsInfinity(value)) throw new InvalidDataException();
             return value;
         }

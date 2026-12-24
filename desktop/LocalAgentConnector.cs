@@ -7,6 +7,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
@@ -36,6 +37,16 @@ namespace OpenComputerUseDesktop
         ConfigError
     }
 
+    internal enum LocalAgentTestCategory
+    {
+        None,
+        UvxMissing,
+        ProcessStartFailed,
+        HandshakeTimeout,
+        ProtocolMismatch,
+        InstanceConflict
+    }
+
     internal sealed class LocalAgentDescriptor
     {
         public LocalAgentKind Kind;
@@ -54,6 +65,11 @@ namespace OpenComputerUseDesktop
         public LocalAgentTransport DetectedTransport;
         public string Detail;
         public bool VerifiedConnected;
+        public long VerifiedElapsedMs;
+        public string VerifiedServerName;
+        public string VerifiedServerVersion;
+        public string VerifiedAtUtc;
+        public string ConfigFingerprint;
     }
 
     internal sealed class LocalAgentOpResult
@@ -61,6 +77,11 @@ namespace OpenComputerUseDesktop
         public bool Ok;
         public string Message;
         public string BackupPath;
+        public LocalAgentTestCategory Category;
+        public long ElapsedMs;
+        public string ServerName;
+        public string ServerVersion;
+        public string ConfigFingerprint;
     }
 
     internal static partial class LocalAgentConnector
@@ -70,6 +91,12 @@ namespace OpenComputerUseDesktop
         internal static readonly string[] StdioArgs = new string[]
         {
             "--from", "open-computeruse", "open-computeruse", "--stdio", "--no-bridge"
+        };
+        // 本地源码/安装环境下复用仓库 .venv 解释器以模块方式启动；
+        // 避免 uvx 从远程索引解析到发版前残留的旧 wheel，旧版急停热键冲突导致握手静默退出。
+        internal static readonly string[] LocalStdioArgs = new string[]
+        {
+            "-u", "-m", "open_computeruse", "--stdio", "--no-bridge"
         };
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
 
@@ -166,13 +193,13 @@ namespace OpenComputerUseDesktop
                 if (hasEntry)
                 {
                     desc.DetectedTransport = transport;
-                    desc.State = desc.VerifiedConnected
-                        ? LocalAgentConfigState.Connected
-                        : LocalAgentConfigState.ConfiguredUnverified;
+                    desc.State = LocalAgentConfigState.ConfiguredUnverified;
+                    ApplyPersistedVerification(desc, content, transport);
                 }
                 else
                 {
                     desc.VerifiedConnected = false;
+                    desc.ConfigFingerprint = "";
                     desc.State = LocalAgentConfigState.NotConfigured;
                     desc.Detail = "";
                 }
@@ -180,6 +207,7 @@ namespace OpenComputerUseDesktop
             catch (Exception ex)
             {
                 desc.VerifiedConnected = false;
+                desc.ConfigFingerprint = "";
                 desc.State = LocalAgentConfigState.ConfigError;
                 desc.Detail = ex.Message;
             }
@@ -215,6 +243,47 @@ namespace OpenComputerUseDesktop
             return null;
         }
 
+        // Locate the repository .venv interpreter bundled with this checkout. Returns null
+        // when running from a packaged install without a local source tree (uvx fallback).
+        internal static string ResolveLocalStdioPython()
+        {
+            return ResolveLocalStdioPython(AppDomain.CurrentDomain.BaseDirectory,
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+        }
+
+        internal static string ResolveLocalStdioPython(string baseDirectory, string documents)
+        {
+            string overrideRoot = Environment.GetEnvironmentVariable("OCU_LOCAL_STDIO_ROOT");
+            string root;
+            if (!string.IsNullOrWhiteSpace(overrideRoot))
+                root = overrideRoot;
+            else
+                root = AppPaths.FindProjectRoot(baseDirectory, documents, "open-computeruse");
+            if (string.IsNullOrEmpty(root)) return null;
+            string py = Path.Combine(root, ".venv", "Scripts", "python.exe");
+            string main = Path.Combine(root, "src", "open_computeruse", "__main__.py");
+            if (File.Exists(py) && File.Exists(main))
+            {
+                try { return Path.GetFullPath(py); } catch (Exception) { return py; }
+            }
+            return null;
+        }
+
+        // Choose the stdio launcher: local .venv module launch when the checkout is present,
+        // otherwise the uvx absolute path recorded for packaged installs.
+        private static void ResolveStdioLaunch(string uvxAbsolutePath, out string command, out string[] args)
+        {
+            string localPython = ResolveLocalStdioPython();
+            if (!string.IsNullOrEmpty(localPython))
+            {
+                command = localPython;
+                args = LocalStdioArgs;
+                return;
+            }
+            command = uvxAbsolutePath;
+            args = StdioArgs;
+        }
+
         internal static string FindClaudeCliPath(string home, string appData, string pathEnv)
         {
             string onPath = FindCommandPath("claude", pathEnv, new string[] { ".exe", ".cmd", ".bat", ".ps1", "" });
@@ -248,7 +317,10 @@ namespace OpenComputerUseDesktop
             if (transport == LocalAgentTransport.LocalHttp)
                 return EnableAgentHttp(desc, localHttpToken, string.IsNullOrEmpty(httpUrl) ? DefaultHttpUrl : httpUrl.Trim(), backupDir);
 
-            if (string.IsNullOrEmpty(uvxAbsolutePath) || !Path.IsPathRooted(uvxAbsolutePath) || !File.Exists(uvxAbsolutePath))
+            string stdioCommand;
+            string[] stdioArgs;
+            ResolveStdioLaunch(uvxAbsolutePath, out stdioCommand, out stdioArgs);
+            if (string.IsNullOrEmpty(stdioCommand) || !Path.IsPathRooted(stdioCommand) || !File.Exists(stdioCommand))
             {
                 return new LocalAgentOpResult
                 {
@@ -258,13 +330,13 @@ namespace OpenComputerUseDesktop
             }
 
             if (desc.UsesClaudeCli)
-                return RunClaudeCliAddStdio(desc, uvxAbsolutePath);
+                return RunClaudeCliAddStdio(desc, stdioCommand, stdioArgs);
 
             return UpdateConfigFileAtomic(desc, backupDir, false, delegate(string original)
             {
                 if (desc.IsToml)
-                    return UpsertTomlStdioSection(original, ServerKey, uvxAbsolutePath, StdioArgs);
-                return EditServer(desc, original, uvxAbsolutePath, null, null);
+                    return UpsertTomlStdioSection(original, ServerKey, stdioCommand, stdioArgs);
+                return EditServer(desc, original, stdioCommand, null, null, stdioArgs);
             }, true);
         }
 
@@ -373,12 +445,12 @@ namespace OpenComputerUseDesktop
             File.WriteAllBytes(path, bytes);
         }
 
-        private static LocalAgentOpResult RunClaudeCliAddStdio(LocalAgentDescriptor desc, string uvxAbsolutePath)
+        private static LocalAgentOpResult RunClaudeCliAddStdio(LocalAgentDescriptor desc, string stdioCommand, string[] stdioArgs)
         {
             if (string.IsNullOrEmpty(desc.CliPath) || !File.Exists(desc.CliPath))
                 return new LocalAgentOpResult { Ok = false, Message = "未找到 Claude Code CLI（claude）；不会直接修改 ~/.claude.json。" };
-            var args = new List<string> { "mcp", "add", "--scope", "user", ServerKey, "--", uvxAbsolutePath };
-            args.AddRange(StdioArgs);
+            var args = new List<string> { "mcp", "add", "--scope", "user", ServerKey, "--", stdioCommand };
+            args.AddRange(stdioArgs ?? StdioArgs);
             return InvokeCliCommand(desc.CliPath, args.ToArray(), "claude mcp add");
         }
 
@@ -395,7 +467,7 @@ namespace OpenComputerUseDesktop
             return InvokeCliCommand(desc.CliPath, new string[] { "mcp", "remove", "--scope", "user", ServerKey }, "claude mcp remove");
         }
 
-        private static void RemoveInheritedCredentials(ProcessStartInfo info)
+        internal static void RemoveInheritedCredentials(ProcessStartInfo info)
         {
             var keys = new List<string>();
             foreach (string key in info.EnvironmentVariables.Keys)
@@ -604,27 +676,7 @@ namespace OpenComputerUseDesktop
         internal static Task<LocalAgentOpResult> TestConnectionAsync(
             LocalAgentDescriptor desc, LocalAgentTransport transport, string localHttpToken, string httpUrl)
         {
-            return Task.Run(delegate
-            {
-                string url = string.IsNullOrEmpty(httpUrl) ? DefaultHttpUrl : httpUrl.Trim();
-                bool http = transport == LocalAgentTransport.LocalHttp;
-                string uvxPath = http ? null : ResolveUvxAbsolutePath();
-                if (desc == null || desc.Kind == LocalAgentKind.Dsh || !File.Exists(desc.ConfigPath))
-                    return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.config_changed") };
-                try
-                {
-                    string content = File.ReadAllText(desc.ConfigPath, Encoding.UTF8);
-                    LocalAgentTransport recorded;
-                    if (!InspectConfig(desc, content, out recorded) || recorded != transport ||
-                        (!desc.IsToml && !MatchesEntry(desc, content, uvxPath, http ? url : null, localHttpToken)))
-                        return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.config_changed") };
-                    var result = http ? ProbeHttp(url, localHttpToken) : ProbeStdio(uvxPath, StdioArgs);
-                    if (result.Ok && File.ReadAllText(desc.ConfigPath, Encoding.UTF8) != content)
-                        return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.config_changed") };
-                    return result;
-                }
-                catch (Exception) { return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.config_changed") }; }
-            });
+            return TestConnectionAsync(desc, transport, localHttpToken, httpUrl, CancellationToken.None);
         }
 
         private static bool MatchesEntry(LocalAgentDescriptor desc, string content, string command, string url, string token)
@@ -665,33 +717,60 @@ namespace OpenComputerUseDesktop
 
         internal static LocalAgentOpResult ProbeHttp(string url, string bearerToken)
         {
-            if (string.IsNullOrEmpty(bearerToken))
-                return new LocalAgentOpResult { Ok = false, Message = "本地作用域长期令牌不存在或已撤销，无法验证 HTTP 连接。" };
+            return ProbeHttp(url, bearerToken, null, ProbeBudgetMs, CancellationToken.None);
+        }
+
+        internal static LocalAgentOpResult ProbeHttp(string url, string bearerToken, string agentId, long budgetMs, CancellationToken cancellationToken)
+        {
+            var result = new LocalAgentOpResult { Category = LocalAgentTestCategory.None };
+            var sw = Stopwatch.StartNew();
             try
             {
+                if (string.IsNullOrEmpty(bearerToken))
+                    return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.T("agent.http_token_missing"), sw);
+
                 string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.0.0\"}}}";
                 int code;
                 string sessionId;
-                string initResp = PostJsonRpc(url, initBody, bearerToken, null, out code, out sessionId);
+                string initResp = PostJsonRpc(url, initBody, bearerToken, null, out code, out sessionId, RemainingBudgetMs(sw, budgetMs, cancellationToken));
+                string serverName = "open-computeruse", serverVersion = "", protocolVersion = "", rpcError = null, sample = "";
                 if (code == 401 || code == 403)
-                    return new LocalAgentOpResult { Ok = false, Message = "HTTP 鉴权被拒绝（HTTP " + code + "），请确认本地令牌未撤销且已同步最新配置。" };
-                if (code < 200 || code >= 300 || initResp.IndexOf("\"result\"", StringComparison.Ordinal) < 0)
-                    return new LocalAgentOpResult { Ok = false, Message = "HTTP initialize 失败（HTTP " + code + "）。" };
-
-                PostJsonRpc(url, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", bearerToken, sessionId, out code, out sessionId);
-                string listResp = PostJsonRpc(url, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}", bearerToken, sessionId, out code, out sessionId);
-                if (code != 200 || listResp.IndexOf("\"result\"", StringComparison.Ordinal) < 0)
-                    return new LocalAgentOpResult { Ok = false, Message = "HTTP initialize 成功，但 tools/list 返回异常（HTTP " + code + "）。" };
-
-                string toolName = listResp.IndexOf("\"get_status\"", StringComparison.Ordinal) >= 0 ? "get_status" : null;
-                if (!string.IsNullOrEmpty(toolName))
+                    return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_http_auth", code), sw);
+                if (code < 200 || code >= 300 || !TryParseInitializeResult(initResp, 1, out serverName, out serverVersion, out protocolVersion, out rpcError, out sample))
                 {
-                    string callResp = PostJsonRpc(url, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"" + toolName + "\",\"arguments\":{}}}", bearerToken, sessionId, out code, out sessionId);
-                    if (code == 200 && ValidStatusReply(callResp))
-                        return new LocalAgentOpResult { Ok = true, Message = "已通过本地 HTTP 真实调用 " + toolName + " 工具并验证连通。" };
-                    return new LocalAgentOpResult { Ok = false, Message = "HTTP tools/list 可用，但调用 " + toolName + " 失败（HTTP " + code + "）。" };
+                    if (!string.IsNullOrEmpty(rpcError))
+                        return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_protocol_rpc_error", rpcError), sw);
+                    if (!string.IsNullOrEmpty(sample) && code >= 200 && code < 300)
+                        return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_protocol_not_json", ShortenText(sample, 100)), sw);
+                    return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_protocol_http_status", code), sw);
                 }
-                return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.no_status") };
+                result.ServerName = serverName;
+                result.ServerVersion = serverVersion;
+                LogAgentTest(agentId, "http-init-ok", "protocol=" + protocolVersion + " server=" + FormatServerDisplay(serverName, serverVersion));
+
+                try
+                {
+                    PostJsonRpc(url, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", bearerToken, sessionId, out code, out sessionId, RemainingBudgetMs(sw, budgetMs, cancellationToken));
+                }
+                catch (Exception) { /* notifications are fire-and-forget; 202/4xx on notification must not abort */ }
+
+                string listResp = PostJsonRpc(url, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}", bearerToken, sessionId, out code, out sessionId, RemainingBudgetMs(sw, budgetMs, cancellationToken));
+                if (code < 200 || code >= 300 || !IsToolsListWithGetStatus(listResp))
+                    return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_tools_check", I18n.T("agent.no_status").TrimEnd('\u3002', '.', ' ')), sw);
+
+                string callResp = PostJsonRpc(url, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_status\",\"arguments\":{}}}", bearerToken, sessionId, out code, out sessionId, RemainingBudgetMs(sw, budgetMs, cancellationToken));
+                if (code == 200 && ValidStatusReply(callResp))
+                {
+                    result.Ok = true;
+                    result.Category = LocalAgentTestCategory.None;
+                    result.ElapsedMs = sw.ElapsedMilliseconds;
+                    result.Message = I18n.F("agent.test_ok_msg", FormatServerDisplay(result.ServerName, result.ServerVersion), "get_status");
+                    LogAgentTest(agentId, "http-ok", "elapsed_ms=" + result.ElapsedMs);
+                    return result;
+                }
+                string callErr = ExtractJsonRpcErrorMessage(callResp);
+                return MakeFailure(LocalAgentTestCategory.ProtocolMismatch,
+                    I18n.F("agent.fail_tools_check", string.IsNullOrEmpty(callErr) ? ("HTTP " + code) : callErr), sw);
             }
             catch (WebException ex)
             {
@@ -700,17 +779,33 @@ namespace OpenComputerUseDesktop
                 {
                     int c = (int)resp.StatusCode;
                     resp.Close();
-                    return new LocalAgentOpResult { Ok = false, Message = "HTTP 请求失败（HTTP " + c + "）。" };
+                    LogAgentTest(agentId, "http-web-exception", "status=" + c);
+                    if (c == 401 || c == 403)
+                        return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_http_auth", c), sw);
+                    return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_protocol_http_status", c), sw);
                 }
-                return new LocalAgentOpResult { Ok = false, Message = "无法连接 " + url + "：" + ex.Message + "。请确认本地完全访问服务已启动。" };
+                LogAgentTest(agentId, "http-connect-fail", SanitizeLogText(ex.Message));
+                if (ex.Status == WebExceptionStatus.Timeout)
+                    return MakeFailure(LocalAgentTestCategory.HandshakeTimeout, I18n.F("agent.fail_http_timeout", url), sw);
+                return MakeFailure(LocalAgentTestCategory.InstanceConflict, I18n.F("agent.fail_conflict_port", url), sw);
+            }
+            catch (OperationCanceledException)
+            {
+                return MakeFailure(LocalAgentTestCategory.HandshakeTimeout, I18n.F("agent.fail_http_timeout", url), sw);
             }
             catch (Exception ex)
             {
-                return new LocalAgentOpResult { Ok = false, Message = "HTTP 探测失败：" + ex.Message };
+                LogAgentTest(agentId, "http-exception", ex.GetType().Name + ": " + SanitizeLogText(ex.Message));
+                return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_unexpected", ex.Message), sw);
             }
         }
 
         private static string PostJsonRpc(string url, string body, string bearerToken, string sessionId, out int statusCode, out string outSessionId)
+        {
+            return PostJsonRpc(url, body, bearerToken, sessionId, out statusCode, out outSessionId, 8000);
+        }
+
+        private static string PostJsonRpc(string url, string body, string bearerToken, string sessionId, out int statusCode, out string outSessionId, int timeoutMs)
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = "POST";
@@ -718,8 +813,8 @@ namespace OpenComputerUseDesktop
             req.ContentType = "application/json";
             req.Accept = "application/json, text/event-stream";
             req.Headers["Authorization"] = "Bearer " + bearerToken;
-            req.Timeout = 8000;
-            req.ReadWriteTimeout = 8000;
+            req.Timeout = Math.Max(300, timeoutMs);
+            req.ReadWriteTimeout = Math.Max(300, timeoutMs);
             if (!string.IsNullOrEmpty(sessionId))
                 req.Headers["Mcp-Session-Id"] = sessionId;
             byte[] data = Utf8NoBom.GetBytes(body);
@@ -734,85 +829,249 @@ namespace OpenComputerUseDesktop
             }
         }
 
+        private static readonly object StdioInputEncodingLock = new object();
+
+        private static void EnsureBomlessConsoleInputEncoding()
+        {
+            // .NET Framework Process creates its stdin StreamWriter with Console.InputEncoding and writes
+            // that encoding's preamble into the child pipe during Process.Start(), even if we never call
+            // Write on StandardInput. When Console.InputEncoding is BOM-emitting UTF-8, the 3-byte EF BB BF
+            // preamble corrupts the first NDJSON line (MCP initialize) and stdio servers silently drop it.
+            // Configure BOM-less UTF-8 before starting the child process so the preamble length is zero.
+            lock (StdioInputEncodingLock)
+            {
+                try
+                {
+                    Encoding cur = Console.InputEncoding;
+                    if (cur == null || cur.GetPreamble().Length > 0)
+                        Console.InputEncoding = new UTF8Encoding(false);
+                }
+                catch (Exception ex)
+                {
+                    LogAgentTest(null, "stdin-encoding-warn", SanitizeLogText(ex.Message));
+                }
+            }
+        }
+
         internal static LocalAgentOpResult ProbeStdio(string command, string[] args)
         {
-            if (string.IsNullOrEmpty(command))
-                return new LocalAgentOpResult { Ok = false, Message = "未在本机找到 uvx，请先安装 uv / uvx 后再试。" };
+            return ProbeStdio(command, args, null, ProbeBudgetMs, CancellationToken.None);
+        }
 
+        internal static LocalAgentOpResult ProbeStdio(string command, string[] args, string agentId, long budgetMs, CancellationToken cancellationToken)
+        {
+            var result = new LocalAgentOpResult { Category = LocalAgentTestCategory.None };
+            var sw = Stopwatch.StartNew();
+            if (string.IsNullOrWhiteSpace(command))
+                return MakeFailure(LocalAgentTestCategory.UvxMissing, I18n.T("agent.fail_uvx_not_found"), sw);
+            if (!File.Exists(command))
+                return MakeFailure(LocalAgentTestCategory.UvxMissing, I18n.F("agent.fail_uvx_path_invalid", command), sw);
+            string[] effectiveArgs = (args != null && args.Length > 0) ? args : StdioArgs;
+
+            string homeDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var psi = new ProcessStartInfo
+            {
+                FileName = command,
+                Arguments = JoinArgs(effectiveArgs),
+                WorkingDirectory = Directory.Exists(homeDir) ? homeDir : Path.GetDirectoryName(command),
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = new UTF8Encoding(false),
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            RemoveInheritedCredentials(psi);
+            try
+            {
+                psi.EnvironmentVariables.Remove("PYTHONPATH");
+                psi.EnvironmentVariables.Remove("PYTHONHOME");
+                psi.EnvironmentVariables.Remove("PYTHONSTARTUP");
+            }
+            catch (Exception) { }
+            psi.EnvironmentVariables["PYTHONUTF8"] = "1";
+            psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+            ApplyLocalAgentUvProbeEnvironment(psi, command, effectiveArgs, agentId);
+
+            var stderrLines = new List<string>();
+            var stderrLock = new object();
             Process proc = null;
             try
             {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = command,
-                    Arguments = JoinArgs(args),
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardInput = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    StandardOutputEncoding = Encoding.UTF8,
-                    StandardErrorEncoding = Encoding.UTF8
-                };
-                RemoveInheritedCredentials(psi);
-                proc = Process.Start(psi);
-                if (proc == null)
-                    return new LocalAgentOpResult { Ok = false, Message = "无法启动命令：" + command };
-
-                var stderrBuf = new StringBuilder();
+                proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
                 proc.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e)
                 {
-                    if (!string.IsNullOrEmpty(e.Data) && stderrBuf.Length < 1000) stderrBuf.AppendLine(e.Data);
+                    if (string.IsNullOrEmpty(e.Data)) return;
+                    string clean = SanitizeLogText(e.Data);
+                    lock (stderrLock)
+                    {
+                        if (stderrLines.Count < 600) stderrLines.Add(clean);
+                    }
                 };
-                proc.BeginErrorReadLine();
 
-                proc.StandardInput.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.0.0\"}}}");
-                proc.StandardInput.Flush();
-                string initLine = ReadLineWithTimeout(proc.StandardOutput, 30000);
-                if (initLine == null || initLine.IndexOf("\"result\"", StringComparison.Ordinal) < 0)
+                try
                 {
-                    var rpcErr = ExtractJsonRpcErrorMessage(initLine);
-                    if (!string.IsNullOrEmpty(rpcErr))
-                        return new LocalAgentOpResult { Ok = false, Message = "stdio 返回错误：" + rpcErr };
-                    string err = LastNonEmptyLine(stderrBuf.ToString());
-                    return new LocalAgentOpResult { Ok = false, Message = "stdio 握手失败：" + (string.IsNullOrEmpty(err) ? "未在 30 秒内收到 initialize 响应。" : err) };
+                    EnsureBomlessConsoleInputEncoding();
+                    if (!proc.Start() || proc == null)
+                        return MakeFailure(LocalAgentTestCategory.ProcessStartFailed, I18n.F("agent.fail_process_start", command, I18n.T("agent.state_error")), sw);
+                }
+                catch (Exception startEx)
+                {
+                    LogAgentTest(agentId, "stdio-start-fail", startEx.GetType().Name + ": " + SanitizeLogText(startEx.Message));
+                    return MakeFailure(LocalAgentTestCategory.ProcessStartFailed, I18n.F("agent.fail_process_start", command, startEx.Message), sw);
+                }
+
+                proc.BeginErrorReadLine();
+                LogAgentTest(agentId, "stdio-started", "pid=" + proc.Id + " command=" + command + " args=" + SanitizeLogText(psi.Arguments));
+
+                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.0.0\"}}}";
+                try { proc.StandardInput.WriteLine(initBody); proc.StandardInput.Flush(); }
+                catch (Exception writeEx)
+                {
+                    return ClassifyStdioExitOrIo(proc, stderrLines, stderrLock, agentId, sw,
+                        LocalAgentTestCategory.ProcessStartFailed, I18n.F("agent.fail_unexpected", writeEx.Message));
+                }
+
+                Task<string> pendingRead = null;
+                bool timedOut = false;
+                string initLine = null;
+                string lastSample = "";
+                string serverName, serverVersion, protocolVersion, rpcError, parseSample;
+                int nonMatching = 0;
+                bool initOk = false;
+                while (true)
+                {
+                    int rem = RemainingBudgetMs(sw, budgetMs, cancellationToken);
+                    if (rem <= 0) { timedOut = true; break; }
+                    initLine = ReadStdioLineWithDeadline(proc.StandardOutput, ref pendingRead, rem, cancellationToken, out timedOut);
+                    if (initLine == null)
+                    {
+                        if (!timedOut) { try { proc.WaitForExit(300); } catch (Exception) { } }
+                        break;
+                    }
+                    string trimmed = initLine.Trim();
+                    if (trimmed.Length == 0) continue;
+                    if (trimmed.StartsWith("{", StringComparison.Ordinal))
+                    {
+                        if (TryParseInitializeResult(trimmed, 1, out serverName, out serverVersion, out protocolVersion, out rpcError, out parseSample))
+                        {
+                            result.ServerName = serverName;
+                            result.ServerVersion = serverVersion;
+                            initOk = true;
+                            LogAgentTest(agentId, "stdio-init-ok", "protocol=" + protocolVersion + " server=" + FormatServerDisplay(serverName, serverVersion));
+                            break;
+                        }
+                        if (!string.IsNullOrEmpty(rpcError))
+                            return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_protocol_rpc_error", rpcError), sw);
+                        if (!string.IsNullOrEmpty(parseSample))
+                            lastSample = parseSample;
+                        nonMatching++;
+                        if (nonMatching >= 5 && RemainingBudgetMs(sw, budgetMs, cancellationToken) > 500)
+                            return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_protocol_not_json", ShortenText(lastSample, 100)), sw);
+                    }
+                    else
+                    {
+                        lastSample = trimmed;
+                        nonMatching++;
+                        if (nonMatching >= 5)
+                            return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_protocol_not_json", ShortenText(lastSample, 100)), sw);
+                    }
+                }
+
+                if (!initOk)
+                {
+                    string tail, rawTail;
+                    lock (stderrLock) { rawTail = StderrTail(stderrLines, 8, 1200); tail = ShortenText(StderrTail(stderrLines, 3, 240), 180); }
+                    if (IsHotkeyConflictStderr(rawTail)) return MakeFailure(LocalAgentTestCategory.InstanceConflict, I18n.T("agent.fail_conflict_hotkey"), sw);
+                    if (IsPortOrLockConflictStderr(rawTail)) return MakeFailure(LocalAgentTestCategory.InstanceConflict, I18n.F("agent.fail_conflict_port_detail", ShortenText(tail, 160)), sw);
+                    if (!timedOut || proc.HasExited)
+                    {
+                        int exitCode = -1;
+                        try { if (proc.HasExited) exitCode = proc.ExitCode; } catch (Exception) { }
+                        string reason = string.IsNullOrEmpty(tail) ? I18n.T("agent.fail_no_stderr_hint") : tail;
+                        return MakeFailure(LocalAgentTestCategory.ProcessStartFailed, I18n.F("agent.fail_process_exit", (exitCode >= 0 ? exitCode.ToString() : "-"), reason), sw);
+                    }
+                    string activity = ShortenText(LastNonEmptyLine(rawTail), 120);
+                    if (string.IsNullOrEmpty(activity)) activity = lastSample.Length > 120 ? lastSample.Substring(0, 120) : lastSample;
+                    if (LooksLikeUvPreparing(rawTail))
+                        return MakeFailure(LocalAgentTestCategory.HandshakeTimeout, I18n.F("agent.fail_handshake_timeout_uv", string.IsNullOrEmpty(activity) ? "-" : activity), sw);
+                    return MakeFailure(LocalAgentTestCategory.HandshakeTimeout, I18n.F("agent.fail_handshake_timeout", string.IsNullOrEmpty(activity) ? I18n.T("agent.fail_waiting_silently") : activity), sw);
                 }
 
                 proc.StandardInput.WriteLine("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
                 proc.StandardInput.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}");
+                proc.StandardInput.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_status\",\"arguments\":{}}}");
                 proc.StandardInput.Flush();
-                string toolsLine = ReadLineForIdWithTimeout(proc.StandardOutput, 2, 15000);
-                if (toolsLine == null || toolsLine.IndexOf("\"result\"", StringComparison.Ordinal) < 0)
-                    return new LocalAgentOpResult { Ok = false, Message = "stdio 握手成功，但工具列表调用失败或超时。" };
 
-                string toolName = toolsLine.IndexOf("\"get_status\"", StringComparison.Ordinal) >= 0 ? "get_status" : null;
-                if (!string.IsNullOrEmpty(toolName))
+                bool toolsOk = false, statusOk = false;
+                string listErrorSample = "";
+                while (!(toolsOk && statusOk))
                 {
-                    proc.StandardInput.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"" + toolName + "\",\"arguments\":{}}}");
-                    proc.StandardInput.Flush();
-                    string callLine = ReadLineForIdWithTimeout(proc.StandardOutput, 3, 15000);
-                    if (ValidStatusReply(callLine))
-                        return new LocalAgentOpResult { Ok = true, Message = "已通过独立安全 stdio 实例真实调用 " + toolName + " 工具并验证连通。" };
-                    string errMsg = ExtractJsonRpcErrorMessage(callLine);
-                    return new LocalAgentOpResult { Ok = false, Message = "工具列表可用，但调用 " + toolName + " 失败" + (string.IsNullOrEmpty(errMsg) ? "。" : "：" + errMsg) };
+                    if (!string.IsNullOrEmpty(listErrorSample))
+                        return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_tools_check", listErrorSample.TrimEnd('\u3002', '.', ' ')), sw);
+                    int rem = RemainingBudgetMs(sw, budgetMs, cancellationToken);
+                    if (rem <= 0)
+                    {
+                        LogAgentTest(agentId, "stdio-tools-timeout", "tools_ok=" + toolsOk + " status_ok=" + statusOk);
+                        return MakeFailure(LocalAgentTestCategory.HandshakeTimeout, I18n.F("agent.fail_tools_timeout", DefaultTestTimeoutSeconds), sw);
+                    }
+                    string line = ReadStdioLineWithDeadline(proc.StandardOutput, ref pendingRead, rem, cancellationToken, out timedOut);
+                    if (line == null)
+                    {
+                        if (!timedOut)
+                        {
+                            try { proc.WaitForExit(300); } catch (Exception) { }
+                            string tail, rawTail;
+                            lock (stderrLock) { rawTail = StderrTail(stderrLines, 8, 1200); tail = ShortenText(StderrTail(stderrLines, 3, 240), 180); }
+                            if (IsHotkeyConflictStderr(rawTail)) return MakeFailure(LocalAgentTestCategory.InstanceConflict, I18n.T("agent.fail_conflict_hotkey"), sw);
+                            int exitCode = -1;
+                            try { if (proc.HasExited) exitCode = proc.ExitCode; } catch (Exception) { }
+                            return MakeFailure(LocalAgentTestCategory.ProcessStartFailed, I18n.F("agent.fail_process_exit", (exitCode >= 0 ? exitCode.ToString() : "-"), string.IsNullOrEmpty(tail) ? I18n.T("agent.fail_no_stderr_hint") : tail), sw);
+                        }
+                        LogAgentTest(agentId, "stdio-tools-timeout", "tools_ok=" + toolsOk + " status_ok=" + statusOk);
+                        return MakeFailure(LocalAgentTestCategory.HandshakeTimeout, I18n.F("agent.fail_tools_timeout", DefaultTestTimeoutSeconds), sw);
+                    }
+                    string t = line.Trim();
+                    if (t.Length == 0) continue;
+                    if (t.IndexOf("\"id\":2", StringComparison.Ordinal) >= 0 || t.IndexOf("\"id\": 2", StringComparison.Ordinal) >= 0 ||
+                        t.IndexOf("\"id\":\"2\"", StringComparison.Ordinal) >= 0)
+                    {
+                        if (IsToolsListWithGetStatus(t)) toolsOk = true;
+                        else
+                        {
+                            string errMsg = ExtractJsonRpcErrorMessage(t);
+                            listErrorSample = string.IsNullOrEmpty(errMsg) ? I18n.T("agent.no_status") : errMsg;
+                        }
+                    }
+                    else if (t.IndexOf("\"id\":3", StringComparison.Ordinal) >= 0 || t.IndexOf("\"id\": 3", StringComparison.Ordinal) >= 0 ||
+                             t.IndexOf("\"id\":\"3\"", StringComparison.Ordinal) >= 0)
+                    {
+                        if (ValidStatusReply(t)) statusOk = true;
+                        else
+                        {
+                            string errMsg = ExtractJsonRpcErrorMessage(t);
+                            listErrorSample = string.IsNullOrEmpty(errMsg) ? "get_status isError" : errMsg;
+                            return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_tools_check", listErrorSample.TrimEnd('\u3002', '.', ' ')), sw);
+                        }
+                    }
                 }
-                return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.no_status") };
-            }
-            catch (System.ComponentModel.Win32Exception)
-            {
-                return new LocalAgentOpResult { Ok = false, Message = "未找到命令 '" + command + "'，请先安装 uv / uvx 后再试。" };
+
+                result.Ok = true;
+                result.Category = LocalAgentTestCategory.None;
+                result.ElapsedMs = sw.ElapsedMilliseconds;
+                result.Message = I18n.F("agent.test_ok_msg", FormatServerDisplay(result.ServerName, result.ServerVersion), "get_status");
+                LogAgentTest(agentId, "stdio-ok", "elapsed_ms=" + result.ElapsedMs);
+                return result;
             }
             catch (Exception ex)
             {
-                return new LocalAgentOpResult { Ok = false, Message = "stdio 探测失败：" + ex.Message };
+                LogAgentTest(agentId, "stdio-exception", ex.GetType().Name + ": " + SanitizeLogText(ex.Message));
+                return MakeFailure(LocalAgentTestCategory.ProcessStartFailed, I18n.F("agent.fail_unexpected", ex.Message), sw);
             }
             finally
             {
-                if (proc != null)
-                {
-                    try { if (!proc.HasExited) proc.Kill(); } catch (Exception) { }
-                    try { proc.Dispose(); } catch (Exception) { }
-                }
+                KillProcessTree(proc, agentId);
             }
         }
 

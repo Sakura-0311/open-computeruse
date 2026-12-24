@@ -57,6 +57,9 @@ voice = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/open_computeruse", "src/gemini_computer_use"]
 
+[tool.hatch.build.targets.sdist]
+exclude = ["/policy.json", "/mcp-endpoint.json"]
+
 [tool.uv]
 package = true
 # Windows Capture imports cv2, which RapidOCR already supplies through the headless wheel.

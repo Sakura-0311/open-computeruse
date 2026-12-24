@@ -36,7 +36,7 @@ def test_desktop_entry_transaction(tmp_path, scenario, exit_code):
                        capture_output=True, check=True, timeout=15)
     else:
         desktop.mkdir()
-    canonical = "Open Computer Use.exe"
+    canonical = "opencomputeruse.exe"
     alias = "Gemini MCP.exe" if scenario in ("legacy", "launch_failure") else canonical
     if scenario == "invalid_alias":
         alias = "Other.exe"
@@ -133,7 +133,7 @@ def test_later_install_update_checks_previous_desktop_entry(tmp_path, change, ex
     desktop = tmp_path / "synthetic-desktop"
     install.mkdir()
     desktop.mkdir()
-    canonical = "Open Computer Use.exe"
+    canonical = "opencomputeruse.exe"
     installed = install / canonical
     entry = desktop / "Gemini MCP.exe"
     installed.write_bytes(b"old installed exe")

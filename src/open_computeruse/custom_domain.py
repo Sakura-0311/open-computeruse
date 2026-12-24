@@ -43,7 +43,7 @@ DIAGNOSTICS_ZH = {
     "connect-timeout": "连接超时：公网入口长时间无响应，请检查 Cloudflare Tunnel 或反向代理网络链路。",
     "proxy-blocked": "代理拦截：系统代理拦截或拒绝了连接，请将该自有域名加入代理直连规则或检查代理设置。",
     "tls-failed": "证书问题：HTTPS 证书校验失败（过期、不受信任或域名不匹配），请检查边缘 TLS 证书配置。",
-    "backend-unresponsive": "后端未响应：已到达公网边缘但未连通本机 Open Computer Use 服务，请确认隧道进程已启动并指向本机端口。",
+    "backend-unresponsive": "后端未响应：已到达公网边缘但未连通本机 opencomputeruse 服务，请确认隧道进程已启动并指向本机端口。",
     "remote-disabled": "远程访问总开关已关闭或已到期：公网隧道已连通本机，但远程开关拦截了请求，请在控制台重新开启。",
 }
 

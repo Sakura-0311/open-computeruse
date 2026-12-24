@@ -30,7 +30,12 @@ from .oauth import _atomic_write_bytes, default_oauth_clients_path, default_user
 
 DEFAULT_GITHUB_REPO = "Sakura-0311/open-computeruse"
 _USER_AGENT = "Open-Computer-Use-Updater/1.0"
-_VERSION_RE = re.compile(r"^v?(\d+(?:\.\d+)*)(?:[-+].*)?$", re.IGNORECASE)
+_VERSION_RE = re.compile(
+    r"^v?([0-9]+(?:\.[0-9]+)*)(?:-([A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*))?(?:\+([A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*))?$",
+    re.IGNORECASE,
+)
+_PRERELEASE_COMPACT = re.compile(r"^([a-z]+)([0-9]+)$")
+_PRERELEASE_STAGES = {"a": "alpha", "alpha": "alpha", "b": "beta", "beta": "beta", "rc": "rc"}
 UPDATE_CHECK_TIMEOUT_SECONDS = 4.0
 UPDATE_CHECK_INTERVAL_SECONDS = 24 * 3600
 _LOGGER = logging.getLogger(__name__)
@@ -86,22 +91,49 @@ class ReleaseInfo:
     fixture_api_url: str | None = None
 
 
-def parse_version(version_str: str) -> tuple[int, ...]:
-    """Parse a semantic version string (with optional leading 'v') into an integer tuple."""
+def _parse_prerelease(value: str) -> tuple[tuple[int, int | str], ...]:
+    parts = re.split(r"[.-]", value.lower())
+    first = parts[0]
+    compact = _PRERELEASE_COMPACT.fullmatch(first)
+    if compact and compact.group(1) in _PRERELEASE_STAGES:
+        parts = [_PRERELEASE_STAGES[compact.group(1)], compact.group(2), *parts[1:]]
+    elif first in _PRERELEASE_STAGES:
+        parts[0] = _PRERELEASE_STAGES[first]
+    return tuple((0, int(part)) if part.isascii() and part.isdecimal() else (1, part) for part in parts)
+
+
+def parse_version_info(version_str: str) -> tuple[tuple[int, ...], tuple[tuple[int, int | str], ...] | None]:
+    """Parse numeric core and optional prerelease. Build metadata does not affect precedence."""
+    if not isinstance(version_str, str):
+        raise ValueError(f"Invalid version string: {version_str!r}")
     match = _VERSION_RE.fullmatch(version_str.strip())
     if not match:
         raise ValueError(f"Invalid version string: {version_str!r}")
-    return tuple(int(part) for part in match.group(1).split("."))
+    core = tuple(int(part) for part in match.group(1).split("."))
+    return core, _parse_prerelease(match.group(2)) if match.group(2) is not None else None
 
 
-def is_newer_version(remote_version: str, local_version: str = VERSION) -> bool:
-    """Return True only if remote_version is strictly greater than local_version."""
-    remote = parse_version(remote_version)
-    local = parse_version(local_version)
+def parse_version(version_str: str) -> tuple[int, ...]:
+    """Preserve the existing numeric-tuple API."""
+    return parse_version_info(version_str)[0]
+
+
+def is_newer_version(remote_version: str, local_version: str = VERSION, *, allow_prerelease: bool = False) -> bool:
+    """Check precedence; the stable channel rejects prerelease candidates by default."""
+    remote, remote_pre = parse_version_info(remote_version)
+    local, local_pre = parse_version_info(local_version)
+    if remote_pre is not None and not allow_prerelease:
+        return False
     length = max(len(remote), len(local))
-    remote_padded = remote + (0,) * (length - len(remote))
-    local_padded = local + (0,) * (length - len(local))
-    return remote_padded > local_padded
+    remote += (0,) * (length - len(remote))
+    local += (0,) * (length - len(local))
+    if remote != local:
+        return remote > local
+    if remote_pre is None:
+        return local_pre is not None
+    if local_pre is None:
+        return False
+    return remote_pre > local_pre
 
 
 def default_update_log_path() -> Path:

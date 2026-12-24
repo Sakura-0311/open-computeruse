@@ -1,12 +1,12 @@
 # Open Computer Use MCP (v4.0.0) — Schnellstartanleitung
 
-> Standardsprache dieses Pakets: **Deutsch (`de-DE`)** über `package-locale.json`. Sie können die Sprache jederzeit oben rechts in `Open Computer Use.exe` wechseln; Ihre Auswahl wird unter `%LOCALAPPDATA%\OpenComputerUse\` gespeichert.
+> Standardsprache dieses Pakets: **Deutsch (`de-DE`)** über `package-locale.json`. Sie können die Sprache jederzeit oben rechts in `opencomputeruse.exe` wechseln; Ihre Auswahl wird unter `%LOCALAPPDATA%\OpenComputerUse\` gespeichert.
 
 ## 1. Schnellstart (Desktop-Konsole & Remote-HTTPS)
 
 1. Entpacken Sie das Archiv in ein dauerhaftes Verzeichnis.
 2. Führen Sie `install.ps1` in PowerShell aus (oder `uv sync --frozen --extra browser --extra ocr --extra capture` + `uv run --no-sync python -m playwright install chromium`), um `.venv` einzurichten.
-3. Starten Sie **`Open Computer Use.exe`**, wählen Sie **Sicherer Alltag** (Standard) oder **Vollzugriff** und klicken Sie auf **MCP starten**.
+3. Starten Sie **`opencomputeruse.exe`**, wählen Sie **Sicherer Alltag** (Standard) oder **Vollzugriff** und klicken Sie auf **MCP starten**.
 4. Klicken Sie auf **URL kopieren** und fügen Sie den HTTPS-Endpunkt in Gemini ein.
 
 ### Lokaler `--stdio`-Modus (Claude Desktop / Cursor / Codex)
@@ -36,7 +36,7 @@ Lokale stdio-Vorabgenehmigungen gelten nur für die direkte Verbindung mit `--st
 
 ## 4. Fehlerbehebung
 
-- **Port belegt**: Beenden Sie vorab laufende `Open Computer Use.exe`- oder Python-Prozesse.
+- **Port belegt**: Beenden Sie vorab laufende `opencomputeruse.exe`- oder Python-Prozesse.
 - **Update-Protokoll**: Siehe `%LOCALAPPDATA%\OpenComputerUse\update.log`.
 
 ## Domainloser Erweiterungsmodus (Tailscale Funnel)
@@ -45,7 +45,7 @@ Ohne eigene Domain oder VPS erhalten Sie über Tailscale Funnel eine feste öffe
 
 1. Installieren und melden Sie Tailscale auf diesem PC an.
 2. Aktivieren Sie HTTPS und Funnel für diesen Knoten in der Tailscale-Adminkonsole.
-3. Starten Sie den lokalen Dienst in `Open Computer Use.exe`, aktivieren Sie **Domainloser Erweiterungsmodus (Tailscale Funnel)** und kopieren Sie die URL.
+3. Starten Sie den lokalen Dienst in `opencomputeruse.exe`, aktivieren Sie **Domainloser Erweiterungsmodus (Tailscale Funnel)** und kopieren Sie die URL.
 
 ## Erweiterung für echte Tabs · Brücke getrennt
 

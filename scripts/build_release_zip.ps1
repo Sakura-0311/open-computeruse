@@ -69,7 +69,7 @@ $IncludeFiles = @(
     'glama.json',
     'smithery.yaml',
     'llms.txt',
-    'Open Computer Use.exe'
+    'opencomputeruse.exe'
 )
 
 # Strict denylist for secrets, local state, caches, and build artifacts
@@ -163,6 +163,9 @@ try {
     if ($dshMeta.version -ne $SafeVersion) { throw 'DSH Host package version mismatch' }
     if (-not $dshMeta.files -or @($dshMeta.files).Count -lt 1) {
         throw 'DSH Host package requires an explicit files allowlist'
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'opencomputeruse.exe') -PathType Leaf)) {
+        throw "Missing required console binary 'opencomputeruse.exe'. Run desktop/build.ps1 before packaging release ZIPs."
     }
     $dshTarget = Join-Path $BaseDir 'dsh_host'
     New-Item -ItemType Directory -Force -Path $dshTarget | Out-Null

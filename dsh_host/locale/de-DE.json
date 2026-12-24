@@ -4,11 +4,11 @@
     "description": "Optionaler lokaler Assistent: install-ocu.ps1 auf diesem PC ausführen. Kein Modell oder Fernzugriff darf installieren."
   },
   "install": {
-    "title": "Open Computer Use installieren",
+    "title": "opencomputeruse installieren",
     "download": "Offizielles Sakura-0311/open-computeruse v4.0.0 ({asset}) herunterladen? Kostenloser Download; Modell-/Systemkosten separat. Ziel: {target}. Vor Veröffentlichung nicht verfügbar. Keine bestehende Installation oder Berechtigung wird geändert. Sie können jetzt oder nach der Prüfung abbrechen; während des Downloads gibt es keine Abbruchschaltfläche.",
     "launch": "Prüfsummen und Version geprüft. Offizielle Konsole aus {target} starten? Die Ersteinrichtung erfolgt in OCU. Keine automatische Erhöhung oder Vollzugriff.",
     "already_installed": "Vorhandene Installation oder Zielordner erkannt. Keine Änderung.",
-    "launch_failed": "Die geprüfte Installation wurde in {target} gespeichert, aber die Konsole wurde nicht geöffnet. Öffnen Sie dort Open Computer Use.exe manuell; sie wird nicht überschrieben.",
+    "launch_failed": "Die geprüfte Installation wurde in {target} gespeichert, aber die Konsole wurde nicht geöffnet. Öffnen Sie dort opencomputeruse.exe manuell; sie wird nicht überschrieben.",
     "launched": "Geprüfte offizielle Konsole gestartet.",
     "not_published": "Version nicht veröffentlicht oder Datei nicht verfügbar.",
     "network_error": "Download oder Start fehlgeschlagen.",

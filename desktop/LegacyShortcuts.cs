@@ -11,17 +11,20 @@ namespace OpenComputerUseDesktop
         internal static void Upgrade(string root)
         {
             var exe = Path.Combine(root, AppPaths.CanonicalExeName);
-            var old = Path.Combine(root, AppPaths.LegacyExeName);
             if (!File.Exists(exe)) return;
             try
             {
-                foreach (var folder in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.Programs })
-                    UpgradeFolder(Environment.GetFolderPath(folder), old, exe);
+                foreach (var oldName in new[] { AppPaths.PreviousExeName, AppPaths.LegacyExeName })
+                {
+                    var old = Path.Combine(root, oldName);
+                    foreach (var folder in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.Programs })
+                        UpgradeFolder(Environment.GetFolderPath(folder), old, exe);
 
-                if (!File.Exists(old) || (File.GetAttributes(old) & FileAttributes.ReparsePoint) != 0) return;
-                var product = FileVersionInfo.GetVersionInfo(old).ProductName;
-                if (product == "Open Computer Use Console" || product == "Gemini MCP Console")
-                    File.Move(old, old + ".retired");
+                    if (!File.Exists(old) || (File.GetAttributes(old) & FileAttributes.ReparsePoint) != 0) continue;
+                    var product = FileVersionInfo.GetVersionInfo(old).ProductName;
+                    if (product == "opencomputeruse Console" || product == "Open Computer Use Console" || product == "Gemini MCP Console")
+                        File.Move(old, old + ".retired");
+                }
             }
             catch (Exception error) { Debug.WriteLine(error.GetType().Name); }
         }
@@ -29,7 +32,7 @@ namespace OpenComputerUseDesktop
         internal static void UpgradeFolder(string folder, string old, string exe)
         {
             if (String.IsNullOrEmpty(folder)) return;
-            var link = Path.Combine(folder, Path.ChangeExtension(AppPaths.LegacyExeName, ".lnk"));
+            var link = Path.Combine(folder, Path.ChangeExtension(Path.GetFileName(old), ".lnk"));
             if (!File.Exists(link) || (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0) return;
             var destination = Path.Combine(folder, Path.ChangeExtension(AppPaths.CanonicalExeName, ".lnk"));
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));

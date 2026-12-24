@@ -48,7 +48,7 @@ _HINTS = {
     "operation_cancelled": ("observe_window", "Observe the window before deciding what to do next."),
     "approval_unavailable": ("await_local_approval", "Wait for a new local instruction before requesting approval again."),
     "scope_not_granted": (
-        "local_restart", "Select the required permission scope in the Open Computer Use console and restart the service.",
+        "local_restart", "Select the required permission scope in the opencomputeruse console and restart the service.",
     ),
     "window_unavailable": ("list_windows", "Find the intended window again and obtain a current lease."),
     "window_minimized": ("focus_window", "Restore or focus the authorized window first, then observe it again."),

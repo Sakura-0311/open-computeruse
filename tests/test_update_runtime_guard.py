@@ -63,6 +63,7 @@ def _endpoint_config(port):
         ("", "stopped"),
         ("$listen=17331", "running"),
         (r"$exepath='C:\ocu\app\.venv\Scripts\python.exe'", "running"),
+        (r"$exepath='C:\ocu\app\opencomputeruse.exe'", "running"),
         (r"$exepath='C:\ocu\app\Open Computer Use.exe'", "running"),
         (r"$exepath='C:\ocu\app-sibling\python.exe'", "stopped"),
         ("$unreadable=$true", "unknown"),

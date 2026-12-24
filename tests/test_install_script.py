@@ -17,8 +17,13 @@ def run_fixture_install(root):
     fake_bin.mkdir(exist_ok=True)
     if not (fake_bin / "uv.cmd").exists():
         (fake_bin / "uv.cmd").write_text('@echo invoked > "%~dp0called.txt"\r\n@exit /b 42\r\n', encoding="ascii")
+    if not (fake_bin / "uvx.cmd").exists():
+        (fake_bin / "uvx.cmd").write_text('@echo fake uvx warmup >> "%~dp0uvx-called.txt"\r\n@exit /b 0\r\n', encoding="ascii")
     env = os.environ.copy()
     env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
+    env["UV_CACHE_DIR"] = str(root / "uv-cache")
+    env["GEMINI_MCP_STATE_DIR"] = str(root / "appdata-state")
+    env["LOCALAPPDATA"] = str(root / "appdata-local")
     return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
         "-File", str(root / "install.ps1"), "-NoPause"], cwd=root, env=env,
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45)
@@ -49,8 +54,12 @@ class InstallScriptTests(unittest.TestCase):
             fake_bin = root / "bin"
             fake_bin.mkdir()
             (fake_bin / "uv.cmd").write_text("@echo simulated uv failure 1>&2\r\n@exit /b 42\r\n", encoding="utf-8")
+            (fake_bin / "uvx.cmd").write_text('@exit /b 0\r\n', encoding="ascii")
             env = os.environ.copy()
             env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
+            env["UV_CACHE_DIR"] = str(root / "uv-cache")
+            env["GEMINI_MCP_STATE_DIR"] = str(root / "appdata-state")
+            env["LOCALAPPDATA"] = str(root / "appdata-local")
             proc = subprocess.run(
                 ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
                  "-File", str(root / "install.ps1"), "-NoPause"],

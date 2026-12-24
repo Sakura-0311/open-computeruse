@@ -24,7 +24,7 @@ namespace OpenComputerUseDesktop
         // Let the CLI build the entry in a clean profile. Only our entry goes through
         // the shared editor, so the CLI cannot reformat the user's other settings.
         private static void ApplyCli(LocalAgentDescriptor agent, string[] path,
-            string command, string url, Map entry)
+            string command, string url, Map entry, string[] stdioArgs = null)
         {
             if (string.IsNullOrEmpty(agent.CliPath)) return;
             bool remove = entry == null;
@@ -45,7 +45,7 @@ namespace OpenComputerUseDesktop
                 case LocalAgentKind.VSCode:
                     if (remove) return;
                     config = @"User\mcp.json";
-                    var spec = Entry(agent.Kind, command, url, placeholder);
+                    var spec = Entry(agent.Kind, command, url, placeholder, stdioArgs);
                     spec["name"] = ServerKey;
                     args.Clear();
                     args.AddRange(new[] { "--user-data-dir", stage, "--add-mcp", new JavaScriptSerializer().Serialize(spec) });
@@ -71,7 +71,7 @@ namespace OpenComputerUseDesktop
                     break;
                 default: return;
             }
-            if (command != null && agent.Kind != LocalAgentKind.VSCode) args.AddRange(StdioArgs);
+            if (command != null && agent.Kind != LocalAgentKind.VSCode) args.AddRange(stdioArgs ?? StdioArgs);
             string file = Path.Combine(stage, config);
             Directory.CreateDirectory(Path.GetDirectoryName(file));
             try

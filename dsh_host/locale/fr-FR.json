@@ -4,11 +4,11 @@
     "description": "Assistant local facultatif : exécutez install-ocu.ps1 sur ce PC. Aucun modèle ni accès distant ne peut installer le logiciel."
   },
   "install": {
-    "title": "Installer Open Computer Use",
+    "title": "Installer opencomputeruse",
     "download": "Télécharger Sakura-0311/open-computeruse v4.0.0 officiel ({asset}) ? Téléchargement gratuit ; coûts du modèle/système séparés. Destination : {target}. Indisponible avant publication. Aucune installation ou permission existante ne sera modifiée. Vous pouvez annuler maintenant ou après vérification ; aucun bouton d'annulation pendant le téléchargement.",
     "launch": "Sommes et version vérifiées. Ouvrir la console officielle depuis {target} ? La configuration initiale reste guidée par OCU. Sans élévation ni accès complet automatique.",
     "already_installed": "Une installation ou le dossier cible existe. Aucun changement.",
-    "launch_failed": "Installation vérifiée enregistrée dans {target}, mais la console ne s’est pas ouverte. Ouvrez Open Computer Use.exe manuellement ; aucune réinstallation ne l’écrasera.",
+    "launch_failed": "Installation vérifiée enregistrée dans {target}, mais la console ne s’est pas ouverte. Ouvrez opencomputeruse.exe manuellement ; aucune réinstallation ne l’écrasera.",
     "launched": "La console officielle vérifiée a été lancée.",
     "not_published": "Version non publiée ou fichier indisponible.",
     "network_error": "Échec du téléchargement ou du lancement.",

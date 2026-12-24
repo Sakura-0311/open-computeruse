@@ -23,7 +23,7 @@ class DesktopUpdateBounds(unittest.TestCase):
                     z.writestr("package/" + str(i), b"")
             with zipfile.ZipFile(ratio, "w", compression=zipfile.ZIP_DEFLATED) as z:
                 z.writestr("package/zeros", b"\0" * (11 * 1024 * 1024))
-            exe = Path(os.environ.get("OCU_TEST_UPDATER_EXE", str(ROOT / "Open Computer Use.exe")))
+            exe = Path(os.environ.get("OCU_TEST_UPDATER_EXE", str(ROOT / "opencomputeruse.exe")))
             mode = root / "test.ps1"
             # All calls are pure reflection on synthetic metadata/streams/zips.
             # No service startup, network call or access to real settings.

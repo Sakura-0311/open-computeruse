@@ -654,7 +654,7 @@ class Step:
             raise ActionRejected("Select the target again.", code="foreground_changed")
         self.snapshot = meta["observation"]
         saved = self.desktop._grant(self.lease).observation
-        self.deadline = saved["time"] + 20
+        self.deadline = saved["time"] + 90
         self.before = image
         self.before_title = str(self.window.get("title") or "")
         self.rect = meta["rect"]
@@ -669,6 +669,11 @@ class Step:
             "monitor_rect": _window_monitor_work_rect(hwnd, self.rect),
             "controls": _control_summary_list(self.refs, self.focused),
         }
+        try:
+            visible_text = self.desktop.observer.read_window_text(hwnd)
+        except Exception:
+            visible_text = []
+        view["visible_text"] = visible_text if isinstance(visible_text, list) else []
         if self.pixels:
             jpeg, _ = prepare_desktop_screenshot(image, meta, "jpeg", 78, 960)
             view["jpeg"] = base64.b64encode(jpeg).decode("ascii")
@@ -692,7 +697,7 @@ class Step:
         self.validate()
         self.snapshot = meta["observation"]
         saved = self.desktop._grant(self.lease).observation
-        self.deadline = saved["time"] + 20
+        self.deadline = saved["time"] + 90
         self.before = image
         self.before_title = str(self.window.get("title") or "")
         self.rect = meta["rect"]

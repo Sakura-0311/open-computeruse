@@ -1,4 +1,4 @@
-param([string]$FixtureExe=(Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'Open Computer Use.exe'))
+param([string]$FixtureExe=(Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'opencomputeruse.exe'))
 $ErrorActionPreference='Stop'
 $FixtureExe=(Resolve-Path -LiteralPath $FixtureExe -ErrorAction Stop).Path
 $module=Import-Module (Join-Path (Split-Path $PSScriptRoot -Parent) 'ocu-install.psm1') -Force -PassThru

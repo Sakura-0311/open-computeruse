@@ -163,7 +163,7 @@ function Resolve-DesktopEntry([string]$Path) {
     if (!$desktop -or !$Path -or ![IO.Path]::IsPathRooted($Path)) { throw 'Invalid desktop update entry' }
     $full=[IO.Path]::GetFullPath($Path)
     $leaf=[IO.Path]::GetFileName($full)
-    if ($leaf -notin @('Open Computer Use.exe','Gemini MCP.exe') -or
+    if ($leaf -notin @('opencomputeruse.exe','Open Computer Use.exe','Gemini MCP.exe') -or
         ![string]::Equals([IO.Path]::GetDirectoryName($full),[IO.Path]::GetFullPath($desktop).TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)) {
         throw 'Refusing unsupported desktop update entry'
     }
@@ -185,9 +185,9 @@ function Row-Backup($Row) {
     return Safe-Child $RecoveryDir ('files\'+[string]$Row.rel)
 }
 function Get-InstallExeProcs() {
-    $targetExes = @((Join-Path $InstallDir 'Open Computer Use.exe'),(Join-Path $InstallDir 'Gemini MCP.exe'))
+    $targetExes = @((Join-Path $InstallDir 'opencomputeruse.exe'),(Join-Path $InstallDir 'Open Computer Use.exe'),(Join-Path $InstallDir 'Gemini MCP.exe'))
     if ($DesktopEntry) { $targetExes += $DesktopEntry }
-    try { return @(Get-CimInstance Win32_Process -Filter "Name = 'Open Computer Use.exe' OR Name = 'Gemini MCP.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and ($targetExes -contains [IO.Path]::GetFullPath($_.ExecutablePath)) }) } catch { return @() }
+    try { return @(Get-CimInstance Win32_Process -Filter "Name = 'opencomputeruse.exe' OR Name = 'Open Computer Use.exe' OR Name = 'Gemini MCP.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and ($targetExes -contains [IO.Path]::GetFullPath($_.ExecutablePath)) }) } catch { return @() }
 }
 # BEGIN UPDATE RUNTIME PROBE
 function Get-UpdateTcpListeners() {
@@ -234,7 +234,7 @@ function Get-UpdateRuntimeStatus([string]$Root, [int]$CallerPid = 0) {
         foreach ($listener in @(Get-UpdateTcpListeners)) {
             if ($port -eq $listener.Port) { return 'running' }
         }
-        $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'python.exe' OR Name = 'pythonw.exe' OR Name = 'Open Computer Use.exe' OR Name = 'Gemini MCP.exe'" -Property ProcessId,ParentProcessId,ExecutablePath -ErrorAction Stop)
+        $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'python.exe' OR Name = 'pythonw.exe' OR Name = 'opencomputeruse.exe' OR Name = 'Open Computer Use.exe' OR Name = 'Gemini MCP.exe'" -Property ProcessId,ParentProcessId,ExecutablePath -ErrorAction Stop)
         # The CLI's Windows venv redirector can be its Python parent. Ignore
         # only the calling process and its Python ancestry, not other Python
         # processes from this install. The detached worker exempts nobody.
@@ -445,7 +445,7 @@ try {
         $rows.Add([pscustomobject]@{rel=$rel;existed=$exists;oldHash=$oldHash;newHash=(Hash-File $src.FullName);attempted=$false})
     }
     if ($DesktopEntry) {
-        $official=@($rows | Where-Object { $_.rel -eq 'Open Computer Use.exe' })
+        $official=@($rows | Where-Object { $_.rel -eq 'opencomputeruse.exe' })
         if ($official.Count -ne 1) { throw 'Verified update archive has no canonical console' }
         $dst=Resolve-DesktopEntry $DesktopEntry
         $rows.Add([pscustomobject]@{rel=[IO.Path]::GetFileName($dst);desktopEntry=$dst;existed=$true;oldHash=(Hash-File $dst);newHash=$official[0].newHash;attempted=$false})
@@ -464,7 +464,7 @@ try {
     Write-RecoveryScript
     Save-Journal $rows
     foreach($row in $rows) {
-        $src=if($row.desktopEntry){Safe-Child $PayloadDir 'Open Computer Use.exe'}else{Safe-Child $PayloadDir $row.rel}
+        $src=if($row.desktopEntry){Safe-Child $PayloadDir 'opencomputeruse.exe'}else{Safe-Child $PayloadDir $row.rel}
         $dst=Row-Destination $row
         if ((Hash-File $src) -ne $row.newHash) { throw 'Payload changed after preflight' }
         if ($row.existed) { if ((Hash-File $dst) -ne $row.oldHash) { throw 'Destination changed after preflight' } }
@@ -480,11 +480,13 @@ try {
     # The complete journal remains available for a launch exception.
     [OcuUpdateIo]::MoveNew($Journal,$VerifiedJournal)
     $launchExe=$RestartExe
-    $newExe=Safe-Child $InstallDir 'Open Computer Use.exe'
-    $oldExe=Safe-Child $InstallDir 'Gemini MCP.exe'
+    $newExe=Safe-Child $InstallDir 'opencomputeruse.exe'
+    $oldExe=Safe-Child $InstallDir 'Open Computer Use.exe'
+    $legacyExe=Safe-Child $InstallDir 'Gemini MCP.exe'
     if ($DesktopEntry) { $launchExe=Resolve-DesktopEntry $DesktopEntry }
     elseif (Test-Path -LiteralPath $newExe) { $launchExe=$newExe }
     elseif ((!$launchExe -or !(Test-Path -LiteralPath $launchExe)) -and (Test-Path -LiteralPath $oldExe)) { $launchExe=$oldExe }
+    elseif ((!$launchExe -or !(Test-Path -LiteralPath $launchExe)) -and (Test-Path -LiteralPath $legacyExe)) { $launchExe=$legacyExe }
     if ($launchExe) {
         Assert-SafePath $launchExe
         if (@($RestartArgs).Count -gt 0) { $launched=Start-Process -FilePath $launchExe -ArgumentList $RestartArgs -WorkingDirectory $InstallDir -PassThru }

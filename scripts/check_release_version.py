@@ -28,6 +28,7 @@ from zipfile import BadZipFile, ZipFile
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+"
 LOCALES = ("en-US", "zh-CN", "zh-TW", "ja-JP", "ko-KR", "fr-FR", "de-DE", "it-IT", "ru-RU")
 DSH_LOCALES = (*LOCALES, "en", "zh")
+PRODUCT_NAME = "opencomputeruse Console"
 
 
 class VersionCheck:
@@ -83,6 +84,7 @@ class VersionCheck:
         four = self.expected + ".0"
         for prop in ("AssemblyVersion", "AssemblyFileVersion"):
             self.fields("desktop/AssemblyInfo.cs", rf'\[assembly:\s*{prop}\("([^"]+)"\)\]', expected=four)
+        self.fields("desktop/AssemblyInfo.cs", r'\[assembly:\s*AssemblyProduct\("([^"]+)"\)\]', expected=PRODUCT_NAME)
         self.fields("desktop/application.manifest", r'<assemblyIdentity\s+version="([^"]+)"', expected=four)
         self.fields("desktop/AcpAgentClient.cs", r'"clientInfo",Obj\("name","open-computeruse","version","([^"]+)"\)')
         self.fields("desktop/LocalAgentConnector.cs", r'\\"name\\":\\"ocu-console-probe\\",\\"version\\":\\"([^"\\]+)\\"', count=2)
@@ -102,6 +104,7 @@ class VersionCheck:
         self.fields(installer, r"UserAgent\.ParseAdd\('OpenComputerUse-DSH-Installer/([^']+)'\)")
         self.fields(installer, r"\$ver\.ProductVersion\s+-cne\s+'([^']+)'", expected=four)
         self.fields(installer, r"\$ver\.FileVersion\s+-cne\s+'([^']+)'", expected=four)
+        self.fields(installer, r"\$ver\.ProductName\s+-cne\s+'([^']+)'", expected=PRODUCT_NAME)
         for locale in DSH_LOCALES:
             path = f"dsh_host/locale/{locale}.json"
             item = self.obj(path, json.loads).get("install", {})
@@ -147,7 +150,7 @@ class VersionCheck:
             info = json.loads(result.stdout)
             self.equal(str(path) + " ProductVersion", info.get("product"), self.expected + ".0")
             self.equal(str(path) + " FileVersion", info.get("file"), self.expected + ".0")
-            self.equal(str(path) + " ProductName", info.get("name"), "Open Computer Use Console")
+            self.equal(str(path) + " ProductName", info.get("name"), PRODUCT_NAME)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             self.errors.append(f"{path}: PE version unavailable ({type(error).__name__})")
 

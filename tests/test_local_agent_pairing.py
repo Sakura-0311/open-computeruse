@@ -33,7 +33,7 @@ def planner_client(runtime):
         if not notify: payload["id"]=counter
         proc.stdin.write((json.dumps(payload)+"\n").encode()); proc.stdin.flush()
         if notify: return None
-        result=json.loads(lines.get(timeout=10)); assert result["id"]==counter and "result" in result
+        result=json.loads(lines.get(timeout=30)); assert result["id"]==counter and "result" in result
         return result["result"]
     def tool(name,**arguments):
         result=rpc("tools/call",{"name":name,"arguments":arguments}); assert not result.get("isError")

@@ -95,7 +95,9 @@ def classify_failure(error: object, *, proxy: bool = False) -> str:
     if isinstance(error, (ConnectionRefusedError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
         return "proxy-blocked" if proxy else "node-refused"
     value = str(error).lower()
-    if any(s in value for s in ("host key verification failed", "remote host identification has changed", "bad owner or permissions", "permission denied (publickey", "no matching host key")):
+    if any(s in value for s in ("unprotected private key file", "bad permissions", "bad owner or permissions")):
+        return "identity-acl-failed"
+    if any(s in value for s in ("host key verification failed", "remote host identification has changed", "permission denied (publickey", "no matching host key")):
         return "ssh-security"
     if any(s in value for s in ("remote port forwarding failed", "cannot listen to port", "address already in use")):
         return "remote-port-busy"

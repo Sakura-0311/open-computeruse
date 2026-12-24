@@ -213,7 +213,7 @@ namespace OpenComputerUseDesktop
 
         internal GuideOverlay()
         {
-            Title = "Open Computer Use Guide Overlay";
+            Title = "opencomputeruse Guide Overlay";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;

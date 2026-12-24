@@ -3,13 +3,21 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 
 namespace OpenComputerUseDesktop
 {
     internal sealed partial class DesktopView
     {
-        private static readonly string[] SettingsRoutes = {"Connection", "Sidekick", "Plugin", "Isolated", "Authorization", "Remote", "LocalAgent", "Advanced", "About"};
+        private static readonly string[] SettingsRoutes = {"Connection", "Sidekick", "Plugin", "Isolated", "Authorization", "Remote", "LocalAgent", "Swarm", "Advanced", "About"};
+        // Primary destinations live on the nav strip; the dropdown keeps only secondary ones.
+        private static readonly string[] MenuRoutes = {"Isolated", "Advanced", "About"};
+        private static readonly string[] TabRoutes = {"Home", "Sidekick", "LocalAgent", "Swarm", "Plugin", "Authorization", "Remote"};
+        private static readonly string[] TabNames = {"NavConsoleTab", "NavSidekickTab", "NavLocalAgentTab", "NavSwarmTab", "NavPluginTab", "NavAuthorizationTab", "NavRemoteTab"};
+        private static readonly string[] TabLabelKeys = {"navigation.tab_console", "navigation.tab_sidekick", "navigation.tab_local_agent", "navigation.tab_swarm", "navigation.tab_plugin", "navigation.tab_authorization", "navigation.tab_remote"};
         private string settingsRoute = "Home";
         private bool updatingMainSidekick;
         private bool settingsNavigationReady;
@@ -20,8 +28,20 @@ namespace OpenComputerUseDesktop
             foreach (var route in SettingsRoutes)
             {
                 var target = route;
-                Find<MenuItem>("Menu" + route).Click += delegate { NavigateSettings(target); };
                 Find<Button>("Legacy" + route).Click += delegate { NavigateSettings(target); };
+            }
+            foreach (var route in MenuRoutes)
+            {
+                var target = route;
+                Find<MenuItem>("Menu" + route).Click += delegate { NavigateSettings(target); };
+            }
+            for (var index = 0; index < TabNames.Length; index++)
+            {
+                var target = TabRoutes[index];
+                var tab = Find<Button>(TabNames[index]);
+                tab.Click += delegate { NavigateSettings(target); };
+                AutomationProperties.SetName(tab, I18n.T(TabLabelKeys[index]));
+                tab.ToolTip = I18n.T(TabLabelKeys[index]) + "  (Ctrl " + (index + 1) + ")";
             }
             Find<Button>("LegacyInstallLink").Click += delegate { NavigateSettings("Connection"); };
             Find<Button>("PinnedControlButton").Click += ToggleControl;
@@ -40,6 +60,55 @@ namespace OpenComputerUseDesktop
             NavigateSettings("Home");
         }
 
+        // Ctrl 1-7 jump straight to the primary destinations.
+        private static bool IsNavigationShortcutBlockedByFocus(DependencyObject node)
+        {
+            var current = node;
+            while (current != null)
+            {
+                if (current is TextBoxBase || current is PasswordBox || current is ContextMenu)
+                    return true;
+                var combo = current as ComboBox;
+                if (combo != null && (combo.IsDropDownOpen || combo.IsEditable))
+                    return true;
+                var menuItem = current as MenuItem;
+                if (menuItem != null)
+                    return true;
+                var menu = current as MenuBase;
+                if (menu != null)
+                    return true;
+                DependencyObject parent = null;
+                if (current is Visual || current is System.Windows.Media.Media3D.Visual3D)
+                    parent = VisualTreeHelper.GetParent(current);
+                if (parent == null)
+                    parent = LogicalTreeHelper.GetParent(current);
+                var content = current as ContentElement;
+                if (parent == null && content != null)
+                    parent = ContentOperations.GetParent(content);
+                var frameworkContent = current as FrameworkContentElement;
+                if (parent == null && frameworkContent != null)
+                    parent = frameworkContent.Parent;
+                if (parent == current) break;
+                current = parent;
+            }
+            return false;
+        }
+
+        private bool TryNavigateTabShortcut(KeyEventArgs e)
+        {
+            if (!settingsNavigationReady || e == null || e.Handled) return false;
+            if (e.KeyboardDevice.Modifiers != ModifierKeys.Control) return false;
+            if (IsNavigationShortcutBlockedByFocus(e.OriginalSource as DependencyObject) ||
+                IsNavigationShortcutBlockedByFocus(Keyboard.FocusedElement as DependencyObject))
+                return false;
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (key < Key.D1 || key > Key.D7) return false;
+            var index = key - Key.D1;
+            if (index < 0 || index >= TabRoutes.Length) return false;
+            NavigateSettings(TabRoutes[index]);
+            return true;
+        }
+
         private void TranslateSettingsNavigation()
         {
             if (!settingsNavigationReady) return;
@@ -48,9 +117,18 @@ namespace OpenComputerUseDesktop
             foreach (var route in SettingsRoutes)
             {
                 var title = I18n.T("navigation." + route);
-                Find<MenuItem>("Menu" + route).Header = title;
                 Find<Button>("Legacy" + route).Content = title;
             }
+            foreach (var route in MenuRoutes)
+                Find<MenuItem>("Menu" + route).Header = I18n.T("navigation." + route);
+            for (var index = 0; index < TabNames.Length; index++)
+            {
+                Find<TextBlock>(TabNames[index] + "Label").Text = I18n.T(TabLabelKeys[index]);
+                var tab = Find<Button>(TabNames[index]);
+                AutomationProperties.SetName(tab, I18n.T(TabLabelKeys[index]));
+                tab.ToolTip = I18n.T(TabLabelKeys[index]) + "  (Ctrl " + (index + 1) + ")";
+            }
+            Find<TextBlock>("NavShortcutHint").Text = I18n.T("navigation.shortcut_hint");
             Find<Expander>("LegacySettingsLinks").Header = I18n.T("navigation.legacy");
             Find<Button>("LegacyInstallLink").Content = I18n.T("navigation.legacy_install");
             foreach (var key in new[] {"HeaderAuthorization", "CompactAuthorization", "HeaderUpdate", "CompactUpdate"})
@@ -78,7 +156,9 @@ namespace OpenComputerUseDesktop
             grantsButton.IsEnabled = runtime.Root != null;
             AutomationProperties.SetName(grantsButton, I18n.T("bar.remember"));
             model.Visibility = label == "model_connection.title" ? Visibility.Collapsed : Visibility.Visible;
-            Find<TextBlock>("AboutVersionText").Text = "Open Computer Use v" + Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
+            Find<TextBlock>("SwarmEmptyTitle").Text = I18n.T("swarm.empty_title");
+            Find<TextBlock>("SwarmEmptyHint").Text = I18n.T("swarm.empty_hint");
+            Find<TextBlock>("AboutVersionText").Text = "opencomputeruse v" + Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
             Find<TextBlock>("SettingsPageTitle").Text = settingsRoute == "Home" ? "" : I18n.T("navigation." + settingsRoute);
             SyncSettingsModeBadge();
             SyncMainSidekickToggle();
@@ -99,15 +179,21 @@ namespace OpenComputerUseDesktop
             foreach (var item in SettingsRoutes)
             {
                 if (item != "Sidekick") Find<StackPanel>("Settings" + item + "Page").Visibility = item == route ? Visibility.Visible : Visibility.Collapsed;
-                Find<MenuItem>("Menu" + item).IsChecked = item == route;
             }
-            var consoleTab = Find<Button>("NavConsoleTab");
-            var sidekickTab = Find<Button>("NavSidekickTab");
-            consoleTab.Background = home ? Paint.Brush("#FCFCF7") : Brushes.Transparent;
-            consoleTab.BorderBrush = home ? Paint.Brush("#C3CBB9") : Brushes.Transparent;
-            sidekickTab.Background = sidekick ? Paint.Brush("#FCFCF7") : Brushes.Transparent;
-            sidekickTab.BorderBrush = sidekick ? Paint.Brush("#C3CBB9") : Brushes.Transparent;
+            foreach (var item in MenuRoutes)
+                Find<MenuItem>("Menu" + item).IsChecked = item == route;
+            var active = window.TryFindResource("DsTabActive") as Style;
+            var idle = window.TryFindResource("DsTab") as Style;
+            for (var index = 0; index < TabNames.Length; index++)
+            {
+                var tab = Find<Button>(TabNames[index]);
+                var on = TabRoutes[index] == route;
+                if (active != null && idle != null) tab.Style = on ? active : idle;
+                AutomationProperties.SetHelpText(tab, on ? I18n.T("navigation.tab_active") : "");
+            }
             Find<TextBlock>("SettingsPageTitle").Text = home ? "" : I18n.T("navigation." + route);
+            // The home page owns the single primary action; other routes keep the pinned control.
+            Find<Grid>("PinnedControlStrip").Visibility = home ? Visibility.Collapsed : Visibility.Visible;
             Find<Grid>("SettingsPageHeading").Visibility = home ? Visibility.Collapsed : Visibility.Visible;
             SyncSettingsModeBadge();
             if (sidekick && sidekickPage != null) sidekickPage.UpdateSuiteSummary();
@@ -120,23 +206,23 @@ namespace OpenComputerUseDesktop
             var full = FullAccess;
             var text = Find<TextBlock>("SettingsModeText");
             text.Text = I18n.T("mode.section_title") + ": " + I18n.T(full ? "mode.full" : "mode.safe");
-            text.Foreground = Paint.Brush(full ? "#8A4A12" : "#28503F");
+            text.Foreground = Paint.Brush(full ? "#8A4A12" : "#1F6E47");
+            Find<Ellipse>("SettingsModeDot").Fill = Paint.Brush(full ? "#B26212" : "#1F6E47");
             var badge = Find<Border>("SettingsModeBadge");
-            badge.Background = Paint.Brush(full ? "#F9E8D0" : "#E5F2EB");
-            badge.BorderBrush = Paint.Brush(full ? "#DAA56A" : "#B8DBC8");
             AutomationProperties.SetName(badge, text.Text);
         }
 
         private void ArrangeLegacyHeaderLinks(double width)
         {
             // Original header locations are retained when they fit. In compact windows the same
-            // explicit links wrap immediately below the header, rather than crowd the language menu.
+            // explicit links move into the nav strip rather than crowd the language menu.
             var wide = width >= 1000;
-            Find<TextBlock>("BrandTitle").FontSize = width < 760 ? 12.5 : 15;
+            Find<TextBlock>("BrandTitle").FontSize = width < 760 ? 13 : 14;
             Find<Button>("LegacyHeaderAuthorization").Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
             Find<Button>("LegacyHeaderUpdate").Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
             Find<Button>("LegacyCompactAuthorization").Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
             Find<Button>("LegacyCompactUpdate").Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+            Find<TextBlock>("NavShortcutHint").Visibility = width < 720 ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void ArrangePolishedConnectionCard(bool compact)
@@ -164,6 +250,9 @@ namespace OpenComputerUseDesktop
                 // Long localized labels and live status values each get their own line in compact
                 // windows instead of being clipped by an unbounded horizontal StackPanel.
                 layout.RowDefinitions[1].Height = compact ? GridLength.Auto : new GridLength(0);
+                // In a wide window the label hugs the indicator and the value follows it,
+                // so the pair reads as one fact instead of two loose columns.
+                layout.ColumnDefinitions[1].Width = compact ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
                 layout.ColumnDefinitions[2].Width = compact ? new GridLength(0) : GridLength.Auto;
                 Grid.SetRow(value, compact ? 1 : 0);
                 Grid.SetColumn(value, compact ? 1 : 2);

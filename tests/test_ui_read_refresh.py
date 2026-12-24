@@ -349,6 +349,82 @@ class Fixture {
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertIn("PASS strict synthetic token snapshots", run.stdout)
 
+    @unittest.skipUnless(os.name == "nt" and CSC.exists(), "Windows C# compiler")
+    def test_strict_number_decimal_json_roundtrip_preserves_exact_double(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            fixture = folder / "StrictNumberFixture.cs"
+            exe = folder / "StrictNumberFixture.exe"
+            fixture.write_text(r'''
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Web.Script.Serialization;
+using OpenComputerUseDesktop;
+namespace OpenComputerUseDesktop {
+    internal static class AppPaths {
+        internal static string GetUserDataDir() { return Environment.GetEnvironmentVariable("OCU_TEST_STATE"); }
+    }
+}
+class Fixture {
+    static void MustReject(MethodInfo mi, object value, string label) {
+        try { mi.Invoke(null, new object[] { value }); }
+        catch (TargetInvocationException ex) {
+            if (ex.InnerException is InvalidDataException) return;
+            throw new Exception("wrong rejection exception for " + label + ": " + ex.InnerException.GetType().FullName);
+        }
+        throw new Exception("accepted non-finite or disallowed value: " + label);
+    }
+    [STAThread]
+    static int Main() {
+        try {
+            var mi = typeof(FullAccessTokenClient).GetMethod("StrictNumber", BindingFlags.Static | BindingFlags.NonPublic);
+            if (mi == null) throw new Exception("StrictNumber missing");
+            var ser = new JavaScriptSerializer();
+            var rng = new Random(20261224);
+            bool sawDecimal = false;
+            int checkedCount = 0;
+            for (int i = 0; i < 4000; i++) {
+                double baseVal = 1798000000.0 + rng.Next(0, 1000000) * 0.001 + rng.NextDouble() * 0.0009;
+                long bits = BitConverter.DoubleToInt64Bits(baseVal) + (i % 5) - 2;
+                double original = BitConverter.Int64BitsToDouble(bits);
+                string json = ser.Serialize(new Dictionary<string, object> { { "rotated_at", original } });
+                var dict = ser.DeserializeObject(json) as Dictionary<string, object>;
+                object raw = dict["rotated_at"];
+                if (raw is decimal) sawDecimal = true;
+                double actual = (double)mi.Invoke(null, new object[] { raw });
+                if (BitConverter.DoubleToInt64Bits(actual) != BitConverter.DoubleToInt64Bits(original)) {
+                    throw new Exception("roundtrip mismatch at " + i + ": expected " + original.ToString("R") + " got " + actual.ToString("R") + " rawType=" + raw.GetType().Name);
+                }
+                checkedCount++;
+            }
+            if (!sawDecimal) throw new Exception("JavaScriptSerializer did not produce Decimal as expected");
+            if (Math.Abs((double)mi.Invoke(null, new object[] { 3 }) - 3.0) > 0) throw new Exception("int failed");
+            if (Math.Abs((double)mi.Invoke(null, new object[] { 4L }) - 4.0) > 0) throw new Exception("long failed");
+            if (Math.Abs((double)mi.Invoke(null, new object[] { 2.5f }) - 2.5) > 0) throw new Exception("float failed");
+            MustReject(mi, "1798097241.5", "string");
+            MustReject(mi, true, "bool");
+            MustReject(mi, null, "null");
+            MustReject(mi, double.NaN, "NaN");
+            MustReject(mi, double.PositiveInfinity, "Infinity");
+            MustReject(mi, double.NegativeInfinity, "-Infinity");
+            Console.WriteLine("PASS StrictNumber " + checkedCount + " exact decimal roundtrips + strict guards");
+            return 0;
+        } catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+}
+''', encoding="utf-8")
+            built = subprocess.run([str(CSC), "/nologo", "/target:exe", "/langversion:5",
+                "/reference:System.Security.dll", "/reference:System.Web.Extensions.dll",
+                f"/out:{exe}", str(ROOT / "desktop/FullAccessTokenClient.cs"), str(fixture)],
+                capture_output=True, text=True, errors="replace", timeout=30)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            run = subprocess.run([str(exe)], env=dict(os.environ, OCU_TEST_STATE=str(folder), GEMINI_MCP_HUB_RUNTIME_PATH=str(folder / "fixture-no-hub.json")),
+                capture_output=True, text=True, errors="replace", timeout=30)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("PASS StrictNumber 4000 exact decimal roundtrips", run.stdout)
+
     def test_credential_export_and_exit_ui_fail_closed_wiring(self):
         app = (ROOT / "desktop/DesktopApp.cs").read_text(encoding="utf-8")
         client = (ROOT / "desktop/FullAccessTokenClient.cs").read_text(encoding="utf-8")

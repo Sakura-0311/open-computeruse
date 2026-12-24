@@ -107,7 +107,7 @@ namespace OpenComputerUseDesktop
             var title = Line(Title, 24);
             title.FontWeight = FontWeights.SemiBold;
             heading.Children.Add(title);
-            heading.Children.Add(Line("Open Computer Use  /  DPAPI", 12));
+            heading.Children.Add(Line("opencomputeruse  /  DPAPI", 12));
             heading.Children.Add(preModeStatus);
             var switchBox = new StackPanel();
             var switchRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 8) };

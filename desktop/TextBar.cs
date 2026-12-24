@@ -272,7 +272,7 @@ namespace OpenComputerUseDesktop
         internal TextBar(bool preview)
         {
             previewOnly=preview;
-            Title = "Open Computer Use · " + T("title");
+            Title = "opencomputeruse · " + T("title");
             Topmost = true;
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
@@ -1934,7 +1934,7 @@ namespace OpenComputerUseDesktop
             {
                 if (!token.IsCancellationRequested && displayGeneration == captionGeneration && !closing && Excluded())
                 {
-                    string error = I18n.T(ex.ErrorKey);
+                    string error = ex.Format(I18n.T(ex.ErrorKey));
                     SetStatus("configure", error);
                     if (subtitle != null) subtitle.FinishStream(qaGeneration, error);
                 }
@@ -2063,6 +2063,11 @@ namespace OpenComputerUseDesktop
                             capsule.SetExpanded(false);
                         }
                     }
+                    else
+                    {
+                        long modelPicked = await TryModelPickTarget(token);
+                        if (modelPicked != 0) return modelPicked;
+                    }
                 }
                 SetStatus("pick");
                 selectedTarget=await TargetWindowPicker.Select(this,token);
@@ -2141,10 +2146,193 @@ namespace OpenComputerUseDesktop
                     }
                     SetStatus(code, StepPrefix() + T(code));
                 }
-            } catch (PlannerConnectionException ex) { if (!token.IsCancellationRequested) { customResultText = I18n.T(ex.ErrorKey); Interrupt("stop"); } }
+            } catch (PlannerConnectionException ex) { if (!token.IsCancellationRequested) { customResultText = ex.Format(I18n.T(ex.ErrorKey)); Interrupt("stop"); } }
             catch {
                 if (!token.IsCancellationRequested) { Interrupt("pause"); lastState = "unknown"; }
             }
+        }
+
+        private Button ModelPickButton(string text, string tag, TaskCompletionSource<string> tcs)
+        {
+            var b = Button("pick_cancel");
+            b.Content = text;
+            b.Focusable = false;
+            b.MaxWidth = 430;
+            b.Margin = new Thickness(0, 4, 6, 0);
+            b.Click += delegate { tcs.TrySetResult(tag); };
+            return b;
+        }
+
+        // Inline non-modal prompt inside the floating bar. Returns selected tag,
+        // or null on timeout. Cancellation via token throws immediately.
+        private async Task<string> ShowModelPickPrompt(string text, System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, string>> buttons, int timeoutMs, CancellationToken token)
+        {
+            var tcs = new TaskCompletionSource<string>();
+            var panel = new StackPanel { Margin = new Thickness(0, 3, 0, 6) };
+            var caption = Label(CapsuleText.Safe(text, 240));
+            caption.TextWrapping = TextWrapping.Wrap;
+            panel.Children.Add(caption);
+            var wrap = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            foreach (var pair in buttons)
+                wrap.Children.Add(ModelPickButton(CapsuleText.Safe(pair.Key, 90), pair.Value, tcs));
+            panel.Children.Add(wrap);
+            main.Children.Insert(0, panel);
+            capsule.SetExpanded(true);
+            try
+            {
+                var delayTask = Task.Delay(timeoutMs, token);
+                var finished = await Task.WhenAny(tcs.Task, delayTask);
+                token.ThrowIfCancellationRequested();
+                if (finished == tcs.Task) return tcs.Task.Result;
+                return null;
+            }
+            finally
+            {
+                main.Children.Remove(panel);
+                capsule.SetExpanded(false);
+            }
+        }
+
+        private System.Collections.Generic.List<int> DefaultModelClarifyIndices(System.Collections.Generic.List<TargetWindowChoice> candidates, int foregroundIndex)
+        {
+            var list = new System.Collections.Generic.List<int>();
+            if (foregroundIndex >= 0) list.Add(foregroundIndex);
+            for (int i = 0; i < candidates.Count && list.Count < 3; i++) if (!list.Contains(i)) list.Add(i);
+            return list;
+        }
+
+        // Model-proposed non-sensitive windows auto-activate after a brief preview
+        // unless foreground changed; sensitive windows or foreground changes ask
+        // for one inline confirm click (never a modal window list).
+        private async Task<long> ActivateModelChosenWithUi(TargetWindowChoice chosen, IntPtr before, CancellationToken token)
+        {
+            if (!TargetAutoSelection.IsSelectable(chosen)) return 0;
+            if (TargetAutoSelection.IsAutomatic(chosen))
+            {
+                var autoBtns = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, string>>
+                {
+                    new System.Collections.Generic.KeyValuePair<string, string>(T("auto_target_change"), "change"),
+                    new System.Collections.Generic.KeyValuePair<string, string>(T("pick_cancel"), "cancel")
+                };
+                string previewText = I18n.F("bar.auto_target", CapsuleText.Safe(chosen.Title, 120));
+                SetStatus("planning", previewText);
+                string autoAnswer = await ShowModelPickPrompt(previewText, autoBtns, TargetWindowPicker.AutomaticPreviewMilliseconds, token);
+                if (autoAnswer == "cancel") throw new TargetWindowSelectionException("pick_cancelled");
+                if (autoAnswer == "change") return 0;
+                token.ThrowIfCancellationRequested();
+                if (autoAnswer == null)
+                {
+                    try
+                    {
+                        selectedTarget = await TargetWindowPicker.ActivateAutomatic(chosen, before, token);
+                        return selectedTarget.Hwnd.ToInt64();
+                    }
+                    catch (TargetWindowSelectionException)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        // Foreground changed during model thinking; do not steal focus.
+                    }
+                }
+            }
+
+            bool sensitive = !TargetAutoSelection.IsAutomatic(chosen);
+            string promptText = sensitive
+                ? I18n.F("bar.model_pick_sensitive_confirm", CapsuleText.Safe(chosen.Title, 110))
+                : I18n.F("bar.model_pick_confirm_switch", CapsuleText.Safe(chosen.Title, 110));
+            var confirmBtns = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, string>>
+            {
+                new System.Collections.Generic.KeyValuePair<string, string>(T("model_pick_confirm_btn"), "confirm"),
+                new System.Collections.Generic.KeyValuePair<string, string>(T("auto_target_change"), "change"),
+                new System.Collections.Generic.KeyValuePair<string, string>(T("pick_cancel"), "cancel")
+            };
+            SetStatus("pick", promptText);
+            string ans = await ShowModelPickPrompt(promptText, confirmBtns, 20000, token);
+            token.ThrowIfCancellationRequested();
+            if (ans == null) throw new TargetWindowSelectionException("pick_timeout");
+            if (ans == "cancel") throw new TargetWindowSelectionException("pick_cancelled");
+            if (ans != "confirm") return 0;
+            selectedTarget = await TargetWindowPicker.ActivateUserPicked(chosen, token);
+            return selectedTarget.Hwnd.ToInt64();
+        }
+
+        // Model-driven target selection before any observation: only window labels
+        // (app, title, screen position) are sent to the planner, never screen content.
+        private async Task<long> TryModelPickTarget(CancellationToken token)
+        {
+            System.Collections.Generic.List<TargetWindowChoice> candidates;
+            try { candidates = TargetWindowPicker.EnumerateCandidates(token); }
+            catch (OperationCanceledException) { throw; }
+            catch { return 0; }
+            if (candidates.Count == 0) return 0;
+
+            var modelItems = new System.Collections.Generic.List<Json>();
+            int foregroundIndex = -1;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                var c = candidates[i];
+                bool fg = c.Hwnd == selectionStartForeground;
+                if (fg) foregroundIndex = i;
+                modelItems.Add(new Json
+                {
+                    { "index", i },
+                    { "app", CapsuleText.Safe(c.ProcessName ?? "", 60) },
+                    { "title", CapsuleText.Safe(c.Title ?? "", 120) },
+                    { "position", new[] { c.ScreenX, c.ScreenY } },
+                    { "is_foreground", fg }
+                });
+            }
+
+            TextPlanner.TargetRouteDecision decision;
+            using (var routeCts = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                routeCts.CancelAfter(45000);
+                string thinking = T("model_pick_thinking");
+                SetStatus("planning", thinking);
+                if (subtitle != null) subtitle.ShowMessage(thinking, "", false);
+                try
+                {
+                    decision = await TextPlanner.ChooseTargetWindow(saved, pendingGoal, modelItems, foregroundIndex, routeCts.Token, I18n.CurrentLocale);
+                }
+                catch (OperationCanceledException)
+                {
+                    token.ThrowIfCancellationRequested();
+                    return 0;
+                }
+                catch { return 0; }
+            }
+            if (decision == null) return 0;
+            token.ThrowIfCancellationRequested();
+
+            if (decision.Kind == "select")
+            {
+                int idx = decision.WindowIndex;
+                if (idx < 0 || idx >= candidates.Count) return 0;
+                var chosen = candidates[idx];
+                // Never auto-select a window the user explicitly told the assistant not to use.
+                if (TargetAutoSelection.IsNegatedTarget(pendingGoal, chosen)) return 0;
+                return await ActivateModelChosenWithUi(chosen, selectionStartForeground, token);
+            }
+
+            var indices = decision.OptionIndices.Count >= 2 ? decision.OptionIndices : DefaultModelClarifyIndices(candidates, foregroundIndex);
+            var opts = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, string>>();
+            foreach (int ci in indices)
+            {
+                if (ci < 0 || ci >= candidates.Count) continue;
+                var c = candidates[ci];
+                string label = CapsuleText.Safe(c.ProcessName, 24) + " · " + CapsuleText.Safe(c.Title, 50) + " [" + c.ScreenX + "," + c.ScreenY + "]";
+                opts.Add(new System.Collections.Generic.KeyValuePair<string, string>(label, ci.ToString()));
+            }
+            if (opts.Count == 0) return 0;
+            opts.Add(new System.Collections.Generic.KeyValuePair<string, string>(T("pick_cancel"), "cancel"));
+            SetStatus("pick", decision.Question);
+            string answer = await ShowModelPickPrompt(decision.Question, opts, 20000, token);
+            if (answer == null) throw new TargetWindowSelectionException("pick_timeout");
+            if (answer == "cancel") throw new TargetWindowSelectionException("pick_cancelled");
+            int chosenIdx = int.Parse(answer);
+            if (chosenIdx < 0 || chosenIdx >= candidates.Count) return 0;
+            token.ThrowIfCancellationRequested();
+            selectedTarget = await TargetWindowPicker.ActivateUserPicked(candidates[chosenIdx], token);
+            return selectedTarget.Hwnd.ToInt64();
         }
 
         private async void Begin(bool resuming)
@@ -3067,7 +3255,7 @@ namespace OpenComputerUseDesktop
                 customResultText = I18n.T("bar.step_limit");
                 SetDetail(BuildEvidenceReport(null), true);
             }
-            catch (PlannerConnectionException ex) { if (lastState != "unknown") lastState = "failed"; customResultText = I18n.T(ex.ErrorKey); }
+            catch (PlannerConnectionException ex) { if (lastState != "unknown") lastState = "failed"; customResultText = ex.Format(I18n.T(ex.ErrorKey)); }
             catch (TimeoutException) { if(!token.IsCancellationRequested && lastState!="unknown")lastState="failed"; }
             catch (OperationCanceledException) { }
             catch (Exception) { if (!token.IsCancellationRequested && lastState != "unknown") lastState = "failed"; }

@@ -1,12 +1,12 @@
 # Open Computer Use MCP (v4.0.0) — 한국어 빠른 시작
 
-> 이 배포 패키지의 기본 UI 언어는 **한국어 (`ko-KR`)**입니다(`package-locale.json` 참조). `Open Computer Use.exe` 우측 상단 드롭다운에서 언제든 9개 언어로 전환할 수 있으며, 설정은 `%LOCALAPPDATA%\OpenComputerUse\`에 저장됩니다.
+> 이 배포 패키지의 기본 UI 언어는 **한국어 (`ko-KR`)**입니다(`package-locale.json` 참조). `opencomputeruse.exe` 우측 상단 드롭다운에서 언제든 9개 언어로 전환할 수 있으며, 설정은 `%LOCALAPPDATA%\OpenComputerUse\`에 저장됩니다.
 
 ## 1. 빠른 시작 (데스크톱 콘솔 & 원격 HTTPS)
 
 1. 압축 파일을 영구 폴더에 압축 해제합니다.
 2. PowerShell에서 `install.ps1`(또는 `uv sync --frozen --extra browser --extra ocr --extra capture` + `uv run --no-sync python -m playwright install chromium`)을 실행하여 `.venv` 환경을 준비합니다.
-3. **`Open Computer Use.exe`**를 실행하고 **안전 일상**(기본값) 또는 **전체 액세스** 모드를 선택한 후 **MCP 시작**을 클릭합니다.
+3. **`opencomputeruse.exe`**를 실행하고 **안전 일상**(기본값) 또는 **전체 액세스** 모드를 선택한 후 **MCP 시작**을 클릭합니다.
 4. **주소 복사**를 눌러 HTTPS MCP URL을 Gemini MCP 커넥터에 붙여넣습니다.
 
 ### 로컬 `--stdio` 모드 (Claude Desktop / Cursor / Codex)
@@ -35,7 +35,7 @@
 
 ## 4. 문제 해결
 
-- **포트 사용 중**: 이미 실행 중인 `Open Computer Use.exe` 또는 백엔드 프로세스를 종료한 후 다시 시도하세요.
+- **포트 사용 중**: 이미 실행 중인 `opencomputeruse.exe` 또는 백엔드 프로세스를 종료한 후 다시 시도하세요.
 - **업데이트 로그**: `%LOCALAPPDATA%\OpenComputerUse\update.log`를 확인하세요.
 
 ## 도메인 없는 확장 모드(Tailscale Funnel)
@@ -44,7 +44,7 @@
 
 1. 이 PC에 Tailscale을 설치하고 로그인합니다.
 2. Tailscale 관리 콘솔에서 이 노드의 HTTPS 및 Funnel을 활성화합니다.
-3. `Open Computer Use.exe`에서 로컬 서비스를 시작한 뒤 **도메인 없는 확장 모드(Tailscale Funnel)**를 켜고 주소를 복사합니다.
+3. `opencomputeruse.exe`에서 로컬 서비스를 시작한 뒤 **도메인 없는 확장 모드(Tailscale Funnel)**를 켜고 주소를 복사합니다.
 
 ## 실제 탭 확장 프로그램 · 브리지 연결 끊김
 

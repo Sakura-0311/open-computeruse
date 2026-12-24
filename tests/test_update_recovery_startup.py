@@ -60,13 +60,13 @@ class RecoveryStartupTests(unittest.TestCase):
             directory.mkdir(parents=True)
             (directory.parent / "update-recovery.lock").touch()
             verified = directory / "journal-verified.json"
-            canonical = root / "Open Computer Use.exe"
+            canonical = root / "opencomputeruse.exe"
             binary = b"official finalized build"
             canonical.write_bytes(binary)
             digest = hashlib.sha256(binary).hexdigest()
             core = {"rel": canonical.name, "newHash": digest, "attempted": True}
             component = self.make_core_component(root)
-            cases = ("Open Computer Use.exe", "Gemini MCP.exe")
+            cases = ("opencomputeruse.exe", "Open Computer Use.exe", "Gemini MCP.exe")
             with patch("open_computeruse.update_recovery._lock_state", return_value="busy"), patch(
                 "open_computeruse.update_recovery._desktop_directory", return_value=desktop
             ):

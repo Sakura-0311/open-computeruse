@@ -28,6 +28,7 @@ namespace OpenComputerUseDesktop
         internal int ExtendedStyle;
         internal long Started;
         internal string Title, ClassName, ProcessName;
+        internal int ScreenX, ScreenY;
         public string Display { get { return CapsuleText.Safe(Title,180)+"  ("+CapsuleText.Safe(ProcessName,60)+" / "+Pid+" / 0x"+Hwnd.ToInt64().ToString("X",CultureInfo.InvariantCulture)+")"; } }
         internal Dictionary<string,object> ToProtocolFields()
         {
@@ -59,6 +60,8 @@ namespace OpenComputerUseDesktop
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd,int command);
+        [StructLayout(LayoutKind.Sequential)] private struct Rect { internal int Left, Top, Right, Bottom; }
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd,out Rect rect);
         [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd,int attr,out uint value,int size);
         private const int WindowSelectionMilliseconds=15000;
         private const int AutomaticScanMilliseconds=1400;
@@ -230,6 +233,34 @@ namespace OpenComputerUseDesktop
             var current=Read(selected.Hwnd,(uint)Process.GetCurrentProcess().Id);
             if(!selected.Same(current,true)||!TargetAutoSelection.IsAutomatic(current))throw new TargetWindowSelectionException("pick_stale");
             return await ActivateConfirmed(selected,true,Stopwatch.StartNew(),900,token,before);
+        }
+
+        // Candidate labels for model-driven target selection. Returns empty on
+        // incomplete enumeration; never returns self-process or non-selectable UI.
+        internal static List<TargetWindowChoice> EnumerateCandidates(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            bool complete;
+            var all=Enumerate((uint)Process.GetCurrentProcess().Id,Stopwatch.StartNew(),4000,token,out complete);
+            var result=new List<TargetWindowChoice>();
+            if(!complete)return result;
+            foreach(var item in all)
+            {
+                if(!TargetAutoSelection.IsSelectable(item))continue;
+                Rect r;
+                if(GetWindowRect(item.Hwnd,out r)){item.ScreenX=r.Left;item.ScreenY=r.Top;}
+                result.Add(item);
+            }
+            result.Sort(delegate(TargetWindowChoice a,TargetWindowChoice b){return a.Hwnd.ToInt64().CompareTo(b.Hwnd.ToInt64());});
+            return result;
+        }
+
+        // Explicit local user click on a model-proposed row or confirm button:
+        // exact identity is revalidated and target must become foreground.
+        internal static Task<TargetWindowChoice> ActivateUserPicked(TargetWindowChoice selected,CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            return ActivateConfirmed(selected,true,Stopwatch.StartNew(),9000,token);
         }
 
         internal static Task<TargetWindowChoice> Resume(TargetWindowChoice selected,CancellationToken token)

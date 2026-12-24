@@ -407,7 +407,7 @@ namespace OpenComputerUseDesktop
 
         internal static bool IsAllowed(uint modifiers, uint vk)
         {
-            // Safe mode's Ctrl+Alt+F11 and full access's Esc are reserved,
+            // Esc is the shared emergency stop for both modes; Ctrl+Alt+F11 stays blocked for legacy config migration.
             // regardless of application order or currently selected mode.
             if ((modifiers & ~(MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN)) != 0) return false;
             if (vk == 0 || vk > 0xFF || vk == 0x1B) return false;

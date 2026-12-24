@@ -172,8 +172,16 @@ class PortProbeTests(unittest.TestCase):
         app = (ROOT / "desktop/DesktopApp.cs").read_text(encoding="utf-8-sig")
         self.assertIn("var locked = running || closing || portChecking", app)
         self.assertIn("fullAccess.CanStart && !portUnknown", app)
-        self.assertIn("lastFullSignal != signal", app)
-        self.assertIn("UpdateBreathing(state == FullAccessMode.Running && localReady)", app)
+        # The decorative radar signal stays gone, but the connection indicator keeps its
+        # status feedback: breathing while connecting, one completion beat when connected.
+        self.assertNotIn("lastFullSignal", app)
+        self.assertNotIn("route.ShowSignal", app)
+        self.assertNotIn("new RouteDrawing()", app)
+        self.assertNotIn("UpdateBreathing(", app)
+        self.assertIn("ApplyConnectionMotion(", app)
+        self.assertIn("statusBreathing", app)
+        self.assertIn("PlayConnectedFeedback(", app)
+        self.assertIn("ReducedMotionEnabled()", app)
         closing = app.split("private async void OnClosing", 1)[1].split("private sealed class", 1)[0]
         self.assertLess(closing.index("Interlocked.Increment(ref egoMutationEpoch)"), closing.index("if (textBar != null)"))
         self.assertLess(closing.index("WaitForExitAsync"), closing.index("if (closeApproved ||"))

@@ -48,7 +48,7 @@ def default_matcher_executable() -> Path:
     resolved = resolve_desktop_exe(root)
     if resolved is not None:
         return resolved
-    return (root / "Open Computer Use.exe").resolve()
+    return (root / "opencomputeruse.exe").resolve()
 
 
 def _default_protected_dirs() -> tuple[Path, ...]:

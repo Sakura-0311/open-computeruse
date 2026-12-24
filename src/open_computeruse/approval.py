@@ -2,6 +2,7 @@
 
 import ctypes
 from ctypes import wintypes
+import json
 import logging
 import math
 import os
@@ -10,6 +11,7 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable
+from pathlib import Path
 from typing import Literal
 
 from . import BRAND_NAME, SERVER_NAME
@@ -20,8 +22,9 @@ from .approval_locale import labels, local_locale
 from .scope_prompt import render
 
 
-STOP_HOTKEY_LABEL = "Ctrl+Alt+F11"
+STOP_HOTKEY_LABEL = "Esc"
 FULL_ACCESS_STOP_HOTKEY_LABEL = "Esc"
+_HOTKEY_BROADCAST_ENV = "OCU_STOP_BROADCAST_FILE"
 _LOGGER = logging.getLogger(__name__)
 _DIALOG_TITLE = f"{BRAND_NAME} — 本机授权"
 _APPROVE = 100
@@ -371,11 +374,28 @@ class _Message(ctypes.Structure):
     ]
 
 
-class StopHotkey:
-    """Register a global stop shortcut on an independent Windows message thread."""
+def _default_broadcast_path() -> Path:
+    override = os.environ.get(_HOTKEY_BROADCAST_ENV, "").strip()
+    if override:
+        return Path(override).expanduser()
+    local_app_data = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+    base = Path(local_app_data) if local_app_data else (Path.home() / "AppData" / "Local")
+    return (base / "OpenComputerUse" / "esc-stop-broadcast.json").resolve()
 
-    def __init__(self, callback: Callable[[], None], *, modifiers: int = 0x4003,
-                 virtual_key: int = 0x7A, label: str = STOP_HOTKEY_LABEL):
+
+class StopHotkey:
+    """Shared global Esc stop shortcut on an independent Windows message thread.
+
+    The first instance registers Esc globally (owner). Later instances share the
+    same emergency stop via a monotonic-timestamp broadcast file instead of
+    failing on hotkey contention. The owner publishes the timestamp atomically
+    before stopping itself, and every participant stops on any timestamp newer
+    than the baseline observed at startup.
+    """
+
+    def __init__(self, callback: Callable[[], None], *, modifiers: int = 0x4000,
+                 virtual_key: int = 0x1B, label: str = STOP_HOTKEY_LABEL,
+                 broadcast_path: Path | str | None = None):
         self._callback = callback
         self._modifiers = modifiers
         self._virtual_key = virtual_key
@@ -386,6 +406,10 @@ class StopHotkey:
         self._admission_lock = threading.Lock()
         self._accepted_stop = threading.Event()
         self._registered = False
+        self._active = False
+        self._broadcast_path = Path(broadcast_path) if broadcast_path is not None else _default_broadcast_path()
+        self._baseline_ts = 0.0
+        self._last_published_ts = 0.0
 
     def start(self) -> bool:
         if os.name != "nt":
@@ -399,7 +423,7 @@ class StopHotkey:
             self._thread.start()
         if not self._started.wait(2):
             self.close()
-        return self._registered and not self._closing.is_set()
+        return self._active and not self._closing.is_set()
 
     @property
     def accepted_stop(self) -> bool:
@@ -417,6 +441,56 @@ class StopHotkey:
             self._callback()
         except Exception:
             _LOGGER.error("Local emergency stop callback failed")
+
+    def _read_signal_ts(self) -> float | None:
+        try:
+            data = json.loads(self._broadcast_path.read_text(encoding="utf-8"))
+            ts = data.get("ts")
+            return float(ts) if isinstance(ts, (int, float)) else None
+        except Exception:
+            return None
+
+    def _write_signal_ts(self, ts: float) -> bool:
+        path = self._broadcast_path
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.{id(self):x}.tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps({"ts": ts}), encoding="utf-8")
+            os.replace(tmp, path)
+            return True
+        except Exception:
+            _LOGGER.warning("Shared emergency stop signal write failed")
+            return False
+        finally:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except Exception:
+                pass
+
+    def _broadcast_channel_usable(self) -> bool:
+        path = self._broadcast_path
+        probe = path.with_name(f".{path.name}.probe.{os.getpid()}.{id(self):x}.tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(probe), os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+            try:
+                os.close(fd)
+            finally:
+                try:
+                    probe.unlink()
+                except Exception:
+                    pass
+            return True
+        except Exception:
+            return False
+
+    def _publish_and_stop(self) -> None:
+        ts = max(time.time(), self._last_published_ts + 1e-4, self._baseline_ts + 1e-4)
+        self._last_published_ts = ts
+        self._baseline_ts = ts
+        self._write_signal_ts(ts)
+        self._dispatch_stop()
 
     def close(self) -> bool:
         """Close admission and report whether the message thread actually exited."""
@@ -439,6 +513,7 @@ class StopHotkey:
         return not thread.is_alive()
 
     def _run(self) -> None:
+        user32 = None
         try:
             user32 = ctypes.WinDLL("user32", use_last_error=True)
             user32.RegisterHotKey.argtypes = (wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT)
@@ -448,23 +523,49 @@ class StopHotkey:
             message_args = (ctypes.POINTER(_Message), wintypes.HWND, wintypes.UINT, wintypes.UINT)
             user32.PeekMessageW.argtypes = (*message_args, wintypes.UINT)
             user32.PeekMessageW.restype = wintypes.BOOL
-            user32.GetMessageW.argtypes = message_args
-            user32.GetMessageW.restype = ctypes.c_int
             message = _Message()
             user32.PeekMessageW(ctypes.byref(message), None, 0, 0, 0)
-            if self._closing.is_set() or not user32.RegisterHotKey(
-                None, _HOTKEY_ID, self._modifiers, self._virtual_key,
-            ):
+            if self._closing.is_set():
                 return
-            self._registered = True
+
+            baseline = self._read_signal_ts()
+            self._baseline_ts = baseline if baseline is not None else 0.0
+            self._last_published_ts = self._baseline_ts
+            if user32.RegisterHotKey(None, _HOTKEY_ID, self._modifiers, self._virtual_key):
+                self._registered = True
+                self._active = True
+            elif self._broadcast_channel_usable():
+                self._active = True
+            if not self._active:
+                return
             self._started.set()
-            while not self._closing.is_set() and user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
-                if message.message == _WM_HOTKEY and message.wParam == _HOTKEY_ID:
+
+            last_takeover_attempt = time.monotonic()
+            while not self._closing.is_set():
+                while user32.PeekMessageW(ctypes.byref(message), None, 0, 0, 1):
+                    if message.message == _WM_HOTKEY and message.wParam == _HOTKEY_ID and self._registered:
+                        self._publish_and_stop()
+
+                ts = self._read_signal_ts()
+                if ts is not None and ts > self._baseline_ts:
+                    self._baseline_ts = ts
                     self._dispatch_stop()
+
+                if not self._registered:
+                    mono = time.monotonic()
+                    if mono - last_takeover_attempt >= 0.25:
+                        last_takeover_attempt = mono
+                        if user32.RegisterHotKey(None, _HOTKEY_ID, self._modifiers, self._virtual_key):
+                            self._registered = True
+                self._closing.wait(0.05)
         except Exception:
             _LOGGER.warning("Local Windows stop shortcut could not be registered")
         finally:
-            if self._registered:
-                user32.UnregisterHotKey(None, _HOTKEY_ID)
+            if user32 is not None and self._registered:
+                try:
+                    user32.UnregisterHotKey(None, _HOTKEY_ID)
+                except Exception:
+                    pass
                 self._registered = False
+            self._active = False
             self._started.set()

@@ -676,7 +676,7 @@ class Controls:
                 raise ExecutionError(recovery_text("emergency_stop", "Emergency stop is active. Restart V2 locally to resume.", tool=name))
             if self.paused.is_set():
                 raise ExecutionError(recovery_text(
-                    "control_paused", "Computer control is paused. Resume it in the local Open Computer Use console.", tool=name,
+                    "control_paused", "Computer control is paused. Resume it in the local opencomputeruse console.", tool=name,
                 ))
             hwnd = self._background_hwnd(args, transport, name) if background else None
             front_busy = self.active is not None and not self.active.done()

@@ -150,7 +150,7 @@ namespace OpenComputerUseDesktop
 
     internal static class ModeTransition
     {
-        internal static readonly Duration Duration = new Duration(TimeSpan.FromMilliseconds(320));
+        internal static readonly Duration Duration = new Duration(TimeSpan.FromMilliseconds(160));
         internal static readonly IEasingFunction Ease = new CubicEase { EasingMode = EasingMode.EaseOut };
     }
 
@@ -162,7 +162,7 @@ namespace OpenComputerUseDesktop
         private const string PlayShape = "M 2,1 L 12,7 L 2,13 Z";
         private const string StopShape = "M 2,2 H 12 V 12 H 2 Z";
 
-        private static readonly Brush Muted = Paint.Brush("#44574E");
+        private static readonly Brush Muted = Paint.Brush("#52525B");
         private static readonly Brush OnlineInk = Paint.Brush("#1F6E47");
         private static readonly Brush PendingInk = Paint.Brush("#1E5EA8");
         private static readonly Brush ErrorInk = Paint.Brush("#B33232");
@@ -173,7 +173,6 @@ namespace OpenComputerUseDesktop
         private readonly FullAccessController fullAccess;
         private readonly FullAccessTunnelMonitor fullAccessTunnelMonitor;
         private readonly UpdateManager updateManager;
-        private readonly RouteDrawing route;
         private readonly DispatcherTimer feedbackTimer;
         private readonly DispatcherTimer connectorTimer;
         private readonly DispatcherTimer fullAccessTunnelTimer;
@@ -191,6 +190,8 @@ namespace OpenComputerUseDesktop
         private readonly Button updateButton;
         private readonly TextBlock updateLabel;
         private readonly ComboBox languageSelector;
+        private LanguagePreferenceFeedback languagePreferenceFeedback;
+        private volatile bool languageUiClosed;
         private readonly Button safeModeButton;
         private readonly Button fullModeButton;
         private readonly TextBlock heroState;
@@ -201,6 +202,7 @@ namespace OpenComputerUseDesktop
         private readonly TextBlock coordinationSummary;
         private readonly TextBlock coordinationDetails;
         private readonly Border swarmStateBadge;
+        private readonly Ellipse swarmStateDot;
         private readonly TextBlock swarmStateBadgeText;
         private readonly TextBlock swarmKpiOnlineValue;
         private readonly TextBlock swarmKpiLocksValue;
@@ -233,6 +235,7 @@ namespace OpenComputerUseDesktop
         private readonly ComboBox remoteAccessHoursCombo;
         private readonly TextBlock remoteAccessStatusText;
         private readonly Border localTokenBadge;
+        private readonly Ellipse localTokenDot;
         private readonly TextBlock localTokenBadgeText;
         private readonly TextBlock localTokenPreview;
         private readonly TextBlock localTokenAudit;
@@ -240,6 +243,7 @@ namespace OpenComputerUseDesktop
         private readonly Button localTokenRotateButton;
         private readonly Button localTokenRevokeButton;
         private readonly Border tunnelTokenBadge;
+        private readonly Ellipse tunnelTokenDot;
         private readonly TextBlock tunnelTokenBadgeText;
         private readonly TextBlock tunnelTokenPreview;
         private readonly TextBlock tunnelTokenAudit;
@@ -251,10 +255,32 @@ namespace OpenComputerUseDesktop
         private bool suppressRemoteSwitchEvents;
         private List<LocalAgentDescriptor> detectedAgents = new List<LocalAgentDescriptor>();
         private readonly Dictionary<string, bool> agentTestingIds = new Dictionary<string, bool>(StringComparer.Ordinal);
+        private readonly Dictionary<string, LocalAgentOpResult> agentTestOutcomes = new Dictionary<string, LocalAgentOpResult>(StringComparer.OrdinalIgnoreCase);
         private bool suppressAgentToggleEvents;
         private readonly TextBlock authorizationProgressTitle;
         private readonly TextBlock authorizationProgressStage;
         private readonly TextBlock authorizationProgressDetail;
+        private readonly Border oauthBarCard;
+        private readonly TextBlock oauthBarTitle;
+        private readonly TextBlock oauthBarState;
+        private readonly TextBlock oauthBarSource;
+        private readonly TextBlock oauthBarCode;
+        private readonly StackPanel oauthBarCodeRow;
+        private readonly TextBlock oauthBarCountdown;
+        private readonly TextBlock oauthBarFeedback;
+        private readonly Button oauthBarApproveButton;
+        private readonly Button oauthBarDenyButton;
+        private readonly Button oauthBarCopyButton;
+        private readonly TextBlock oauthBarApproveLabel;
+        private readonly TextBlock oauthBarDenyLabel;
+        private readonly TextBlock oauthBarCopyLabel;
+        private readonly DispatcherTimer oauthBarRevertTimer;
+        private string oauthBarCodeValue;
+        private string oauthBarRequestId;
+        private string oauthBarNonce;
+        private long oauthBarExpiresAt;
+        private bool oauthBarFlashShown;
+        private bool oauthBarIdle;
         private readonly Button pauseResumeSwarmButton;
         private readonly TextBlock pauseResumeSwarmLabel;
         private readonly Button releaseAllLocksButton;
@@ -316,22 +342,25 @@ namespace OpenComputerUseDesktop
         private readonly Dictionary<string, ToggleButton> scopeOptions = new Dictionary<string, ToggleButton>();
         private readonly Border modeSwitchHost;
         private readonly TranslateTransform modeThumbTransform;
-        private readonly Tone heroBorder = new Tone("#25483A");
-        private readonly Tone badgeTone = new Tone("#315648");
-        private readonly Tone dotTone = new Tone("#B4C9B7");
-        private readonly Tone heroModeBackground = new Tone("#1F4A3B");
-        private readonly Tone heroModeBorder = new Tone("#2F6350");
-        private readonly Tone headerChipBackground = new Tone("#E7EDE0");
-        private readonly Tone headerChipBorder = new Tone("#D6DDCB");
-        private readonly Tone headerDot = new Tone("#3E7A5C");
-        private readonly Tone modeCardBorder = new Tone("#DCE0D3");
-        private readonly Tone thumbBackground = new Tone("#FCFCF6");
-        private readonly Tone thumbBorder = new Tone("#CBD2C2");
-        private readonly Tone actionBackground = new Tone("#E0F2A3");
-        private readonly Tone actionInk = new Tone("#182C22");
-        private readonly Storyboard breathing;
+        private readonly Tone heroBorder = new Tone("#E4E4E7");
+        private readonly Tone dotTone = new Tone("#71717A");
+        private readonly Tone heroModeBackground = new Tone("#F4F4F5");
+        private readonly Tone heroModeBorder = new Tone("#E4E4E7");
+        private readonly Tone headerChipBackground = new Tone("#F4F4F5");
+        private readonly Tone headerChipBorder = new Tone("#E4E4E7");
+        private readonly Tone headerDot = new Tone("#1F6E47");
+        private readonly Tone modeCardBorder = new Tone("#E4E4E7");
+        private readonly Tone thumbBackground = new Tone("#FFFFFF");
+        private readonly Tone thumbBorder = new Tone("#D4D4D8");
+        private readonly Tone actionBackground = new Tone("#1F6E47");
+        private readonly Tone actionInk = new Tone("#FFFFFF");
         private readonly Ellipse statusDot;
+        private readonly Path statusCheck;
+        private readonly Storyboard statusBreathing;
+        private readonly ScaleTransform statusScale = new ScaleTransform(1, 1);
         private readonly ScaleTransform copyScale = new ScaleTransform(1, 1);
+        private bool statusBreathingActive;
+        private ConnectionPhase statusPhase = ConnectionPhase.Idle;
 
         private AuthorizationSettingsWindow authorizationDialog;
         private ConsoleModeStore modeStore;
@@ -339,10 +368,8 @@ namespace OpenComputerUseDesktop
         private bool loadingScopes;
         private LauncherMode? lastMode;
         private FullAccessMode? lastFullMode;
-        private double? lastFullSignal;
         private bool lastFull;
         private bool revealed;
-        private bool breathingActive;
         private bool? arrangedWide;
         private bool closing;
         private bool closeApproved;
@@ -391,6 +418,7 @@ namespace OpenComputerUseDesktop
             coordinationSummary = Find<TextBlock>("CoordinationSummary");
             coordinationDetails = Find<TextBlock>("CoordinationDetails");
             swarmStateBadge = Find<Border>("SwarmStateBadge");
+            swarmStateDot = Find<Ellipse>("SwarmStateDot");
             swarmStateBadgeText = Find<TextBlock>("SwarmStateBadgeText");
             swarmKpiOnlineValue = Find<TextBlock>("SwarmKpiOnlineValue");
             swarmKpiLocksValue = Find<TextBlock>("SwarmKpiLocksValue");
@@ -417,6 +445,7 @@ namespace OpenComputerUseDesktop
             remoteAccessHoursCombo = Find<ComboBox>("RemoteAccessHoursCombo");
             remoteAccessStatusText = Find<TextBlock>("RemoteAccessStatusText");
             localTokenBadge = Find<Border>("LocalTokenBadge");
+            localTokenDot = Find<Ellipse>("LocalTokenDot");
             localTokenBadgeText = Find<TextBlock>("LocalTokenBadgeText");
             localTokenPreview = Find<TextBlock>("LocalTokenPreview");
             localTokenAudit = Find<TextBlock>("LocalTokenAudit");
@@ -424,6 +453,7 @@ namespace OpenComputerUseDesktop
             localTokenRotateButton = Find<Button>("LocalTokenRotateButton");
             localTokenRevokeButton = Find<Button>("LocalTokenRevokeButton");
             tunnelTokenBadge = Find<Border>("TunnelTokenBadge");
+            tunnelTokenDot = Find<Ellipse>("TunnelTokenDot");
             tunnelTokenBadgeText = Find<TextBlock>("TunnelTokenBadgeText");
             tunnelTokenPreview = Find<TextBlock>("TunnelTokenPreview");
             tunnelTokenAudit = Find<TextBlock>("TunnelTokenAudit");
@@ -435,6 +465,20 @@ namespace OpenComputerUseDesktop
             authorizationProgressTitle = Find<TextBlock>("AuthorizationProgressTitle");
             authorizationProgressStage = Find<TextBlock>("AuthorizationProgressStage");
             authorizationProgressDetail = Find<TextBlock>("AuthorizationProgressDetail");
+            oauthBarCard = Find<Border>("OAuthBarCard");
+            oauthBarTitle = Find<TextBlock>("OAuthBarTitle");
+            oauthBarState = Find<TextBlock>("OAuthBarState");
+            oauthBarSource = Find<TextBlock>("OAuthBarSource");
+            oauthBarCode = Find<TextBlock>("OAuthBarCode");
+            oauthBarCodeRow = Find<StackPanel>("OAuthBarCodeRow");
+            oauthBarCountdown = Find<TextBlock>("OAuthBarCountdown");
+            oauthBarFeedback = Find<TextBlock>("OAuthBarFeedback");
+            oauthBarApproveButton = Find<Button>("OAuthBarApproveButton");
+            oauthBarDenyButton = Find<Button>("OAuthBarDenyButton");
+            oauthBarCopyButton = Find<Button>("OAuthBarCopyButton");
+            oauthBarApproveLabel = Find<TextBlock>("OAuthBarApproveLabel");
+            oauthBarDenyLabel = Find<TextBlock>("OAuthBarDenyLabel");
+            oauthBarCopyLabel = Find<TextBlock>("OAuthBarCopyLabel");
             pauseResumeSwarmButton = Find<Button>("PauseResumeSwarmButton");
             pauseResumeSwarmLabel = Find<TextBlock>("PauseResumeSwarmLabel");
             releaseAllLocksButton = Find<Button>("ReleaseAllLocksButton");
@@ -481,6 +525,24 @@ namespace OpenComputerUseDesktop
             Find<Button>("TunnelLogButton").Click += delegate {
                 if (!TunnelRecoverySettings.OpenLog(runtime.Root)) ShowAddressError(I18n.T("tunnel.log_missing"));
             };
+            Find<Button>("TunnelFixAclButton").Click += delegate {
+                string cmd;
+                if (TunnelRecoverySettings.TryRepairIdentityAcl(runtime.Root, out cmd))
+                {
+                    Find<Button>("TunnelFixAclButton").Visibility = Visibility.Collapsed;
+                    ShowAddressError(I18n.T("tunnel.fix_acl_ok"));
+                }
+                else
+                {
+                    try { Clipboard.SetText(cmd); } catch { }
+                    ShowAddressError(I18n.F("tunnel.fix_acl_copied", cmd));
+                }
+            };
+            var pinnedControlAction = Find<Button>("PinnedControlActionButton");
+            if (pinnedControlAction != null)
+            {
+                pinnedControlAction.Click += delegate { NavigateSettings("Connection"); };
+            }
             addressFeedback = Find<TextBlock>("AddressFeedback");
             address = Find<TextBox>("AddressText");
             scopeOnly = Find<CheckBox>("ScopeOnlyToggle");
@@ -489,9 +551,41 @@ namespace OpenComputerUseDesktop
             scopeStatus = Find<TextBlock>("ApprovalScopeStatus");
 
             Find<Border>("Hero").BorderBrush = heroBorder.Brush;
-            Find<Border>("StatusBadge").Background = badgeTone.Brush;
+            Find<Border>("StatusBadge").Background = Brushes.Transparent;
             statusDot = Find<Ellipse>("StatusDot");
             statusDot.Fill = dotTone.Brush;
+            statusCheck = Find<Path>("StatusCheck");
+            statusCheck.Opacity = 0;
+            statusDot.RenderTransform = statusScale;
+            statusDot.RenderTransformOrigin = new Point(0.5, 0.5);
+            statusBreathing = new Storyboard();
+            var breathOpacity = new DoubleAnimation(1.0, 0.35, new Duration(TimeSpan.FromMilliseconds(240)))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            Storyboard.SetTarget(breathOpacity, statusDot);
+            Storyboard.SetTargetProperty(breathOpacity, new PropertyPath(UIElement.OpacityProperty));
+            statusBreathing.Children.Add(breathOpacity);
+            var breathScaleX = new DoubleAnimation(1.0, 0.78, new Duration(TimeSpan.FromMilliseconds(240)))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            Storyboard.SetTarget(breathScaleX, statusScale);
+            Storyboard.SetTargetProperty(breathScaleX, new PropertyPath(ScaleTransform.ScaleXProperty));
+            statusBreathing.Children.Add(breathScaleX);
+            var breathScaleY = new DoubleAnimation(1.0, 0.78, new Duration(TimeSpan.FromMilliseconds(240)))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            Storyboard.SetTarget(breathScaleY, statusScale);
+            Storyboard.SetTargetProperty(breathScaleY, new PropertyPath(ScaleTransform.ScaleYProperty));
+            statusBreathing.Children.Add(breathScaleY);
             Find<Border>("HeroModeBadge").Background = heroModeBackground.Brush;
             Find<Border>("HeroModeBadge").BorderBrush = heroModeBorder.Brush;
             Find<Border>("HeaderModeChip").Background = headerChipBackground.Brush;
@@ -506,20 +600,6 @@ namespace OpenComputerUseDesktop
             copy.RenderTransform = copyScale;
             copy.RenderTransformOrigin = new Point(0.5, 0.5);
 
-            breathing = new Storyboard();
-            var pulse = new DoubleAnimation(1.0, 0.42, new Duration(TimeSpan.FromMilliseconds(1500)))
-            {
-                AutoReverse = true,
-                RepeatBehavior = RepeatBehavior.Forever,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
-            Storyboard.SetTarget(pulse, statusDot);
-            Storyboard.SetTargetProperty(pulse, new PropertyPath(UIElement.OpacityProperty));
-            breathing.Children.Add(pulse);
-
-            route = new RouteDrawing();
-            Find<Grid>("TraceHost").Children.Add(route);
-
             feedbackTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.4) };
             feedbackTimer.Tick += delegate { ResetCopyFeedback(); };
             connectorTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -533,7 +613,7 @@ namespace OpenComputerUseDesktop
                 if (FullAccess) RefreshFullAccessTokensUi(false);
             };
             oauthCountdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            oauthCountdownTimer.Tick += delegate { TickOAuthConsentWindow(); };
+            oauthCountdownTimer.Tick += delegate { TickOAuthConsentWindow(); TickOAuthBar(NowEpoch()); };
             fullAccessTunnelTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
             fullAccessTunnelTimer.Tick += ProbeFullAccessTunnel;
             updateCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(24) };
@@ -586,8 +666,6 @@ namespace OpenComputerUseDesktop
             Find<ContentControl>("SidekickPageHost").Content = sidekickPage;
             DesignSystem.NormalizeForm(sidekickPage);
             InitializeSettingsNavigation();
-            Find<Button>("NavConsoleTab").Click += delegate { SwitchPage(false); };
-            Find<Button>("NavSidekickTab").Click += delegate { SwitchPage(true); };
             Find<Border>("BarSidekickPill").MouseLeftButtonUp += delegate {
                 SwitchPage(true);
                 if(textBar != null && textBar.StopPending) StopAllSidekickComponents();
@@ -602,9 +680,22 @@ namespace OpenComputerUseDesktop
             UpdateSidekickStatusPill();
             if (sidekickSettings.Enabled)
                 window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(OpenSidekickBar));
-            localAgentRefreshButton.Click += delegate { RefreshLocalAgents(true); };
+            localAgentRefreshButton.Click += delegate
+            {
+                if (LocalAgentWarmup.State == LocalAgentWarmupState.Failed) LocalAgentWarmup.Start(true);
+                RefreshLocalAgents(true);
+            };
+            Find<Button>("LocalAgentOpenLogButton").Click += delegate
+            {
+                string logError;
+                if (!LocalAgentConnector.OpenTestLog(out logError))
+                    ShowLocalAgentFeedback(I18n.F("agent.test_log_open_failed", logError), SemanticTone.Error);
+            };
             agentTransportStdioButton.Click += delegate { SetAgentTransport(LocalAgentTransport.Stdio); };
             agentTransportHttpButton.Click += delegate { SetAgentTransport(LocalAgentTransport.LocalHttp); };
+            LocalAgentWarmup.Changed += HandleLocalAgentWarmupChanged;
+            UpdateLocalAgentWarmupUi();
+            LocalAgentWarmup.Start();
             tokensRefreshButton.Click += delegate { RefreshFullAccessTokensUi(true); };
             remoteAccessSwitchToggle.Click += delegate { HandleRemoteSwitchToggle(remoteAccessSwitchToggle.IsChecked == true); };
             Find<Button>("RemoteAccessExplicitClose").Click += delegate { HandleRemoteSwitchToggle(false, true); };
@@ -629,6 +720,14 @@ namespace OpenComputerUseDesktop
             cancelAllDispatchesButton.Click += CancelAllHubDispatches;
             tailscaleToggleButton.Click += ToggleTailscaleExtension;
             tailscaleCopyButton.Click += CopyTailscaleUrl;
+            oauthBarApproveButton.Click += OnOAuthBarApprove;
+            oauthBarDenyButton.Click += OnOAuthBarDeny;
+            oauthBarCopyButton.Click += OnOAuthBarCopy;
+            oauthBarCode.MouseLeftButtonUp += delegate { OnOAuthBarCopy(null, null); };
+            oauthBarRevertTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4.5) };
+            oauthBarRevertTimer.Tick += delegate { HideOAuthBar(); };
+            // The authorization-code panel stays on the home page and shows an idle state.
+            HideOAuthBar();
             updateManager.Updated += delegate
             {
                 if (!window.Dispatcher.HasShutdownStarted && !window.Dispatcher.HasShutdownFinished)
@@ -655,6 +754,7 @@ namespace OpenComputerUseDesktop
             window.Closing += OnClosing;
             window.Closed += delegate
             {
+                languageUiClosed = true;
                 // OnClosing has already confirmed the companion is retired.
                 if(previewSubtitle!=null){try{previewSubtitle.Close();}catch{} previewSubtitle=null;}
                 wakeupListenerStopping = true;
@@ -664,6 +764,8 @@ namespace OpenComputerUseDesktop
                     catch { }
                 }
                 DisposeTrayIcon();
+                LocalAgentWarmup.Changed -= HandleLocalAgentWarmupChanged;
+                LocalAgentWarmup.Stop();
                 I18n.Changed -= OnLanguageChanged;
                 feedbackTimer.Stop();
                 connectorTimer.Stop();
@@ -676,9 +778,6 @@ namespace OpenComputerUseDesktop
                 fullAccessTunnelTimer.Stop();
                 customDomainTimer.Stop();
                 updateCheckTimer.Stop();
-                if (breathingActive)
-                    breathing.Stop(statusDot);
-                route.Dispose();
                 fullAccess.Dispose();
                 runtime.Dispose();
                 if (sleepPreventionActive)
@@ -742,6 +841,7 @@ namespace OpenComputerUseDesktop
             languageSelector.ItemsSource = I18n.SupportedLocales;
             TranslateTabs();
             SelectLanguageInDropdown(I18n.CurrentLocale);
+            languagePreferenceFeedback = new LanguagePreferenceFeedback(window, languageSelector);
             languageSelector.SelectionChanged += OnLanguageSelectionChanged;
             I18n.Changed += OnLanguageChanged;
         }
@@ -774,16 +874,17 @@ namespace OpenComputerUseDesktop
             if (updatingLanguageSelection || languageSelector == null)
                 return;
             var selected = languageSelector.SelectedItem as LocaleOption;
-            if (selected != null)
-                I18n.SetLocale(selected.Code, true);
+            if (selected != null && languagePreferenceFeedback != null)
+                languagePreferenceFeedback.ChangeLocale(selected.Code);
         }
 
         private void OnLanguageChanged(object sender, EventArgs e)
         {
-            if (window.Dispatcher.HasShutdownStarted || window.Dispatcher.HasShutdownFinished)
+            if (languageUiClosed || window.Dispatcher.HasShutdownStarted || window.Dispatcher.HasShutdownFinished)
                 return;
             window.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(delegate
             {
+                if (languageUiClosed || window.Dispatcher.HasShutdownStarted || window.Dispatcher.HasShutdownFinished) return;
                 SelectLanguageInDropdown(I18n.CurrentLocale);
                 ApplyLanguage();
                 TranslateTabs();
@@ -799,6 +900,7 @@ namespace OpenComputerUseDesktop
                 FitLayout();
                 window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(delegate
                 {
+                    if (languageUiClosed || window.Dispatcher.HasShutdownStarted || window.Dispatcher.HasShutdownFinished) return;
                     AnimateThumb(FullAccess, animate: false);
                 }));
             }));
@@ -831,8 +933,6 @@ namespace OpenComputerUseDesktop
             Find<TextBlock>("BarTunnelLabel").Text = I18n.T("tile.tunnel_label");
             Find<TextBlock>("BarEntryLabel").Text = I18n.T("bar.entry");
             Find<TextBlock>("BarSidekickLabel").Text = I18n.T("sidekick.nav_tab");
-            Find<TextBlock>("NavConsoleTabLabel").Text = I18n.T("sidekick.console_tab");
-            Find<TextBlock>("NavSidekickTabLabel").Text = I18n.T("sidekick.nav_tab");
             Find<TextBlock>("TextBarLabel").Text = I18n.T("sidekick.open_bar");
             UpdateSidekickStatusPill();
             if (sidekickPage != null) sidekickPage.ApplyLanguage();
@@ -840,9 +940,11 @@ namespace OpenComputerUseDesktop
             Find<TextBlock>("LocalAgentTitle").Text = I18n.T("agent.title");
             Find<TextBlock>("LocalAgentHint").Text = I18n.T("agent.hint");
             Find<TextBlock>("LocalAgentRefreshLabel").Text = I18n.T("agent.refresh");
+            Find<TextBlock>("LocalAgentOpenLogLabel").Text = I18n.T("agent.test_log_button");
             Find<TextBlock>("AgentTransportStdioLabel").Text = I18n.T("agent.transport_stdio");
             Find<TextBlock>("AgentTransportHttpLabel").Text = I18n.T("agent.transport_http");
             UpdateAgentTransportUi();
+            UpdateLocalAgentWarmupUi();
             Find<TextBlock>("DoubaoCopyLabel").Text = I18n.T("agent.doubao_copy");
             Find<TextBlock>("DoubaoHint").Text = I18n.T("agent.doubao_hint");
             localAgentEmptyText.Text = I18n.T("agent.empty");
@@ -879,6 +981,18 @@ namespace OpenComputerUseDesktop
             coordinationTitle.Text = I18n.T("coord.title");
             authorizationProgressTitle.Text = I18n.T("oauth.card.title");
             RenderOAuthProgress(lastOAuthProgress);
+            oauthBarApproveLabel.Text = I18n.T("oauth.bar.approve");
+            oauthBarDenyLabel.Text = I18n.T("oauth.bar.deny");
+            oauthBarCopyLabel.Text = I18n.T("oauth.bar.copy");
+            // The idle panel is only re-rendered by backend snapshots, which never arrive offline.
+            if (oauthBarIdle)
+            {
+                oauthBarTitle.Text = I18n.T("oauth.bar.code_label");
+                oauthBarSource.Text = I18n.T("oauth.card.empty");
+            }
+            AutomationProperties.SetName(oauthBarApproveButton, I18n.T("oauth.bar.approve"));
+            AutomationProperties.SetName(oauthBarDenyButton, I18n.T("oauth.bar.deny"));
+            AutomationProperties.SetName(oauthBarCopyButton, I18n.T("oauth.bar.copy"));
             pauseResumeSwarmLabel.Text = swarmPaused ? I18n.T("coord.resume_swarm") : I18n.T("coord.pause_swarm");
             AutomationProperties.SetName(pauseResumeSwarmButton, I18n.T("coord.pause_swarm_name"));
             Find<TextBlock>("ReleaseAllLocksLabel").Text = I18n.T("coord.release_locks");
@@ -889,6 +1003,7 @@ namespace OpenComputerUseDesktop
             Find<CheckBox>("TunnelAutoFallbackToggle").Content = I18n.T("tunnel.auto_fallback");
             Find<TextBlock>("TunnelFallbackHint").Text = I18n.T("tunnel.fallback_hint");
             Find<Button>("TunnelLogButton").Content = I18n.T("tunnel.view_log");
+            Find<Button>("TunnelFixAclButton").Content = I18n.T("tunnel.fix_acl_btn");
             AutomationProperties.SetName(tailscaleToggleButton, I18n.T("ts.toggle_name"));
             AutomationProperties.SetName(tailscaleCopyButton, I18n.T("ts.copy_name"));
             if (!tailscaleExtensionActive && string.IsNullOrEmpty(tailscaleErrorOverride))
@@ -909,7 +1024,10 @@ namespace OpenComputerUseDesktop
             AutomationProperties.SetName(updateButton, I18n.T("update.name"));
             if (languageSelector != null)
             {
-                languageSelector.ToolTip = I18n.T("app.lang_tooltip");
+                if (languagePreferenceFeedback != null)
+                    languagePreferenceFeedback.RefreshLabels();
+                else
+                    languageSelector.ToolTip = I18n.T("app.lang_tooltip");
                 AutomationProperties.SetName(languageSelector, I18n.T("app.lang_name"));
             }
             var minimize = Find<Button>("MinimizeButton");
@@ -1075,43 +1193,22 @@ namespace OpenComputerUseDesktop
             fullAccess.SetPortObservationEnabled(full);
             if (tabMode != full) LoadTabs("read");
             RefreshEgoBackend(false);
-            heroBorder.To(full ? "#8A5528" : "#25483A", animate);
-            heroModeBackground.To(full ? "#4A250C" : "#1F4A3B", animate);
-            heroModeBorder.To(full ? "#8A5528" : "#2F6350", animate);
+            heroBorder.To("#E4E4E7", animate);
+            heroModeBackground.To("#F4F4F5", animate);
+            heroModeBorder.To("#E4E4E7", animate);
             headerChipBackground.To(full ? "#FBE9D2" : "#E7EDE0", animate);
-            headerChipBorder.To(full ? "#E8C79A" : "#D6DDCB", animate);
-            headerDot.To(full ? "#D9822B" : "#3E7A5C", animate);
-            modeCardBorder.To(full ? "#E8C79A" : "#DCE0D3", animate);
-            thumbBackground.To(full ? "#F6D9B0" : "#FCFCF6", animate);
-            thumbBorder.To(full ? "#E0A868" : "#CBD2C2", animate);
-            actionInk.To(full ? "#2E1606" : "#182C22", animate);
-            window.Resources["FocusRingBrush"] = Paint.Brush(full ? "#B5732E" : "#526C47");
-
-            var stops = new[] { Find<GradientStop>("HeroStop1"), Find<GradientStop>("HeroStop2"), Find<GradientStop>("HeroStop3") };
-            var safeStops = new[] { "#112E27", "#13392E", "#1A4737" };
-            var fullStops = new[] { "#2A1408", "#3D1A08", "#5A2409" };
-            for (var index = 0; index < stops.Length; index++)
-            {
-                var target = (Color)ColorConverter.ConvertFromString(full ? fullStops[index] : safeStops[index]);
-                if (!animate || !SystemParameters.ClientAreaAnimation)
-                {
-                    stops[index].BeginAnimation(GradientStop.ColorProperty, null);
-                    stops[index].Color = target;
-                }
-                else
-                {
-                    stops[index].BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(target, ModeTransition.Duration)
-                    {
-                        EasingFunction = ModeTransition.Ease
-                    });
-                }
-            }
+            headerChipBorder.To("#E4E4E7", animate);
+            headerDot.To(full ? "#B26212" : "#1F6E47", animate);
+            modeCardBorder.To("#E4E4E7", animate);
+            thumbBackground.To("#FFFFFF", animate);
+            thumbBorder.To("#D4D4D8", animate);
+            window.Resources["FocusRingBrush"] = Paint.Brush("#1F6E47");
 
             Find<TextBlock>("HeaderModeText").Text = full ? I18n.T("mode.full") : I18n.T("mode.safe");
             SyncSettingsModeBadge();
-            Find<TextBlock>("HeaderModeText").Foreground = Paint.Brush(full ? "#8A4A12" : "#28503F");
+            Find<TextBlock>("HeaderModeText").Foreground = Paint.Brush(full ? "#8A4A12" : "#1F6E47");
             Find<TextBlock>("HeroModeText").Text = full ? I18n.T("mode.full_dev") : I18n.T("mode.safe");
-            Find<TextBlock>("HeroModeText").Foreground = Paint.Brush(full ? "#FFD9A0" : "#CFE3D4");
+            Find<TextBlock>("HeroModeText").Foreground = Paint.Brush(full ? "#8A4A12" : "#52525B");
             Find<TextBlock>("HeroTitle").Text = full ? I18n.T("hero.title_full") : I18n.T("hero.title_safe");
             Find<Border>("FullAccessNotice").Visibility = full ? Visibility.Visible : Visibility.Collapsed;
             if (fullAccessTokensCard != null)
@@ -1141,8 +1238,6 @@ namespace OpenComputerUseDesktop
             fullAccessPublicAddress = null;
 
             AnimateThumb(full, animate);
-            route.ShowMode(full);
-            if (lastFull != full) lastFullSignal = null;
             lastFull = full;
         }
 
@@ -1167,12 +1262,12 @@ namespace OpenComputerUseDesktop
         {
             var width = window.ActualWidth > 0 ? window.ActualWidth : window.Width;
             var compact = width < 760;
-            var pageMargin = compact ? 18 : 28;
+            var pageMargin = compact ? 14 : 20;
             var page = Find<Grid>("Page");
-            page.Margin = new Thickness(pageMargin, 12, pageMargin, 28);
+            page.Margin = new Thickness(pageMargin, 16, pageMargin, 28);
             page.Width = Math.Min(960, Math.Max(260, width - pageMargin * 2 - 24));
-            Find<Grid>("Header").Margin = compact ? new Thickness(18, 0, 10, 0) : new Thickness(28, 0, 14, 0);
-            Find<Border>("StatusBarStrip").Padding = compact ? new Thickness(18, 8, 18, 8) : new Thickness(28, 8, 28, 8);
+            Find<Grid>("Header").Margin = compact ? new Thickness(14, 0, 10, 0) : new Thickness(20, 0, 12, 0);
+            Find<Border>("StatusBarStrip").Padding = compact ? new Thickness(14, 8, 14, 8) : new Thickness(20, 8, 20, 8);
             ArrangeSettingsStatusBar(compact);
             ArrangeLegacyHeaderLinks(width);
             ArrangePolishedConnectionCard(compact);
@@ -1182,11 +1277,9 @@ namespace OpenComputerUseDesktop
             Find<Border>("HeaderModeChip").Visibility = Visibility.Collapsed;
 
             var heroContent = Find<StackPanel>("HeroContent");
-            heroContent.Margin = compact ? new Thickness(20, 16, 16, 16) : new Thickness(24, 16, 24, 16);
-            heroContent.MaxWidth = Math.Max(260, page.Width - 60);
-            Find<TextBlock>("HeroTitle").FontSize = compact ? 24 : 28;
-            Find<Grid>("TraceHost").Width = compact ? 180 : Math.Min(340, width * 0.34);
-            Find<Grid>("TraceHost").Opacity = compact ? 0.45 : 0.9;
+            heroContent.MaxWidth = Math.Max(260, page.Width - 48);
+            Find<TextBlock>("HeroTitle").FontSize = compact ? 15 : 16;
+            Find<TextBlock>("HeroState").FontSize = compact ? 22 : 28;
 
             ArrangeBody(false);
 
@@ -1561,10 +1654,13 @@ namespace OpenComputerUseDesktop
             Find<TextBlock>("ActionLabel").Text = actionLabel;
             AutomationProperties.SetName(action, actionLabel);
             Find<Path>("ActionIcon").Data = Geometry.Parse(idle ? PlayShape : StopShape);
+            // One accent surface only: the primary action. Idle keeps the accent fill with
+            // readable ink, the running state steps down to a neutral surface.
             if (isFull)
-                actionBackground.To(idle ? "#FFC46B" : "#F3E3CB", animate: true);
+                actionBackground.To(idle ? "#B26212" : "#E9E9ED", animate: true);
             else
-                actionBackground.To(idle ? "#E0F2A3" : "#E9ECE0", animate: true);
+                actionBackground.To(idle ? "#1F6E47" : "#E9E9ED", animate: true);
+            actionInk.To(idle ? "#FFFFFF" : "#18181B", animate: true);
             action.IsEnabled = !closing && !isExternalOccupied && !isStopping && (!idle || canStart);
         }
 
@@ -1578,18 +1674,17 @@ namespace OpenComputerUseDesktop
             string tunnelText;
             string badgeColor;
             string dotColor;
-            double signal;
             switch (state)
             {
                 case LauncherMode.Starting:
                     stateText = I18n.T("state.starting"); detail = I18n.T("detail.safe_starting"); tunnelText = I18n.T("state.disconnected");
-                    badgeColor = "#445B41"; dotColor = "#E1CC84"; signal = 0.14; break;
+                    badgeColor = "#445B41"; dotColor = "#E1CC84"; break;
                 case LauncherMode.Connecting:
                     stateText = I18n.T("state.connecting"); detail = I18n.T("detail.safe_connecting"); tunnelText = I18n.T("state.connecting_short");
-                    badgeColor = "#445B41"; dotColor = "#E1CC84"; signal = 0.55; break;
+                    badgeColor = "#445B41"; dotColor = "#E1CC84"; break;
                 case LauncherMode.Online:
                     stateText = I18n.T("state.connected"); detail = runtime.Reason == "fallback-online" ? I18n.T("tunnel.switched") : I18n.T("detail.safe_connected"); tunnelText = runtime.Reason == "fallback-online" ? "Funnel" : I18n.T("state.connected");
-                    badgeColor = "#335B3E"; dotColor = "#DCFC92"; signal = 1; break;
+                    badgeColor = "#335B3E"; dotColor = "#DCFC92"; break;
                 case LauncherMode.Reconnecting:
                     if (runtime.Reason == "gateway-check")
                     {
@@ -1613,30 +1708,30 @@ namespace OpenComputerUseDesktop
                             ? I18n.F("state.reconnecting_attempt", runtime.ReconnectAttempt)
                             : I18n.T("state.reconnecting_short");
                     }
-                    badgeColor = "#445B41"; dotColor = "#E1CC84"; signal = 0.37; break;
+                    badgeColor = "#445B41"; dotColor = "#E1CC84"; break;
                 case LauncherMode.TunnelFailed:
                     stateText = I18n.T("state.failed"); detail = (TunnelRecoverySettings.Diagnostic(runtime.Reason) ?? Explain(runtime.Reason)) + TunnelRecoverySettings.ProxyHint(runtime.Reason, runtime.ProxyConfigured) + TunnelRecoverySettings.BackupHint(runtime.FallbackFailureReason) + " " + I18n.T("tunnel.wait_recovery"); tunnelText = I18n.T("state.disconnected");
-                    badgeColor = "#604D3D"; dotColor = "#F1BBAB"; signal = 0; break;
+                    badgeColor = "#604D3D"; dotColor = "#F1BBAB"; break;
                 case LauncherMode.Stopping:
                     stateText = I18n.T("state.stopping"); detail = I18n.T("detail.safe_stopping"); tunnelText = I18n.T("state.disconnecting");
-                    badgeColor = "#3C554B"; dotColor = "#B7C8B6"; signal = 0.11; break;
+                    badgeColor = "#3C554B"; dotColor = "#B7C8B6"; break;
                 case LauncherMode.Faulted:
                     stateText = I18n.T("state.failed"); detail = Explain(runtime.Reason); tunnelText = I18n.T("state.disconnected");
-                    badgeColor = "#604D3D"; dotColor = "#F1BBAB"; signal = 0; break;
+                    badgeColor = "#604D3D"; dotColor = "#F1BBAB"; break;
                 default:
                     if (externalOccupied)
                     {
                         stateText = I18n.T("state.port_occupied");
                         detail = I18n.F("detail.full_port_occupied", fullAccess.LocalAddress);
                         tunnelText = I18n.T("state.disconnected");
-                        badgeColor = "#7A4A16"; dotColor = "#FFE1B0"; signal = 1;
+                        badgeColor = "#7A4A16"; dotColor = "#FFE1B0";
                     }
                     else
                     {
                         stateText = I18n.T("state.not_running");
                         detail = runtime.CanStart ? I18n.T("detail.safe_idle") : Explain(runtime.MissingReason());
                         tunnelText = I18n.T("state.disconnected");
-                        badgeColor = "#315648"; dotColor = "#B4C9B7"; signal = 0;
+                        badgeColor = "#315648"; dotColor = "#B4C9B7";
                     }
                     break;
             }
@@ -1651,8 +1746,7 @@ namespace OpenComputerUseDesktop
 
             heroState.Text = stateText;
             description.Text = detail;
-            badgeTone.To(badgeColor, animate: true);
-            dotTone.To(dotColor, animate: true);
+            ApplyHeroStatus(badgeColor, dotColor, animate: true, phase: SafePhase(state));
 
             var local = Find<TextBlock>("LocalState");
             local.Text = runtime.LocalReady ? I18n.T("state.running") : state == LauncherMode.Starting ? I18n.T("state.starting_short") : I18n.T("state.not_running");
@@ -1740,12 +1834,10 @@ namespace OpenComputerUseDesktop
 
             if (lastMode != state)
             {
-                route.ShowSignal(signal);
                 Notify(heroState);
                 UpdateConnectorStatus();
             }
             lastMode = state;
-            UpdateBreathing(state == LauncherMode.Online);
         }
 
         private FullAccessTunnelState EffectiveFullAccessTunnelState()
@@ -1799,12 +1891,11 @@ namespace OpenComputerUseDesktop
             string detail;
             string badgeColor;
             string dotColor;
-            double signal;
             switch (state)
             {
                 case FullAccessMode.Launching:
                     stateText = I18n.T("state.waiting_confirm"); detail = I18n.T("detail.full_confirm");
-                    badgeColor = "#6E441A"; dotColor = "#FFC46B"; signal = 0.4; break;
+                    badgeColor = "#6E441A"; dotColor = "#FFC46B"; break;
                 case FullAccessMode.Running:
                     stateText = I18n.T(portUnknown ? "state.checking" : localReady ? "state.full_running" : "state.not_running");
                     detail = effectiveTunnel == FullAccessTunnelState.Connected
@@ -1829,22 +1920,22 @@ namespace OpenComputerUseDesktop
                     if (!localReady)
                     {
                         detail = I18n.T(portUnknown ? "state.checking" : "state.not_running");
-                        badgeColor = "#6E441A"; dotColor = "#FFC46B"; signal = 0.4;
+                        badgeColor = "#6E441A"; dotColor = "#FFC46B";
                     }
-                    else { badgeColor = "#7A4A16"; dotColor = "#FFE1B0"; signal = 1; }
+                    else { badgeColor = "#7A4A16"; dotColor = "#FFE1B0"; }
                     break;
                 case FullAccessMode.Stopping:
                     stateText = I18n.T("state.ending"); detail = I18n.T("detail.full_stopping");
-                    badgeColor = "#5A3A20"; dotColor = "#D9B48A"; signal = 0.15; break;
+                    badgeColor = "#5A3A20"; dotColor = "#D9B48A"; break;
                 case FullAccessMode.Faulted:
                     stateText = I18n.T("state.start_failed"); detail = ExplainFull(fullAccess.Reason);
-                    badgeColor = "#6B2E1E"; dotColor = "#F1BBAB"; signal = 0; break;
+                    badgeColor = "#6B2E1E"; dotColor = "#F1BBAB"; break;
                 default:
                     if (externalListener)
                     {
                         stateText = I18n.T("state.port_occupied");
                         detail = I18n.F("detail.full_port_occupied", fullAccess.LocalAddress);
-                        badgeColor = "#7A4A16"; dotColor = "#FFE1B0"; signal = 1;
+                        badgeColor = "#7A4A16"; dotColor = "#FFE1B0";
                     }
                     else
                     {
@@ -1852,15 +1943,14 @@ namespace OpenComputerUseDesktop
                         detail = portUnknown ? I18n.T("state.checking") : fullAccess.CanStart
                             ? I18n.T("detail.full_idle")
                             : I18n.T("detail.full_no_env");
-                        badgeColor = "#5E3717"; dotColor = "#D9B48A"; signal = 0;
+                        badgeColor = "#5E3717"; dotColor = "#D9B48A";
                     }
                     break;
             }
 
             heroState.Text = stateText;
             description.Text = detail;
-            badgeTone.To(badgeColor, animate: true);
-            dotTone.To(dotColor, animate: true);
+            ApplyHeroStatus(badgeColor, dotColor, animate: true, phase: FullPhase(state, localReady, portUnknown));
 
             var local = Find<TextBlock>("LocalState");
             local.Text = portUnknown ? I18n.T("state.checking") : localReady ? I18n.T("state.running") :
@@ -1943,14 +2033,11 @@ namespace OpenComputerUseDesktop
             connectorStatus.Text = I18n.T("connector.full_shared");
             UpdateRequestCardVisibility(connectorStatus.Text);
 
-            if (lastFullMode != state || lastFullSignal != signal)
+            if (lastFullMode != state)
             {
-                route.ShowSignal(signal);
                 Notify(heroState);
             }
             lastFullMode = state;
-            lastFullSignal = signal;
-            UpdateBreathing(state == FullAccessMode.Running && localReady);
         }
 
         private void UpdateModeControls()
@@ -2172,22 +2259,6 @@ namespace OpenComputerUseDesktop
             }
         }
 
-        private void UpdateBreathing(bool active)
-        {
-            if (!SystemParameters.ClientAreaAnimation || active == breathingActive)
-                return;
-            breathingActive = active;
-            if (active)
-            {
-                breathing.Begin(statusDot);
-            }
-            else
-            {
-                breathing.Stop(statusDot);
-                statusDot.Opacity = 1;
-            }
-        }
-
         private void UpdateConnectorStatus()
         {
             if (FullAccess)
@@ -2206,28 +2277,48 @@ namespace OpenComputerUseDesktop
             control.IsEnabled = !closing && runtime.CanToggleControl;
             var label = I18n.T("control.pause");
             var text = I18n.T(visible ? "control.connecting" : "control.unavailable");
-            switch (visible ? runtime.Activity : ControlActivity.Unavailable)
+            var showAction = false;
+            if (visible && runtime.ObservingExternal)
             {
-                case ControlActivity.Active:
-                    text = I18n.T("control.active");
-                    break;
-                case ControlActivity.Idle:
-                    text = I18n.T("control.idle");
-                    break;
-                case ControlActivity.Pausing:
-                    label = I18n.T("control.pausing");
-                    text = I18n.T("control.pausing_detail");
-                    break;
-                case ControlActivity.Paused:
-                    label = I18n.T("control.resume");
-                    text = I18n.T("control.paused_detail");
-                    break;
-                case ControlActivity.Emergency:
-                    text = I18n.T("control.emergency_stop");
-                    break;
+                text = I18n.T("control.external_readonly");
+                showAction = true;
             }
-            if (visible && !string.IsNullOrEmpty(runtime.ControlTarget))
-                text += I18n.F("control.target_suffix", runtime.ControlTarget);
+            else if (visible && runtime.Activity == ControlActivity.Unavailable && runtime.ControlConnectTimedOut)
+            {
+                text = I18n.T("control.connect_timeout");
+                showAction = true;
+            }
+            else
+            {
+                switch (visible ? runtime.Activity : ControlActivity.Unavailable)
+                {
+                    case ControlActivity.Active:
+                        text = I18n.T("control.active");
+                        break;
+                    case ControlActivity.Idle:
+                        text = I18n.T("control.idle");
+                        break;
+                    case ControlActivity.Pausing:
+                        label = I18n.T("control.pausing");
+                        text = I18n.T("control.pausing_detail");
+                        break;
+                    case ControlActivity.Paused:
+                        label = I18n.T("control.resume");
+                        text = I18n.T("control.paused_detail");
+                        break;
+                    case ControlActivity.Emergency:
+                        text = I18n.T("control.emergency_stop");
+                        break;
+                }
+                if (visible && !string.IsNullOrEmpty(runtime.ControlTarget))
+                    text += I18n.F("control.target_suffix", runtime.ControlTarget);
+            }
+            var actionButton = Find<Button>("PinnedControlActionButton");
+            if (actionButton != null)
+            {
+                actionButton.Content = I18n.T("control.action_open_connection");
+                actionButton.Visibility = showAction ? Visibility.Visible : Visibility.Collapsed;
+            }
             SetControlLabel(label);
             SetControlStatus(text);
         }
@@ -2242,6 +2333,12 @@ namespace OpenComputerUseDesktop
         {
             if (controlStatus.Text == text) return;
             controlStatus.Text = text;
+            var fixAclBtn = Find<Button>("TunnelFixAclButton");
+            if (fixAclBtn != null)
+            {
+                var showAclFix = runtime.Reason == "identity-acl-failed" || fullAccess.TunnelReason == "identity-acl-failed";
+                fixAclBtn.Visibility = showAclFix ? Visibility.Visible : Visibility.Collapsed;
+            }
             // The pinned status is visible on every route, while the original
             // Advanced status remains the authoritative binding source.
             Notify(Find<TextBlock>("PinnedControlStatus"));
@@ -2569,7 +2666,9 @@ namespace OpenComputerUseDesktop
             {
                 HideAddress();
                 e.Handled = true;
+                return;
             }
+            if (TryNavigateTabShortcut(e)) e.Handled = true;
         }
 
         private void InitializeTrayIcon()
@@ -2634,7 +2733,7 @@ namespace OpenComputerUseDesktop
             {
                 var tip = I18n.T("tray.tooltip");
                 if (string.IsNullOrEmpty(tip))
-                    tip = "Open Computer Use";
+                    tip = "opencomputeruse";
                 if (tip.Length > 63)
                     tip = tip.Substring(0, 63);
                 trayIcon.Text = tip;
@@ -2765,6 +2864,11 @@ namespace OpenComputerUseDesktop
                 e.Cancel = true;
                 HideToTray();
                 return;
+            }
+            if (statusBreathingActive)
+            {
+                statusBreathing.Stop(statusDot);
+                statusBreathingActive = false;
             }
             // The exit was accepted, not a hide-to-tray action. Stop any old
             // enable intent now, before asynchronous shutdown can yield.
@@ -3212,7 +3316,7 @@ namespace OpenComputerUseDesktop
                 swarmKpiLocksValue.Text = "0";
                 swarmKpiTasksValue.Text = "0";
                 swarmKpiDispatchValue.Text = "0";
-                ApplySemanticPill(swarmStateBadge, null, swarmStateBadgeText, I18n.T("coord.badge_offline"), SemanticTone.Neutral);
+                ApplySemanticPill(swarmStateBadge, swarmStateDot, swarmStateBadgeText, I18n.T("coord.badge_offline"), SemanticTone.Neutral);
                 swarmProgressFill.Width = 0;
                 swarmProgressSummary.Text = "0%";
                 swarmAgentRows.Children.Clear();
@@ -3237,13 +3341,13 @@ namespace OpenComputerUseDesktop
             swarmKpiTasksValue.Text = snapshot.ActiveTasks.ToString(CultureInfo.InvariantCulture);
             swarmKpiDispatchValue.Text = snapshot.RunningDispatches.ToString(CultureInfo.InvariantCulture);
             if (snapshot.EmergencyStopped)
-                ApplySemanticPill(swarmStateBadge, null, swarmStateBadgeText, I18n.T("coord.badge_emergency"), SemanticTone.Error);
+                ApplySemanticPill(swarmStateBadge, swarmStateDot, swarmStateBadgeText, I18n.T("coord.badge_emergency"), SemanticTone.Error);
             else if (snapshot.SwarmPaused)
-                ApplySemanticPill(swarmStateBadge, null, swarmStateBadgeText, I18n.T("coord.badge_paused"), SemanticTone.Warn);
+                ApplySemanticPill(swarmStateBadge, swarmStateDot, swarmStateBadgeText, I18n.T("coord.badge_paused"), SemanticTone.Warn);
             else if (snapshot.OnlineCount > 0 || snapshot.LockCount > 0 || snapshot.RunningDispatches > 0)
-                ApplySemanticPill(swarmStateBadge, null, swarmStateBadgeText, I18n.T("coord.badge_running"), SemanticTone.Ok);
+                ApplySemanticPill(swarmStateBadge, swarmStateDot, swarmStateBadgeText, I18n.T("coord.badge_running"), SemanticTone.Ok);
             else
-                ApplySemanticPill(swarmStateBadge, null, swarmStateBadgeText, I18n.T("coord.badge_idle"), SemanticTone.Neutral);
+                ApplySemanticPill(swarmStateBadge, swarmStateDot, swarmStateBadgeText, I18n.T("coord.badge_idle"), SemanticTone.Neutral);
 
             var pct = Math.Max(0, Math.Min(100, snapshot.OverallProgress));
             var barParent = swarmProgressFill.Parent as FrameworkElement;
@@ -3316,6 +3420,7 @@ namespace OpenComputerUseDesktop
                 return;
             RenderOAuthProgress(snapshot.OAuthProgress);
             SyncOAuthConsentWindow(snapshot);
+            RenderOAuthBar(snapshot);
         }
 
         /// <summary>
@@ -3453,6 +3558,288 @@ namespace OpenComputerUseDesktop
                 oauthPopup.ApplyTerminal(false);
         }
 
+        // ===================== 首页授权码状态条 =====================
+
+        private void RenderOAuthBar(CoordinationSnapshot snapshot)
+        {
+            if (oauthBarCard == null)
+                return;
+            var pending = snapshot == null ? null : snapshot.OAuthPending;
+            var progress = snapshot == null ? null : snapshot.OAuthProgress;
+
+            if (pending == null)
+            {
+                string terminalKey = null;
+                Brush terminalBrush = null;
+                if (progress != null)
+                {
+                    var stage = progress.Stage;
+                    if (string.Equals(stage, "token_exchanged", StringComparison.Ordinal) ||
+                        string.Equals(stage, "code_accepted", StringComparison.Ordinal))
+                    {
+                        terminalKey = "oauth.bar.accepted";
+                        terminalBrush = OnlineInk;
+                    }
+                    else if (string.Equals(stage, "denied", StringComparison.Ordinal))
+                    {
+                        terminalKey = "oauth.bar.denied";
+                        terminalBrush = ErrorInk;
+                    }
+                    else if (string.Equals(stage, "consent_pending", StringComparison.Ordinal) && progress.Expired)
+                    {
+                        terminalKey = "oauth.bar.expired";
+                        terminalBrush = ErrorInk;
+                    }
+                }
+                if (terminalKey != null)
+                {
+                    ShowOAuthBarTerminal(terminalKey, terminalBrush);
+                    oauthBarRevertTimer.Stop();
+                    oauthBarRevertTimer.Start();
+                }
+                else
+                {
+                    HideOAuthBar();
+                }
+                return;
+            }
+
+            oauthBarRevertTimer.Stop();
+            oauthBarRequestId = pending.ReqId;
+            oauthBarNonce = pending.Nonce;
+            oauthBarExpiresAt = pending.ExpiresAt;
+
+            var clientName = string.IsNullOrWhiteSpace(pending.ClientName)
+                ? I18n.T("oauth.bar.anon_client") : pending.ClientName;
+            var source = string.IsNullOrWhiteSpace(pending.Source) ? "" : pending.Source;
+            var detail = I18n.F("oauth.bar.source", string.IsNullOrEmpty(source) ? clientName : clientName + " · " + source);
+            if (progress != null && progress.UpdatedAt > 0)
+                detail += " · " + I18n.F("oauth.bar.request_time", FormatOAuthClock(progress.UpdatedAt));
+
+            var ownsCode = !string.IsNullOrEmpty(oauthBarCodeValue) &&
+                string.Equals(oauthBarRequestId, pending.ReqId, StringComparison.Ordinal);
+
+            if (pending.Approved && !ownsCode)
+            {
+                oauthBarIdle = false;
+                oauthBarTitle.Text = I18n.T("oauth.bar.pending_title");
+                oauthBarSource.Text = detail;
+                oauthBarState.Text = I18n.T("oauth.bar.already_approved");
+                oauthBarState.Foreground = PendingInk;
+                oauthBarState.Visibility = Visibility.Visible;
+                oauthBarCodeRow.Visibility = Visibility.Collapsed;
+                oauthBarApproveButton.Visibility = Visibility.Collapsed;
+                oauthBarDenyButton.Visibility = Visibility.Collapsed;
+                oauthBarCopyButton.Visibility = Visibility.Collapsed;
+                oauthBarFeedback.Visibility = Visibility.Collapsed;
+                oauthBarCard.Visibility = Visibility.Visible;
+                return;
+            }
+
+            if (ownsCode)
+            {
+                ShowOAuthBarApproved();
+            }
+            else
+            {
+                ShowOAuthBarPending(detail);
+                FlashTaskbarForOAuth();
+            }
+        }
+
+        private void ShowOAuthBarPending(string detail)
+        {
+            oauthBarIdle = false;
+            oauthBarTitle.Text = I18n.T("oauth.bar.pending_title");
+            oauthBarSource.Text = detail;
+            oauthBarState.Text = I18n.T("oauth.bar.pending_state");
+            oauthBarState.Foreground = PendingInk;
+            oauthBarState.Visibility = Visibility.Visible;
+            oauthBarCodeRow.Visibility = Visibility.Collapsed;
+            oauthBarApproveButton.Visibility = Visibility.Visible;
+            oauthBarDenyButton.Visibility = Visibility.Visible;
+            oauthBarCopyButton.Visibility = Visibility.Collapsed;
+            oauthBarFeedback.Visibility = Visibility.Collapsed;
+            oauthBarCard.Visibility = Visibility.Visible;
+        }
+
+        private void ShowOAuthBarApproved()
+        {
+            oauthBarIdle = false;
+            oauthBarTitle.Text = I18n.T("oauth.bar.code_label");
+            oauthBarState.Visibility = Visibility.Collapsed;
+            oauthBarCode.Text = oauthBarCodeValue;
+            oauthBarCodeRow.Visibility = Visibility.Visible;
+            oauthBarApproveButton.Visibility = Visibility.Collapsed;
+            oauthBarDenyButton.Visibility = Visibility.Collapsed;
+            oauthBarCopyButton.Visibility = Visibility.Visible;
+            oauthBarFeedback.Visibility = Visibility.Collapsed;
+            oauthBarCard.Visibility = Visibility.Visible;
+            TickOAuthBar(NowEpoch());
+        }
+
+        private void ShowOAuthBarTerminal(string key, Brush brush)
+        {
+            oauthBarIdle = false;
+            oauthBarCodeValue = null;
+            oauthBarRequestId = null;
+            oauthBarNonce = null;
+            oauthBarExpiresAt = 0;
+            oauthBarCode.Text = "";
+            oauthBarCountdown.Text = "";
+            oauthBarTitle.Text = I18n.T("oauth.bar.title");
+            oauthBarSource.Text = "";
+            oauthBarState.Text = I18n.T(key);
+            oauthBarState.Foreground = brush;
+            oauthBarState.Visibility = Visibility.Visible;
+            oauthBarCodeRow.Visibility = Visibility.Collapsed;
+            oauthBarApproveButton.Visibility = Visibility.Collapsed;
+            oauthBarDenyButton.Visibility = Visibility.Collapsed;
+            oauthBarCopyButton.Visibility = Visibility.Collapsed;
+            oauthBarFeedback.Visibility = Visibility.Collapsed;
+            oauthBarCard.Visibility = Visibility.Visible;
+        }
+
+        private void HideOAuthBar()
+        {
+            oauthBarRevertTimer.Stop();
+            oauthBarCodeValue = null;
+            oauthBarRequestId = null;
+            oauthBarNonce = null;
+            oauthBarExpiresAt = 0;
+            oauthBarFlashShown = false;
+            if (oauthBarCard == null)
+                return;
+            oauthBarCode.Text = "";
+            oauthBarCountdown.Text = "";
+            oauthBarSource.Text = "";
+            oauthBarCodeRow.Visibility = Visibility.Collapsed;
+            oauthBarCopyButton.Visibility = Visibility.Collapsed;
+            oauthBarApproveButton.Visibility = Visibility.Collapsed;
+            oauthBarDenyButton.Visibility = Visibility.Collapsed;
+            oauthBarFeedback.Visibility = Visibility.Collapsed;
+            // The code panel stays visible and names the place where the code appears.
+            oauthBarTitle.Text = I18n.T("oauth.bar.code_label");
+            oauthBarSource.Text = I18n.T("oauth.card.empty");
+            oauthBarCard.Visibility = Visibility.Visible;
+            oauthBarIdle = true;
+        }
+
+        private void TickOAuthBar(long now)
+        {
+            if (oauthBarCard == null || oauthBarCard.Visibility != Visibility.Visible)
+                return;
+            if (string.IsNullOrEmpty(oauthBarCodeValue))
+            {
+                oauthBarCountdown.Text = "";
+                return;
+            }
+            var remaining = oauthBarExpiresAt - now;
+            if (remaining <= 0)
+            {
+                oauthBarCodeValue = null;
+                ShowOAuthBarTerminal("oauth.bar.expired", ErrorInk);
+                oauthBarRevertTimer.Stop();
+                oauthBarRevertTimer.Start();
+                return;
+            }
+            oauthBarCountdown.Text = I18n.F("oauth.bar.countdown", remaining);
+        }
+
+        private void OnOAuthBarApprove(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrEmpty(oauthBarRequestId))
+                return;
+            string code;
+            if (!ResolveOAuthConsent(oauthBarRequestId, oauthBarNonce, "approve", out code))
+            {
+                ShowOAuthBarFeedback("oauth.bar.approve_failed", ErrorInk);
+                return;
+            }
+            oauthBarCodeValue = code;
+            ShowOAuthBarApproved();
+        }
+
+        private void OnOAuthBarDeny(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrEmpty(oauthBarRequestId))
+                return;
+            string unused;
+            if (ResolveOAuthConsent(oauthBarRequestId, oauthBarNonce, "deny", out unused))
+            {
+                oauthBarCodeValue = null;
+                ShowOAuthBarTerminal("oauth.bar.denied", ErrorInk);
+                oauthBarRevertTimer.Stop();
+                oauthBarRevertTimer.Start();
+            }
+            else
+            {
+                ShowOAuthBarFeedback("oauth.bar.approve_failed", ErrorInk);
+            }
+        }
+
+        private void OnOAuthBarCopy(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrEmpty(oauthBarCodeValue))
+                return;
+            try
+            {
+                SetPrivateClipboardText(oauthBarCodeValue);
+            }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                return;
+            }
+            ShowOAuthBarFeedback("oauth.bar.copied", OnlineInk);
+        }
+
+        private void ShowOAuthBarFeedback(string key, Brush brush)
+        {
+            oauthBarFeedback.Text = I18n.T(key);
+            oauthBarFeedback.Foreground = brush;
+            oauthBarFeedback.Visibility = Visibility.Visible;
+            Notify(oauthBarFeedback);
+        }
+
+        private void FlashTaskbarForOAuth()
+        {
+            if (oauthBarFlashShown || window == null)
+                return;
+            oauthBarFlashShown = true;
+            if (window.WindowState == WindowState.Minimized || !window.IsActive)
+            {
+                var hwnd = new WindowInteropHelper(window).Handle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    var info = new FLASHWINFO
+                    {
+                        cbSize = (uint)Marshal.SizeOf(typeof(FLASHWINFO)),
+                        hwnd = hwnd,
+                        dwFlags = FLASHW_ALL | FLASHW_TIMERNOFG,
+                        uCount = 3,
+                        dwTimeout = 0
+                    };
+                    FlashWindowEx(ref info);
+                }
+            }
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool FlashWindowEx(ref FLASHWINFO pwfi);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FLASHWINFO
+        {
+            public uint cbSize;
+            public IntPtr hwnd;
+            public uint dwFlags;
+            public uint uCount;
+            public uint dwTimeout;
+        }
+
+        private const uint FLASHW_ALL = 3;
+        private const uint FLASHW_TIMERNOFG = 12;
+
         private void EnsureOAuthConsentWindow()
         {
             if (oauthPopup != null)
@@ -3566,7 +3953,7 @@ namespace OpenComputerUseDesktop
                     }
                 }
             }
-            catch (Exception) { return null; }
+            catch (Exception ex) { try { System.Diagnostics.Debug.WriteLine("UI request failed: " + ex.GetType().Name); } catch { } return null; }
         }
 
         internal static bool ResolveOAuthConsent(string reqId, string nonce, string action, out string code)
@@ -3969,6 +4356,14 @@ namespace OpenComputerUseDesktop
             AutomationProperties.SetName(button, restore ? I18n.T("app.restore_name") : I18n.T("app.maximize"));
         }
 
+        private enum ConnectionPhase
+        {
+            Idle,
+            Connecting,
+            Connected,
+            Failed
+        }
+
         private enum SemanticTone
         {
             Neutral,
@@ -4026,12 +4421,188 @@ namespace OpenComputerUseDesktop
             }
         }
 
+        private static string SemanticDotHex(SemanticTone tone)
+        {
+            switch (tone)
+            {
+                case SemanticTone.Ok: return "#1F6E47";
+                case SemanticTone.Progress: return "#1E5EA8";
+                case SemanticTone.Warn: return "#B26212";
+                case SemanticTone.Error: return "#B33232";
+                default: return "#71717A";
+            }
+        }
+
+        // Legacy badge colours encoded the state; keep the mapping but render it as dot + label only.
+        private static SemanticTone ToneFromBadgeColor(string badgeColor)
+        {
+            switch (badgeColor)
+            {
+                case "#335B3E": return SemanticTone.Ok;
+                case "#445B41": return SemanticTone.Progress;
+                case "#604D3D": return SemanticTone.Error;
+                case "#6B2E1E": return SemanticTone.Error;
+                case "#6E441A": return SemanticTone.Warn;
+                case "#7A4A16": return SemanticTone.Warn;
+                case "#5A3A20": return SemanticTone.Warn;
+                default: return SemanticTone.Neutral;
+            }
+        }
+
+        private void ApplyHeroStatus(string badgeColor, string dotColor, bool animate, ConnectionPhase phase)
+        {
+            // The connection indicator follows the connection phase, not the mode badge:
+            // green = connected, blue = connecting, red = failed, grey = idle.
+            var tone = PhaseTone(phase);
+            dotTone.To(SemanticDotHex(tone), animate);
+            heroState.Foreground = SemanticFg(tone);
+            ApplyConnectionMotion(phase);
+        }
+
+        private static SemanticTone PhaseTone(ConnectionPhase phase)
+        {
+            switch (phase)
+            {
+                case ConnectionPhase.Connected: return SemanticTone.Ok;
+                case ConnectionPhase.Connecting: return SemanticTone.Progress;
+                case ConnectionPhase.Failed: return SemanticTone.Error;
+                default: return SemanticTone.Neutral;
+            }
+        }
+
+        private static ConnectionPhase SafePhase(LauncherMode state)
+        {
+            switch (state)
+            {
+                case LauncherMode.Starting:
+                case LauncherMode.Connecting:
+                case LauncherMode.Reconnecting:
+                    return ConnectionPhase.Connecting;
+                case LauncherMode.Online:
+                    return ConnectionPhase.Connected;
+                case LauncherMode.TunnelFailed:
+                case LauncherMode.Faulted:
+                    return ConnectionPhase.Failed;
+                default:
+                    return ConnectionPhase.Idle;
+            }
+        }
+
+        private static ConnectionPhase FullPhase(FullAccessMode state, bool localReady, bool portUnknown)
+        {
+            switch (state)
+            {
+                case FullAccessMode.Launching:
+                    return ConnectionPhase.Connecting;
+                case FullAccessMode.Running:
+                    return localReady ? ConnectionPhase.Connected : ConnectionPhase.Connecting;
+                case FullAccessMode.Faulted:
+                    return ConnectionPhase.Failed;
+                default:
+                    // A probe in flight still counts as work in progress.
+                    return portUnknown ? ConnectionPhase.Connecting : ConnectionPhase.Idle;
+            }
+        }
+
+        // Status feedback, not decoration: the indicator breathes while connecting,
+        // turns green with one completion beat once connected and rests on failure.
+        private void ApplyConnectionMotion(ConnectionPhase phase)
+        {
+            var wasConnected = statusPhase == ConnectionPhase.Connected;
+            var reduced = ReducedMotionEnabled();
+            if (phase == ConnectionPhase.Connecting)
+            {
+                SetStatusCheckVisible(false);
+                if (!statusBreathingActive && !reduced)
+                {
+                    statusDot.BeginAnimation(UIElement.OpacityProperty, null);
+                    statusDot.Opacity = 1;
+                    statusScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    statusScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    statusScale.ScaleX = 1;
+                    statusScale.ScaleY = 1;
+                    statusBreathing.Begin(statusDot);
+                    statusBreathingActive = true;
+                }
+            }
+            else
+            {
+                if (statusBreathingActive)
+                {
+                    statusBreathing.Stop(statusDot);
+                    statusBreathingActive = false;
+                }
+                statusDot.BeginAnimation(UIElement.OpacityProperty, null);
+                statusDot.Opacity = 1;
+                statusScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                statusScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                statusScale.ScaleX = 1;
+                statusScale.ScaleY = 1;
+                if (phase == ConnectionPhase.Connected)
+                {
+                    SetStatusCheckVisible(true, animate: !wasConnected && !reduced);
+                    if (!wasConnected && !reduced)
+                        PlayConnectedFeedback();
+                }
+                else
+                {
+                    SetStatusCheckVisible(false);
+                }
+            }
+            statusPhase = phase;
+        }
+
+        private void SetStatusCheckVisible(bool visible, bool animate = false)
+        {
+            if (statusCheck == null)
+                return;
+            statusCheck.BeginAnimation(UIElement.OpacityProperty, null);
+            if (!visible)
+            {
+                statusCheck.Opacity = 0;
+                return;
+            }
+            if (animate)
+            {
+                var fade = new DoubleAnimation(0, 1, new Duration(TimeSpan.FromMilliseconds(180)))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                };
+                statusCheck.BeginAnimation(UIElement.OpacityProperty, fade);
+            }
+            else
+            {
+                statusCheck.Opacity = 1;
+            }
+        }
+
+        // One completion beat when the connection turns green: a short scale pop.
+        private void PlayConnectedFeedback()
+        {
+            var pop = new DoubleAnimationUsingKeyFrames();
+            pop.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromPercent(0)));
+            pop.KeyFrames.Add(new EasingDoubleKeyFrame(1.28, KeyTime.FromPercent(0.45)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+            pop.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromPercent(1.0)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut } });
+            pop.Duration = new Duration(TimeSpan.FromMilliseconds(280));
+            statusScale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+            statusScale.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
+        }
+
+        // Reduced motion: no looping pulse and no completion beat, only colour changes.
+        private static bool ReducedMotionEnabled()
+        {
+            if (!SystemParameters.ClientAreaAnimation)
+                return true;
+            var raw = Environment.GetEnvironmentVariable("OCU_REDUCED_MOTION");
+            return !String.IsNullOrEmpty(raw) && raw.Trim() != "0";
+        }
+
         private void ApplySemanticPill(Border pill, Ellipse dot, TextBlock textBlock, string text, SemanticTone tone)
         {
             if (pill != null)
             {
-                pill.Background = SemanticBg(tone);
-                pill.BorderBrush = SemanticBorder(tone);
+                pill.Background = Brushes.Transparent;
+                pill.BorderBrush = Brushes.Transparent;
             }
             if (dot != null)
                 dot.Fill = SemanticDotBrush(tone);
@@ -4461,6 +5032,8 @@ namespace OpenComputerUseDesktop
             if (swarmAgentRows == null)
                 return;
             swarmAgentRows.Children.Clear();
+            var empty = Find<Border>("SwarmEmptyState");
+            if (empty != null) empty.Visibility = agents == null || agents.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             if (agents == null || agents.Count == 0)
                 return;
 
@@ -4496,12 +5069,10 @@ namespace OpenComputerUseDesktop
             {
                 var rowBorder = new Border
                 {
-                    Background = Paint.Brush("#F2F4EB"),
-                    BorderBrush = Paint.Brush("#DCE1D5"),
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(8),
-                    Padding = new Thickness(8, 6, 8, 6),
-                    Margin = new Thickness(0, 0, 0, 4)
+                    Background = Brushes.Transparent,
+                    BorderBrush = Paint.Brush("#E4E4E7"),
+                    BorderThickness = new Thickness(0, 0, 0, 1),
+                    Padding = new Thickness(0, 8, 0, 8)
                 };
                 var grid = new Grid();
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
@@ -4510,20 +5081,24 @@ namespace OpenComputerUseDesktop
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.1, GridUnitType.Star) });
 
-                var idTb = new TextBlock { Text = ag.AgentId, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Paint.Brush("#182A23"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+                var idTb = new TextBlock { Text = ag.AgentId, FontSize = 12, FontFamily = new FontFamily("Cascadia Mono, Consolas, Courier New"), Foreground = Paint.Brush("#18181B"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
                 var stLabel = ag.State == "paused" ? I18n.T("coord.agent_state_paused") : ag.State == "busy" ? I18n.T("coord.agent_state_busy") : I18n.T("coord.agent_state_idle");
                 var stTone = ag.State == "paused" ? SemanticTone.Warn : ag.State == "busy" ? SemanticTone.Progress : SemanticTone.Ok;
-                var stTb = new TextBlock { Text = stLabel, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = SemanticFg(stTone), VerticalAlignment = VerticalAlignment.Center };
-                var taskTb = new TextBlock { Text = string.IsNullOrEmpty(ag.TaskTitle) ? "-" : ag.TaskTitle, FontSize = 12, Foreground = Muted, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
-                var progTb = new TextBlock { Text = string.IsNullOrEmpty(ag.TaskTitle) ? "-" : ag.TaskProgress.ToString(CultureInfo.InvariantCulture) + "%", FontSize = 12, Foreground = Muted, VerticalAlignment = VerticalAlignment.Center };
-                var lockTb = new TextBlock { Text = string.IsNullOrEmpty(ag.LocksText) ? "-" : ag.LocksText, FontSize = 12, Foreground = Muted, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+                var stDot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, Fill = SemanticDotBrush(stTone) };
+                var stTb = new TextBlock { Text = stLabel, FontSize = 12, Foreground = SemanticFg(stTone), VerticalAlignment = VerticalAlignment.Center };
+                var stHost = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                stHost.Children.Add(stDot);
+                stHost.Children.Add(stTb);
+                var taskTb = new TextBlock { Text = string.IsNullOrEmpty(ag.TaskTitle) ? "-" : ag.TaskTitle, FontSize = 13, Foreground = Muted, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+                var progTb = new TextBlock { Text = string.IsNullOrEmpty(ag.TaskTitle) ? "-" : ag.TaskProgress.ToString(CultureInfo.InvariantCulture) + "%", FontSize = 12, FontFamily = new FontFamily("Cascadia Mono, Consolas, Courier New"), Foreground = Muted, VerticalAlignment = VerticalAlignment.Center };
+                var lockTb = new TextBlock { Text = string.IsNullOrEmpty(ag.LocksText) ? "-" : ag.LocksText, FontSize = 12, FontFamily = new FontFamily("Cascadia Mono, Consolas, Courier New"), Foreground = Muted, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
                 Grid.SetColumn(idTb, 0);
-                Grid.SetColumn(stTb, 1);
+                Grid.SetColumn(stHost, 1);
                 Grid.SetColumn(taskTb, 2);
                 Grid.SetColumn(progTb, 3);
                 Grid.SetColumn(lockTb, 4);
                 grid.Children.Add(idTb);
-                grid.Children.Add(stTb);
+                grid.Children.Add(stHost);
                 grid.Children.Add(taskTb);
                 grid.Children.Add(progTb);
                 grid.Children.Add(lockTb);
@@ -4593,8 +5168,8 @@ namespace OpenComputerUseDesktop
                 SetTokenActionButtons(false, false, false, false, allowRevoke);
                 remoteAccessStatusText.Text = I18n.T(tokenRecoveryRequired ? "tokens.storage_recovery_required" : "tokens.status_unknown");
                 remoteAccessStatusText.Foreground = SemanticFg(SemanticTone.Warn);
-                ApplySemanticPill(localTokenBadge, null, localTokenBadgeText, I18n.T("tokens.status_unknown"), SemanticTone.Warn);
-                ApplySemanticPill(tunnelTokenBadge, null, tunnelTokenBadgeText, I18n.T("tokens.status_unknown"), SemanticTone.Warn);
+                ApplySemanticPill(localTokenBadge, localTokenDot, localTokenBadgeText, I18n.T("tokens.status_unknown"), SemanticTone.Warn);
+                ApplySemanticPill(tunnelTokenBadge, tunnelTokenDot, tunnelTokenBadgeText, I18n.T("tokens.status_unknown"), SemanticTone.Warn);
                 localTokenPreview.Text = tunnelTokenPreview.Text = "—";
                 localTokenAudit.Text = tunnelTokenAudit.Text = "—";
             }
@@ -4622,8 +5197,8 @@ namespace OpenComputerUseDesktop
                 tokenStatusUnissued = true;
                 tokenStatusLastApplied = observed;
                 remoteAccessStatusText.Text = I18n.T("tokens.storage_unissued");
-                ApplySemanticPill(localTokenBadge, null, localTokenBadgeText, I18n.T("tokens.storage_unissued"), SemanticTone.Neutral);
-                ApplySemanticPill(tunnelTokenBadge, null, tunnelTokenBadgeText, I18n.T("tokens.storage_unissued"), SemanticTone.Neutral);
+                ApplySemanticPill(localTokenBadge, localTokenDot, localTokenBadgeText, I18n.T("tokens.storage_unissued"), SemanticTone.Neutral);
+                ApplySemanticPill(tunnelTokenBadge, tunnelTokenDot, tunnelTokenBadgeText, I18n.T("tokens.storage_unissued"), SemanticTone.Neutral);
                 return;
             }
             tokenStatusKnown = false;
@@ -4665,8 +5240,8 @@ namespace OpenComputerUseDesktop
                     remoteAccessStatusText.Text = I18n.T("tokens.remote_off_status");
                     remoteAccessStatusText.Foreground = Muted;
                 }
-                RenderScopedTokenRow(snap.LocalHttp, localTokenBadge, localTokenBadgeText, localTokenPreview, localTokenAudit);
-                RenderScopedTokenRow(snap.PublicTunnel, tunnelTokenBadge, tunnelTokenBadgeText, tunnelTokenPreview, tunnelTokenAudit);
+                RenderScopedTokenRow(snap.LocalHttp, localTokenBadge, localTokenDot, localTokenBadgeText, localTokenPreview, localTokenAudit);
+                RenderScopedTokenRow(snap.PublicTunnel, tunnelTokenBadge, tunnelTokenDot, tunnelTokenBadgeText, tunnelTokenPreview, tunnelTokenAudit);
                 tokenRecoveryRequired = false;
                 SetTokenActionButtons(true, snap.LocalHttp.Active, snap.PublicTunnel.Active, true, true);
                 tokenRemoteGeneration = snap.RemoteGeneration;
@@ -4679,16 +5254,16 @@ namespace OpenComputerUseDesktop
             }
         }
 
-        private void RenderScopedTokenRow(ScopedTokenInfo info, Border badge, TextBlock badgeText, TextBlock preview, TextBlock audit)
+        private void RenderScopedTokenRow(ScopedTokenInfo info, Border badge, Ellipse dot, TextBlock badgeText, TextBlock preview, TextBlock audit)
         {
             if (info != null && info.Active)
             {
-                ApplySemanticPill(badge, null, badgeText, I18n.T("tokens.state_active"), SemanticTone.Ok);
+                ApplySemanticPill(badge, dot, badgeText, I18n.T("tokens.state_active"), SemanticTone.Ok);
                 preview.Text = string.IsNullOrEmpty(info.Preview) ? "••••" : info.Preview;
             }
             else
             {
-                ApplySemanticPill(badge, null, badgeText, I18n.T("tokens.state_revoked"), SemanticTone.Error);
+                ApplySemanticPill(badge, dot, badgeText, I18n.T("tokens.state_revoked"), SemanticTone.Error);
                 preview.Text = "—";
             }
             if (info != null && info.LastUsedAt.HasValue)
@@ -5034,6 +5609,47 @@ namespace OpenComputerUseDesktop
             catch (Exception) { ShowLocalAgentFeedback(I18n.T("tokens.status_unknown"), SemanticTone.Error); }
         }
 
+        private void HandleLocalAgentWarmupChanged()
+        {
+            if (closing || window.Dispatcher.HasShutdownStarted || window.Dispatcher.HasShutdownFinished) return;
+            if (!window.Dispatcher.CheckAccess())
+            {
+                window.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(UpdateLocalAgentWarmupUi));
+                return;
+            }
+            UpdateLocalAgentWarmupUi();
+        }
+
+        private void UpdateLocalAgentWarmupUi()
+        {
+            if (window == null || localAgentFeedback == null) return;
+            var status = Find<TextBlock>("LocalAgentWarmupStatus");
+            if (status == null) return;
+            LocalAgentWarmupState current = LocalAgentWarmup.State;
+            if (current == LocalAgentWarmupState.Preparing)
+            {
+                status.Text = I18n.T("agent.warmup_preparing");
+                status.Foreground = Muted;
+                status.Visibility = Visibility.Visible;
+            }
+            else if (current == LocalAgentWarmupState.Failed)
+            {
+                status.Text = I18n.F("agent.warmup_failed", LocalAgentWarmup.Detail);
+                status.Foreground = ErrorInk;
+                status.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                status.Visibility = Visibility.Collapsed;
+                status.Text = "";
+                if (current == LocalAgentWarmupState.Ready &&
+                    string.Equals(localAgentFeedback.Text, I18n.T("agent.warmup_wait"), StringComparison.Ordinal))
+                {
+                    ShowLocalAgentFeedback(I18n.T("agent.warmup_ready"), SemanticTone.Ok);
+                }
+            }
+        }
+
         private void RefreshLocalAgents(bool rescan)
         {
             if (rescan) detectedAgents = LocalAgentConnector.DetectInstalledAgents();
@@ -5099,6 +5715,38 @@ namespace OpenComputerUseDesktop
                         leftStack.Children.Add(new TextBlock { Text = I18n.T("agent.workbuddy_trust"), FontSize = 12,
                             Foreground = Muted, TextWrapping = TextWrapping.Wrap });
 
+                    bool testing = agentTestingIds.ContainsKey(agentRef.Id) && agentTestingIds[agentRef.Id];
+                    LocalAgentOpResult lastOutcome = null;
+                    bool hasOutcome = agentTestOutcomes.TryGetValue(agentRef.Id, out lastOutcome) && lastOutcome != null;
+                    if (agentRef.Kind != LocalAgentKind.Dsh && (testing || agentRef.VerifiedConnected || (hasOutcome && !lastOutcome.Ok)))
+                    {
+                        string infoText;
+                        Brush infoBrush;
+                        if (testing)
+                        {
+                            infoText = I18n.F("agent.test_running_row", LocalAgentConnector.DefaultTestTimeoutSeconds);
+                            infoBrush = SemanticFg(SemanticTone.Progress);
+                        }
+                        else if (agentRef.VerifiedConnected)
+                        {
+                            infoText = FormatVerifiedRowText(agentRef);
+                            infoBrush = SemanticFg(SemanticTone.Ok);
+                        }
+                        else
+                        {
+                            infoText = I18n.F("agent.test_fail_row", LocalAgentConnector.CategoryLabel(lastOutcome.Category), lastOutcome.Message);
+                            infoBrush = SemanticFg(SemanticTone.Error);
+                        }
+                        leftStack.Children.Add(new TextBlock
+                        {
+                            Text = infoText,
+                            FontSize = 12,
+                            Foreground = infoBrush,
+                            TextWrapping = TextWrapping.Wrap,
+                            Margin = new Thickness(0, 4, 4, 0)
+                        });
+                    }
+
                     if (agentRef.Kind == LocalAgentKind.Dsh)
                     {
                         var open = new Button { Content = I18n.T("agent.open_config"),
@@ -5126,7 +5774,7 @@ namespace OpenComputerUseDesktop
                     switch (agentRef.State)
                     {
                         case LocalAgentConfigState.Connected:
-                            statusText = I18n.T("agent.state_connected");
+                            statusText = I18n.T("agent.state_verified");
                             statusTone = SemanticTone.Ok;
                             break;
                         case LocalAgentConfigState.ConfiguredUnverified:
@@ -5142,19 +5790,25 @@ namespace OpenComputerUseDesktop
                             statusTone = SemanticTone.Neutral;
                             break;
                     }
+                    if (testing)
+                    {
+                        statusText = I18n.T("agent.testing");
+                        statusTone = SemanticTone.Progress;
+                    }
                     var badge = new Border
                     {
-                        CornerRadius = new CornerRadius(10),
-                        Padding = new Thickness(9, 3, 9, 3),
                         Margin = new Thickness(0, 0, 10, 0),
                         VerticalAlignment = VerticalAlignment.Center,
-                        BorderThickness = new Thickness(1)
+                        BorderThickness = new Thickness(0)
                     };
-                    var badgeTb = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold };
-                    ApplySemanticPill(badge, null, badgeTb, statusText, statusTone);
-                    badge.Child = badgeTb;
-
-                    bool testing = agentTestingIds.ContainsKey(agentRef.Id) && agentTestingIds[agentRef.Id];
+                    var badgeDot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+                    var badgeTb = new TextBlock { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+                    var badgeRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    badgeRow.Children.Add(badgeDot);
+                    badgeRow.Children.Add(badgeTb);
+                    ApplySemanticPill(badge, badgeDot, badgeTb, statusText, statusTone);
+                    badge.Child = badgeRow;
+                    AutomationProperties.SetName(badge, agentRef.DisplayLabel + " " + statusText);
                     var testBtn = new Button
                     {
                         Style = (Style)window.FindResource("SmallActionButton"),
@@ -5272,6 +5926,8 @@ namespace OpenComputerUseDesktop
             }
 
             agent.VerifiedConnected = false;
+            agentTestOutcomes.Remove(agent.Id);
+            LocalAgentConnector.ClearPersistedVerification(agent.Id);
             LocalAgentConnector.RefreshAgentConfigState(agent);
             RenderLocalAgentRows();
             ShowLocalAgentFeedback(
@@ -5281,46 +5937,140 @@ namespace OpenComputerUseDesktop
                 SemanticTone.Ok);
         }
 
+        private static string FormatVerifiedRowText(LocalAgentDescriptor agent)
+        {
+            double seconds = agent.VerifiedElapsedMs > 0 ? agent.VerifiedElapsedMs / 1000.0 : 0;
+            string name = string.IsNullOrEmpty(agent.VerifiedServerName) ? "open-computeruse" : agent.VerifiedServerName;
+            string version = agent.VerifiedServerVersion ?? "";
+            return I18n.F("agent.verified_row", seconds.ToString("0.0", CultureInfo.InvariantCulture), name, version).TrimEnd();
+        }
+
         private async void HandleAgentTestConnection(LocalAgentDescriptor agent)
         {
-            if (agent == null)
+            if (agent == null || closing)
                 return;
-            agentTestingIds[agent.Id] = true;
-            RenderLocalAgentRows();
-            ShowLocalAgentFeedback(I18n.F("agent.testing_detail", agent.DisplayLabel), SemanticTone.Progress);
-
-            LocalAgentTransport probeTransport = (agent.State == LocalAgentConfigState.ConfiguredUnverified || agent.State == LocalAgentConfigState.Connected)
+            LocalAgentTransport requestedTransport = (agent.State == LocalAgentConfigState.ConfiguredUnverified || agent.State == LocalAgentConfigState.Connected)
                 ? agent.DetectedTransport
                 : selectedAgentTransport;
-            string localToken = probeTransport == LocalAgentTransport.LocalHttp
-                ? ReadAgentHttpToken(false)
-                : null;
-            if (probeTransport == LocalAgentTransport.LocalHttp && string.IsNullOrEmpty(localToken))
+            if (requestedTransport == LocalAgentTransport.Stdio && LocalAgentWarmup.State == LocalAgentWarmupState.Preparing)
             {
-                agentTestingIds[agent.Id] = false;
-                agent.VerifiedConnected = false;
-                LocalAgentConnector.RefreshAgentConfigState(agent);
-                RenderLocalAgentRows();
+                // Keep the button clickable, but do not spend the 15-second MCP budget on a cold uv download.
+                ShowLocalAgentFeedback(I18n.T("agent.warmup_wait"), SemanticTone.Progress);
                 return;
             }
-            var result = await LocalAgentConnector.TestConnectionAsync(agent, probeTransport, localToken, LocalAgentConnector.DefaultHttpUrl);
-            agentTestingIds[agent.Id] = false;
-            if (result.Ok)
+            if (agentTestingIds.ContainsKey(agent.Id) && agentTestingIds[agent.Id])
+                return;
+
+            agentTestingIds[agent.Id] = true;
+            agentTestOutcomes.Remove(agent.Id);
+            try { RenderLocalAgentRows(); }
+            catch (Exception renderEx) { LocalAgentConnector.LogAgentTest(agent.Id, "ui-render-error", renderEx.Message); }
+            ShowLocalAgentFeedback(I18n.F("agent.testing_detail", agent.DisplayLabel), SemanticTone.Progress);
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var cts = new CancellationTokenSource();
+            try
             {
-                if (agent.State == LocalAgentConfigState.ConfiguredUnverified || agent.State == LocalAgentConfigState.Connected)
+                LocalAgentTransport probeTransport = (agent.State == LocalAgentConfigState.ConfiguredUnverified || agent.State == LocalAgentConfigState.Connected)
+                    ? agent.DetectedTransport
+                    : selectedAgentTransport;
+                string localToken = probeTransport == LocalAgentTransport.LocalHttp
+                    ? ReadAgentHttpToken(false)
+                    : null;
+
+                LocalAgentOpResult result = null;
+                var probeTask = LocalAgentConnector.TestConnectionAsync(agent, probeTransport, localToken, LocalAgentConnector.DefaultHttpUrl, cts.Token);
+                Task finished = await Task.WhenAny(probeTask, Task.Delay(LocalAgentConnector.UiHardTimeoutMs));
+                if (finished == probeTask)
+                {
+                    try { result = await probeTask; }
+                    catch (Exception taskEx)
+                    {
+                        LocalAgentConnector.LogAgentTest(agent.Id, "probe-task-exception", taskEx.Message);
+                        result = null;
+                    }
+                }
+                else
+                {
+                    cts.Cancel();
+                    LocalAgentConnector.LogAgentTest(agent.Id, "ui-hard-timeout", "guard_ms=" + LocalAgentConnector.UiHardTimeoutMs);
+                    int graceMs = Math.Max(0, LocalAgentConnector.DefaultTestTimeoutMs - LocalAgentConnector.UiHardTimeoutMs - 50);
+                    if (graceMs > 0)
+                    {
+                        Task graceDone = await Task.WhenAny(probeTask, Task.Delay(graceMs));
+                        if (graceDone == probeTask)
+                        {
+                            try { result = await probeTask; }
+                            catch (Exception graceEx)
+                            {
+                                LocalAgentConnector.LogAgentTest(agent.Id, "probe-task-exception", graceEx.Message);
+                                result = null;
+                            }
+                        }
+                    }
+                    if (result == null)
+                        LocalAgentConnector.LogAgentTest(agent.Id, "ui-hard-timeout-unresolved", "guard_ms=" + LocalAgentConnector.UiHardTimeoutMs);
+                }
+
+                const int MinIndicatorMs = 450;
+                long elapsedSoFar = sw.ElapsedMilliseconds;
+                if (elapsedSoFar < MinIndicatorMs)
+                    await Task.Delay((int)(MinIndicatorMs - elapsedSoFar));
+
+                if (result == null)
+                {
+                    result = new LocalAgentOpResult
+                    {
+                        Ok = false,
+                        Category = LocalAgentTestCategory.HandshakeTimeout,
+                        Message = I18n.F("agent.fail_tools_timeout", LocalAgentConnector.DefaultTestTimeoutSeconds)
+                    };
+                }
+
+                if (result.Ok)
                 {
                     agent.VerifiedConnected = true;
                     agent.State = LocalAgentConfigState.Connected;
+                    if (result.ElapsedMs <= 0) result.ElapsedMs = sw.ElapsedMilliseconds;
+                    agent.VerifiedElapsedMs = result.ElapsedMs;
+                    agent.VerifiedServerName = string.IsNullOrEmpty(result.ServerName) ? "open-computeruse" : result.ServerName;
+                    agent.VerifiedServerVersion = result.ServerVersion ?? "";
+                    agent.VerifiedAtUtc = DateTime.UtcNow.ToString("o");
+                    agentTestOutcomes[agent.Id] = result;
+                    ShowLocalAgentFeedback(I18n.F("agent.test_ok", agent.DisplayLabel, result.Message), SemanticTone.Ok);
                 }
-                ShowLocalAgentFeedback(I18n.F("agent.test_ok", agent.DisplayLabel, result.Message), SemanticTone.Ok);
+                else
+                {
+                    agent.VerifiedConnected = false;
+                    agentTestOutcomes[agent.Id] = result;
+                    LocalAgentConnector.ClearPersistedVerification(agent.Id);
+                    string failRow = I18n.F("agent.test_fail_row", LocalAgentConnector.CategoryLabel(result.Category), result.Message);
+                    ShowLocalAgentFeedback(I18n.F("agent.test_fail", agent.DisplayLabel, failRow), SemanticTone.Error);
+                }
             }
-            else
+            catch (Exception ex)
             {
+                LocalAgentConnector.LogAgentTest(agent.Id, "ui-test-exception", ex.GetType().Name + ": " + ex.Message);
                 agent.VerifiedConnected = false;
-                LocalAgentConnector.RefreshAgentConfigState(agent);
-                ShowLocalAgentFeedback(I18n.F("agent.test_fail", agent.DisplayLabel, result.Message), SemanticTone.Error);
+                var failResult = new LocalAgentOpResult
+                {
+                    Ok = false,
+                    Category = LocalAgentTestCategory.ProcessStartFailed,
+                    Message = I18n.F("agent.fail_unexpected", ex.Message)
+                };
+                agentTestOutcomes[agent.Id] = failResult;
+                try { LocalAgentConnector.ClearPersistedVerification(agent.Id); } catch (Exception) { }
+                ShowLocalAgentFeedback(I18n.F("agent.test_fail", agent.DisplayLabel,
+                    I18n.F("agent.test_fail_row", LocalAgentConnector.CategoryLabel(failResult.Category), failResult.Message)), SemanticTone.Error);
             }
-            RenderLocalAgentRows();
+            finally
+            {
+                cts.Dispose();
+                agentTestingIds[agent.Id] = false;
+                try { LocalAgentConnector.RefreshAgentConfigState(agent); } catch (Exception) { }
+                try { RenderLocalAgentRows(); }
+                catch (Exception renderEx) { LocalAgentConnector.LogAgentTest(agent.Id, "ui-render-error", renderEx.Message); }
+            }
         }
 
         private void ShowLocalAgentFeedback(string message, SemanticTone tone)

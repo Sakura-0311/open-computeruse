@@ -1520,7 +1520,7 @@ def _build_mcp_server(
         )
         instructions = (
             "This service uses the permission scopes selected at startup. "
-            "Select any additional scopes in the local Open Computer Use console and restart the service. "
+            "Select any additional scopes in the local opencomputeruse console and restart the service. "
             f"{task_guidance}Use the task token and the window's own lease for subsequent tools. "
             f"{desktop_guidance} Call end_desktop_session when finished."
         )

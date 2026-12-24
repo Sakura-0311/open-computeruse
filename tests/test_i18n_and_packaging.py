@@ -128,8 +128,8 @@ class I18nAndPackagingTests(unittest.TestCase):
             self.assertIn(f"docs/locales/README.{loc}.md", readme_text)
 
     def test_compiled_exe_embeds_all_locales_and_loads_xaml(self):
-        exe_path = REPO_ROOT / "Open Computer Use.exe"
-        self.assertTrue(exe_path.is_file(), "Open Computer Use.exe must be built before running smoke check.")
+        exe_path = REPO_ROOT / "opencomputeruse.exe"
+        self.assertTrue(exe_path.is_file(), "opencomputeruse.exe must be built before running smoke check.")
         version = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
         ps_script = f"""
 $ErrorActionPreference = 'Stop'
@@ -254,8 +254,9 @@ Write-Output 'OK'
                 prefix = f"Open-Computer-Use-v{version}-win64-{loc}/"
                 with zipfile.ZipFile(zip_path, "r") as zf:
                     names = set(zf.namelist())
-                    self.assertIn(f"{prefix}Open Computer Use.exe", names)
+                    self.assertIn(f"{prefix}opencomputeruse.exe", names)
                     self.assertEqual(zf.read(f"{prefix}LICENSE"), (REPO_ROOT / "LICENSE").read_bytes())
+                    self.assertNotIn(f"{prefix}Open Computer Use.exe", names)
                     self.assertNotIn(f"{prefix}Gemini MCP.exe", names)
                     self.assertFalse(any(n.lower().endswith(".lnk") for n in names))
                     self.assertIn(f"{prefix}package-locale.json", names)
@@ -303,6 +304,65 @@ Write-Output 'OK'
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn(b"DSH Host package version mismatch", proc.stderr)
             self.assertFalse(list((Path(tmp) / "dist").glob("*.zip")))
+
+    def test_load_error_prompt_brand_consistent_across_nine_locales(self):
+        for loc in LOCALES:
+            with self.subTest(locale=loc):
+                raw = (REPO_ROOT / "desktop" / "locales" / f"{loc}.json").read_bytes()
+                self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), f"Unexpected BOM in {loc}")
+                data = json.loads(raw.decode("utf-8"))
+                self.assertEqual(data["app.load_error_title"], "opencomputeruse")
+                body = data["app.load_error_body"]
+                self.assertIn("opencomputeruse", body, f"Missing canonical brand in {loc} load_error_body")
+                self.assertNotIn("gemini", body.lower(), f"Legacy self-brand leaked in {loc} load_error_body")
+
+    def test_build_release_zip_refuses_missing_console_binary(self):
+        import shutil
+        version = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+        with TemporaryDirectory() as tmp:
+            fake_repo = Path(tmp) / "repo"
+            (fake_repo / "scripts").mkdir(parents=True)
+            (fake_repo / "dsh_host").mkdir()
+            shutil.copyfile(REPO_ROOT / "scripts" / "build_release_zip.ps1",
+                            fake_repo / "scripts" / "build_release_zip.ps1")
+            (fake_repo / "dsh_host" / "package.json").write_text(
+                json.dumps({"name": "dsh-sidekick", "version": version, "files": ["client.js"]}),
+                encoding="utf-8",
+            )
+            (fake_repo / "dsh_host" / "client.js").write_text("export {};\n", encoding="utf-8")
+            (fake_repo / "docs" / "locales").mkdir(parents=True)
+            (fake_repo / "docs" / "locales" / "README.en-US.md").write_text(
+                f"# Open Computer Use MCP (v{version})\n\nQuick start.\n", encoding="utf-8"
+            )
+            # Deliberately omit opencomputeruse.exe from fake_repo root.
+            out_dir = Path(tmp) / "dist"
+            proc = subprocess.run(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(fake_repo / "scripts" / "build_release_zip.ps1"),
+                    "-Version",
+                    version,
+                    "-OutputDir",
+                    str(out_dir),
+                    "-Locales",
+                    "en-US",
+                ],
+                capture_output=True,
+                timeout=60,
+                env={key: value for key, value in os.environ.items() if key != "PSModulePath"},
+            )
+            # Bytes mode avoids locale-dependent decode crashes on the subprocess reader
+            # thread when an earlier test changes the shared console code page (CP936/CP65001).
+            combined = (proc.stderr or b"") + b"\n" + (proc.stdout or b"")
+            self.assertIsInstance(proc.returncode, int)
+            self.assertNotEqual(proc.returncode, 0, msg=combined.decode("utf-8", errors="replace"))
+            self.assertIn(b"Missing required console binary", combined)
+            self.assertIn(b"opencomputeruse.exe", combined)
+            self.assertFalse(list(out_dir.glob("*.zip")))
 
 
 if __name__ == "__main__":

@@ -201,6 +201,30 @@ namespace OpenComputerUseDesktop
         {
             return (value>='a'&&value<='z')||(value>='0'&&value<='9')||value=='_';
         }
+        // Model-proposed target guard: a window named under an explicit negation
+        // ("do not use X", "不要用X") must never be auto-selected by a model either.
+        internal static bool IsNegatedTarget(string goal, TargetWindowChoice item)
+        {
+            if (item == null) return true;
+            try
+            {
+                string text = Normal(goal);
+                string title = Normal(item.Title);
+                string process = Normal(item.ProcessName);
+                foreach (string label in new string[] { title, process })
+                {
+                    if (label.Length < 2) continue;
+                    int at = text.IndexOf(label, StringComparison.Ordinal);
+                    while (at >= 0)
+                    {
+                        if (NegatedBefore(text, at)) return true;
+                        at = text.IndexOf(label, at + 1, StringComparison.Ordinal);
+                    }
+                }
+                return false;
+            }
+            catch { return true; }
+        }
         internal static bool IsSelectable(TargetWindowChoice item)
         {
             if(item==null||item.Hwnd==IntPtr.Zero||item.Pid==0||item.Started<=0)return false;

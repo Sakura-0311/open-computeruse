@@ -30,6 +30,7 @@ APP_DIRECTORY = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIRECTORY / "src"))
 from open_computeruse.endpoint import ENDPOINT, validate_tailscale_public_base_url
 from open_computeruse.update_recovery import RECOVERY_MESSAGE, UPDATE_RECOVERY_EXIT, update_recovery_pending
+from open_computeruse.identity_acl import ensure_identity_acl, manual_fix_command
 from open_computeruse.tunnel_network import (
     MAX_RECONNECTS, PROBE_TIMEOUT, PROXY_KEY, classify_failure, connect_via_proxy,
     fallback_enabled, http_failure, hub_funnel_call, proxy_settings, ssh_proxy,
@@ -603,6 +604,7 @@ def _console_advice(reason: str) -> str:
         "tls-failed": "TLS handshake failed; verify system time, certificates and HTTPS inspection; never disable validation.",
         "proxy-blocked": "Proxy blocked the connection; check proxy domain/port rules or TUN.",
         "node-refused": "Gateway refused/reset the connection; try another network or Funnel.",
+        "identity-acl-failed": "身份文件权限过宽且自动修复失败。手动修复命令：" + manual_fix_command(APP_DIRECTORY / ".state" / "ssh-v2" / "id_ed25519"),
         "ssh-security": "SSH authentication or host-key verification failed; inspect the pinned gateway, never bypass verification.",
         "remote-disabled": "Remote access is disabled or expired; enable locally only when intended.",
         "remote-port-busy": "Gateway port is busy; wait for the prior tunnel to release.",
@@ -723,7 +725,7 @@ def wait_for_recovery(gateway: Gateway, backend, stop: threading.Event, *, gui: 
     report(gui, "failed-waiting", reason, MAX_RECONNECTS)
     if not gui:
         print(f"Tunnel unavailable: {_console_advice(reason)} Backup: {_console_advice(fallback_reason)} Waiting for network recovery.", flush=True)
-    if reason in {"ssh-security", "remote-disabled"}:
+    if reason in {"ssh-security", "identity-acl-failed", "remote-disabled"}:
         while not stop.wait(RECOVERY_WAIT_SECONDS):
             if backend is not None and backend.poll() is not None:
                 raise LauncherError("The local service stopped.", "backend-exited")
@@ -780,6 +782,21 @@ def supervise_tunnel(
         if initial_ssh is not None:
             ssh, initial_ssh = initial_ssh, None
         else:
+            identity_path = getattr(gateway, "identity", None)
+            if isinstance(identity_path, Path) and identity_path.exists():
+                acl_result = ensure_identity_acl(identity_path, backup_dir=identity_path.parent, log_fn=_log_tunnel)
+                if not acl_result.ok:
+                    last_reason = "identity-acl-failed"
+                    if not wait_for_recovery(
+                        gateway, backend, stop, gui=gui,
+                        reason="identity-acl-failed", fallback_reason="fallback-disabled",
+                        access_mode=access_mode,
+                    ):
+                        return
+                    reconnect_attempt = 0
+                    refresh_allowed_at = 0.0
+                    report(gui, "connecting")
+                    continue
             try:
                 ssh = start_ssh(gateway, use_proxy=True) if via_proxy and start_ssh is _DEFAULT_START_SSH else start_ssh(gateway)
             except OSError as error:
@@ -886,14 +903,19 @@ def supervise_tunnel(
             min_delay = 0.0
         else:
             found = [classify_failure(line) for line in stderr_tail]
-            reason = "ssh-security" if "ssh-security" in found else next((r for r in reversed(found) if r != "ssh-failed"), "ssh-failed")
+            if "identity-acl-failed" in found:
+                reason = "identity-acl-failed"
+            elif "ssh-security" in found:
+                reason = "ssh-security"
+            else:
+                reason = next((r for r in reversed(found) if r != "ssh-failed"), "ssh-failed")
             min_delay = 0.0
             _log_tunnel(f"SSH process disconnected (code={ssh.poll()}, reason={reason}).")
         last_reason = reason
         if any(getproxies().get(k) for k in ("http", "https", "all", "socks")) and not via_proxy and reason in {"dns-failed", "connect-timeout", "node-refused", "ssh-failed"}:
             _log_tunnel(f"Proxy detected; direct tunnel failed (reason={reason}); proxy rules may block the tunnel hostname or SSH port.")
-        if reconnect_attempt >= MAX_RECONNECTS or reason in {"ssh-security", "remote-disabled"}:
-            backup = "fallback-disabled" if reason in {"ssh-security", "remote-disabled"} else supervise_fallback(stop, access_mode, gui=gui, backend=backend)
+        if reconnect_attempt >= MAX_RECONNECTS or reason in {"ssh-security", "identity-acl-failed", "remote-disabled"}:
+            backup = "fallback-disabled" if reason in {"ssh-security", "identity-acl-failed", "remote-disabled"} else supervise_fallback(stop, access_mode, gui=gui, backend=backend)
             if backup == "fallback-lost":
                 # Backup was previously verified; a later outage is a new
                 # recovery episode, not an exhausted initial startup.

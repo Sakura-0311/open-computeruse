@@ -1,12 +1,12 @@
 # Open Computer Use MCP (v4.0.0) — English Quick Start
 
-> Default UI language for this archive: **English (`en-US`)** via `package-locale.json`. You can switch between all 9 languages anytime using the top-right dropdown in `Open Computer Use.exe`; preferences persist under `%LOCALAPPDATA%\OpenComputerUse\`.
+> Default UI language for this archive: **English (`en-US`)** via `package-locale.json`. You can switch between all 9 languages anytime using the top-right dropdown in `opencomputeruse.exe`; preferences persist under `%LOCALAPPDATA%\OpenComputerUse\`.
 
 ## 1. Quick Start (Desktop Console & Remote HTTPS)
 
 1. Extract this archive into a permanent folder.
 2. Run `install.ps1` in PowerShell to prepare `.venv` dependencies (or run `uv sync --frozen --extra browser --extra ocr --extra capture` + `uv run --no-sync python -m playwright install chromium`).
-3. Launch **`Open Computer Use.exe`**, choose **Safe Daily** (default) or **Full Access**, and click **Start MCP**.
+3. Launch **`opencomputeruse.exe`**, choose **Safe Daily** (default) or **Full Access**, and click **Start MCP**.
 4. Click **Copy URL** to copy your HTTPS MCP endpoint into your Gemini custom MCP connector.
 
 ### Local `--stdio` Mode (Claude Desktop / Cursor / Codex)
@@ -39,7 +39,7 @@ Local stdio preauthorizations apply only to the direct connection using `--stdio
 
 ## 4. Troubleshooting
 
-- **Port busy / failed start**: Ensure no older `Open Computer Use.exe` or background Python server is holding the loopback port.
+- **Port busy / failed start**: Ensure no older `opencomputeruse.exe` or background Python server is holding the loopback port.
 - **OAuth errors**: Confirm `%LOCALAPPDATA%\OpenComputerUse\oauth-clients.json` is readable and the public tunnel domain matches your MCP URL.
 - **Updater logs**: Check `%LOCALAPPDATA%\OpenComputerUse\update.log`.
 
@@ -49,7 +49,7 @@ If you do not have a custom domain or VPS, use Tailscale Funnel to get a fixed p
 
 1. Install and sign in to Tailscale on this PC.
 2. Enable HTTPS and Funnel for this node in the Tailscale admin console.
-3. Start the local service in `Open Computer Use.exe`, toggle on **Domainless Extension (Tailscale Funnel)**, and copy the public MCP URL.
+3. Start the local service in `opencomputeruse.exe`, toggle on **Domainless Extension (Tailscale Funnel)**, and copy the public MCP URL.
 
 ## Real tab extension · Bridge disconnected
 

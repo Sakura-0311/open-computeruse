@@ -1,12 +1,12 @@
 # Open Computer Use MCP (v4.0.0) — 繁體中文使用指南
 
-> 本壓縮檔預設介面語言為 **繁體中文 (`zh-TW`)**（由同目錄 `package-locale.json` 指定）。您亦可隨時在 `Open Computer Use.exe` 頂部語言下拉選單切換至其他語言，偏好會儲存在 `%LOCALAPPDATA%\OpenComputerUse\`。
+> 本壓縮檔預設介面語言為 **繁體中文 (`zh-TW`)**（由同目錄 `package-locale.json` 指定）。您亦可隨時在 `opencomputeruse.exe` 頂部語言下拉選單切換至其他語言，偏好會儲存在 `%LOCALAPPDATA%\OpenComputerUse\`。
 
 ## 1. 快速啟動（桌面控制台 + 遠端 HTTPS 模式）
 
 1. 將壓縮檔解壓縮至固定目錄。
 2. 以 PowerShell 執行 `install.ps1` 初始化 `.venv` 環境（或執行 `uv sync --frozen --extra browser --extra ocr --extra capture` + `uv run --no-sync python -m playwright install chromium`）。
-3. 啟動 **`Open Computer Use.exe`**，選擇 **安全日常**（預設）或 **完全存取** 模式，點擊 **啟動 MCP**。
+3. 啟動 **`opencomputeruse.exe`**，選擇 **安全日常**（預設）或 **完全存取** 模式，點擊 **啟動 MCP**。
 4. 點擊 **複製位址** 取得 HTTPS MCP 網址並貼上至 Gemini MCP 設定。
 
 ### 本機 `--stdio` 模式（適用於 Claude Desktop / Cursor / Codex）
@@ -36,7 +36,7 @@
 
 ## 4. 常見疑難排解
 
-- **連接埠被佔用**：確認是否已有其他 `Open Computer Use.exe` 或背景啟動器在執行，先停止後再啟動。
+- **連接埠被佔用**：確認是否已有其他 `opencomputeruse.exe` 或背景啟動器在執行，先停止後再啟動。
 - **更新與日誌**：請檢查 `%LOCALAPPDATA%\OpenComputerUse\update.log`。
 
 ## 無網域擴充模式（Tailscale Funnel）
@@ -45,7 +45,7 @@
 
 1. 在本機安裝並登入 Tailscale 用戶端。
 2. 在 Tailscale 管理後台為目前節點啟用 HTTPS 與 Funnel 權限。
-3. 啟動 `Open Computer Use.exe` 本地服務後，於「無網域擴充模式（Tailscale Funnel）」卡片點擊開啟並複製接入位址。
+3. 啟動 `opencomputeruse.exe` 本地服務後，於「無網域擴充模式（Tailscale Funnel）」卡片點擊開啟並複製接入位址。
 
 ## 實際分頁擴充功能 · 橋接已中斷
 

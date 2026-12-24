@@ -70,18 +70,18 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $main -ne (git rev-parse HEAD).Trim()) { throw "Release tag is not the current main commit" }
           }
 
-      - name: Build Open Computer Use.exe (.NET Framework x64)
+      - name: Build opencomputeruse.exe (.NET Framework x64)
         shell: pwsh
         run: |
           .\desktop\build.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          uv run --no-project python scripts/check_release_version.py --version "${{ steps.meta.outputs.version }}" --windows-exe "Open Computer Use.exe"
+          uv run --no-project python scripts/check_release_version.py --version "${{ steps.meta.outputs.version }}" --windows-exe "opencomputeruse.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Test DSH installer against the newly built console
         shell: pwsh
         run: |
-          powershell.exe -NoProfile -NonInteractive -File .\dsh_host\test\installer.test.ps1 -FixtureExe 'Open Computer Use.exe'
+          powershell.exe -NoProfile -NonInteractive -File .\dsh_host\test\installer.test.ps1 -FixtureExe 'opencomputeruse.exe'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Run hosted Windows reproducible tests
@@ -306,6 +306,20 @@ jobs:
         shell: bash
         env:
           RELEASE_BODY: |
+            ## Open Computer Use（伴行）· 这版改了什么（说人话）
+
+            这版我主要把日常用起来最容易卡心的地方做了加固：后台状态轮询更顺、窗口操作更稳，远程连接的授权跟代次绑定，旧票据不能越权续用，急停也加了持久化核验。Windows 桌面端提供 9 种语言随时切换，授权验证码在首页就能看到和复制；macOS 菜单栏版继续以 Beta 提供（Intel 与 Apple 芯片双架构启动器）。
+
+            想直接用桌面版的，下面按语言挑一个 ZIP 下载解压即可，所有包都支持 9 语言热切换并通过 `SHA256SUMS.txt` 校验；习惯命令行就 `pip install open-computeruse` 或 `uvx --from open-computeruse open-computeruse --stdio`。提醒一句：这是开源工具，macOS 端仍是 Beta，Apple Silicon 原生运行、真人接管和真实厂商模型联调还有未覆盖的场景，具体验收边界看下面原始清单。
+
+            ## Open Computer Use (Sidekick / Banxing) · Plain-Language Release Notes
+
+            Here is what matters in daily use: smoother background status refresh, steadier window reads, generation-bound remote authorization so stale tokens cannot silently regain control, and a stronger durable emergency stop. Windows gets 9 switchable UI languages and one-time approval codes directly on the home screen; the macOS menu bar app ships alongside as a Beta with a universal Intel + Apple Silicon launcher.
+
+            Download the ZIP matching your language below and unzip to run, or install with `pip install open-computeruse`. Please read the scope notes: Windows is the primary desktop platform while macOS remains Beta — native Apple Silicon execution, full human-takeover parity, and real vendor model integrations still have unverified scenarios listed in detail below.
+
+            ---
+
             ## What's new in v4.0.0
             - **Responsive Windows console.** Background single-flight status and port observation, bounded freshness and truthful unknown states; mode/start changes fail closed when availability is uncertain. Stop remains available. Ego preference changes use guarded background writes.
             - **Safer remote control.** Generation-bound enabling, strict credential storage and recovery veto, epoch-bound pending requests and commit guards protect the covered operations against stale authorization. Existing durable rules remain; a newly admitted generation uses a new Agent ID for coordination rather than silently rebinding the old owner. Explicit credential recovery is a design proposal, not a shipped reset workflow.
@@ -329,7 +343,7 @@ jobs:
 
             ### Multi-Language Windows Packages (9 Locales)
 
-            Pick the package matching your preferred default UI language (all packages include the full 9-language runtime switcher inside `Open Computer Use.exe` and verify cleanly against `SHA256SUMS.txt`):
+            Pick the package matching your preferred default UI language (all packages include the full 9-language runtime switcher inside `opencomputeruse.exe` and verify cleanly against `SHA256SUMS.txt`):
 
             | Language | Locale | Windows Release ZIP |
             | --- | --- | --- |

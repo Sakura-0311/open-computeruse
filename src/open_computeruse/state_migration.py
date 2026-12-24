@@ -28,7 +28,8 @@ PROTECTED_STATE_NAMES = (NEW_APP_DIR_NAME, NEW_FULL_ACCESS_DIR_NAME, LEGACY_APP_
                          LEGACY_FULL_ACCESS_DIR_NAME, LEGACY_POLICY_DIR_NAME, "GeminiComputerUseV2")
 MIGRATION_MARKER = ".migrated-from-legacy.json"
 
-CANONICAL_EXE_NAME = "Open Computer Use.exe"
+CANONICAL_EXE_NAME = "opencomputeruse.exe"
+PREVIOUS_EXE_NAME = "Open Computer Use.exe"
 LEGACY_EXE_NAME = "Gemini MCP.exe"
 
 _LOGGER = logging.getLogger(__name__)
@@ -265,7 +266,7 @@ def reset_state_dir_cache():
 def resolve_desktop_exe(install_dir: Path) -> Path | None:
     """Locate the desktop console executable, preferring the new brand name over the legacy name."""
     root = Path(install_dir)
-    for name in (CANONICAL_EXE_NAME, LEGACY_EXE_NAME):
+    for name in (CANONICAL_EXE_NAME, PREVIOUS_EXE_NAME, LEGACY_EXE_NAME):
         candidate = root / name
         if candidate.is_file():
             return candidate.resolve()

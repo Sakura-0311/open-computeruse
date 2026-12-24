@@ -4,11 +4,11 @@
     "description": "Optional local installer; first check existing installation. Run install-ocu.ps1 locally; no model or remote can install it."
   },
   "install": {
-    "title": "Install Open Computer Use",
+    "title": "Install opencomputeruse",
     "download": "Download official Sakura-0311/open-computeruse v4.0.0 ({asset})? It is free to download; provider/OS costs are separate. Destination: {target}. Until the release is published it cannot be downloaded. No existing install or permissions are changed. You can cancel now or after verification; the synchronous download has no cancel button.",
     "launch": "Checksums and version verified. Open the official OCU console from {target}? Its normal first-time environment setup remains in OCU. No automatic elevation/full access.",
-    "already_installed": "Open Computer Use is already installed or the target exists. Nothing was changed.",
-    "launch_failed": "The verified installation was saved at {target}, but the console did not open. Open Open Computer Use.exe there manually; setup will not overwrite it.",
+    "already_installed": "opencomputeruse is already installed or the target exists. Nothing was changed.",
+    "launch_failed": "The verified installation was saved at {target}, but the console did not open. Open opencomputeruse.exe there manually; setup will not overwrite it.",
     "launched": "The verified official console was launched.",
     "not_published": "Release not published or the asset is unavailable.",
     "network_error": "Download/launch failed. Nothing else was installed automatically.",

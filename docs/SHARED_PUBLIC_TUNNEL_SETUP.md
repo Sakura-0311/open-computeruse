@@ -117,7 +117,7 @@ $sshKeygen = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh-keygen.exe'
 & $sshKeygen -t ed25519 -N '' -C 'gemini-computeruse-v2' -f $keyPath
 if ($LASTEXITCODE -ne 0) { throw 'ssh-keygen 失败。' }
 $principal = (& whoami).Trim()
-& icacls.exe $keyPath /inheritance:r /grant:r "${principal}:(R)" 'SYSTEM:(R)'
+& icacls.exe $keyPath /inheritance:r /grant:r "${principal}:(F)" 'SYSTEM:(R)'
 if ($LASTEXITCODE -ne 0) { throw '无法限制私钥文件权限。' }
 Get-Content -Raw "$keyPath.pub"
 ```

@@ -55,7 +55,7 @@ final class GeminiMCPCoreTests: XCTestCase {
         for locale in LocalizationStore.supportedLocales {
             XCTAssertFalse(dictionaries[locale.code]?["mac.status.external_read_only"]?.isEmpty ?? true)
         }
-        XCTAssertEqual(store.string("mac.brand_name"), "Open Computer Use")
+        XCTAssertEqual(store.string("mac.brand_name"), "opencomputeruse")
         XCTAssertTrue(store.string("mac.status.running", args: ["8001"]).contains("8001"))
 
         XCTAssertEqual(LocalizationStore.resolvePreferredLocale(from: ["zh-Hant-TW", "en-US"]), "zh-TW")

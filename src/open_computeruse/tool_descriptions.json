@@ -257,7 +257,7 @@
   },
   "agent_register": {
     "group": "desktop_core",
-    "description": "Register, renew heartbeat, unregister, or list concurrent AI agents sharing this local Open Computer Use hub."
+    "description": "Register, renew heartbeat, unregister, or list concurrent AI agents sharing this local opencomputeruse hub."
   },
   "hub_lock": {
     "group": "desktop_core",

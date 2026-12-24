@@ -16,7 +16,8 @@ namespace OpenComputerUseDesktop
         internal const string NewAppDirName = "OpenComputerUse";
         internal const string LegacyAppDirName = "GeminiComputerUseMCP";
         internal const string MigrationMarkerFile = ".migrated-from-legacy.json";
-        internal const string CanonicalExeName = "Open Computer Use.exe";
+        internal const string CanonicalExeName = "opencomputeruse.exe";
+        internal const string PreviousExeName = "Open Computer Use.exe";
         internal const string LegacyExeName = "Gemini MCP.exe";
 
         private static readonly object SyncRoot = new object();
@@ -186,6 +187,9 @@ namespace OpenComputerUseDesktop
             string canonical = Path.Combine(rootDir, CanonicalExeName);
             if (File.Exists(canonical))
                 return Path.GetFullPath(canonical);
+            string previous = Path.Combine(rootDir, PreviousExeName);
+            if (File.Exists(previous))
+                return Path.GetFullPath(previous);
             string legacy = Path.Combine(rootDir, LegacyExeName);
             if (File.Exists(legacy))
                 return Path.GetFullPath(legacy);

@@ -306,7 +306,10 @@ class LocalAgentConnectorTests(unittest.TestCase):
                 compile_res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
                 self.assertEqual(compile_res.returncode, 0, msg=compile_res.stdout + "\n" + compile_res.stderr)
 
-                run_res = subprocess.run([str(harness_exe), str(tmp_path), url], capture_output=True, text=True, timeout=30)
+                harness_env = dict(os.environ, GEMINI_MCP_STATE_DIR=str(tmp_path / "appdata-state"))
+                # Isolate project-root detection: no local .venv under tmp, so stdio falls back to uvx.
+                harness_env["OCU_LOCAL_STDIO_ROOT"] = str(tmp_path)
+                run_res = subprocess.run([str(harness_exe), str(tmp_path), url], env=harness_env, capture_output=True, text=True, timeout=30)
                 self.assertEqual(run_res.returncode, 0, msg=run_res.stdout + "\n" + run_res.stderr)
                 self.assertIn("ALL_CSHARP_TESTS_OK", run_res.stdout)
         finally:

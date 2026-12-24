@@ -4,11 +4,11 @@
     "description": "任意のローカルインストール案内。install-ocu.ps1 をこの PC で実行します。モデルやリモート API はインストールできません。"
   },
   "install": {
-    "title": "Open Computer Use のインストール",
+    "title": "opencomputeruse のインストール",
     "download": "公式 Sakura-0311/open-computeruse v4.0.0（{asset}）をダウンロードしますか？ダウンロードは無料、モデル等の料金は別途。保存先：{target}。未公開の場合は取得できません。既存のインストールと権限は変更しません。 今または検証後にキャンセルできます。ダウンロード中はキャンセルボタンがありません。",
     "launch": "ハッシュとバージョンを確認しました。{target} から公式 OCU を開きますか？初回環境設定は OCU の案内に従ってください。自動昇格や完全アクセスは行いません。",
     "already_installed": "既存のインストールまたは保存先があります。変更していません。",
-    "launch_failed": "検証済みのインストールは {target} に保存されましたが、コンソールは開きませんでした。Open Computer Use.exe を手動で開いてください。上書きは行いません。",
+    "launch_failed": "検証済みのインストールは {target} に保存されましたが、コンソールは開きませんでした。opencomputeruse.exe を手動で開いてください。上書きは行いません。",
     "launched": "検証済み公式コンソールを起動しました。",
     "not_published": "未公開またはファイルを取得できません。",
     "network_error": "ダウンロードまたは起動に失敗しました。",

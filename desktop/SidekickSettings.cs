@@ -118,7 +118,7 @@ namespace OpenComputerUseDesktop
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine("SidekickSettings.Read failed: " + ex.Message);
+                System.Diagnostics.Debug.WriteLine("SidekickSettings.Read failed: " + ex.GetType().Name);
                 return new SidekickSettings();
             }
         }

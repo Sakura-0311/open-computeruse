@@ -138,7 +138,7 @@ namespace OpenComputerUseDesktop
 
             if (GetConsoleWindow() == IntPtr.Zero && !AllocConsole())
                 return 3;
-            SetConsoleTitleW("Open Computer Use · " + string.Join(" ", args, 2, args.Length - 2));
+            SetConsoleTitleW("opencomputeruse · " + string.Join(" ", args, 2, args.Length - 2));
 
             // Re-enable CTRL+C for this process group so the interpreter inherits it.
             SetConsoleCtrlHandler(IntPtr.Zero, false);

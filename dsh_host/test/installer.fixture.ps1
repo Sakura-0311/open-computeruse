@@ -14,13 +14,13 @@ function Throws([scriptblock]$Run,[string]$Expected){try{& $Run|Out-Null;return 
 function Make-Zip([string]$File,[string]$Mode='valid'){
  $z=[IO.Compression.ZipFile]::Open($File,[IO.Compression.ZipArchiveMode]::Create)
  try{
-  if($Mode-eq 'badversion'){$e=$z.CreateEntry("$stem/Open Computer Use.exe");$s=$e.Open();$s.WriteByte(0);$s.Dispose()}
-  else{[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,$exe,"$stem/Open Computer Use.exe")|Out-Null}
+  if($Mode-eq 'badversion'){$e=$z.CreateEntry("$stem/opencomputeruse.exe");$s=$e.Open();$s.WriteByte(0);$s.Dispose()}
+  else{[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z,$exe,"$stem/opencomputeruse.exe")|Out-Null}
   switch($Mode){
    'traversal'{$z.CreateEntry("$stem/../escape.txt")|Out-Null}
    'ads'{$z.CreateEntry("$stem/evil.txt:stream")|Out-Null}
    'case'{$z.CreateEntry("$stem/Foo/a")|Out-Null;$z.CreateEntry("$stem/foo/b")|Out-Null}
-   'duplicate'{$z.CreateEntry("$stem/Open Computer Use.exe")|Out-Null}
+   'duplicate'{$z.CreateEntry("$stem/opencomputeruse.exe")|Out-Null}
    'symlink'{$e=$z.CreateEntry("$stem/link");$e.ExternalAttributes=-1610612736}
    'reserved'{$z.CreateEntry("$stem/CON.txt")|Out-Null}
   }
@@ -69,9 +69,9 @@ try{
  Check ((Invoke-OcuInstall 'en-US' $base $no $launch $fetch $notInstalled)-eq 'cancelled' -and $script:fetches-eq 0 -and $script:launches-eq 0) 'initial cancel no network or launch'
  Check ((Invoke-OcuInstall 'en-US' $base $yes $launch $fetch {param($b)return $true})-eq 'already_installed' -and $script:fetches-eq 0) 'existing installed blocks'
  Check ((Test-OcuInstalled $base)-eq $false) 'no existing synthetic app'
- $existing=Join-Path $base 'Open-Computer-Use-existing';[IO.Directory]::CreateDirectory($existing)|Out-Null;Copy-Item -LiteralPath $exe -Destination (Join-Path $existing 'Open Computer Use.exe')
+ $existing=Join-Path $base 'Open-Computer-Use-existing';[IO.Directory]::CreateDirectory($existing)|Out-Null;Copy-Item -LiteralPath $exe -Destination (Join-Path $existing 'opencomputeruse.exe')
  Check (Test-OcuInstalled $base) 'existing executable detected'
- Remove-Item -LiteralPath (Join-Path $existing 'Open Computer Use.exe');[IO.Directory]::Delete($existing)
+ Remove-Item -LiteralPath (Join-Path $existing 'opencomputeruse.exe');[IO.Directory]::Delete($existing)
  $unpublished={param($a,$p,$l)throw [InvalidOperationException]::new('not_published')}
  Check (Throws {Invoke-OcuInstall 'en-US' $base $yes $launch $unpublished $notInstalled} 'not_published') 'unpublished fails without launch'
  Prepare-Fixture 'valid' $true
@@ -93,7 +93,7 @@ try{
  $secondBase=Join-Path $base 'failed-launch';[IO.Directory]::CreateDirectory($secondBase)|Out-Null
  $badLaunch={param($exe,$dir)throw 'fixture process launch failed'}
  Check ((Invoke-OcuInstall 'en-US' $secondBase $yes $badLaunch $fetch $notInstalled)-eq 'launch_failed') 'launch failure reports a committed installation'
- Check ((Test-Path -LiteralPath (Join-Path $secondBase "$stem\Open Computer Use.exe")) -and (Invoke-OcuInstall 'en-US' $secondBase $yes $launch $fetch $notInstalled)-eq 'already_installed') 'verified files retained after launch failure; no overwrite'
+ Check ((Test-Path -LiteralPath (Join-Path $secondBase "$stem\opencomputeruse.exe")) -and (Invoke-OcuInstall 'en-US' $secondBase $yes $launch $fetch $notInstalled)-eq 'already_installed') 'verified files retained after launch failure; no overwrite'
  Check (@(Get-ChildItem -LiteralPath $base -Directory | Where-Object Name -like 'ocu-install-*').Count-eq 0) 'all owned temporary staging removed'
  Write-Output "PASS: $script:passed fixture assertions"
 }finally{

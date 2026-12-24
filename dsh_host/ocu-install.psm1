@@ -28,10 +28,10 @@ function Test-OcuInstalled([string]$Base,[string[]]$AdditionalRoots=@()){
  foreach($root in $roots){
   if(!(Test-FixedLocalPath $root) -or !(Test-Path -LiteralPath $root -PathType Container)){continue}
   try{Assert-NoReparse $root}catch{continue}
-  if(Test-Path -LiteralPath (Join-Path $root 'Open Computer Use.exe') -PathType Leaf){return $true}
+  if((Test-Path -LiteralPath (Join-Path $root 'opencomputeruse.exe') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $root 'Open Computer Use.exe') -PathType Leaf)){return $true}
   foreach($item in Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction SilentlyContinue | Where-Object {$_.Name -match '(?i)^open[-_ ]?computer[-_ ]?use' }){
    if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint)-ne 0){continue}
-   if(Test-Path -LiteralPath (Join-Path $item.FullName 'Open Computer Use.exe') -PathType Leaf){return $true}
+   if((Test-Path -LiteralPath (Join-Path $item.FullName 'opencomputeruse.exe') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $item.FullName 'Open Computer Use.exe') -PathType Leaf)){return $true}
   }
  }
  return $false
@@ -146,7 +146,7 @@ function Expand-SafeZip([string]$Zip,[string]$Destination,[string]$RootName){
    $total+=$e.Length
    if($e.Length -gt 512MB -or $total -gt 1GB -or ($e.Length -gt 10MB -and ($e.CompressedLength -eq 0 -or $e.Length/$e.CompressedLength -gt 500))){Stop-Install 'size_limit'}
   }
-  if(!$map.ContainsKey("$RootName/Open Computer Use.exe") -or $map["$RootName/Open Computer Use.exe"] -ne 'file'){Stop-Install 'unsafe_zip'}
+  if(!$map.ContainsKey("$RootName/opencomputeruse.exe") -or $map["$RootName/opencomputeruse.exe"] -ne 'file'){Stop-Install 'unsafe_zip'}
   foreach($e in $archive.Entries){
    $n=$e.FullName.Replace('\','/');$dir=$n.EndsWith('/');$n=$n.TrimEnd('/')
    $target=Join-Path $Destination ($n.Replace('/','\'))
@@ -191,8 +191,8 @@ function Invoke-OcuInstall([string]$Locale,[string]$Base,[scriptblock]$Confirm,[
   & $Fetch $asset $zip $script:ZipLimit
   if((Get-Item -LiteralPath $zip).Length-gt $script:ZipLimit -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()-cne $expected){Stop-Install 'checksum_invalid'}
   $inner=Expand-SafeZip $zip (Join-Path $stage 'extracted') $stem
-  $exe=Join-Path $inner 'Open Computer Use.exe';$ver=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
-  if($ver.ProductVersion -cne '4.0.0.0' -or $ver.FileVersion -cne '4.0.0.0' -or $ver.ProductName -cne 'Open Computer Use Console'){Stop-Install 'version_invalid'}
+  $exe=Join-Path $inner 'opencomputeruse.exe';$ver=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+  if($ver.ProductVersion -cne '4.0.0.0' -or $ver.FileVersion -cne '4.0.0.0' -or ($ver.ProductName -cne 'opencomputeruse Console')){Stop-Install 'version_invalid'}
   $exeHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
   # One last local confirmation after verification and before any committed
   # directory or process. Cancel removes only this temporary staging.
@@ -200,7 +200,7 @@ function Invoke-OcuInstall([string]$Locale,[string]$Base,[scriptblock]$Confirm,[
   Assert-NoReparse $Base;Assert-NoReparse $inner
   if((Test-Path -LiteralPath $target) -or (& $Installed $Base)){return 'already_installed'}
   [IO.Directory]::Move($inner,$target)
-  $launchExe=Join-Path $target 'Open Computer Use.exe';Assert-NoReparse $launchExe
+  $launchExe=Join-Path $target 'opencomputeruse.exe';Assert-NoReparse $launchExe
   if((Get-FileHash -LiteralPath $launchExe -Algorithm SHA256).Hash-cne $exeHash){Stop-Install 'checksum_invalid'}
   try { & $Launch $launchExe $target } catch { return 'launch_failed' }
   return 'launched'
@@ -224,7 +224,7 @@ $m=$messages.install
 $base=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
 if(![Environment]::UserInteractive -or !(Test-FixedLocalPath $base)){throw 'Interactive Windows local app data required'}
 $roots=@([Environment]::GetFolderPath('DesktopDirectory'),(Join-Path $base 'Programs'),$env:ProgramFiles,${env:ProgramFiles(x86)})
-$installed={param($b) if(Get-Process -Name 'Open Computer Use' -ErrorAction SilentlyContinue){return $true};Test-OcuInstalled $b $roots}
+$installed={param($b) if(Get-Process -Name 'opencomputeruse','Open Computer Use' -ErrorAction SilentlyContinue){return $true};Test-OcuInstalled $b $roots}
 $confirm={param($step,$target,$asset)
  $body=if($step-eq 'download'){$m.download}else{$m.launch}
  $body=$body.Replace('{asset}',$asset).Replace('{target}',$target)
