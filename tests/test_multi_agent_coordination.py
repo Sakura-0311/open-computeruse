@@ -36,6 +36,13 @@ def stage_hub(folder: Path, listener: socket.socket, *, hub_local_token: str = "
     state = LocalState(folder)
     state.initialize()
     controls = Controls(state, coordination_db_path=folder / "coordination.db")
+    from hashlib import sha256
+    from open_computeruse.interop import fingerprint_from_credential_material
+    shared_fp = fingerprint_from_credential_material(
+        "bearer:" + sha256(f"Bearer {state.token()}".encode("latin-1")).hexdigest()
+    )
+    controls.interop.set_swarm_enabled(True)
+    controls.interop.set_matrix_entry(shared_fp, "fp_fixture_peer", "message", risk_acknowledged=True)
     observer = use_fixture_observer(controls)
     port = listener.getsockname()[1]
     with listener.dup() as candidate_socket:
@@ -461,6 +468,29 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                 self.assertNotEqual(daemon_pid, p1.pid)
                 self.assertTrue(job.contains(daemon_pid), "fixture daemon must belong to the isolated Job")
 
+                # Opt the isolated daemon into Swarm + matrix approval under the unified gate.
+                from hashlib import sha256
+                from open_computeruse.interop import fingerprint_from_credential_material
+                d_port = int(runtime_data["port"])
+                d_tok = str(runtime_data["local_token"])
+                bridge_fp = fingerprint_from_credential_material(
+                    "bearer:" + sha256(f"Bearer {d_tok}".encode("latin-1")).hexdigest()
+                )
+                for _path, _body in (
+                    ("/_hub/admin/interop/swarm-toggle", {"enabled": True}),
+                    ("/_hub/admin/interop/matrix", {"commander_fp": bridge_fp, "target_fp": "fp_fixture_peer", "level": "message", "risk_acknowledged": True}),
+                ):
+                    with closing(HTTPConnection("127.0.0.1", d_port, timeout=5)) as _conn:
+                        _conn.request(
+                            "POST",
+                            _path,
+                            body=json.dumps(_body).encode("utf-8"),
+                            headers={"Authorization": f"Bearer {d_tok}", "Content-Type": "application/json"},
+                        )
+                        _resp = _conn.getresponse()
+                        _raw = _resp.read()
+                        self.assertEqual(_resp.status, 200, f"{_path} failed: {_resp.status} {_raw!r}")
+
                 p2 = launch_stdio()
                 try:
                     init_proc(p2, "claude-stdio")
@@ -535,6 +565,12 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                     app.oauth._clients[cid] = OAuthClient(cid, ("http://127.0.0.1:9999/cb",), "Fixture", issuer=app.oauth.endpoints.issuer)
                 tok_a = json.loads(app.oauth._issue_token_pair("client-gemini-a", MCP_SCOPE, "https://gemini.example.com/mcp", "fam-a").body)["access_token"]
                 tok_b = json.loads(app.oauth._issue_token_pair("client-gemini-b", MCP_SCOPE, "https://gemini.example.com/mcp", "fam-b").body)["access_token"]
+                from hashlib import sha256
+                from open_computeruse.interop import fingerprint_from_credential_material
+                fp_a = fingerprint_from_credential_material("oauth:oauth-family:" + sha256(json.dumps(["oauth-family", "client-gemini-a", "fam-a", "https://gemini.example.com/mcp", MCP_SCOPE, "local_http"], ensure_ascii=True).encode()).hexdigest())
+                fp_b = fingerprint_from_credential_material("oauth:oauth-family:" + sha256(json.dumps(["oauth-family", "client-gemini-b", "fam-b", "https://gemini.example.com/mcp", MCP_SCOPE, "local_http"], ensure_ascii=True).encode()).hexdigest())
+                controls.interop.set_swarm_enabled(True)
+                controls.interop.set_matrix_entry(fp_b, fp_a, "message", risk_acknowledged=True)
 
                 def init_session(client: TestClient, headers: dict[str, str]) -> str:
                     r = client.post(

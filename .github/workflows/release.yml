@@ -306,24 +306,28 @@ jobs:
         shell: bash
         env:
           RELEASE_BODY: |
-            ## Open Computer Use（伴行）· 本版更新（v4.2.0）
+            ## Open Computer Use（伴行）· 本版更新（v4.2.1）
 
-            本次 `v4.2.0` 我把多 Agent 协同正式做成了可批准、可旁观、可随时中断的桌面能力，并修掉了一个长期影响部分 Windows 用户的启动卡死问题。
+            本次 `v4.2.1` 是针对 `v4.2.0` 协同模式与端口探测的安全与稳定性修复补丁，不新增功能。
 
-            - **协同模式（默认全关、逐对开启、授权不传递）**：控制台新增一级入口「协同模式」，包含节点×节点批准矩阵（本版开放「关 / 消息直达」，「可委派操作」档暂未开放且不可选）、实时 **Agent 交流区**（支持旁观、暂停/恢复整条链、取消未送达、查看全文、以用户身份插话并标注来源）、时间线审计，以及下放为子功能的蜂群模式（默认关闭，成员与权限只读同步批准矩阵）。身份严格绑定已批准凭据指纹，不认自报 `client_id`；服务端强制单链与每小时上限、循环检测、敏感凭据形态拦截与急停断链。
-            - **贴边协同侧边栏与消息可视化**：新增可贴左/右边缘、可收起、可拖动跨屏吸附换边且不抢焦点的窄条侧边栏（避开上方伴行胶囊与字幕，适配混合 DPI）。一对一消息以光路脉冲呈现五态（滑行 / `Limited` 门前呼吸 / 送达点亮 / 返航回传 / 被拒红叉断裂），蜂群广播以信标接力呈现并隔离单支拒绝；关闭系统动画时自动降级为静态光路与色点闪烁。
-            - **修复主状态永久卡在「检查中」**：我定位到在 Windows 上探测未监听的回环端口时会等待约 2 秒才返回拒绝连接，导致原有的 350ms 探测反复超时并锁死启动按钮。现在回环端口先查系统监听表（毫秒级判定空闲），单独识别「半死监听」并显示占用进程与 PID，同时加入总超时兜底与「重试探测 / 直接启动 / 查看占用进程」操作条，不再永久卡死。
-            - **9 种语言同步更新**：全部 9 个语言包已同步补齐协同模式、侧边栏、可视化与端口诊断文案。
+            - **补全敏感凭据形态拦截**：现在会拦截 Open Computer Use 自有的全部令牌格式（`gcu-fal.`、`gcu-fap.`、`gcu-oa.`、`gcu-rt.`、`gcu-secret-`），同时补齐 JSON/下划线键值、JWT、GitHub 细粒度 PAT、AWS 密钥、带连字符或空格的六位码、长距离上下文六位码，以及零宽字符剥离、URL 解码与 Base64 还原复扫；常规代码行号、版本号和说明文字不会误拦。
+            - **统一收口全部多 Agent 互通总闸**：我把旧协调工具（`agent_register`、`hub_mail`、`hub_task`、`hub_dispatch`）也纳入协同与蜂群总闸，关闭协同或蜂群会同时关闭全部多 Agent 互通，不保留兼容双轨；矩阵未批准或方向不匹配一律拒绝。
+            - **修复最新消息不可见与用户插话**：`admin_snapshot` 改为取最新 200 条消息，避免消息超过 200 条后交流区和侧边栏停止更新；用户群发插话现在可被全体节点按已读确认接收一次，不再无限重复也不再占用 Agent 单链配额。
+            - **加固状态机、身份校验与限额**：补齐 `agent_reply` 远程门禁与身份校验、`agent_send` 双身份字段同验、急停瞬时锁存、急停后禁回传、已取消/拦截/超时消息禁复活、已回复结果禁覆盖；手改数据库委派档位时会统一钳制为「消息直达」并与 UI/审计一致；蜂群广播补齐单链上限、脱敏落痕与统一留存剪裁，被拒分支不再消耗每小时额度；Full Access OAuth 改为绑定 `family_id` 稳定指纹，并在安全模式共享凭据时于控制台明确提示单客户端限制。
+            - **修复动画、DPI 与端口探测刷新细节**：蜂群广播中排队（`Limited`）分支改画琥珀色门前呼吸灯并在减少动画模式下正确闪烁对应节点色点；有限动画播完后自动停表并剪枝历史信号字典；侧边栏补齐 `WM_DPICHANGED` 与极窄高缩放多行字幕避让、保留离线节点状态；端口从被占切换为半死监听时立即刷新 UI，重试探测确认空闲后自动从失败态恢复为空闲。
+            - **9 种语言同步更新**：全部 9 个语言包已同步更新提示文案与离线状态。
 
             **建议更新**。覆盖升级会保留已有配置和授权。
 
-            ## Open Computer Use (Sidekick / Banxing) · What's new in v4.2.0
+            ## Open Computer Use (Sidekick / Banxing) · What's new in v4.2.1
 
-            In `v4.2.0`, I brought multi-Agent collaboration into Open Computer Use as an auditable, opt-in workflow you can watch and interrupt at any time, and I fixed a startup hang that could leave the console stuck on "Checking".
+            `v4.2.1` is a security and stability patch for Collaboration Mode and port diagnostics in `v4.2.0`, with no new features.
 
-            - **Collaboration Mode (all off by default, enabled pairwise, non-transitive authorization)**: I added a top-level Collaboration entry with a pairwise approval matrix (this release opens Off / Direct Message; the Delegate tier stays closed and unselectable), a live **Agent Chat** viewer (observe, pause/resume chains, cancel queued items, view full text, and interject labeled as User), an audit timeline, and Swarm Mode moved underneath as a read-only projection of the approval matrix (default off). Identity binds strictly to verified credential fingerprints rather than self-reported `client_id`; the server enforces per-chain and hourly caps, cycle detection, secret-pattern redaction, and emergency-stop chain breaks.
-            - **Edge Collaboration Sidebar & Message Visualization**: A non-focus-stealing, collapsible floating rail docks to the left or right monitor edge (staying clear of the top Sidekick capsule/subtitles and following mixed-DPI scaling). One-to-one messages animate as light-path pulses across five states (sliding, queued/Limited breathing at the gate, delivered flash, reply return, and red broken rejection). Swarm broadcasts relay as hopping beacons that isolate single rejected branches. When system animations are disabled, visuals degrade cleanly to static lines and status-dot blinking.
-            - **Fixed "Checking" startup lock**: I found that connecting to a closed loopback port on Windows waits ~2 seconds before returning connection-refused, causing the previous 350ms probe to time out repeatedly and lock the Start button. I now check the OS TCP listener table first for loopback ports (<1ms for free ports), detect half-dead listeners separately with occupying process/PID info, enforce a total-timeout fallback, and expose Retry Probe, Start Directly, and Inspect Process actions so the console never locks permanently.
+            - **Expanded secret-pattern blocking**: Now catches all Open Computer Use token formats (`gcu-fal.`, `gcu-fap.`, `gcu-oa.`, `gcu-rt.`, `gcu-secret-`), JSON/underscore credential keys, JWTs, fine-grained GitHub PATs, AWS keys, hyphenated/spaced and far-keyword 6-digit codes, zero-width stripping, URL decoding, and Base64 rescanning, while keeping normal prose, line numbers, and version strings unblocked.
+            - **Unified multi-Agent interop gate**: I moved legacy coordination tools (`agent_register`, `hub_mail`, `hub_task`, `hub_dispatch`) under the same Collaboration/Swarm approval gate. Turning Collaboration or Swarm off now disables all multi-Agent interop with no bypass track, and unapproved or reverse-direction pairs are denied.
+            - **Latest-200 snapshot & user interjections**: `admin_snapshot` now fetches the newest 200 messages instead of the oldest 200, so Agent Chat and the sidebar keep updating past 200 messages. Broadcast user interjections now reach every node once with read acknowledgment and no longer consume Agent per-chain quotas.
+            - **Hardened state machine, identity, and caps**: Added remote gating and identity checks on `agent_reply`, dual-field identity verification on `agent_send`, immediate emergency-stop latching, terminal-state protection (no replies during emergency stop, no resurrecting canceled/blocked/timed-out items, no overwriting replied results), consistent clamping of hand-edited `delegate` DB entries to direct message across backend/UI/audit, Swarm broadcast chain caps, redacted secret audit entries and retention pruning (rejected branches no longer spend hourly quota), stable `family_id`-based fingerprints for Full Access OAuth, and a console notice explaining the single-client limit under Safe Mode shared bearer tokens.
+            - **Sidebar animation, DPI, and port-probe fixes**: Queued (`Limited`) Swarm branches now render as amber breathing lines and blink correctly in reduced-motion mode; finite animations stop their timer and prune stale signal entries; the sidebar now handles `WM_DPICHANGED`, leaves clearance for multiline subtitles on narrow high-DPI screens, and preserves offline node status; port probes now emit updates on occupied-to-half-dead transitions and clear port-related failure states when a retry finds the port free.
             - **9-locale parity**: All 9 language packs are updated with matching keys and placeholders.
 
             Should you update? **Recommended**. Updating in place keeps your existing settings and authorizations.

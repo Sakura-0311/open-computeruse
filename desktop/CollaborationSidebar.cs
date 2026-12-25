@@ -25,6 +25,8 @@ namespace OpenComputerUseDesktop
     internal sealed class CollaborationSidebar : Window
     {
         private const int WM_MOUSEACTIVATE = 0x0021;
+        private const int WM_DPICHANGED = 0x02E0;
+        private const int WM_DISPLAYCHANGE = 0x007E;
         private const int MA_NOACTIVATE = 3;
         private const double ExpandedLogicalWidth = 96.0;
         private const double CollapsedLogicalWidth = 30.0;
@@ -322,6 +324,13 @@ namespace OpenComputerUseDesktop
                 handled = true;
                 return new IntPtr(MA_NOACTIVATE);
             }
+            if (msg == WM_DPICHANGED || msg == WM_DISPLAYCHANGE)
+            {
+                handled = true;
+                try { RepositionToCurrentMonitor(); }
+                catch { }
+                return IntPtr.Zero;
+            }
             return IntPtr.Zero;
         }
 
@@ -330,14 +339,10 @@ namespace OpenComputerUseDesktop
             hoverPopup.IsOpen = false;
             animTimer.Stop();
             reducedBlinkTimer.Stop();
-            if (!isClosingInternal)
+            if (hwndSource != null)
             {
-                // Cleanly dispose hook when really closing
-                if (hwndSource != null)
-                {
-                    hwndSource.RemoveHook(WndProc);
-                    hwndSource = null;
-                }
+                hwndSource.RemoveHook(WndProc);
+                hwndSource = null;
             }
         }
 
@@ -460,6 +465,12 @@ namespace OpenComputerUseDesktop
             int areaW = Math.Max(1, workRight - workLeft);
             int areaH = Math.Max(1, workBottom - workTop);
             int topSafe = (int)Math.Round(Math.Max(0.0, topSafeMarginLogical) * scale);
+            // On narrow high-DPI screens (e.g. 1024x768@125%), multiline top subtitles can extend down near 136 logical px.
+            if (areaW < (int)Math.Round(900.0 * scale))
+            {
+                int narrowTopSafe = (int)Math.Round(136.0 * scale);
+                if (narrowTopSafe > topSafe) topSafe = narrowTopSafe;
+            }
             if (topSafe > areaH / 3) topSafe = areaH / 3;
             double effW = collapsed ? CollapsedLogicalWidth : Math.Max(48.0, logicalWidth);
             int w = Math.Max(24, Math.Min(areaW, (int)Math.Ceiling(effW * scale)));
@@ -549,6 +560,10 @@ namespace OpenComputerUseDesktop
             try
             {
                 var pt = System.Windows.Forms.Cursor.Position;
+                int[] work, full;
+                uint dpi;
+                if (MonitorPlacement.TryGetPointMonitor(pt.X, pt.Y, out work, out full, out dpi))
+                    currentDpiScale = Math.Max(72u, dpi) / 96.0;
                 int wPx = (int)Math.Ceiling(Width * currentDpiScale);
                 int hPx = (int)Math.Ceiling(Height * currentDpiScale);
                 MonitorPlacement.SetWindowPos(
@@ -624,6 +639,7 @@ namespace OpenComputerUseDesktop
             railVizCanvas.Height = Math.Max(60.0, idx * BadgeRowHeight);
 
             double nowSec = animClock.Elapsed.TotalSeconds;
+            var activeIds = new HashSet<string>(StringComparer.Ordinal);
             var signals = interop != null ? JsonArray(interop, "visual_signals") : null;
             if (signals != null)
             {
@@ -635,6 +651,7 @@ namespace OpenComputerUseDesktop
                     string state = JsonString(s, "viz_state") ?? JsonString(s, "type") ?? "";
                     if (!string.IsNullOrEmpty(id))
                     {
+                        activeIds.Add(id);
                         string prevState;
                         if (!signalLastState.TryGetValue(id, out prevState) || prevState != state)
                         {
@@ -644,6 +661,14 @@ namespace OpenComputerUseDesktop
                     }
                     activeSignals.Add(s);
                 }
+            }
+            var staleKeys = new List<string>();
+            foreach (var k in signalFirstSeenSec.Keys)
+                if (!activeIds.Contains(k)) staleKeys.Add(k);
+            foreach (var k in staleKeys)
+            {
+                signalFirstSeenSec.Remove(k);
+                signalLastState.Remove(k);
             }
 
             RepositionToCurrentMonitor();
@@ -876,10 +901,48 @@ namespace OpenComputerUseDesktop
             });
         }
 
+        private bool HasRunningAnimation(double nowSec)
+        {
+            if (activeSignals.Count == 0) return false;
+            int startIdx = Math.Max(0, activeSignals.Count - 3);
+            for (int i = startIdx; i < activeSignals.Count; i++)
+            {
+                var s = activeSignals[i];
+                var type = JsonString(s, "type") ?? "p2p";
+                var id = JsonString(s, "id") ?? ("s" + i);
+                double seenAt;
+                if (!signalFirstSeenSec.TryGetValue(id, out seenAt)) seenAt = nowSec;
+                double elapsed = Math.Max(0.0, nowSec - seenAt);
+                if (type == "swarm_beacon")
+                {
+                    var branches = JsonArray(s, "branches");
+                    if (branches != null)
+                    {
+                        foreach (var bObj in branches)
+                        {
+                            var b = bObj as Dictionary<string, object>;
+                            if (b != null && JsonString(b, "delivery_status") == "queued" && !JsonBool(b, "rejected"))
+                                return true;
+                        }
+                    }
+                    if (elapsed < 2.4) return true;
+                    continue;
+                }
+                var vizState = JsonString(s, "viz_state") ?? "";
+                if (vizState == "queued_breathe" || vizState == "slide")
+                    return true;
+                if (vizState == "delivered_flash" && elapsed < 1.4)
+                    return true;
+                if (vizState == "replied_return" && elapsed < 1.2)
+                    return true;
+            }
+            return false;
+        }
+
         private void SyncAnimationTimers()
         {
             bool hasSignals = activeSignals.Count > 0;
-            bool shouldAnimate = hasSignals && demoPhase < 0;
+            bool shouldAnimate = demoPhase < 0 && hasSignals && (ReducedMotion || HasRunningAnimation(animClock.Elapsed.TotalSeconds));
             if (ReducedMotion)
             {
                 animTimer.Stop();
@@ -908,9 +971,11 @@ namespace OpenComputerUseDesktop
 
         private void OnAnimationTick(object sender, EventArgs e)
         {
-            if (isCollapsed || activeSignals.Count == 0)
+            double nowSec = animClock.Elapsed.TotalSeconds;
+            if (isCollapsed || !HasRunningAnimation(nowSec))
             {
                 animTimer.Stop();
+                RedrawVisuals();
                 return;
             }
             RedrawVisuals();
@@ -921,6 +986,29 @@ namespace OpenComputerUseDesktop
             reducedBlinkPhase = !reducedBlinkPhase;
             foreach (var s in activeSignals)
             {
+                var type = JsonString(s, "type") ?? "p2p";
+                if (type == "swarm_beacon")
+                {
+                    var branches = JsonArray(s, "branches");
+                    if (branches == null) continue;
+                    foreach (var bObj in branches)
+                    {
+                        var b = bObj as Dictionary<string, object>;
+                        if (b == null) continue;
+                        var bTo = JsonString(b, "to_fp") ?? "";
+                        var bStatus = JsonString(b, "delivery_status") ?? "";
+                        bool bRej = JsonBool(b, "rejected");
+                        Ellipse bDot;
+                        if (!string.IsNullOrEmpty(bTo) && nodeStatusDots.TryGetValue(bTo, out bDot))
+                        {
+                            if (bRej || bStatus == "queued" || bStatus == "delivered" || bStatus == "in_progress")
+                                bDot.Opacity = reducedBlinkPhase ? 1.0 : 0.35;
+                            else
+                                bDot.Opacity = 1.0;
+                        }
+                    }
+                    continue;
+                }
                 var st = JsonString(s, "viz_state") ?? "";
                 var toFp = JsonString(s, "to_fp") ?? "";
                 Ellipse dot;
@@ -1040,8 +1128,10 @@ namespace OpenComputerUseDesktop
 
             if (vizState == "delivered_flash")
             {
-                // Flash brightly for a moment then settle to faint glow; receiver unread badge is lit.
-                double fade = demoPhase >= 0 ? 0.92 : Math.Max(0.18, 1.0 - Math.Min(1.0, elapsed / 1.4));
+                if (demoPhase < 0 && elapsed >= 1.4)
+                    return;
+                // Flash brightly for a moment then extinguish cleanly; receiver unread badge stays lit.
+                double fade = demoPhase >= 0 ? 0.92 : Math.Max(0.0, 1.0 - (elapsed / 1.4));
                 byte alpha = (byte)Math.Round(235 * fade);
                 railVizCanvas.Children.Add(BuildQuadSubCurve(p0, p1, p2, 0.0, 1.0,
                     new SolidColorBrush(Color.FromArgb(alpha, 91, 242, 160)), 2.8, false));
@@ -1055,8 +1145,10 @@ namespace OpenComputerUseDesktop
 
             if (vizState == "replied_return")
             {
+                if (demoPhase < 0 && elapsed >= 1.2)
+                    return;
                 // Reverse glide from receiver (1.0) back to sender (0.0)
-                double revT = demoPhase >= 0 ? (1.0 - (elapsed % 1.0)) : Math.Max(0.0, 1.0 - ((elapsed % 1.2) / 1.2));
+                double revT = demoPhase >= 0 ? (1.0 - (elapsed % 1.0)) : Math.Max(0.0, 1.0 - (elapsed / 1.2));
                 railVizCanvas.Children.Add(BuildQuadSubCurve(p0, p1, p2, 0.0, 1.0,
                     new SolidColorBrush(Color.FromArgb(110, 58, 217, 130)), 1.8, false));
                 var retPt = EvalQuad(p0, p1, p2, revT);
@@ -1074,6 +1166,7 @@ namespace OpenComputerUseDesktop
 
             var branchTargets = new List<double>();
             var branchRejected = new List<bool>();
+            var branchQueued = new List<bool>();
             foreach (var bObj in branches)
             {
                 var b = bObj as Dictionary<string, object>;
@@ -1081,8 +1174,11 @@ namespace OpenComputerUseDesktop
                 var tfp = JsonString(b, "to_fp") ?? "";
                 double yt;
                 if (!nodeCenterY.TryGetValue(tfp, out yt)) continue;
+                var status = JsonString(b, "delivery_status") ?? "";
+                bool rej = JsonBool(b, "rejected");
                 branchTargets.Add(yt);
-                branchRejected.Add(JsonBool(b, "rejected"));
+                branchRejected.Add(rej);
+                branchQueued.Add(!rej && status == "queued");
             }
             if (branchTargets.Count == 0) return;
 
@@ -1113,11 +1209,13 @@ namespace OpenComputerUseDesktop
                 StrokeThickness = 2.0
             });
 
-            // Per-branch taps: rejected branch turns red and breaks without stopping other branches!
+            // Per-branch taps: rejected=red broken, queued/Limited=amber breathing, delivered=green solid.
+            double breath = ReducedMotion ? (reducedBlinkPhase ? 1.0 : 0.35) : (0.35 + 0.65 * (0.5 + 0.5 * Math.Sin(elapsed * 4.2)));
             for (int i = 0; i < branchTargets.Count; i++)
             {
                 double yt = branchTargets[i];
                 bool rej = branchRejected[i];
+                bool queued = branchQueued[i];
                 if (rej)
                 {
                     var red = new SolidColorBrush(Color.FromRgb(255, 90, 96));
@@ -1127,6 +1225,17 @@ namespace OpenComputerUseDesktop
                         Stroke = red, StrokeThickness = 2.0, StrokeDashArray = new DoubleCollection { 2, 2 }
                     });
                     DrawBreakCross((xSpine + xAnchor) * 0.5 + (dockEdge == SidebarDockEdge.Right ? 4 : -4), yt, red);
+                }
+                else if (queued)
+                {
+                    double gateX = xSpine + (xAnchor - xSpine) * 0.78;
+                    var amber = new SolidColorBrush(Color.FromArgb(190, 245, 163, 27));
+                    railVizCanvas.Children.Add(new Line
+                    {
+                        X1 = xSpine, Y1 = yt, X2 = gateX, Y2 = yt,
+                        Stroke = amber, StrokeThickness = 2.0, StrokeDashArray = new DoubleCollection { 2, 2 }
+                    });
+                    DrawGlowDot(gateX, yt, 6.5, Color.FromRgb(255, 193, 94), breath);
                 }
                 else
                 {
@@ -1150,7 +1259,9 @@ namespace OpenComputerUseDesktop
                 double prevY = hopIdx == 0 ? yFrom : branchTargets[hopIdx - 1];
                 double frac = cycle - Math.Floor(cycle);
                 double beaconY = prevY + (nextY - prevY) * frac;
-                Color bc = branchRejected[hopIdx] ? Color.FromRgb(255, 115, 115) : Color.FromRgb(224, 242, 163);
+                Color bc = branchRejected[hopIdx] ? Color.FromRgb(255, 115, 115)
+                    : branchQueued[hopIdx] ? Color.FromRgb(255, 193, 94)
+                    : Color.FromRgb(224, 242, 163);
                 DrawGlowDot(xSpine, beaconY, 9.0, bc, 1.0);
             }
             else
@@ -1278,6 +1389,8 @@ namespace OpenComputerUseDesktop
                 return new SolidColorBrush(isBorder ? Color.FromRgb(245, 163, 27) : Color.FromRgb(245, 163, 27));
             if (effStatus == "error")
                 return new SolidColorBrush(isBorder ? Color.FromRgb(245, 90, 96) : Color.FromRgb(245, 90, 96));
+            if (effStatus == "offline")
+                return new SolidColorBrush(isBorder ? Color.FromRgb(52, 68, 60) : Color.FromRgb(90, 108, 98));
             return new SolidColorBrush(isBorder ? Color.FromRgb(64, 102, 84) : Color.FromRgb(130, 157, 140));
         }
 
@@ -1286,6 +1399,7 @@ namespace OpenComputerUseDesktop
             if (effStatus == "busy") return I18n.T("collab.sidebar_st_busy");
             if (effStatus == "waiting_approval") return I18n.T("collab.sidebar_st_waiting");
             if (effStatus == "error") return I18n.T("collab.sidebar_st_error");
+            if (effStatus == "offline") return I18n.T("collab.sidebar_st_offline");
             return I18n.T("collab.sidebar_st_idle");
         }
 

@@ -1300,7 +1300,7 @@
   "collab.status_active": "{0} coppie attive",
   "collab.status_emergency": "Interrotto (Stop)",
   "collab.matrix_title": "Matrice di approvazione (riga = mittente · colonna = destinatario)",
-  "collab.matrix_hint": "Tutte le coppie sono disattive per impostazione predefinita e vanno attivate una per una senza trasferire permessi. La v4.2.0 apre solo Disattivo e Messaggio diretto.",
+  "collab.matrix_hint": "Tutte le coppie sono disattive per impostazione predefinita e vanno attivate una per una senza trasferire permessi. La v4.2.1 apre solo Disattivo e Messaggio diretto.",
   "collab.matrix_axis": "Mittente ↓  /  Destinatario →",
   "collab.matrix_empty": "Nessun nodo connesso. Gli agent autorizzati compariranno qui per impronta credenziale.",
   "collab.level_off": "Spento",
@@ -1335,7 +1335,7 @@
   "collab.timeline_hint": "Registra messaggi, deleghe, approvazioni, blocchi e interruzioni d'emergenza (solo locale).",
   "collab.timeline_empty": "Nessun evento nella cronologia.",
   "collab.swarm_title": "Modalità Sciame (sotto-funzione)",
-  "collab.swarm_hint": "Lo sciame è spento di default e legge membri e permessi in sola lettura dalla matrice.",
+  "collab.swarm_hint": "Lo sciame è una sottofunzione della collaborazione, disattivata per impostazione predefinita senza elenco separato. Disattivare collaborazione o sciame chiude tutta l'interoperabilità multi-agente (inclusi gli strumenti hub precedenti).",
   "collab.swarm_toggle": "Abilita sciame",
   "collab.swarm_readonly_title": "Membri sola lettura (da matrice)",
   "collab.swarm_go_matrix": "Modifica matrice",
@@ -1392,5 +1392,7 @@
   "port.dialog_owner": "Processo: {0}\nPercorso: {1}",
   "port.dialog_no_owner": "Nessun PID locale rilevato (possibile blocco firewall o servizio di sistema).",
   "port.state_timeout": "Sonda scaduta",
-  "collab.level_delegate_unavailable": "Delega (non disponibile in v4.2.0)"
+  "collab.level_delegate_unavailable": "Delega (non disponibile in v4.2.1)",
+  "collab.shared_bearer_hint": "La modalità sicura con token condiviso supporta un solo client. Per la collaborazione multi-agente usa credenziali distinte o OAuth.",
+  "collab.sidebar_st_offline": "Offline"
 }

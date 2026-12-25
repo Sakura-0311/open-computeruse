@@ -66,7 +66,7 @@ from .endpoint import (
 )
 from .image_encoding import DEFAULT_IMAGE_QUALITY, ScreenshotFormat
 from .input_devices import ActionRejected
-from .interop import InteropError, fingerprint_from_credential_material
+from .interop import InteropError, fingerprint_from_credential_material, scan_secret_morphology
 from .local_tools import PS_READ_OPERATIONS, powershell
 from .pending_approval import PendingApprovals
 from .oauth import OAuthEndpoints, OAuthServer, resolve_public_mcp_url
@@ -1063,6 +1063,7 @@ class BearerGate:
         if not bearer_valid and is_hub_local and self.full_access is None and not self.client_credentials:
             bearer_valid = True
         oauth_client_id: str | None = None
+        oauth_family_mat: str | None = None
         coord_owner: str | None = None
         coord_verify = None
         if not bearer_valid and self.oauth is not None:
@@ -1074,11 +1075,12 @@ class BearerGate:
                 # every request. Stable family identity intentionally survives
                 # valid rotation/reconnect, but separate grants/client/audience
                 # and ingress scopes cannot inherit another Agent.
+                identity = ["oauth-family", oauth_record.client_id, oauth_record.family_id,
+                            oauth_record.audience, oauth_record.scope,
+                            self._classify_request_scope(scope, headers)]
+                oauth_family_mat = "oauth-family:" + sha256(json.dumps(identity, ensure_ascii=True).encode()).hexdigest()
                 if self.full_access is None:
-                    identity = ["oauth-family", oauth_record.client_id, oauth_record.family_id,
-                                oauth_record.audience, oauth_record.scope,
-                                self._classify_request_scope(scope, headers)]
-                    coord_owner = "oauth-family:" + sha256(json.dumps(identity, ensure_ascii=True).encode()).hexdigest()
+                    coord_owner = oauth_family_mat
                     def coord_verify():
                         current = self.oauth.authenticate_bearer(presented)
                         if (current is None or current.token_hash != oauth_record.token_hash
@@ -1098,7 +1100,9 @@ class BearerGate:
             scope = {**scope, "path": "/mcp"}
         if response is None and bearer_valid:
             _ing_scope = "remote" if self._classify_request_scope(scope, headers) == "public_tunnel" else "local"
-            if client is not None:
+            if oauth_family_mat is not None:
+                _cred_mat = f"oauth:{oauth_family_mat}"
+            elif client is not None:
                 _cred_mat = f"client:{client.label}:{client.generation}:{sha256(presented).hexdigest()}"
             elif coord_owner is not None:
                 _cred_mat = f"oauth:{coord_owner}"
@@ -3071,6 +3075,51 @@ def _build_mcp_server(
         return await _mcp_emergency_stop_receipt(controls, state,
             lambda: coordination_public_summary(ctx, controls.hub.summary()), remote_principal=remote_principal)
 
+    def _enforce_hub_swarm_gate(
+        ctx: Context,
+        *,
+        target_agent: str | None = None,
+        commander_agent: str | None = None,
+    ) -> tuple[str, str, str, str]:
+        if controls.stopped.is_set():
+            raise ToolError(json.dumps(
+                InteropError("EMERGENCY_STOPPED", "急停已激活，多 Agent 互通已断开。").to_dict(),
+                ensure_ascii=False,
+            ))
+        fp, hint, ingress, scope_summary = _interop_identity(ctx)
+        target_fp = None
+        commander_fp = None
+        if target_agent:
+            target_fp = controls.interop.resolve_hub_agent_fp(target_agent)
+            if target_fp is None:
+                raise ToolError(json.dumps(
+                    InteropError(
+                        "MATRIX_NOT_APPROVED",
+                        f"目标节点 {target_agent} 未绑定协同凭据指纹或未在批准矩阵中开启。",
+                    ).to_dict(),
+                    ensure_ascii=False,
+                ))
+        if commander_agent:
+            commander_fp = controls.interop.resolve_hub_agent_fp(commander_agent)
+            if commander_fp is None:
+                raise ToolError(json.dumps(
+                    InteropError(
+                        "MATRIX_NOT_APPROVED",
+                        f"指挥方节点 {commander_agent} 未绑定协同凭据指纹或未在批准矩阵中开启。",
+                    ).to_dict(),
+                    ensure_ascii=False,
+                ))
+        try:
+            controls.interop.require_swarm_gate(
+                fp,
+                ingress_scope=ingress,
+                target_fp=target_fp,
+                commander_fp=commander_fp,
+            )
+        except InteropError as err:
+            raise ToolError(json.dumps(err.to_dict(), ensure_ascii=False)) from None
+        return fp, hint, ingress, scope_summary
+
     @register()
     @guarded_remote_mutation
     async def agent_register(
@@ -3082,6 +3131,7 @@ def _build_mcp_server(
         capabilities: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = None,
         ttl_s: Annotated[int, Field(ge=10, le=3600)] = 120,
     ) -> dict[str, Any]:
+        fp, hint, ingress, scope_summary = _enforce_hub_swarm_gate(ctx)
         skey = coordination_key_for(ctx)
         try:
             result = await asyncio.to_thread(
@@ -3096,6 +3146,28 @@ def _build_mcp_server(
             )
         except ValueError as error:
             raise ToolError(str(error)) from None
+        if action in {"register", "heartbeat"} and result.get("agent_id"):
+            controls.interop.touch_node(
+                fp,
+                display_name=str(result["agent_id"]),
+                client_type=client_type,
+                auth_scope_summary=scope_summary,
+                ingress_scope=ingress,
+            )
+            controls.interop.bind_hub_agent(str(result["agent_id"]), fp)
+        elif action == "list" and isinstance(result.get("agents"), list):
+            peer_fps = {
+                p["fingerprint"]
+                for p in controls.interop.list_peers(fp, include_inbox=False, include_offline=True).get("peers", [])
+            }
+            peer_fps.add(fp)
+            filtered = []
+            for item in result["agents"]:
+                afp = controls.interop.resolve_hub_agent_fp(str(item.get("agent_id") or ""))
+                if afp in peer_fps:
+                    filtered.append(item)
+            result["agents"] = filtered
+            result["count"] = len(filtered)
         if action == "unregister" and result.get("agent_id"):
             released_leases = controls.desktop.release_agent_leases(str(result["agent_id"]))
             result["released_leases"] = released_leases
@@ -3181,6 +3253,7 @@ def _build_mcp_server(
         timeout_s: Annotated[float, Field(ge=0.1, le=60.0)] = 20.0,
         agent_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
     ) -> dict[str, Any]:
+        _enforce_hub_swarm_gate(ctx)
         skey = coordination_key_for(ctx)
         caller_id = controls.hub.resolve_agent_id(skey, agent_id)
         try:
@@ -3188,6 +3261,19 @@ def _build_mcp_server(
                 if not to_agent or body is None:
                     raise ToolError("to_agent and body are required for hub_mail send.")
                 controls.hub.require_known_agent(to_agent)
+                if to_agent != caller_id:
+                    _enforce_hub_swarm_gate(ctx, target_agent=to_agent)
+                scan_text = "\n".join([subject or "", body or ""] + [str(a) for a in (artifacts or [])])
+                secret_hits = scan_secret_morphology(scan_text)
+                if secret_hits:
+                    raise ToolError(json.dumps(
+                        InteropError(
+                            "SECRET_PATTERN_BLOCKED",
+                            f"消息包含疑似令牌/六位码/凭据（{', '.join(secret_hits)}），已拦截。",
+                            details={"rules": secret_hits},
+                        ).to_dict(),
+                        ensure_ascii=False,
+                    ))
                 result = controls.hub.send_mail(
                     from_agent=caller_id,
                     to_agent=to_agent,
@@ -3252,6 +3338,11 @@ def _build_mcp_server(
         include_inbox: bool = True,
         client_id: Annotated[str, Field(max_length=64)] | None = None,
     ) -> dict[str, Any]:
+        if controls.stopped.is_set():
+            raise ToolError(json.dumps(
+                InteropError("EMERGENCY_STOPPED", "急停已激活，协同通道已断开。").to_dict(),
+                ensure_ascii=False,
+            ))
         fp, hint, ingress, scope_summary = _interop_identity(ctx)
         try:
             result = await asyncio.to_thread(
@@ -3286,7 +3377,23 @@ def _build_mcp_server(
         from_agent: Annotated[str, Field(max_length=64)] | None = None,
         client_id: Annotated[str, Field(max_length=64)] | None = None,
     ) -> dict[str, Any]:
+        if controls.stopped.is_set():
+            raise ToolError(json.dumps(
+                InteropError("EMERGENCY_STOPPED", "急停已激活，协同通道已断开。").to_dict(),
+                ensure_ascii=False,
+            ))
         fp, hint, ingress, scope_summary = _interop_identity(ctx)
+        # Validate BOTH from_agent and client_id when supplied so neither masks a spoofed value.
+        for candidate in (from_agent, client_id):
+            if candidate and candidate.strip() and candidate.strip() != fp:
+                raise ToolError(json.dumps(
+                    InteropError(
+                        "IDENTITY_SPOOF_REJECTED",
+                        f"身份校验失败：服务端已将你的身份绑定为凭据指纹 {fp}，不接受自报身份 {candidate.strip()}。",
+                        details={"bound_fingerprint": fp, "claimed": candidate.strip()[:64]},
+                    ).to_dict(),
+                    ensure_ascii=False,
+                ))
         claimed = from_agent or client_id
         try:
             if to_fp.strip() == "*":
@@ -3338,10 +3445,21 @@ def _build_mcp_server(
         status: Literal["in_progress", "replied"] = "replied",
         client_id: Annotated[str, Field(max_length=64)] | None = None,
     ) -> dict[str, Any]:
-        fp, _hint, _ingress, _scope_summary = _interop_identity(ctx)
+        if controls.stopped.is_set():
+            raise ToolError(json.dumps(
+                InteropError("EMERGENCY_STOPPED", "急停已激活，协同通道已断开。").to_dict(),
+                ensure_ascii=False,
+            ))
+        fp, _hint, ingress, _scope_summary = _interop_identity(ctx)
         try:
             if status == "in_progress":
-                return await asyncio.to_thread(controls.interop.mark_in_progress, fp, message_id)
+                return await asyncio.to_thread(
+                    controls.interop.mark_in_progress,
+                    fp,
+                    message_id,
+                    claimed_client_id=client_id,
+                    ingress_scope=ingress,
+                )
             return await asyncio.to_thread(
                 controls.interop.reply_message,
                 fp,
@@ -3349,6 +3467,7 @@ def _build_mcp_server(
                 result_summary,
                 result_full=result_full,
                 claimed_client_id=client_id,
+                ingress_scope=ingress,
             )
         except InteropError as err:
             raise ToolError(json.dumps(err.to_dict(), ensure_ascii=False)) from None
@@ -3393,6 +3512,7 @@ def _build_mcp_server(
         limit: Annotated[int, Field(ge=1, le=200)] = 50,
         agent_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
     ) -> dict[str, Any]:
+        _enforce_hub_swarm_gate(ctx)
         skey = coordination_key_for(ctx)
         caller_id = await asyncio.to_thread(controls.hub.resolve_agent_id, skey, agent_id)
         try:
@@ -3402,6 +3522,8 @@ def _build_mcp_server(
                 if not title:
                     raise ToolError("title is required for hub_task create.")
                 controls.hub.require_known_agent(assigned_to)
+                if assigned_to and assigned_to != caller_id:
+                    _enforce_hub_swarm_gate(ctx, target_agent=assigned_to)
                 if parent_task_id and not controls.hub.get_task(task_id=parent_task_id, viewer=caller_id).get("ok"):
                     raise ToolError("Unknown or unauthorized parent task.")
                 res = await asyncio.to_thread(
@@ -3425,7 +3547,10 @@ def _build_mcp_server(
                 if not subtasks:
                     raise ToolError("subtasks is required for hub_task split.")
                 for item in subtasks:
-                    controls.hub.require_known_agent(item.get("assigned_to"))
+                    assignee = item.get("assigned_to")
+                    controls.hub.require_known_agent(assignee)
+                    if assignee and assignee != caller_id:
+                        _enforce_hub_swarm_gate(ctx, target_agent=assignee)
                 if parent_task_id and not controls.hub.get_task(task_id=parent_task_id, viewer=caller_id).get("ok"):
                     raise ToolError("Unknown or unauthorized parent task.")
                 res = await asyncio.to_thread(
@@ -3453,6 +3578,9 @@ def _build_mcp_server(
             elif action == "claim":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task claim.")
+                task_info = controls.hub.get_task(task_id=task_id, viewer=caller_id).get("task")
+                if task_info and task_info.get("created_by") and task_info["created_by"] != caller_id:
+                    _enforce_hub_swarm_gate(ctx, commander_agent=task_info["created_by"], target_agent=caller_id)
                 res = await controls.hub.claim_task_async(task_id=task_id, agent_id=caller_id, session_key=skey)
             elif action == "claim_next":
                 res = await controls.hub.claim_next_task_async(
@@ -3492,12 +3620,15 @@ def _build_mcp_server(
             elif action == "reassign":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task reassign.")
-                controls.hub.require_known_agent(target_agent_id or assigned_to)
+                dest_agent = target_agent_id or assigned_to
+                controls.hub.require_known_agent(dest_agent)
+                if dest_agent and dest_agent != caller_id:
+                    _enforce_hub_swarm_gate(ctx, target_agent=dest_agent)
                 res = await asyncio.to_thread(
                     controls.hub.reassign_task,
                     task_id=task_id,
                     agent_id=caller_id,
-                    target_agent_id=target_agent_id or assigned_to,
+                    target_agent_id=dest_agent,
                     reason=summary or "",
                 )
             elif action == "summarize":
@@ -3625,6 +3756,7 @@ def _build_mcp_server(
         agent_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
         worker_agent_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
     ) -> dict[str, Any]:
+        _enforce_hub_swarm_gate(ctx)
         skey = coordination_key_for(ctx)
         caller_id = controls.hub.resolve_agent_id(skey, agent_id)
         owner = delegation_owner(ctx)
@@ -4474,6 +4606,10 @@ def create_app(
             oauth.purge_persisted_refresh_tokens()
             oauth.purge_persisted_full_access_tokens()
     def admin_status() -> dict[str, Any]:
+        interop_snap = controls.interop.admin_snapshot()
+        interop_snap["shared_bearer_single_client"] = bool(
+            full_access is None and state.config.get("require_distinct_client_credentials") is not True
+        )
         payload: dict[str, Any] = {
             "ok": True,
             "pid": os.getpid(),
@@ -4481,7 +4617,7 @@ def create_app(
             "access_mode": "full" if full_access is not None else "safe",
             "control_activity": controls.activity(),
             "coordination": controls.hub.summary(),
-            "interop": controls.interop.admin_snapshot(),
+            "interop": interop_snap,
             "tunnel_extension": controls.tunnel_extension_status(),
             "custom_domain": load_custom_domain_config(),
             "oauth_authorization": oauth.authorization_progress(),

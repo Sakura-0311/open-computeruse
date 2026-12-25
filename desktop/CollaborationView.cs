@@ -210,6 +210,7 @@ namespace OpenComputerUseDesktop
             Find<TextBlock>("CollabSubTabSwarmLabel").Text = I18n.T("collab.tab_swarm");
             Find<TextBlock>("CollabMatrixTitle").Text = I18n.T("collab.matrix_title");
             Find<TextBlock>("CollabMatrixHint").Text = I18n.T("collab.matrix_hint");
+            Find<TextBlock>("CollabSharedBearerText").Text = I18n.T("collab.shared_bearer_hint");
             Find<TextBlock>("CollabMatrixEmptyText").Text = I18n.T("collab.matrix_empty");
             Find<TextBlock>("CollabLimitsTitle").Text = I18n.T("collab.limits_title");
             Find<TextBlock>("CollabLimitDepthLabel").Text = I18n.T("collab.limit_depth");
@@ -269,12 +270,18 @@ namespace OpenComputerUseDesktop
                 Find<Button>("CollabInterjectButton").IsEnabled = false;
                 Find<Button>("CollabChatPauseButton").IsEnabled = false;
                 Find<CheckBox>("SwarmMasterToggle").IsEnabled = false;
+                Find<Border>("CollabSharedBearerBanner").Visibility = Visibility.Collapsed;
                 RenderCollabMatrix(null);
                 RenderCollabChat(null);
                 RenderCollabTimeline(null);
                 RenderSwarmReadonlyMatrix(null);
+                if (collabSidebar != null)
+                    collabSidebar.ApplySnapshot(null);
                 return;
             }
+
+            Find<Border>("CollabSharedBearerBanner").Visibility =
+                JsonBool(interop, "shared_bearer_single_client") ? Visibility.Visible : Visibility.Collapsed;
 
             Find<Button>("CollabKillAllButton").IsEnabled = true;
             Find<Button>("CollabSaveLimitsButton").IsEnabled = true;
@@ -524,7 +531,7 @@ namespace OpenComputerUseDesktop
                     if (delegateEnabled)
                         combo.SelectedIndex = currentLevel == "delegate" ? 2 : currentLevel == "message" ? 1 : 0;
                     else
-                        combo.SelectedIndex = currentLevel == "message" ? 1 : 0;
+                        combo.SelectedIndex = (currentLevel == "message" || currentLevel == "delegate") ? 1 : 0;
 
                     var cmdFp = rowFp;
                     var tgtFp = colFp;
@@ -561,7 +568,7 @@ namespace OpenComputerUseDesktop
                 return;
             }
 
-            bool anyPaused = false;
+            bool anyPaused = JsonBool(JsonDict(interop, "limits"), "global_paused");
             var chains = JsonArray(interop, "chains");
             if (chains != null)
             {

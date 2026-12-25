@@ -5,7 +5,7 @@
   },
   "install": {
     "title": "opencomputeruse installieren",
-    "download": "Offizielles Sakura-0311/open-computeruse v4.2.0 ({asset}) herunterladen? Kostenloser Download; Modell-/Systemkosten separat. Ziel: {target}. Vor Veröffentlichung nicht verfügbar. Keine bestehende Installation oder Berechtigung wird geändert. Sie können jetzt oder nach der Prüfung abbrechen; während des Downloads gibt es keine Abbruchschaltfläche.",
+    "download": "Offizielles Sakura-0311/open-computeruse v4.2.1 ({asset}) herunterladen? Kostenloser Download; Modell-/Systemkosten separat. Ziel: {target}. Vor Veröffentlichung nicht verfügbar. Keine bestehende Installation oder Berechtigung wird geändert. Sie können jetzt oder nach der Prüfung abbrechen; während des Downloads gibt es keine Abbruchschaltfläche.",
     "launch": "Prüfsummen und Version geprüft. Offizielle Konsole aus {target} starten? Die Ersteinrichtung erfolgt in OCU. Keine automatische Erhöhung oder Vollzugriff.",
     "already_installed": "Vorhandene Installation oder Zielordner erkannt. Keine Änderung.",
     "launch_failed": "Die geprüfte Installation wurde in {target} gespeichert, aber die Konsole wurde nicht geöffnet. Öffnen Sie dort opencomputeruse.exe manuell; sie wird nicht überschrieben.",
@@ -18,6 +18,6 @@
     "size_limit": "Größenlimit überschritten.",
     "checksum_invalid": "Prüfsumme oder Prüfdatei ungültig.",
     "unsafe_zip": "Unsicheres Archiv abgelehnt.",
-    "version_invalid": "Programmversion ist nicht 4.2.0."
+    "version_invalid": "Programmversion ist nicht 4.2.1."
   }
 }

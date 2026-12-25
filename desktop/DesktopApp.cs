@@ -799,6 +799,7 @@ namespace OpenComputerUseDesktop
                 oauthCountdownTimer.Stop();
                 oauthBarRevertTimer.Stop();
                 CloseOAuthConsentWindow();
+                CloseCollaborationSidebar();
                 fullAccessTunnelTimer.Stop();
                 customDomainTimer.Stop();
                 updateCheckTimer.Stop();

@@ -729,7 +729,7 @@ namespace OpenComputerUseDesktop
                 if (string.IsNullOrEmpty(bearerToken))
                     return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.T("agent.http_token_missing"), sw);
 
-                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.2.0\"}}}";
+                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.2.1\"}}}";
                 int code;
                 string sessionId;
                 string initResp = PostJsonRpc(url, initBody, bearerToken, null, out code, out sessionId, RemainingBudgetMs(sw, budgetMs, cancellationToken), cancellationToken);
@@ -943,7 +943,7 @@ namespace OpenComputerUseDesktop
                 proc.BeginErrorReadLine();
                 LogAgentTest(agentId, "stdio-started", "pid=" + proc.Id + " command=" + command + " args=" + SanitizeLogText(psi.Arguments));
 
-                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.2.0\"}}}";
+                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.2.1\"}}}";
                 try { proc.StandardInput.WriteLine(initBody); proc.StandardInput.Flush(); }
                 catch (Exception writeEx)
                 {

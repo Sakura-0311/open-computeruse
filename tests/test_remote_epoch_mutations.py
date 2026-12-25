@@ -25,6 +25,19 @@ def setup(tmp_path):
     store = FullAccessTokenStore(tmp_path, use_os_keychain=False)
     store.ensure_tokens()
     store.set_remote_switch(True, auto_close_hours=8)
+    from hashlib import sha256
+    from open_computeruse.interop import fingerprint_from_credential_material
+    ctl.interop.set_swarm_enabled(True)
+    ctl.interop.update_limits(allow_remote_interop=True)
+    pub_tok = b"Bearer " + store.get_token("public_tunnel").encode("latin-1")
+    pub_epoch = store.admit_remote_epoch()[0]
+    pub_client, _ = store.authenticate(pub_tok, "public_tunnel", instance=activation.instance, expected_remote_epoch=pub_epoch)
+    pub_fp = fingerprint_from_credential_material(f"client:{pub_client.label}:{pub_client.generation}:{sha256(pub_tok).hexdigest()}")
+    ctl.interop.set_matrix_entry(pub_fp, "fp_fixture_peer", "message", risk_acknowledged=True)
+    loc_tok = b"Bearer " + store.get_token("local_http").encode("latin-1")
+    loc_client, _ = store.authenticate(loc_tok, "local_http", instance=activation.instance)
+    loc_fp = fingerprint_from_credential_material(f"client:{loc_client.label}:{loc_client.generation}:{sha256(loc_tok).hexdigest()}")
+    ctl.interop.set_matrix_entry(loc_fp, "fp_fixture_peer", "message", risk_acknowledged=True)
     app = create_app(state, ctl, port=48176, hub_local_token="synthetic-admin",
                      full_access_tokens=store, public_url="https://example.invalid/mcp",
                      oauth_clients_path=tmp_path/"clients.json", oauth_access_tokens_path=tmp_path/"oauth.json")

@@ -1,6 +1,6 @@
 ﻿Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
-$script:Version='4.2.0'
+$script:Version='4.2.1'
 $script:Locales=@('zh-CN','zh-TW','en-US','ja-JP','ko-KR','fr-FR','de-DE','it-IT','ru-RU')
 $script:Release="https://github.com/Sakura-0311/open-computeruse/releases/download/v$script:Version/"
 $script:ExpectedFileVersion="$script:Version.0"

@@ -1780,6 +1780,10 @@
                                     <TextBlock x:Name="CollabMatrixTitle" Text="节点指挥批准矩阵（行 = 指挥方 · 列 = 被指挥方）" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
                                     <TextBlock x:Name="CollabMatrixHint" Text="默认全关，逐对开启。三档：关 / 消息直达 / 可委派操作（仍受被委派方自身授权与高风险确认约束）。"
                                                FontSize="12" Margin="0,4,0,10" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                    <Border x:Name="CollabSharedBearerBanner" Style="{StaticResource InsetBlock}" Padding="10,7" Margin="0,0,0,10" Visibility="Collapsed">
+                                        <TextBlock x:Name="CollabSharedBearerText" Text="安全模式共享凭据仅支持单客户端；如需多 Agent 协同，请使用独立凭据或 OAuth 连接。"
+                                                   FontSize="12" Foreground="{StaticResource WarnInk}" TextWrapping="Wrap"/>
+                                    </Border>
                                     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                                         <Grid x:Name="CollabMatrixGrid" Margin="0,2,0,4"/>
                                     </ScrollViewer>

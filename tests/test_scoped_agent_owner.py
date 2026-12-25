@@ -26,6 +26,22 @@ class ScopedAgentOwnerTests(unittest.TestCase):
             store = FullAccessTokenStore(base, use_os_keychain=False)
             store.ensure_tokens()
             store.set_remote_switch(True, auto_close_hours=8)
+            from hashlib import sha256
+            from open_computeruse.interop import fingerprint_from_credential_material
+            ctl.interop.set_swarm_enabled(True)
+            ctl.interop.update_limits(allow_remote_interop=True)
+            def _approve_client(tok_str, scope_name):
+                raw = b"Bearer " + tok_str.encode("latin-1")
+                if scope_name == "legacy":
+                    cli = activation.authenticate(raw)
+                else:
+                    ep = store.admit_remote_epoch()[0] if scope_name == "public_tunnel" else None
+                    cli, _ = store.authenticate(raw, scope_name, instance=activation.instance, expected_remote_epoch=ep)
+                fp = fingerprint_from_credential_material(f"client:{cli.label}:{cli.generation}:{sha256(raw).hexdigest()}")
+                ctl.interop.set_matrix_entry(fp, "fp_fixture_peer", "message", risk_acknowledged=True)
+            _approve_client(store.get_token("local_http"), "local_http")
+            _approve_client(store.get_token("public_tunnel"), "public_tunnel")
+            _approve_client(activation.local_credential(), "legacy")
             app = create_app(state, ctl, port=48176, hub_local_token="synthetic-admin",
                              full_access_tokens=store, public_url="https://example.invalid/mcp",
                              oauth_clients_path=base/"clients.json",
@@ -77,6 +93,7 @@ class ScopedAgentOwnerTests(unittest.TestCase):
                     self.assertTrue(tool(same_generation, "agent_register", action="heartbeat", agent_id=aid)["ok"])
                     self.assertTrue(tool(same_generation, "hub_lock", action="release", resource="window:101", agent_id=aid)["ok"])
                     store.rotate("local_http")
+                    _approve_client(store.get_token("local_http"), "local_http")
                     fresh = start("local_http")
                     self.assertEqual(http.post("/mcp", headers=local, json={"jsonrpc":"2.0","id":999,
                         "method":"tools/list"}).status_code,401)

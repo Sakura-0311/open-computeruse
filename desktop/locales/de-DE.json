@@ -1300,7 +1300,7 @@
   "collab.status_active": "{0} Paar(e) aktiv",
   "collab.status_emergency": "Not-Aus getrennt",
   "collab.matrix_title": "Freigabematrix (Zeile = Auftraggeber · Spalte = Ziel)",
-  "collab.matrix_hint": "Standardmäßig sind alle Paare aus und werden einzeln ohne Rechteübertragung aktiviert. v4.2.0 bietet nur Aus und Direktnachricht; Delegieren ist in dieser Version nicht verfügbar.",
+  "collab.matrix_hint": "Standardmäßig sind alle Paare aus und werden einzeln ohne Rechteübertragung aktiviert. v4.2.1 bietet nur Aus und Direktnachricht; Delegieren ist in dieser Version nicht verfügbar.",
   "collab.matrix_axis": "Auftraggeber ↓  /  Ziel →",
   "collab.matrix_empty": "Noch keine Knoten verbunden. Autorisierte Agents erscheinen hier nach Fingerabdruck.",
   "collab.level_off": "Aus",
@@ -1335,7 +1335,7 @@
   "collab.timeline_hint": "Protokolliert Nachrichten, Delegationen, Freigaben, Blockaden und Not-Aus (nur lokal).",
   "collab.timeline_empty": "Keine Zeitachsen-Ereignisse vorhanden.",
   "collab.swarm_title": "Schwarmmodus (Unterfunktion)",
-  "collab.swarm_hint": "Der Schwarm ist standardmäßig aus und liest Mitglieder nur schreibgeschützt aus der Freigabematrix.",
+  "collab.swarm_hint": "Schwarm ist eine Unterfunktion der Zusammenarbeit, standardmäßig aus und ohne eigene Liste. Wird Zusammenarbeit oder Schwarm deaktiviert, wird jede Multi-Agent-Kommunikation (einschließlich älterer Hub-Tools) abgeschaltet.",
   "collab.swarm_toggle": "Schwarm aktivieren",
   "collab.swarm_readonly_title": "Schreibgeschützte Mitglieder (Matrix)",
   "collab.swarm_go_matrix": "In Matrix ändern",
@@ -1392,5 +1392,7 @@
   "port.dialog_owner": "Prozess: {0}\nPfad: {1}",
   "port.dialog_no_owner": "Keine lokale PID ermittelt (möglicherweise durch Firewall blockiert).",
   "port.state_timeout": "Prüfung abgelaufen",
-  "collab.level_delegate_unavailable": "Delegieren (in v4.2.0 nicht verfügbar)"
+  "collab.level_delegate_unavailable": "Delegieren (in v4.2.1 nicht verfügbar)",
+  "collab.shared_bearer_hint": "Der sichere Modus mit gemeinsamem Token unterstützt nur einen Client. Nutze für Multi-Agent-Zusammenarbeit getrennte Zugangsdaten oder OAuth.",
+  "collab.sidebar_st_offline": "Offline"
 }

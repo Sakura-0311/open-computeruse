@@ -88,6 +88,8 @@ namespace OpenComputerUseDesktop
         private long portObservationTicks;
         private long probePendingStartedTicks;
         private PortProbeResult lastPortProbeResult;
+        private PortProbeKind lastPublishedProbeKind = PortProbeKind.Pending;
+        private int lastPublishedOwnerPid;
         private bool portProbeTimedOut;
         private readonly LatestReadRefresh<bool?> portProbe;
         private readonly DispatcherTimer idlePortPoll;
@@ -269,6 +271,8 @@ namespace OpenComputerUseDesktop
             portObservationTicks = 0;
             portListeningCached = null;
             lastPortProbeResult = null;
+            lastPublishedProbeKind = PortProbeKind.Pending;
+            lastPublishedOwnerPid = 0;
             portProbeTimedOut = false;
             probePendingStartedTicks = 0;
         }
@@ -348,6 +352,8 @@ namespace OpenComputerUseDesktop
             }
             bool? previous = portListeningCached;
             bool prevTimedOut = portProbeTimedOut;
+            PortProbeKind prevKind = lastPublishedProbeKind;
+            int prevOwnerPid = lastPublishedOwnerPid;
             portListeningCached = listening;
             portObservationTicks = portProbe.LastObservation;
             if (listening.HasValue)
@@ -364,6 +370,19 @@ namespace OpenComputerUseDesktop
             {
                 portProbeTimedOut = true;
             }
+            PortProbeKind currentKind = lastPortProbeResult != null ? lastPortProbeResult.Kind : PortProbeState;
+            int currentOwnerPid = PortOwnerPid;
+            lastPublishedProbeKind = currentKind;
+            lastPublishedOwnerPid = currentOwnerPid;
+            // If a prior launch failed strictly due to port state and a fresh retry now
+            // confirms the port is free, settle back to Idle instead of sticking on Faulted.
+            bool recoveredFromPortFault = false;
+            if (owner == null && Mode == FullAccessMode.Faulted && listening == false &&
+                (Reason == "port-busy" || Reason == "port-half-dead" || Reason == "port-unknown"))
+            {
+                SetState(FullAccessMode.Idle, "");
+                recoveredFromPortFault = true;
+            }
             // This is the original local-listener launch signal, not proof of
             // authentication, ownership of the listener, or public readiness.
             // Existing backend/auth and supervisor gates remain unchanged.
@@ -375,7 +394,10 @@ namespace OpenComputerUseDesktop
                 if (Mode != FullAccessMode.Running && !stopRequested)
                     SetState(FullAccessMode.Running, "");
             }
-            if (previous != listening || prevTimedOut != portProbeTimedOut) NotifyChanged();
+            if (!recoveredFromPortFault &&
+                (previous != listening || prevTimedOut != portProbeTimedOut ||
+                 prevKind != currentKind || prevOwnerPid != currentOwnerPid))
+                NotifyChanged();
         }
 
         internal static bool AcceptPortObservation(object currentOwner, object observedOwner,

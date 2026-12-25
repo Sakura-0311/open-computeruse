@@ -1300,7 +1300,7 @@
   "collab.status_active": "{0} 件のペアが有効",
   "collab.status_emergency": "緊急停止で切断",
   "collab.matrix_title": "ノード指揮承認マトリクス（行 = 指示側 · 列 = 対象側）",
-  "collab.matrix_hint": "既定はすべてオフで、ペアごとに有効化します（権限は引き継がれません）。v4.2.0 では「オフ／メッセージ直送」のみ利用可能で、委任操作は未公開です。",
+  "collab.matrix_hint": "既定はすべてオフで、ペアごとに有効化します（権限は引き継がれません）。v4.2.1 では「オフ／メッセージ直送」のみ利用可能で、委任操作は未公開です。",
   "collab.matrix_axis": "指示側 ↓  /  対象側 →",
   "collab.matrix_empty": "接続ノードがありません。認証済み Agent が接続すると資格情報フィンガープリント別に表示されます。",
   "collab.level_off": "オフ",
@@ -1335,7 +1335,7 @@
   "collab.timeline_hint": "全メッセージ、委任分岐、承認記録、遮断理由、緊急停止を記録します（ローカル保存のみ）。",
   "collab.timeline_empty": "タイムラインイベントはありません。",
   "collab.swarm_title": "スウォームモード（協業サブ機能）",
-  "collab.swarm_hint": "スウォームは協業モードのサブ機能として既定オフで統合され、名簿は承認マトリクスを読み取り専用で参照します。",
+  "collab.swarm_hint": "スウォームは連携モードのサブ機能です（既定オフ、別名簿なし）。連携またはスウォームをオフにすると、旧ハブツールを含むすべてのエージェント間通信が無効になります。",
   "collab.swarm_toggle": "スウォームを有効化",
   "collab.swarm_readonly_title": "読み取り専用メンバーと権限（承認マトリクス由来）",
   "collab.swarm_go_matrix": "マトリクスで編集",
@@ -1392,5 +1392,7 @@
   "port.dialog_owner": "プロセス：{0}\nパス：{1}",
   "port.dialog_no_owner": "ローカルPIDを取得できませんでした（ファイアウォール遮断やシステムプロセスの可能性）。",
   "port.state_timeout": "プローブタイムアウト",
-  "collab.level_delegate_unavailable": "委任操作（v4.2.0 では未公開）"
+  "collab.level_delegate_unavailable": "委任操作（v4.2.1 では未公開）",
+  "collab.shared_bearer_hint": "共有ベアラートークンを使うセーフモードは単一クライアント専用です。複数エージェント連携には個別認証情報または OAuth を使ってください。",
+  "collab.sidebar_st_offline": "オフライン"
 }

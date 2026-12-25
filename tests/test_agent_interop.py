@@ -499,6 +499,60 @@ class DualClientMcpSandboxTests(unittest.TestCase):
                     "message_id": msg_id, "result_summary": "双客户端验证通过",
                 })["result"]["content"][0]["text"])
                 self.assertEqual(rep["delivery_status"], "replied")
+
+                # B-3: legacy hub tools obey swarm_enabled and matrix gate over MCP
+                reg_off = mcp_call(tok_a, sid_a, "agent_register", {"action": "register", "agent_id": "alpha-hub"})
+                self.assertTrue(reg_off["result"].get("isError"))
+                self.assertIn("SWARM_DISABLED", reg_off["result"]["content"][0]["text"])
+
+                admin_post("/_hub/admin/interop/swarm-toggle", {"enabled": True})
+                # Remove A->B temporarily? Check a fresh third relation or unregister/register under approved A->B
+                reg_a = json.loads(mcp_call(tok_a, sid_a, "agent_register", {"action": "register", "agent_id": "alpha-hub"})["result"]["content"][0]["text"])
+                reg_b = json.loads(mcp_call(tok_b, sid_b, "agent_register", {"action": "register", "agent_id": "beta-hub"})["result"]["content"][0]["text"])
+                self.assertTrue(reg_a["ok"] and reg_b["ok"])
+                # A->B approved => A can hub_mail B; B->A NOT approved => B rejected
+                ok_mail = json.loads(mcp_call(tok_a, sid_a, "hub_mail", {
+                    "action": "send", "to_agent": "beta-hub", "body": "hub ok",
+                })["result"]["content"][0]["text"])
+                self.assertTrue(ok_mail["ok"])
+                rev_mail = mcp_call(tok_b, sid_b, "hub_mail", {
+                    "action": "send", "to_agent": "alpha-hub", "body": "hub reverse blocked",
+                })
+                self.assertTrue(rev_mail["result"].get("isError"))
+                self.assertIn("MATRIX_NOT_APPROVED", rev_mail["result"]["content"][0]["text"])
+
+                # I-1: dual-claim (valid from_agent + spoofed client_id) rejected
+                dual_spoof = mcp_call(tok_a, sid_a, "agent_send", {
+                    "to_fp": fp_b, "text": "dual spoof", "from_agent": fp_a, "client_id": "spoofed-other",
+                })
+                self.assertTrue(dual_spoof["result"].get("isError"))
+                self.assertIn("IDENTITY_SPOOF_REJECTED", dual_spoof["result"]["content"][0]["text"])
+
+                # I-1: agent_reply(status='in_progress') rejects spoofed client_id
+                m2 = json.loads(mcp_call(tok_a, sid_a, "agent_send", {
+                    "to_fp": fp_b, "text": "in progress spoof check",
+                })["result"]["content"][0]["text"])["message_id"]
+                mcp_call(tok_b, sid_b, "agent_list", {"include_inbox": True})
+                ip_spoof = mcp_call(tok_b, sid_b, "agent_reply", {
+                    "message_id": m2, "result_summary": "working", "status": "in_progress", "client_id": "spoofed-b",
+                })
+                self.assertTrue(ip_spoof["result"].get("isError"))
+                self.assertIn("IDENTITY_SPOOF_REJECTED", ip_spoof["result"]["content"][0]["text"])
+
+                # I-7: Safe Mode admin_status exposes shared_bearer_single_client=False here (distinct creds enabled)
+                status_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/_hub/admin/status",
+                    headers={"Authorization": f"Bearer {hub_token}"},
+                )
+                with urllib.request.urlopen(status_req, timeout=5) as sr:
+                    status_data = json.loads(sr.read().decode("utf-8"))
+                self.assertFalse(status_data["interop"]["shared_bearer_single_client"])
+
+                # M-6: controls.latch_stop() immediately blocks agent_list / agent_send / agent_reply
+                controls.latch_stop()
+                stopped_send = mcp_call(tok_a, sid_a, "agent_send", {"to_fp": fp_b, "text": "after latch"})
+                self.assertTrue(stopped_send["result"].get("isError"))
+                self.assertIn("EMERGENCY_STOPPED", stopped_send["result"]["content"][0]["text"])
             finally:
                 if server is not None:
                     server.should_exit = True
@@ -506,3 +560,335 @@ class DualClientMcpSandboxTests(unittest.TestCase):
                     thread.join(timeout=5)
                 controls.interop.close()
                 controls.hub.close()
+
+
+class V421RegressionTests(unittest.TestCase):
+    """Comprehensive regressions for all v4.2.0 audit findings fixed in v4.2.1."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="ocu-v421-reg-")
+        self.db_path = Path(self._tmp.name) / "interop.db"
+        self.audits = []
+        self.bus = AgentInteropBus(
+            self.db_path,
+            audit_fn=lambda *a, **kw: self.audits.append((a, kw)),
+            allow_delegate_tier=False,
+        )
+        self.fp_a = fingerprint_from_credential_material("v421-a")
+        self.fp_b = fingerprint_from_credential_material("v421-b")
+        self.fp_c = fingerprint_from_credential_material("v421-c")
+        self.fp_d = fingerprint_from_credential_material("v421-d")
+        for fp, name in ((self.fp_a, "A"), (self.fp_b, "B"), (self.fp_c, "C"), (self.fp_d, "D")):
+            self.bus.touch_node(fp, display_name=name, supports_push_wake=True)
+
+    def tearDown(self):
+        self.bus.close()
+        self._tmp.cleanup()
+
+    def test_b1_secret_morphology_19_bypasses_and_benign_controls(self):
+        import base64
+        b64_sk = base64.b64encode(b"sk-abcdefghijklmnopqrstuvwxyz0123").decode("ascii")
+        bypass_samples = [
+            "gcu-fal.abcdefghijklmnopqrstuvwxyz0123456789AB",
+            "gcu-fap.abcdefghijklmnopqrstuvwxyz0123456789AB",
+            "gcu-oa.abcdefghijklmnopqrstuvwxyz0123456789AB",
+            "gcu-rt.abcdefghijklmnopqrstuvwxyz0123456789AB",
+            "gcu-secret-abcdefghijklmnopqrstuvwxyz01234567",
+            '{"token": "abcdef1234567890"}',
+            '{"password": "MySecretPassword123"}',
+            "access_token=abcdef1234567890",
+            "refresh_token=abcdef1234567890",
+            "client_secret=abcdef1234567890",
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NSJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+            "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz0123456789",
+            "AKIAIOSFODNN7EXAMPLE",
+            "验证码：123-456",
+            "OTP 123 456",
+            "验证码在下一段里出现，中间有一大段普通说明文字用来拉开字符距离超过三十二个字符 123456",
+            "sk\u200b-abcdefghijklmnopqrstuvwxyz0123",
+            b64_sk,
+            "%73%6b%2dabcdefghijklmnopqrstuvwxyz0123",
+        ]
+        for sample in bypass_samples:
+            hits = scan_secret_morphology(sample)
+            self.assertTrue(hits, f"Expected secret hit for bypass sample: {sample!r}")
+
+        benign_samples = [
+            "请帮我 review 这段 clamp 函数的边界条件。",
+            "Please check the return value when lo > hi.",
+            "tokenizer = AutoTokenizer.from_pretrained('gpt2')",
+            "当前版本号是 4.2.1，端口 8001 空闲。",
+            "commit 123456 修复了空指针异常",
+            "请帮我看一下代码第 123456 行",
+            "HTTP status error code 200 ok",
+            '{"name": "open-computeruse", "version": "4.2.1"}',
+            "https://github.com/Sakura-0311/open-computeruse/releases/tag/v4.2.1",
+            "单测结果：1551 passed, 0 failed, 10 skipped",
+        ]
+        for sample in benign_samples:
+            self.assertEqual(scan_secret_morphology(sample), [], f"False positive on benign sample: {sample!r}")
+
+        # End-to-end blocked delivery for gcu-fal.
+        self.bus.set_matrix_entry(self.fp_a, self.fp_b, LEVEL_MESSAGE, risk_acknowledged=True)
+        with self.assertRaises(InteropError) as ctx:
+            self.bus.send_message(self.fp_a, self.fp_b, "gcu-fal.abcdefghijklmnopqrstuvwxyz0123456789AB")
+        self.assertEqual(ctx.exception.code, "SECRET_PATTERN_BLOCKED")
+
+    def test_b2_admin_snapshot_returns_latest_200_messages(self):
+        self.bus.set_matrix_entry(self.fp_a, self.fp_b, LEVEL_MESSAGE, risk_acknowledged=True)
+        self.bus.update_limits(max_delegations_per_hour=500)
+        last_ids = []
+        for i in range(205):
+            r = self.bus.send_message(self.fp_a, self.fp_b, f"msg-{i:03d}")
+            if i >= 200:
+                last_ids.append(r["message_id"])
+        snap = self.bus.admin_snapshot()
+        self.assertEqual(len(snap["messages"]), 200)
+        self.assertEqual(snap["messages"][0]["text"], "msg-005")
+        self.assertEqual(snap["messages"][-1]["text"], "msg-204")
+        viz_ids = {s["id"] for s in snap["visual_signals"]}
+        for mid in last_ids:
+            self.assertIn(mid, viz_ids)
+
+    def test_i1_i2_terminal_states_emergency_reply_and_remote_gate(self):
+        self.bus.set_matrix_entry(self.fp_a, self.fp_b, LEVEL_MESSAGE, risk_acknowledged=True)
+        # Remote reply blocked when allow_remote_interop=False
+        m1 = self.bus.send_message(self.fp_a, self.fp_b, "hello")
+        with self.assertRaises(InteropError) as ctx:
+            self.bus.mark_in_progress(self.fp_b, m1["message_id"], ingress_scope="remote")
+        self.assertEqual(ctx.exception.code, "REMOTE_INTEROP_DISABLED")
+        with self.assertRaises(InteropError) as ctx:
+            self.bus.reply_message(self.fp_b, m1["message_id"], "nope", ingress_scope="remote")
+        self.assertEqual(ctx.exception.code, "REMOTE_INTEROP_DISABLED")
+
+        # Mark canceled message cannot be resurrected
+        self.bus.touch_node(self.fp_b, display_name="B", status="busy", supports_push_wake=False)
+        m_q = self.bus.send_message(self.fp_a, self.fp_b, "queued")
+        self.bus.cancel_message(self.fp_a, m_q["message_id"])
+        with self.assertRaises(InteropError) as ctx:
+            self.bus.mark_in_progress(self.fp_b, m_q["message_id"])
+        self.assertEqual(ctx.exception.code, "MESSAGE_TERMINAL")
+
+        # Blocked secret cannot be replied to
+        with self.assertRaises(InteropError) as blk_err:
+            self.bus.send_message(self.fp_a, self.fp_b, "sk-abcdefghijklmnopqrstuvwxyz0123")
+        with self.assertRaises(InteropError) as ctx:
+            self.bus.reply_message(self.fp_b, blk_err.exception.details["message_id"], "bad")
+        self.assertEqual(ctx.exception.code, "MESSAGE_TERMINAL")
+
+        # Replied message cannot be overwritten
+        rep = self.bus.reply_message(self.fp_b, m1["message_id"], "first")
+        self.assertEqual(rep["delivery_status"], "replied")
+        with self.assertRaises(InteropError) as ctx:
+            self.bus.reply_message(self.fp_b, m1["message_id"], "overwrite")
+        self.assertEqual(ctx.exception.code, "MESSAGE_TERMINAL")
+
+        # Reply during emergency stop rejected
+        self.bus.touch_node(self.fp_b, display_name="B", status="idle", supports_push_wake=True)
+        m_em = self.bus.send_message(self.fp_a, self.fp_b, "before estop")
+        self.bus.on_emergency_stop()
+        with self.assertRaises(InteropError) as ctx:
+            self.bus.reply_message(self.fp_b, m_em["message_id"], "late reply")
+        self.assertEqual(ctx.exception.code, "EMERGENCY_STOPPED")
+
+    def test_i3_hand_edited_delegate_clamped_consistently(self):
+        import sqlite3
+        self.bus.set_matrix_entry(self.fp_a, self.fp_b, LEVEL_MESSAGE, risk_acknowledged=True)
+        conn = sqlite3.connect(str(self.db_path))
+        conn.execute("UPDATE interop_matrix SET level = 'delegate' WHERE commander_fp = ? AND target_fp = ?", (self.fp_a, self.fp_b))
+        conn.commit()
+        conn.close()
+        with self.assertRaises(InteropError) as ctx:
+            self.bus.send_message(self.fp_a, self.fp_b, "try deg", kind="delegate")
+        self.assertEqual(ctx.exception.code, "DELEGATE_TIER_DISABLED")
+        sent = self.bus.send_message(self.fp_a, self.fp_b, "msg ok", kind="message")
+        self.assertEqual(sent["approval_level_used"], "message")
+        peers = self.bus.list_peers(self.fp_a)
+        self.assertEqual(peers["peers"][0]["can_send"], "message")
+        snap = self.bus.admin_snapshot()
+        self.assertEqual(snap["matrix"][0]["level"], "message")
+        self.assertEqual(snap["swarm_readonly_members"][0]["level"], "message")
+
+    def test_i4_swarm_chain_cap_hourly_secret_log_and_pruning(self):
+        import sqlite3
+        for tgt in (self.fp_b, self.fp_c, self.fp_d):
+            self.bus.set_matrix_entry(self.fp_a, tgt, LEVEL_MESSAGE, risk_acknowledged=True)
+        self.bus.set_swarm_enabled(True)
+        self.bus.update_limits(max_chain_messages=2, max_delegations_per_hour=50)
+        bcast = self.bus.send_swarm_broadcast(self.fp_a, [self.fp_b, self.fp_c, self.fp_d], "cap test")
+        self.assertEqual(bcast["accepted_count"], 2)
+        self.assertEqual(bcast["rejected_count"], 1)
+        self.assertEqual(bcast["branches"][2]["error_code"], "CHAIN_MESSAGE_LIMIT_EXCEEDED")
+
+        # Secret block in broadcast logs redacted message + timeline + audit
+        with self.assertRaises(InteropError) as ctx:
+            self.bus.send_swarm_broadcast(self.fp_a, [self.fp_b], "sk-abcdefghijklmnopqrstuvwxyz0123")
+        self.assertEqual(ctx.exception.code, "SECRET_PATTERN_BLOCKED")
+        snap = self.bus.admin_snapshot()
+        self.assertTrue(any(m["kind"] == "blocked_secret" and m["to_fp"] == "*" for m in snap["messages"]))
+        self.assertTrue(any(t["event_type"] == "blocked_secret" for t in snap["timeline"]))
+
+        # Rejected swarm branch does NOT consume hourly quota
+        with tempfile.TemporaryDirectory() as td:
+            b2 = AgentInteropBus(Path(td) / "h.db")
+            try:
+                b2.touch_node(self.fp_a, display_name="A")
+                b2.touch_node(self.fp_b, display_name="B")
+                b2.touch_node(self.fp_c, display_name="C")
+                b2.set_matrix_entry(self.fp_a, self.fp_b, LEVEL_MESSAGE, risk_acknowledged=True)
+                b2.set_swarm_enabled(True)
+                b2.update_limits(max_delegations_per_hour=2)
+                sw = b2.send_swarm_broadcast(self.fp_a, [self.fp_c, self.fp_b], "one rej one ok")
+                self.assertEqual(sw["accepted_count"], 1)
+                self.assertEqual(sw["rejected_count"], 1)
+                ok2 = b2.send_message(self.fp_a, self.fp_b, "still allowed")
+                self.assertTrue(ok2["ok"])
+            finally:
+                b2.close()
+
+        # Pruning in user_interject
+        conn = sqlite3.connect(str(self.db_path))
+        now = time.time()
+        rows = [
+            (f"seed_{i}", "ch_s", None, 1, "[]", self.fp_a, "A", "agent", self.fp_b, "B", "message", f"t{i}", "[]", "{}", "delivered", "direct", 0, "message", now, "", now, now, None, None)
+            for i in range(1005)
+        ]
+        conn.executemany(
+            """INSERT INTO interop_messages (
+                id, chain_id, parent_message_id, depth, chain_path_json, from_fp, from_label, sender_kind,
+                to_fp, to_label, kind, text, attachments_json, task_spec_json, delivery_status, delivery_mode,
+                chain_broken, approval_level_used, approval_recorded_at, status_note, created_at, delivered_at, completed_at, expires_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            rows,
+        )
+        conn.commit()
+        conn.close()
+        self.bus.user_interject("prune check", to_fp="*")
+        conn = sqlite3.connect(str(self.db_path))
+        cnt = conn.execute("SELECT COUNT(*) FROM interop_messages").fetchone()[0]
+        conn.close()
+        self.assertLessEqual(cnt, 1000)
+
+    def test_i5_user_interject_broadcast_ack_and_chain_cap_exclusion(self):
+        self.bus.set_matrix_entry(self.fp_a, self.fp_b, LEVEL_MESSAGE, risk_acknowledged=True)
+        self.bus.set_matrix_entry(self.fp_b, self.fp_c, LEVEL_MESSAGE, risk_acknowledged=True)
+        self.bus.update_limits(max_delegation_depth=3, max_chain_messages=2)
+        root = self.bus.send_message(self.fp_a, self.fp_b, "root")
+        self.bus.user_interject("user broadcast", chain_id=root["chain_id"], to_fp="*")
+
+        # Both A and B receive broadcast ONCE (acked on first read)
+        in_a1 = self.bus.list_peers(self.fp_a, include_inbox=True)["inbox"]
+        in_a2 = self.bus.list_peers(self.fp_a, include_inbox=True)["inbox"]
+        self.assertTrue(any(m["text"] == "user broadcast" for m in in_a1))
+        self.assertFalse(any(m["text"] == "user broadcast" for m in in_a2))
+        in_b1 = self.bus.list_peers(self.fp_b, include_inbox=True)["inbox"]
+        in_b2 = self.bus.list_peers(self.fp_b, include_inbox=True)["inbox"]
+        self.assertTrue(any(m["text"] == "user broadcast" for m in in_b1))
+        self.assertFalse(any(m["text"] == "user broadcast" for m in in_b2))
+
+        # User interjection does NOT consume Agent max_chain_messages
+        child = self.bus.send_message(self.fp_b, self.fp_c, "child", parent_message_id=root["message_id"])
+        self.assertTrue(child["ok"])
+
+    def test_m4_m5_global_pause_broken_chain_and_offline_status(self):
+        self.bus.set_matrix_entry(self.fp_a, self.fp_b, LEVEL_MESSAGE, risk_acknowledged=True)
+        self.bus.pause_chain(paused=True)
+        with self.assertRaises(InteropError) as ctx:
+            self.bus.send_message(self.fp_a, self.fp_b, "blocked by global pause")
+        self.assertEqual(ctx.exception.code, "CHAIN_PAUSED")
+        self.bus.pause_chain(paused=False)
+        m1 = self.bus.send_message(self.fp_a, self.fp_b, "after resume")
+        self.bus.on_emergency_stop()
+        self.bus.pause_chain(paused=False)
+        snap = self.bus.admin_snapshot()
+        broken = [c for c in snap["chains"] if c["chain_id"] == m1["chain_id"]][0]
+        self.assertTrue(broken["broken_by_emergency"])
+        self.assertTrue(broken["paused"])
+        with self.assertRaises(InteropError) as ctx:
+            self.bus.pause_chain(chain_id=m1["chain_id"], paused=False)
+        self.assertEqual(ctx.exception.code, "EMERGENCY_STOPPED")
+
+        # Offline status preserved and excluded from default list_peers
+        self.bus.clear_emergency_stop()
+        self.bus.touch_node(self.fp_b, display_name="B", status="offline")
+        snap_off = self.bus.admin_snapshot()
+        nb = [n for n in snap_off["nodes"] if n["fingerprint"] == self.fp_b][0]
+        self.assertEqual(nb["effective_status"], "offline")
+        self.assertEqual(self.bus.list_peers(self.fp_a)["peer_count"], 0)
+        self.assertEqual(self.bus.list_peers(self.fp_a, include_offline=True)["peer_count"], 1)
+
+    def test_i7_full_access_oauth_family_fingerprint_and_safe_shared_hint(self):
+        from starlette.testclient import TestClient
+        from open_computeruse.full_access import FullAccess
+        from open_computeruse.oauth import MCP_SCOPE, OAuthClient
+
+        # 1. Full Access OAuth token refresh keeps identical family_id-based fingerprint.
+        with tempfile.TemporaryDirectory(prefix="ocu-i7-fa-") as td:
+            root = Path(td)
+            state = LocalState(root, startup_config={"tool_profile": "gemini_v1_full", "data_roots": []})
+            fa = FullAccess.issue()
+            controls = Controls(state, full_access=fa, coordination_db_path=root / "coord.db")
+            controls.hotkey_registered = True
+            try:
+                app = create_app(
+                    state,
+                    controls,
+                    port=48199,
+                    public_url="https://example.invalid/mcp",
+                    oauth_clients_path=root / "oauth-clients.json",
+                    oauth_access_tokens_path=root / "oauth-access.json",
+                )
+                app.oauth._clients["client-fa-a"] = OAuthClient(
+                    "client-fa-a", ("http://127.0.0.1:9999/cb",), "Fixture", issuer=app.oauth.endpoints.issuer
+                )
+                tok1 = json.loads(app.oauth._issue_token_pair(
+                    "client-fa-a", MCP_SCOPE, "https://example.invalid/mcp", "fam-stable-1"
+                ).body)["access_token"]
+                tok2 = json.loads(app.oauth._issue_token_pair(
+                    "client-fa-a", MCP_SCOPE, "https://example.invalid/mcp", "fam-stable-1"
+                ).body)["access_token"]
+                self.assertNotEqual(tok1, tok2)
+                with TestClient(app, base_url="http://127.0.0.1:48199", client=("127.0.0.1", 43210)) as http:
+                    def get_fp(tok: str) -> str:
+                        hdr = {
+                            "Authorization": f"Bearer {tok}",
+                            "Accept": "application/json, text/event-stream",
+                            "Content-Type": "application/json",
+                        }
+                        init = http.post("/mcp", headers=hdr, json={
+                            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                            "params": {"protocolVersion": "2025-11-25", "clientInfo": {"name": "f", "version": "1"}, "capabilities": {}},
+                        })
+                        self.assertEqual(init.status_code, 200, init.text)
+                        hdr["Mcp-Session-Id"] = init.headers["mcp-session-id"]
+                        hdr["Mcp-Protocol-Version"] = "2025-11-25"
+                        http.post("/mcp", headers=hdr, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+                        r = http.post("/mcp", headers=hdr, json={
+                            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                            "params": {"name": "agent_list", "arguments": {"display_name": "FA-OAuth"}},
+                        })
+                        self.assertEqual(r.status_code, 200, r.text)
+                        data = json.loads(next(ln[5:] for ln in r.text.splitlines() if ln.startswith("data:")))
+                        self.assertFalse(data["result"].get("isError"), data)
+                        return json.loads(data["result"]["content"][0]["text"])["self_fingerprint"]
+
+                    fp1 = get_fp(tok1)
+                    fp2 = get_fp(tok2)
+                    self.assertEqual(fp1, fp2)
+            finally:
+                controls.shutdown()
+
+        # 2. Safe Mode with shared bearer sets shared_bearer_single_client=True in admin status.
+        with tempfile.TemporaryDirectory(prefix="ocu-i7-safe-") as td:
+            root = Path(td)
+            state = LocalState(root)
+            state.initialize()
+            controls = Controls(state, coordination_db_path=root / "coord.db")
+            try:
+                app = create_app(state, controls, port=48198, hub_local_token="safe-admin-tok")
+                with TestClient(app, base_url="http://127.0.0.1:48198", client=("127.0.0.1", 43210)) as http:
+                    r = http.get("/_hub/admin/status", headers={"Authorization": "Bearer safe-admin-tok"})
+                    self.assertEqual(r.status_code, 200, r.text)
+                    self.assertTrue(r.json()["interop"]["shared_bearer_single_client"])
+            finally:
+                controls.shutdown()

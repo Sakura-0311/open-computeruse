@@ -1300,7 +1300,7 @@
   "collab.status_active": "已启用 {0} 条关系",
   "collab.status_emergency": "急停已断链",
   "collab.matrix_title": "节点指挥批准矩阵（行 = 指挥方 · 列 = 被指挥方）",
-  "collab.matrix_hint": "默认全关，逐对开启，授权不传递。v4.2.0 仅开放「关 / 消息直达」，「可委派操作」档在本版暂未开放。",
+  "collab.matrix_hint": "默认全关，逐对开启，授权不传递。v4.2.1 仅开放「关 / 消息直达」，「可委派操作」档在本版暂未开放。",
   "collab.matrix_axis": "指挥方 ↓  /  被指挥方 →",
   "collab.matrix_empty": "暂无已接入节点。通过授权连接 Agent 后，这里会按凭据指纹列出可配置矩阵。",
   "collab.level_off": "关",
@@ -1335,7 +1335,7 @@
   "collab.timeline_hint": "记录每条消息、委派分支、批准记录、拦截原因与急停断链事件（全文仅存本机，不外发）。",
   "collab.timeline_empty": "暂无时间线事件。",
   "collab.swarm_title": "蜂群模式（协同子功能）",
-  "collab.swarm_hint": "蜂群已下放为协同模式子功能，默认关闭且不另存名单；成员与权限只读同步批准矩阵。",
+  "collab.swarm_hint": "蜂群已下放为协同模式子功能，默认关闭且不另存名单。关闭协同或蜂群会同时关闭全部多 Agent 互通（含旧协调工具），不保留兼容双轨。",
   "collab.swarm_toggle": "开启蜂群子功能",
   "collab.swarm_readonly_title": "只读成员与权限（源自协同批准矩阵）",
   "collab.swarm_go_matrix": "去批准矩阵调整",
@@ -1392,5 +1392,7 @@
   "port.dialog_owner": "进程：{0}\n路径：{1}",
   "port.dialog_no_owner": "未读取到本机占用 PID（可能被防火墙静默丢弃或属于受保护系统进程）。",
   "port.state_timeout": "探测超时",
-  "collab.level_delegate_unavailable": "可委派操作（v4.2.0 暂未开放）"
+  "collab.level_delegate_unavailable": "可委派操作（v4.2.1 暂未开放）",
+  "collab.shared_bearer_hint": "安全模式使用共享凭据时仅支持单客户端；如需多 Agent 协同，请使用独立凭据或 OAuth 连接。",
+  "collab.sidebar_st_offline": "离线"
 }

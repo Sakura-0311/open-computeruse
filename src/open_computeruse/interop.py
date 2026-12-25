@@ -12,6 +12,7 @@ Stage 1 prototype for Open Computer Use Collaboration Mode:
 
 from __future__ import annotations
 
+import base64
 from contextlib import contextmanager
 from hashlib import sha256
 import json
@@ -22,6 +23,7 @@ import sqlite3
 import threading
 import time
 from typing import Any, Callable
+from urllib.parse import unquote
 
 LEVEL_OFF = "off"
 LEVEL_MESSAGE = "message"
@@ -53,8 +55,12 @@ DEFAULT_MAX_DEPTH = 1
 DEFAULT_MAX_CHAIN_MESSAGES = 10
 DEFAULT_MAX_DELEGATIONS_PER_HOUR = 20
 DEFAULT_TIMEOUT_SECONDS = 300
+DEFAULT_STALE_NODE_SECONDS = 600.0
 MAX_STORED_INTEROP_MESSAGES = 1000
 MAX_STORED_TIMELINE_EVENTS = 2000
+
+_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u2060\ufeff]")
+_BASE64_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{20,}={0,2}(?![A-Za-z0-9+/=_-])")
 
 _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -62,12 +68,25 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(r"(?i)(?:authorization\s*:\s*bearer\s+\S+|bearer\s+[A-Za-z0-9._~+/=-]{16,})"),
     ),
     (
+        "ocu_credential",
+        re.compile(
+            r"\b(?:gcu-(?:fal|fap|oa|rt)\.[A-Za-z0-9_-]{16,}|"
+            r"gcu-secret-[A-Za-z0-9_-]{16,}|"
+            r"ocu_[A-Za-z0-9_-]{16,})\b"
+        ),
+    ),
+    (
         "api_key_prefix",
         re.compile(
             r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|"
+            r"github_pat_[A-Za-z0-9_]{20,}|"
             r"AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{12,}|"
-            r"ocu_[A-Za-z0-9_-]{16,})\b"
+            r"AKIA[0-9A-Z]{16})\b"
         ),
+    ),
+    (
+        "jwt_token",
+        re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
     ),
     (
         "private_key_pem",
@@ -76,8 +95,9 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "credential_kv",
         re.compile(
-            r"(?i)\b(?:token|secret|password|passwd|api[_-]?key|cookie|credential)"
-            r"\s*[:=]\s*['\"]?[A-Za-z0-9._~+/=-]{12,}"
+            r"(?i)(?:(?<![A-Za-z0-9_])|[A-Za-z0-9_.-]*_)"
+            r"(?:token|secret|password|passwd|api[_-]?key|cookie|credential)"
+            r"\b['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9._~+/=-]{12,}"
         ),
     ),
     (
@@ -86,10 +106,13 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
 )
 
-_SIX_DIGIT_STANDALONE_RE = re.compile(r"^\s*\d{6}\s*$")
-_SIX_DIGIT_CONTEXT_RE = re.compile(r"(?<!\d)\d{6}(?!\d)")
+_SIX_DIGIT_STANDALONE_RE = re.compile(r"^\s*\d{3}(?:[\s-]?\d{3})\s*$")
+_SIX_DIGIT_CONTEXT_RE = re.compile(r"(?<!\d)\d{3}(?:[\s-]?\d{3})(?!\d)")
 _SIX_DIGIT_KEYWORDS_RE = re.compile(
-    r"(?i)(?:验证码|六位|配对|口令|授权码|动态码|校验码|码|otp|pin|code|pair|totp|2fa|auth)"
+    r"(?i)(?:验证码|六位|配对|口令|授权码|动态码|校验码|安全码|确认码|(?<![代编页行号])码|otp|pin|code|pair|totp|2fa|auth)"
+)
+_SIX_DIGIT_STRONG_KEYWORDS_RE = re.compile(
+    r"(?i)(?:验证码|六位|配对码|口令|授权码|动态码|校验码|otp|totp|2fa|passcode)"
 )
 
 
@@ -121,24 +144,73 @@ def fingerprint_from_credential_material(material: str) -> str:
     return "fp_" + sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
+def _scan_single_view(text: str, hits: set[str], *, check_six_digit: bool = True) -> None:
+    for name, pattern in _SECRET_PATTERNS:
+        if pattern.search(text):
+            hits.add(name)
+    if not check_six_digit:
+        return
+    if _SIX_DIGIT_STANDALONE_RE.match(text):
+        hits.add("six_digit_code")
+        return
+    for match in _SIX_DIGIT_CONTEXT_RE.finditer(text):
+        near_start = max(0, match.start() - 32)
+        near_end = min(len(text), match.end() + 32)
+        if _SIX_DIGIT_KEYWORDS_RE.search(text[near_start:near_end]):
+            hits.add("six_digit_code")
+            return
+        far_start = max(0, match.start() - 160)
+        far_end = min(len(text), match.end() + 160)
+        if _SIX_DIGIT_STRONG_KEYWORDS_RE.search(text[far_start:far_end]):
+            hits.add("six_digit_code")
+            return
+
+
+def _try_decode_base64(token: str) -> str | None:
+    raw = token.strip()
+    if len(raw) < 20 or len(raw) > 8192:
+        return None
+    pad = (-len(raw)) % 4
+    padded = raw + ("=" * pad)
+    for fn in (base64.b64decode, base64.urlsafe_b64decode):
+        try:
+            decoded_bytes = fn(padded.encode("ascii"), validate=False)
+        except Exception:
+            continue
+        if not decoded_bytes or len(decoded_bytes) > 6144:
+            continue
+        try:
+            decoded = decoded_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if decoded and all(ch.isprintable() or ch in "\r\n\t" for ch in decoded):
+            return decoded
+    return None
+
+
 def scan_secret_morphology(text: str) -> list[str]:
     """Return sorted rule names if text resembles a token, key, password, or 6-digit code."""
     if not text:
         return []
     hits: set[str] = set()
-    for name, pattern in _SECRET_PATTERNS:
-        if pattern.search(text):
-            hits.add(name)
-    if _SIX_DIGIT_STANDALONE_RE.match(text):
-        hits.add("six_digit_code")
-    else:
-        for match in _SIX_DIGIT_CONTEXT_RE.finditer(text):
-            start = max(0, match.start() - 32)
-            end = min(len(text), match.end() + 32)
-            window = text[start:end]
-            if _SIX_DIGIT_KEYWORDS_RE.search(window):
-                hits.add("six_digit_code")
-                break
+    cleaned = _ZERO_WIDTH_RE.sub("", text)
+    views = [cleaned]
+    if text != cleaned:
+        views.append(text)
+    decoded_url = unquote(cleaned)
+    if decoded_url != cleaned:
+        views.append(decoded_url)
+    for view in views:
+        _scan_single_view(view, hits, check_six_digit=True)
+    # Inspect candidate base64 tokens for hidden credential prefixes/headers.
+    checked_b64 = 0
+    for match in _BASE64_CANDIDATE_RE.finditer(cleaned):
+        if checked_b64 >= 24:
+            break
+        checked_b64 += 1
+        decoded = _try_decode_base64(match.group(0))
+        if decoded:
+            _scan_single_view(_ZERO_WIDTH_RE.sub("", decoded), hits, check_six_digit=False)
     return sorted(hits)
 
 
@@ -159,13 +231,29 @@ class AgentInteropBus:
         *,
         audit_fn: Callable[..., Any] | None = None,
         allow_delegate_tier: bool = False,
+        stale_node_s: float = DEFAULT_STALE_NODE_SECONDS,
     ) -> None:
         self.db_path = Path(db_path).resolve()
         self._audit_fn = audit_fn
         self._allow_delegate_tier = bool(allow_delegate_tier)
+        self._stale_node_s = max(1.0, float(stale_node_s))
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
         self._emergency_stopped = False
+
+    def latch_emergency_stop(self) -> None:
+        """Immediate in-memory stop latch without touching SQLite storage."""
+        with self._lock:
+            self._emergency_stopped = True
+
+    def effective_matrix_level(self, raw_level: str | None) -> str:
+        """Clamp hand-edited or disabled delegate entries to the active policy ceiling."""
+        lvl = (raw_level or "").strip().lower()
+        if lvl not in MATRIX_LEVELS:
+            return LEVEL_OFF
+        if lvl == LEVEL_DELEGATE and not self._allow_delegate_tier:
+            return LEVEL_MESSAGE
+        return lvl
 
     def _ensure_conn_locked(self) -> sqlite3.Connection:
         if self._conn is None:
@@ -214,9 +302,23 @@ class AgentInteropBus:
                     max_delegations_per_hour INTEGER NOT NULL DEFAULT 20,
                     default_timeout_s INTEGER NOT NULL DEFAULT 300,
                     allow_remote_interop INTEGER NOT NULL DEFAULT 0,
-                    swarm_enabled INTEGER NOT NULL DEFAULT 0
+                    swarm_enabled INTEGER NOT NULL DEFAULT 0,
+                    global_paused INTEGER NOT NULL DEFAULT 0
                 );
                 INSERT OR IGNORE INTO interop_config (id) VALUES (1);
+
+                CREATE TABLE IF NOT EXISTS interop_hub_bindings (
+                    agent_id TEXT PRIMARY KEY,
+                    fingerprint TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS interop_user_acks (
+                    message_id TEXT NOT NULL,
+                    node_fp TEXT NOT NULL,
+                    acked_at REAL NOT NULL,
+                    PRIMARY KEY (message_id, node_fp)
+                );
 
                 CREATE TABLE IF NOT EXISTS interop_nodes (
                     fingerprint TEXT PRIMARY KEY,
@@ -298,7 +400,10 @@ class AgentInteropBus:
                 );
                 """
             )
-            # Safe additive migrations for existing Stage 1 SQLite databases.
+            # Safe additive migrations for existing Stage 1 / v4.2.0 SQLite databases.
+            cfg_cols = {r[1] for r in self._conn.execute("PRAGMA table_info(interop_config)").fetchall()}
+            if "global_paused" not in cfg_cols:
+                self._conn.execute("ALTER TABLE interop_config ADD COLUMN global_paused INTEGER NOT NULL DEFAULT 0")
             node_cols = {r[1] for r in self._conn.execute("PRAGMA table_info(interop_nodes)").fetchall()}
             if "last_read_ts" not in node_cols:
                 self._conn.execute("ALTER TABLE interop_nodes ADD COLUMN last_read_ts REAL NOT NULL DEFAULT 0")
@@ -323,6 +428,7 @@ class AgentInteropBus:
 
     def _get_config_locked(self) -> dict[str, Any]:
         row = self._conn.execute("SELECT * FROM interop_config WHERE id = 1").fetchone()
+        keys = row.keys()
         return {
             "max_delegation_depth": int(row["max_delegation_depth"]),
             "max_chain_messages": int(row["max_chain_messages"]),
@@ -330,7 +436,113 @@ class AgentInteropBus:
             "default_timeout_s": int(row["default_timeout_s"]),
             "allow_remote_interop": bool(row["allow_remote_interop"]),
             "swarm_enabled": bool(row["swarm_enabled"]),
+            "global_paused": bool(row["global_paused"]) if "global_paused" in keys else False,
         }
+
+    def _prune_messages_locked(self) -> None:
+        self._conn.execute(
+            """
+            DELETE FROM interop_messages WHERE id NOT IN (
+                SELECT id FROM interop_messages ORDER BY created_at DESC LIMIT ?
+            )
+            """,
+            (MAX_STORED_INTEROP_MESSAGES,),
+        )
+        self._conn.execute(
+            """
+            DELETE FROM interop_user_acks WHERE message_id NOT IN (
+                SELECT id FROM interop_messages
+            )
+            """
+        )
+
+    def bind_hub_agent(self, agent_id: str, fingerprint: str) -> None:
+        aid = (agent_id or "").strip()
+        fp = (fingerprint or "").strip()
+        if not aid or not fp:
+            return
+        with self._tx():
+            self._conn.execute(
+                """
+                INSERT INTO interop_hub_bindings (agent_id, fingerprint, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(agent_id) DO UPDATE SET
+                    fingerprint = excluded.fingerprint,
+                    updated_at = excluded.updated_at
+                """,
+                (aid, fp, time.time()),
+            )
+
+    def resolve_hub_agent_fp(self, agent_id: str | None) -> str | None:
+        aid = (agent_id or "").strip()
+        if not aid:
+            return None
+        with self._lock:
+            if self._conn is None and not self.db_path.exists():
+                return None
+            self._ensure_conn_locked()
+            row = self._conn.execute(
+                "SELECT fingerprint FROM interop_hub_bindings WHERE agent_id = ?", (aid,)
+            ).fetchone()
+            return str(row["fingerprint"]) if row is not None else None
+
+    def has_approved_matrix_edge(self, fp: str) -> bool:
+        with self._lock:
+            if self._conn is None and not self.db_path.exists():
+                return False
+            self._ensure_conn_locked()
+            rows = self._conn.execute(
+                "SELECT level FROM interop_matrix WHERE commander_fp = ? OR target_fp = ?",
+                (fp, fp),
+            ).fetchall()
+            return any(self.effective_matrix_level(r["level"]) != LEVEL_OFF for r in rows)
+
+    def require_swarm_gate(
+        self,
+        caller_fp: str,
+        *,
+        ingress_scope: str = "local",
+        target_fp: str | None = None,
+        commander_fp: str | None = None,
+    ) -> None:
+        """Unified gate for Swarm/CoordinationHub tools under the Collaboration matrix."""
+        if self._emergency_stopped:
+            raise InteropError("EMERGENCY_STOPPED", "急停已激活，多 Agent 互通已断开。")
+        cfg = self.get_config()
+        if ingress_scope == "remote" and not cfg["allow_remote_interop"]:
+            raise InteropError("REMOTE_INTEROP_DISABLED", "互通工具默认仅限本机，远程参与需在控制台单独开启。")
+        if not cfg["swarm_enabled"]:
+            raise InteropError("SWARM_DISABLED", "协同模式 → 蜂群子功能已关闭，已拒绝多 Agent 互通操作。")
+        if target_fp is not None and commander_fp is not None and commander_fp != target_fp:
+            with self._lock:
+                self._ensure_conn_locked()
+                row = self._matrix_row_locked(commander_fp, target_fp)
+                eff = self.effective_matrix_level(row["level"] if row is not None else LEVEL_OFF)
+            if eff == LEVEL_OFF:
+                raise InteropError(
+                    "MATRIX_NOT_APPROVED",
+                    f"批准矩阵未开启 {commander_fp[-8:]} → {target_fp[-8:]} 的互通关系（默认全关）。",
+                    details={"from_fp": commander_fp, "to_fp": target_fp, "matrix_level": LEVEL_OFF},
+                )
+            return
+        if target_fp is not None and target_fp != caller_fp:
+            with self._lock:
+                self._ensure_conn_locked()
+                row = self._matrix_row_locked(caller_fp, target_fp)
+                eff = self.effective_matrix_level(row["level"] if row is not None else LEVEL_OFF)
+            if eff == LEVEL_OFF:
+                raise InteropError(
+                    "MATRIX_NOT_APPROVED",
+                    f"批准矩阵未开启 {caller_fp[-8:]} → {target_fp[-8:]} 的互通关系（默认全关）。",
+                    details={"from_fp": caller_fp, "to_fp": target_fp, "matrix_level": LEVEL_OFF},
+                )
+            return
+        if not self.has_approved_matrix_edge(caller_fp):
+            raise InteropError(
+                "MATRIX_NOT_APPROVED",
+                f"批准矩阵未开启任何与 {caller_fp[-8:]} 相关的互通关系（默认全关）。",
+                details={"from_fp": caller_fp, "matrix_level": LEVEL_OFF},
+            )
 
     def _timeline_locked(
         self,
@@ -584,7 +796,7 @@ class AgentInteropBus:
         if lvl not in MATRIX_LEVELS:
             raise InteropError("INVALID_LEVEL", f"不支持的矩阵档位：{level}")
         if lvl == LEVEL_DELEGATE and not self._allow_delegate_tier:
-            raise InteropError("DELEGATE_TIER_DISABLED", "v4.2.0 仅开放「消息直达」档，「可委派操作」档暂未开放。")
+            raise InteropError("DELEGATE_TIER_DISABLED", "v4.2.1 仅开放「消息直达」档，「可委派操作」档暂未开放。")
         if commander_fp == target_fp and lvl != LEVEL_OFF:
             raise InteropError("SELF_COMMAND_FORBIDDEN", "不允许对自己开启指挥关系。")
         now = time.time()
@@ -710,15 +922,21 @@ class AgentInteropBus:
         now = time.time()
         with self._tx():
             if chain_id:
+                row = self._conn.execute(
+                    "SELECT broken_by_emergency FROM interop_chains WHERE chain_id = ?", (chain_id,)
+                ).fetchone()
+                if not paused and row is not None and bool(row["broken_by_emergency"]):
+                    raise InteropError("EMERGENCY_STOPPED", "该协同链已因急停断开，不能恢复。")
                 cur = self._conn.execute(
-                    "UPDATE interop_chains SET paused = ?, updated_at = ? WHERE chain_id = ?",
+                    "UPDATE interop_chains SET paused = ?, updated_at = ? WHERE chain_id = ? AND broken_by_emergency = 0",
                     (1 if paused else 0, now, chain_id),
                 )
                 count = cur.rowcount or 0
                 desc = f"链 {chain_id} {'已暂停' if paused else '已恢复'}"
             else:
+                self._conn.execute("UPDATE interop_config SET global_paused = ? WHERE id = 1", (1 if paused else 0,))
                 cur = self._conn.execute(
-                    "UPDATE interop_chains SET paused = ?, updated_at = ?",
+                    "UPDATE interop_chains SET paused = ?, updated_at = ? WHERE broken_by_emergency = 0",
                     (1 if paused else 0, now),
                 )
                 count = cur.rowcount or 0
@@ -804,6 +1022,7 @@ class AgentInteropBus:
                 approval_record="user_source",
                 ts=now,
             )
+            self._prune_messages_locked()
         self._emit_audit("interop_user_interject", "success", f"msg={msg_id} chain={cid} to={target_fp}", client_id="local_user")
         return {"ok": True, "message_id": msg_id, "chain_id": cid, "interop": self.admin_snapshot()}
 
@@ -871,6 +1090,7 @@ class AgentInteropBus:
         auth_scope_summary: str = "local_default",
         ingress_scope: str = "local",
         include_inbox: bool = True,
+        include_offline: bool = False,
     ) -> dict[str, Any]:
         self._verify_claimed_identity(caller_fp, claimed_client_id, action="agent_list")
         cfg = self.get_config()
@@ -900,12 +1120,15 @@ class AgentInteropBus:
             ).fetchall()
             relations: dict[str, dict[str, Any]] = {}
             for r in rel_rows:
+                eff_level = self.effective_matrix_level(r["level"])
+                if eff_level == LEVEL_OFF:
+                    continue
                 if r["commander_fp"] == caller_fp:
                     entry = relations.setdefault(r["target_fp"], {"can_send": LEVEL_OFF, "can_receive_from": LEVEL_OFF})
-                    entry["can_send"] = r["level"]
+                    entry["can_send"] = eff_level
                 else:
                     entry = relations.setdefault(r["commander_fp"], {"can_send": LEVEL_OFF, "can_receive_from": LEVEL_OFF})
-                    entry["can_receive_from"] = r["level"]
+                    entry["can_receive_from"] = eff_level
 
             peers: list[dict[str, Any]] = []
             for peer_fp, rel in sorted(relations.items()):
@@ -914,7 +1137,13 @@ class AgentInteropBus:
                 ).fetchone()
                 if node is None:
                     continue
-                peers.append({**self._serialize_node(node), **rel})
+                is_offline = (node["status"] == "offline") or (now - float(node["last_seen"] or 0.0) > self._stale_node_s)
+                if is_offline and not include_offline:
+                    continue
+                serialized = self._serialize_node(node)
+                if is_offline:
+                    serialized["effective_status"] = "offline"
+                peers.append({**serialized, **rel})
 
             inbox: list[dict[str, Any]] = []
             replies: list[dict[str, Any]] = []
@@ -970,11 +1199,30 @@ class AgentInteropBus:
         inbox_rows = self._conn.execute(
             """
             SELECT * FROM interop_messages
-            WHERE to_fp = ? AND delivery_status IN (?, ?)
+            WHERE sender_kind != 'user' AND to_fp = ? AND delivery_status IN (?, ?)
             ORDER BY created_at ASC LIMIT 50
             """,
             (caller_fp, STATUS_DELIVERED, STATUS_IN_PROGRESS),
         ).fetchall()
+        user_rows = self._conn.execute(
+            """
+            SELECT m.* FROM interop_messages m
+            WHERE m.sender_kind = 'user'
+              AND (m.to_fp = ? OR m.to_fp = '*')
+              AND m.delivery_status = ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM interop_user_acks a
+                  WHERE a.message_id = m.id AND a.node_fp = ?
+              )
+            ORDER BY m.created_at ASC LIMIT 50
+            """,
+            (caller_fp, STATUS_DELIVERED, caller_fp),
+        ).fetchall()
+        for ur in user_rows:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO interop_user_acks (message_id, node_fp, acked_at) VALUES (?, ?, ?)",
+                (ur["id"], caller_fp, now),
+            )
         reply_rows = self._conn.execute(
             """
             SELECT * FROM interop_messages
@@ -983,10 +1231,22 @@ class AgentInteropBus:
             """,
             (caller_fp, STATUS_REPLIED),
         ).fetchall()
+        combined_inbox = [self._serialize_message(r, include_origin_notice=True) for r in inbox_rows]
+        combined_inbox.extend(self._serialize_message(r, include_origin_notice=False) for r in user_rows)
+        combined_inbox.sort(key=lambda item: float(item.get("created_at") or 0.0))
         return (
-            [self._serialize_message(r, include_origin_notice=True) for r in inbox_rows],
+            combined_inbox,
             [self._serialize_message(r, include_origin_notice=True) for r in reply_rows],
         )
+
+    def ack_user_interjection(self, caller_fp: str, message_id: str) -> dict[str, Any]:
+        now = time.time()
+        with self._tx():
+            self._conn.execute(
+                "INSERT OR IGNORE INTO interop_user_acks (message_id, node_fp, acked_at) VALUES (?, ?, ?)",
+                (message_id, caller_fp, now),
+            )
+        return {"ok": True, "message_id": message_id, "acked_by": caller_fp}
 
     def send_message(
         self,
@@ -1010,7 +1270,7 @@ class AgentInteropBus:
         if kind not in {"message", "delegate"}:
             raise InteropError("INVALID_KIND", f"不支持的消息类型：{kind}")
         if kind == "delegate" and not self._allow_delegate_tier:
-            raise InteropError("DELEGATE_TIER_DISABLED", "v4.2.0 暂未开放「可委派操作」档，仅允许「消息直达」。")
+            raise InteropError("DELEGATE_TIER_DISABLED", "v4.2.1 暂未开放「可委派操作」档，仅允许「消息直达」。")
         body = (text or "").strip()
         if not body:
             raise InteropError("EMPTY_MESSAGE", "消息正文不能为空。")
@@ -1068,7 +1328,7 @@ class AgentInteropBus:
 
             # Matrix authorization check (strictly directional commander -> target)
             m_row = self._matrix_row_locked(caller_fp, target_fp)
-            level = m_row["level"] if m_row is not None else LEVEL_OFF
+            level = self.effective_matrix_level(m_row["level"] if m_row is not None else LEVEL_OFF)
             approved_at = m_row["approved_at"] if m_row is not None else None
             if level == LEVEL_OFF:
                 self._timeline_locked(
@@ -1164,6 +1424,10 @@ class AgentInteropBus:
                     details={"message_id": msg_id, "rules": secret_hits},
                 )
 
+            # Global pause gate
+            if cfg["global_paused"]:
+                raise InteropError("CHAIN_PAUSED", "协同链已全局暂停，请先恢复。")
+
             # Resolve chain, cycle detection, depth, and rate limits
             if parent_message_id:
                 parent = self._conn.execute(
@@ -1236,9 +1500,9 @@ class AgentInteropBus:
                     details={"depth": depth, "limit": cfg["max_delegation_depth"]},
                 )
 
-            # Per-chain message limit
+            # Per-chain message limit (exclude blocked records and user interjections)
             chain_count_row = self._conn.execute(
-                "SELECT COUNT(*) AS cnt FROM interop_messages WHERE chain_id = ? AND kind != 'blocked_secret'",
+                "SELECT COUNT(*) AS cnt FROM interop_messages WHERE chain_id = ? AND kind != 'blocked_secret' AND sender_kind != 'user'",
                 (chain_id,),
             ).fetchone()
             chain_count = int(chain_count_row["cnt"]) if chain_count_row else 0
@@ -1264,11 +1528,12 @@ class AgentInteropBus:
                     details={"chain_count": chain_count, "limit": cfg["max_chain_messages"]},
                 )
 
-            # Hourly delegation/send limit per commander fingerprint
+            # Hourly delegation/send limit per commander fingerprint (exclude blocked rows)
             hourly_row = self._conn.execute(
                 """
                 SELECT COUNT(*) AS cnt FROM interop_messages
                 WHERE from_fp = ? AND created_at >= ? AND kind IN ('message', 'delegate')
+                  AND delivery_status != 'blocked'
                 """,
                 (caller_fp, now - 3600.0),
             ).fetchone()
@@ -1363,14 +1628,7 @@ class AgentInteropBus:
                 ts=now,
             )
             # Prune old messages if beyond retention cap
-            self._conn.execute(
-                """
-                DELETE FROM interop_messages WHERE id NOT IN (
-                    SELECT id FROM interop_messages ORDER BY created_at DESC LIMIT ?
-                )
-                """,
-                (MAX_STORED_INTEROP_MESSAGES,),
-            )
+            self._prune_messages_locked()
 
         self._emit_audit(
             "interop_agent_send",
@@ -1423,7 +1681,7 @@ class AgentInteropBus:
         if kind not in {"message", "delegate"}:
             raise InteropError("INVALID_KIND", f"不支持的消息类型：{kind}")
         if kind == "delegate" and not self._allow_delegate_tier:
-            raise InteropError("DELEGATE_TIER_DISABLED", "v4.2.0 暂未开放「可委派操作」档，仅允许「消息直达」。")
+            raise InteropError("DELEGATE_TIER_DISABLED", "v4.2.1 暂未开放「可委派操作」档，仅允许「消息直达」。")
         body = (text or "").strip()
         if not body:
             raise InteropError("EMPTY_MESSAGE", "广播正文不能为空。")
@@ -1445,16 +1703,55 @@ class AgentInteropBus:
         if self._emergency_stopped:
             raise InteropError("EMERGENCY_STOPPED", "急停已激活，蜂群广播已断开。")
 
+        if cfg["global_paused"]:
+            raise InteropError("CHAIN_PAUSED", "协同链已全局暂停，请先恢复。")
+
         clean_attachments = [str(a)[:512] for a in (attachments or []) if str(a).strip()][:10]
         scan_parts = [body] + clean_attachments
         if expected_artifact:
             scan_parts.append(str(expected_artifact))
         secret_hits = scan_secret_morphology("\n".join(scan_parts))
         if secret_hits:
+            blk_id = "msg_" + secrets.token_hex(6)
+            blk_ts = time.time()
+            redacted = f"[已拦截：广播检测到敏感凭据形态 ({', '.join(secret_hits)})，原文未保存、未送达]"
+            with self._tx():
+                self._conn.execute(
+                    """
+                    INSERT INTO interop_messages (
+                        id, chain_id, parent_message_id, depth, chain_path_json,
+                        from_fp, from_label, sender_kind, to_fp, to_label, kind, text,
+                        attachments_json, task_spec_json, delivery_status, delivery_mode,
+                        chain_broken, approval_level_used, approval_recorded_at, status_note,
+                        created_at, completed_at
+                    ) VALUES (?, ?, NULL, 1, ?, ?, ?, 'agent', '*', '全体节点', 'blocked_secret', ?,
+                              '[]', '{}', ?, 'direct', 0, 'off', NULL, ?, ?, ?)
+                    """,
+                    (
+                        blk_id, "blk_" + secrets.token_hex(4), json.dumps([caller_fp, "*"]),
+                        caller_fp, sender_node["display_name"], redacted, STATUS_BLOCKED,
+                        "广播密钥形态扫描拦截", blk_ts, blk_ts,
+                    ),
+                )
+                self._timeline_locked(
+                    "blocked_secret",
+                    f"广播密钥拦截：{sender_node['display_name']} 命中 {', '.join(secret_hits)}",
+                    message_id=blk_id,
+                    from_fp=caller_fp,
+                    to_fp="*",
+                    approval_record=f"blocked_secret:{','.join(secret_hits)}",
+                    ts=blk_ts,
+                )
+                self._prune_messages_locked()
+            self._emit_audit(
+                "interop_swarm_broadcast", "denied",
+                f"reason=SECRET_PATTERN_BLOCKED rules={','.join(secret_hits)} from_fp={caller_fp}",
+                client_id=caller_fp,
+            )
             raise InteropError(
                 "SECRET_PATTERN_BLOCKED",
                 f"广播包含疑似敏感凭据形态（{', '.join(secret_hits)}），已拦截。",
-                details={"rules": secret_hits},
+                details={"message_id": blk_id, "rules": secret_hits},
             )
 
         now = time.time()
@@ -1498,10 +1795,12 @@ class AgentInteropBus:
                 """
                 SELECT COUNT(*) AS cnt FROM interop_messages
                 WHERE from_fp = ? AND created_at >= ? AND kind IN ('message', 'delegate')
+                  AND delivery_status != 'blocked'
                 """,
                 (caller_fp, now - 3600.0),
             ).fetchone()
             hourly_used = int(hourly_row["cnt"]) if hourly_row else 0
+            chain_used = 0
 
             for tgt_fp in ordered_targets:
                 msg_id = "msg_" + secrets.token_hex(6)
@@ -1510,7 +1809,7 @@ class AgentInteropBus:
                 ).fetchone()
                 t_label = t_node["display_name"] if t_node is not None else tgt_fp[-8:]
                 m_row = self._matrix_row_locked(caller_fp, tgt_fp)
-                level = m_row["level"] if m_row is not None else LEVEL_OFF
+                level = self.effective_matrix_level(m_row["level"] if m_row is not None else LEVEL_OFF)
                 approved_at = m_row["approved_at"] if m_row is not None else None
 
                 reject_reason = None
@@ -1520,6 +1819,9 @@ class AgentInteropBus:
                 elif kind == "delegate" and level != LEVEL_DELEGATE:
                     reject_reason = "DELEGATION_NOT_APPROVED"
                     reject_note = "单支被拒：当前仅开启消息直达档"
+                elif chain_used >= cfg["max_chain_messages"]:
+                    reject_reason = "CHAIN_MESSAGE_LIMIT_EXCEEDED"
+                    reject_note = f"单支被拒：已达单链上限（{cfg['max_chain_messages']}）"
                 elif hourly_used >= cfg["max_delegations_per_hour"]:
                     reject_reason = "HOURLY_DELEGATION_LIMIT_EXCEEDED"
                     reject_note = f"单支被拒：已达每小时上限（{cfg['max_delegations_per_hour']}）"
@@ -1543,7 +1845,9 @@ class AgentInteropBus:
                         ),
                     )
                     self._timeline_locked(
-                        "blocked_matrix" if reject_reason != "HOURLY_DELEGATION_LIMIT_EXCEEDED" else "blocked_hourly_limit",
+                        "blocked_chain_limit" if reject_reason == "CHAIN_MESSAGE_LIMIT_EXCEEDED"
+                        else "blocked_hourly_limit" if reject_reason == "HOURLY_DELEGATION_LIMIT_EXCEEDED"
+                        else "blocked_matrix",
                         f"蜂群分支拦截：{sender_node['display_name']} → {t_label} ({reject_note})",
                         chain_id=chain_id,
                         message_id=msg_id,
@@ -1564,6 +1868,7 @@ class AgentInteropBus:
                     continue
 
                 hourly_used += 1
+                chain_used += 1
                 target_busy = t_node is not None and t_node["status"] == "busy"
                 supports_wake = t_node is not None and bool(t_node["supports_push_wake"])
                 if target_busy or not supports_wake:
@@ -1637,6 +1942,7 @@ class AgentInteropBus:
                 approval_record=f"swarm:{accepted_count}/{len(branches)}",
                 ts=now,
             )
+            self._prune_messages_locked()
 
         self._emit_audit(
             "interop_swarm_broadcast",
@@ -1657,7 +1963,23 @@ class AgentInteropBus:
             "origin_notice": ORIGIN_NOTICE_AGENT,
         }
 
-    def mark_in_progress(self, caller_fp: str, message_id: str) -> dict[str, Any]:
+    def mark_in_progress(
+        self,
+        caller_fp: str,
+        message_id: str,
+        *,
+        claimed_client_id: str | None = None,
+        ingress_scope: str = "local",
+    ) -> dict[str, Any]:
+        self._verify_claimed_identity(caller_fp, claimed_client_id, action="agent_reply")
+        cfg = self.get_config()
+        if ingress_scope == "remote" and not cfg["allow_remote_interop"]:
+            self._emit_audit(
+                "interop_agent_reply", "denied",
+                f"reason=REMOTE_INTEROP_DISABLED from_fp={caller_fp} msg={message_id}",
+                client_id=caller_fp,
+            )
+            raise InteropError("REMOTE_INTEROP_DISABLED", "互通工具默认仅限本机，远程参与需在控制台单独开启。")
         now = time.time()
         with self._tx():
             row = self._conn.execute("SELECT * FROM interop_messages WHERE id = ?", (message_id,)).fetchone()
@@ -1667,6 +1989,11 @@ class AgentInteropBus:
                 raise InteropError("IDENTITY_SPOOF_REJECTED", "只能将发给自己的消息标记为执行中。")
             if self._emergency_stopped or bool(row["chain_broken"]):
                 raise InteropError("EMERGENCY_STOPPED", "急停已断链，无法继续执行。")
+            if row["delivery_status"] not in {STATUS_DELIVERED, STATUS_IN_PROGRESS}:
+                raise InteropError(
+                    "MESSAGE_TERMINAL",
+                    f"消息当前状态为 {row['delivery_status']}，无法转为执行中。",
+                )
             self._conn.execute(
                 "UPDATE interop_messages SET delivery_status = ?, status_note = ? WHERE id = ?",
                 (STATUS_IN_PROGRESS, "目标节点执行中。", message_id),
@@ -1690,8 +2017,19 @@ class AgentInteropBus:
         *,
         result_full: str | None = None,
         claimed_client_id: str | None = None,
+        ingress_scope: str = "local",
     ) -> dict[str, Any]:
         self._verify_claimed_identity(caller_fp, claimed_client_id, action="agent_reply")
+        cfg = self.get_config()
+        if ingress_scope == "remote" and not cfg["allow_remote_interop"]:
+            self._emit_audit(
+                "interop_agent_reply", "denied",
+                f"reason=REMOTE_INTEROP_DISABLED from_fp={caller_fp} msg={message_id}",
+                client_id=caller_fp,
+            )
+            raise InteropError("REMOTE_INTEROP_DISABLED", "互通工具默认仅限本机，远程参与需在控制台单独开启。")
+        if self._emergency_stopped:
+            raise InteropError("EMERGENCY_STOPPED", "急停已激活，消息链已断开，拒绝回传。")
         summary = (result_summary or "").strip()
         full = (result_full if result_full is not None else summary).strip()
         if not summary:
@@ -1713,6 +2051,21 @@ class AgentInteropBus:
             row = self._conn.execute("SELECT * FROM interop_messages WHERE id = ?", (message_id,)).fetchone()
             if row is None:
                 raise InteropError("MESSAGE_NOT_FOUND", f"未找到原消息 {message_id}。")
+            if bool(row["chain_broken"]):
+                raise InteropError("EMERGENCY_STOPPED", "该消息链已被急停断开，无法回传。")
+            if row["sender_kind"] == "user" and row["to_fp"] == "*":
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO interop_user_acks (message_id, node_fp, acked_at) VALUES (?, ?, ?)",
+                    (message_id, caller_fp, now),
+                )
+                return {
+                    "ok": True,
+                    "message_id": message_id,
+                    "chain_id": row["chain_id"],
+                    "delivery_status": STATUS_REPLIED,
+                    "result_summary": summary[:512],
+                    "acked_by": caller_fp,
+                }
             if row["to_fp"] != caller_fp:
                 self._timeline_locked(
                     "rejected_spoof",
@@ -1730,9 +2083,12 @@ class AgentInteropBus:
                     client_id=caller_fp,
                 )
                 raise InteropError("IDENTITY_SPOOF_REJECTED", "无权回传发给其他节点的消息。")
-            if row["delivery_status"] in {STATUS_VOIDED_EMERGENCY, STATUS_CANCELED, STATUS_TIMED_OUT}:
+            if row["delivery_status"] in {
+                STATUS_VOIDED_EMERGENCY, STATUS_CANCELED, STATUS_TIMED_OUT,
+                STATUS_BLOCKED, STATUS_REPLIED,
+            }:
                 raise InteropError("MESSAGE_TERMINAL", f"消息当前状态为 {row['delivery_status']}，无法回传。")
-            note = "已回结果（急停断链标记保留）。" if bool(row["chain_broken"]) else "已回结果。"
+            note = "已回结果。"
             self._conn.execute(
                 """
                 UPDATE interop_messages
@@ -1821,6 +2177,7 @@ class AgentInteropBus:
                     "default_timeout_s": DEFAULT_TIMEOUT_SECONDS,
                     "allow_remote_interop": False,
                     "swarm_enabled": False,
+                    "global_paused": False,
                 }
             self._ensure_conn_locked()
             return self._get_config_locked()
@@ -1856,7 +2213,7 @@ class AgentInteropBus:
                 "SELECT * FROM interop_chains ORDER BY updated_at DESC LIMIT 50"
             ).fetchall()
             msg_rows = self._conn.execute(
-                "SELECT * FROM interop_messages ORDER BY created_at ASC LIMIT 200"
+                "SELECT * FROM (SELECT * FROM interop_messages ORDER BY created_at DESC LIMIT 200) ORDER BY created_at ASC"
             ).fetchall()
             tl_rows = self._conn.execute(
                 "SELECT * FROM interop_timeline ORDER BY seq DESC LIMIT 120"
@@ -1886,6 +2243,8 @@ class AgentInteropBus:
             has_in_progress = any(m["delivery_status"] == STATUS_IN_PROGRESS and m["to_fp"] == fp for m in involving)
             if self._emergency_stopped or n["status"] == "error":
                 eff_status = "error"
+            elif n["status"] == "offline" or (now - float(n["last_seen"] or 0.0) > self._stale_node_s):
+                eff_status = "offline"
             elif n["status"] == "waiting_approval":
                 eff_status = "waiting_approval"
             elif n["status"] == "busy" or has_in_progress:
@@ -1922,7 +2281,7 @@ class AgentInteropBus:
             {
                 "commander_fp": r["commander_fp"],
                 "target_fp": r["target_fp"],
-                "level": r["level"],
+                "level": self.effective_matrix_level(r["level"]),
                 "risk_acknowledged": bool(r["risk_acknowledged"]),
                 "approved_at": r["approved_at"],
                 "approved_by": r["approved_by"],

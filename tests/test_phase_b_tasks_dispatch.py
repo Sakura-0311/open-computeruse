@@ -81,6 +81,13 @@ def stage_phase_b(folder: Path, listener: socket.socket, *, hub_local_token: str
     state = LocalState(folder)
     state.initialize()
     controls = Controls(state, coordination_db_path=folder / "coordination.db")
+    from hashlib import sha256
+    from open_computeruse.interop import fingerprint_from_credential_material
+    shared_fp = fingerprint_from_credential_material(
+        "bearer:" + sha256(f"Bearer {state.token()}".encode("latin-1")).hexdigest()
+    )
+    controls.interop.set_swarm_enabled(True)
+    controls.interop.set_matrix_entry(shared_fp, "fp_fixture_peer", "message", risk_acknowledged=True)
     use_fixture_observer(controls)
     port = listener.getsockname()[1]
     with listener.dup() as candidate_socket:

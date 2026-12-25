@@ -1300,7 +1300,7 @@
   "collab.status_active": "{0} paire(s) active(s)",
   "collab.status_emergency": "Interrompu (arrêt)",
   "collab.matrix_title": "Matrice d'approbation (ligne = émetteur · colonne = cible)",
-  "collab.matrix_hint": "Tout est désactivé par défaut, à activer paire par paire sans transfert de droits. La v4.2.0 ouvre uniquement Désactivé et Message direct ; la délégation n'est pas encore disponible.",
+  "collab.matrix_hint": "Tout est désactivé par défaut, à activer paire par paire sans transfert de droits. La v4.2.1 ouvre uniquement Désactivé et Message direct ; la délégation n'est pas encore disponible.",
   "collab.matrix_axis": "Émetteur ↓  /  Cible →",
   "collab.matrix_empty": "Aucun nœud connecté. Les agents autorisés apparaîtront ici par empreinte d'identifiant.",
   "collab.level_off": "Désactivé",
@@ -1335,7 +1335,7 @@
   "collab.timeline_hint": "Trace les messages, branches, approbations, blocages et arrêts d'urgence (stockage local uniquement).",
   "collab.timeline_empty": "Aucun événement pour le moment.",
   "collab.swarm_title": "Mode Essaim (sous-fonction)",
-  "collab.swarm_hint": "L'essaim est une sous-fonction désactivée par défaut ; ses membres proviennent en lecture seule de la matrice.",
+  "collab.swarm_hint": "L'essaim est une sous-fonction de la collaboration, désactivée par défaut sans liste séparée. Désactiver la collaboration ou l'essaim coupe toute interopérabilité multi-agents (y compris les anciens outils hub).",
   "collab.swarm_toggle": "Activer l'essaim",
   "collab.swarm_readonly_title": "Membres en lecture seule (matrice)",
   "collab.swarm_go_matrix": "Modifier la matrice",
@@ -1392,5 +1392,7 @@
   "port.dialog_owner": "Processus : {0}\nChemin : {1}",
   "port.dialog_no_owner": "Aucun PID local détecté (blocage pare-feu ou service système possible).",
   "port.state_timeout": "Sonde expirée",
-  "collab.level_delegate_unavailable": "Déléguer (indisponible en v4.2.0)"
+  "collab.level_delegate_unavailable": "Déléguer (indisponible en v4.2.1)",
+  "collab.shared_bearer_hint": "Le mode sécurisé avec jeton partagé ne prend en charge qu'un seul client. Pour la collaboration multi-agents, utilisez des identifiants distincts ou OAuth.",
+  "collab.sidebar_st_offline": "Hors ligne"
 }

@@ -430,6 +430,9 @@ class Controls:
         """Stop accepting execution immediately; no storage/network work here."""
         self.stopped.set()
         self.cancelled.global_event.set()
+        interop = getattr(self, "interop", None)
+        if interop is not None:
+            interop.latch_emergency_stop()
         if self.full_access_tokens is not None:
             self.full_access_tokens.latch_emergency_close()
         with self._control_changed:

@@ -1300,7 +1300,7 @@
   "collab.status_active": "{0}개 쌍 활성",
   "collab.status_emergency": "비상정지 단절",
   "collab.matrix_title": "노드 지휘 승인 매트릭스 (행 = 지휘 · 열 = 대상)",
-  "collab.matrix_hint": "기본값은 모두 꺼짐이며 쌍별로 켜야 합니다(권한은 전달되지 않음). v4.2.0에서는 끄기/메시지 직통만 열리며 작업 위임 단계는 아직 열리지 않았습니다.",
+  "collab.matrix_hint": "기본값은 모두 꺼짐이며 쌍별로 켜야 합니다(권한은 전달되지 않음). v4.2.1에서는 끄기/메시지 직통만 열리며 작업 위임 단계는 아직 열리지 않았습니다.",
   "collab.matrix_axis": "지휘 ↓  /  대상 →",
   "collab.matrix_empty": "연결된 노드가 없습니다. 인증된 Agent가 연결되면 자격 증명 지문별로 표시됩니다.",
   "collab.level_off": "끔",
@@ -1335,7 +1335,7 @@
   "collab.timeline_hint": "메시지, 위임 분기, 승인 기록, 차단 사유, 비상정지 이벤트를 로컬에만 저장합니다.",
   "collab.timeline_empty": "타임라인 이벤트가 없습니다.",
   "collab.swarm_title": "스웜 모드 (협업 하위 기능)",
-  "collab.swarm_hint": "스웜은 협업 모드의 하위 기능으로 기본 꺼짐이며, 별도 명단 없이 승인 매트릭스를 읽기 전용으로 참조합니다.",
+  "collab.swarm_hint": "스웜은 협업 모드의 하위 기능이며 기본값은 꺼짐이고 별도 명단을 두지 않습니다. 협업 또는 스웜을 끄면 기존 허브 도구를 포함한 모든 다중 에이전트 연동이 함께 꺼집니다.",
   "collab.swarm_toggle": "스웜 하위 기능 켜기",
   "collab.swarm_readonly_title": "읽기 전용 멤버 및 권한 (승인 매트릭스 기준)",
   "collab.swarm_go_matrix": "매트릭스에서 수정",
@@ -1392,5 +1392,7 @@
   "port.dialog_owner": "프로세스: {0}\n경로: {1}",
   "port.dialog_no_owner": "로컬 소유 PID를 확인하지 못했습니다(방화벽 차단 또는 시스템 서비스 가능).",
   "port.state_timeout": "탐색 시간 초과",
-  "collab.level_delegate_unavailable": "작업 위임(v4.2.0 미지원)"
+  "collab.level_delegate_unavailable": "작업 위임(v4.2.1 미지원)",
+  "collab.shared_bearer_hint": "공유 베어러 토큰을 사용하는 안전 모드는 단일 클라이언트만 지원합니다. 다중 에이전트 협업에는 개별 자격 증명 또는 OAuth를 사용하세요.",
+  "collab.sidebar_st_offline": "오프라인"
 }

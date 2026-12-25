@@ -83,6 +83,80 @@ class SidebarFixture {
             int sigCnt = (int)sidebarType.GetProperty("ActiveSignalCount", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(sb, null);
             Check(nodeCnt == 0 && sigCnt == 0, "Empty snapshot showed phantom nodes/signals");
 
+            // I-6: Swarm queued+limited branch renders AMBER (not green), ReducedMotion blinks branch dots
+            var swarmSnap = new System.Collections.Generic.Dictionary<string, object> {
+                { "nodes", new object[] {
+                    new System.Collections.Generic.Dictionary<string, object> { { "fingerprint", "fp_a" }, { "display_name", "A" }, { "status", "idle" }, { "effective_status", "idle" }, { "unread_count", 0 } },
+                    new System.Collections.Generic.Dictionary<string, object> { { "fingerprint", "fp_b" }, { "display_name", "B" }, { "status", "busy" }, { "effective_status", "busy" }, { "unread_count", 1 } },
+                    new System.Collections.Generic.Dictionary<string, object> { { "fingerprint", "fp_c" }, { "display_name", "C" }, { "status", "idle" }, { "effective_status", "idle" }, { "unread_count", 0 } },
+                }},
+                { "visual_signals", new object[] {
+                    new System.Collections.Generic.Dictionary<string, object> {
+                        { "type", "swarm_beacon" }, { "id", "swb_1" }, { "from_fp", "fp_a" }, { "ts", 1.0 },
+                        { "branches", new object[] {
+                            new System.Collections.Generic.Dictionary<string, object> { { "to_fp", "fp_b" }, { "delivery_status", "queued" }, { "limited", true }, { "rejected", false } },
+                            new System.Collections.Generic.Dictionary<string, object> { { "to_fp", "fp_c" }, { "delivery_status", "blocked" }, { "limited", false }, { "rejected", true } },
+                        }}
+                    }
+                }}
+            };
+            applySnap.Invoke(sb, new object[] { swarmSnap });
+            var canvas = (System.Windows.Controls.Canvas)sidebarType.GetField("railVizCanvas", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(sb);
+            int greenBranch = 0, amberBranch = 0;
+            foreach (UIElement el in canvas.Children) {
+                var ln = el as System.Windows.Shapes.Line;
+                if (ln != null && ln.Stroke is System.Windows.Media.SolidColorBrush) {
+                    var col = ((System.Windows.Media.SolidColorBrush)ln.Stroke).Color;
+                    if (col.G > 180 && col.R < 100 && col.B < 160) greenBranch++;
+                    if (col.R > 220 && col.G > 140 && col.B < 100) amberBranch++;
+                }
+            }
+            Check(amberBranch >= 1 && greenBranch == 0, "Queued swarm branch must draw amber, not green (amber=" + amberBranch + ", green=" + greenBranch + ")");
+            var blinkTick = sidebarType.GetMethod("OnReducedBlinkTick", BindingFlags.Instance | BindingFlags.NonPublic);
+            blinkTick.Invoke(sb, new object[] { sb, EventArgs.Empty });
+            var dots = (System.Collections.Generic.Dictionary<string, System.Windows.Shapes.Ellipse>)sidebarType.GetField("nodeStatusDots", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(sb);
+            bool blinked = dots["fp_b"].Opacity < 0.99 || dots["fp_c"].Opacity < 0.99;
+            if (!blinked) {
+                blinkTick.Invoke(sb, new object[] { sb, EventArgs.Empty });
+                blinked = dots["fp_b"].Opacity < 0.99 || dots["fp_c"].Opacity < 0.99;
+            }
+            Check(blinked, "ReducedMotion must blink swarm branch status dots");
+
+            // M-1: animTimer stops after delivered_flash expires and stale signal IDs are pruned
+            forceReduced.SetValue(sb, false, null);
+            var firstSeen = (System.Collections.Generic.Dictionary<string, double>)sidebarType.GetField("signalFirstSeenSec", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(sb);
+            var doneSnap = new System.Collections.Generic.Dictionary<string, object> {
+                { "nodes", swarmSnap["nodes"] },
+                { "visual_signals", new object[] {
+                    new System.Collections.Generic.Dictionary<string, object> { { "type", "p2p" }, { "id", "msg_fin" }, { "from_fp", "fp_a" }, { "to_fp", "fp_b" }, { "viz_state", "delivered_flash" }, { "ts", 2.0 } }
+                }}
+            };
+            applySnap.Invoke(sb, new object[] { doneSnap });
+            Check(firstSeen.Count == 1 && firstSeen.ContainsKey("msg_fin"), "Expected stale signal IDs pruned, got " + firstSeen.Count);
+            firstSeen["msg_fin"] = firstSeen["msg_fin"] - 3.0;
+            sidebarType.GetMethod("OnAnimationTick", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(sb, new object[] { sb, EventArgs.Empty });
+            var animTimer = (System.Windows.Threading.DispatcherTimer)sidebarType.GetField("animTimer", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(sb);
+            Check(!animTimer.IsEnabled, "animTimer must stop after finite delivered_flash expires");
+
+            // M-2: WndProc handles WM_DPICHANGED (0x02E0)
+            var wp = sidebarType.GetMethod("WndProc", BindingFlags.Instance | BindingFlags.NonPublic);
+            object[] wpArgs = new object[] { IntPtr.Zero, 0x02E0, IntPtr.Zero, IntPtr.Zero, false };
+            wp.Invoke(sb, wpArgs);
+            Check((bool)wpArgs[4] == true, "Sidebar WndProc must handle WM_DPICHANGED (0x02E0)");
+
+            // M-3: Narrow high-DPI (1024x768@120) leaves clearance for multiline top subtitle (640x110)
+            var mpType = asm.GetType("OpenComputerUseDesktop.MonitorPlacement");
+            var computeSub = mpType.GetMethod("ComputeSubtitleRect", BindingFlags.Static | BindingFlags.NonPublic, null, new Type[] {
+                typeof(int), typeof(int), typeof(int), typeof(int), typeof(uint), typeof(double), typeof(double), typeof(bool)
+            }, null);
+            var nSb = compute.Invoke(null, new object[] { 0, 0, 1024, 728, 120u, rightEdge, false, 96.0, 422.0, 96.0 });
+            var nSub = computeSub.Invoke(null, new object[] { 0, 0, 1024, 728, 120u, 640.0, 110.0, false });
+            var rt2 = nSb.GetType();
+            int nsx = (int)rt2.GetField("X").GetValue(nSb), nsy = (int)rt2.GetField("Y").GetValue(nSb), nsw = (int)rt2.GetField("Width").GetValue(nSb), nsh = (int)rt2.GetField("Height").GetValue(nSb);
+            int nbx = (int)rt2.GetField("X").GetValue(nSub), nby = (int)rt2.GetField("Y").GetValue(nSub), nbw = (int)rt2.GetField("Width").GetValue(nSub), nbh = (int)rt2.GetField("Height").GetValue(nSub);
+            bool overlap = !(nsx + nsw <= nbx || nbx + nbw <= nsx || nsy + nsh <= nby || nby + nbh <= nsy);
+            Check(!overlap, "Expected zero overlap at 1024x768@120 with tall subtitle");
+
             var closeMethod = sidebarType.GetMethod("CloseSidebar", BindingFlags.Instance | BindingFlags.NonPublic);
             closeMethod.Invoke(sb, null);
             Console.WriteLine("PASS CollaborationSidebar geometry, mixed-DPI, no-activate, and reduced-motion");

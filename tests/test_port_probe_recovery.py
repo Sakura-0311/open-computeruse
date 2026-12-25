@@ -84,7 +84,38 @@ class PortProbeRecoveryFixture {
             int elNet = (int)rt.GetField("ElapsedMs", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(rNet);
             Check((kNet == "TimedOut" || kNet == "HalfDeadListener") && elNet < 1500, "Expected bounded settle <1500ms, got " + kNet + " ms=" + elNet);
 
-            Console.WriteLine("PASS PortProbeRecovery free=" + kFree + " occ=" + kOcc + "(pid=" + pidOcc + "," + elOcc + "ms) half=" + kHalf + "(pid=" + pidHalf + "," + elHalf + "ms) net=" + kNet + "(" + elNet + "ms) totalTimeout=TimedOut");
+            // 6. I-8: PortOccupied (true) -> HalfDeadListener (true) MUST fire Changed
+            int changedCount = 0;
+            var chEv = ctrlType.GetEvent("Changed", BindingFlags.Instance | BindingFlags.NonPublic);
+            chEv.GetAddMethod(true).Invoke(ctrl, new object[] { (EventHandler)((s, e) => changedCount++) });
+            var idleMode = Enum.Parse(asm.GetType("OpenComputerUseDesktop.FullAccessMode"), "Idle");
+            var occSample = Activator.CreateInstance(resType, true);
+            rt.GetField("Kind", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(occSample, Enum.Parse(kindType, "PortOccupied"));
+            rt.GetField("Listening", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(occSample, true);
+            lastField.SetValue(ctrl, occSample);
+            applyMethod.Invoke(ctrl, new object[] { null, idleMode, (bool?)true });
+            int afterOcc = changedCount;
+            var hdSample = Activator.CreateInstance(resType, true);
+            rt.GetField("Kind", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(hdSample, Enum.Parse(kindType, "HalfDeadListener"));
+            rt.GetField("Listening", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(hdSample, true);
+            lastField.SetValue(ctrl, hdSample);
+            applyMethod.Invoke(ctrl, new object[] { null, idleMode, (bool?)true });
+            Check(changedCount > afterOcc, "Expected Changed event on PortOccupied -> HalfDeadListener transition");
+
+            // 7. I-9: Faulted(port-half-dead) recovers to Idle when RetryPortProbe observes Free
+            ctrlType.GetMethod("PublishRejectedLaunchProbe", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(ctrl, new object[] { (bool?)true, 12345L });
+            var modeProp = ctrlType.GetProperty("Mode", BindingFlags.Instance | BindingFlags.NonPublic);
+            var reasonProp = ctrlType.GetProperty("Reason", BindingFlags.Instance | BindingFlags.NonPublic);
+            Check(modeProp.GetValue(ctrl, null).ToString() == "Faulted", "Expected Faulted after rejected launch probe");
+            var freeSample = Activator.CreateInstance(resType, true);
+            rt.GetField("Kind", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(freeSample, Enum.Parse(kindType, "Free"));
+            rt.GetField("Listening", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(freeSample, false);
+            lastField.SetValue(ctrl, freeSample);
+            applyMethod.Invoke(ctrl, new object[] { null, modeProp.GetValue(ctrl, null), (bool?)false });
+            Check(modeProp.GetValue(ctrl, null).ToString() == "Idle" && reasonProp.GetValue(ctrl, null).ToString() == "",
+                "Expected recovery to Idle with cleared reason, got " + modeProp.GetValue(ctrl, null) + "/" + reasonProp.GetValue(ctrl, null));
+
+            Console.WriteLine("PASS PortProbeRecovery free=" + kFree + " occ=" + kOcc + "(pid=" + pidOcc + "," + elOcc + "ms) half=" + kHalf + "(pid=" + pidHalf + "," + elHalf + "ms) net=" + kNet + "(" + elNet + "ms) totalTimeout=TimedOut i8=ok i9=ok");
             return 0;
         } catch (Exception ex) {
             Console.Error.WriteLine(ex);

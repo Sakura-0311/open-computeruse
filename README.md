@@ -34,7 +34,9 @@ Windows v4.1.1 polishes everyday stability, UI details, and multi-language compl
 
 Windows v4.2.0 introduces **Collaboration Mode** (default all off, pairwise approval, non-transitive authorization, direct-message tier only — delegation stays closed in this release): approval matrix, live **Agent Chat** viewer (observe, pause/resume chains, cancel queued items, view full text, and interject labeled as User), audit timeline, Swarm sub-feature (read-only projection of the matrix), a non-focus-stealing Left/Right **Edge Sidebar** with mixed-DPI docking, and 1+2 message visualization (5-state light-path pulses + Swarm beacon relay with reduced-motion fallback). It also fixes the Windows loopback port probe hang that could leave the console stuck on "Checking", adding instant OS listener-table checks, half-dead listener detection with owner PID, total-timeout fallback, and Retry / Start Directly / Inspect Process actions.
 
-**v4.2.0 is released.** Windows is the primary platform; macOS remains Beta. Physical desktop, mixed-DPI, human takeover, and real provider integration still have unverified scenarios; see the release notes for the exact acceptance scope.
+Windows v4.2.1 is a security and stability patch for Collaboration Mode and port diagnostics: it expands secret-pattern blocking to cover all Open Computer Use token formats, JSON/underscore keys, JWT, GitHub/AWS keys, zero-width/URL/Base64 variants, and hyphenated/spaced/far-keyword 6-digit codes; fixes the 200-message snapshot cutoff so the latest messages always appear; brings legacy coordination tools (`agent_register`, `hub_mail`, `hub_task`, `hub_dispatch`) under the unified Collaboration/Swarm approval gate (turning Collaboration off now disables all multi-Agent interop with no bypass track); enforces terminal-state and emergency-stop protections on replies, identity/remote checks on both claim fields and reply paths, consistent clamping of manually edited `delegate` DB entries, Swarm broadcast chain caps, read-once user interjections, accurate amber breathing for queued Swarm branches, reduced-motion blinking, animation-timer shutdown/pruning, `WM_DPICHANGED` handling, narrow high-DPI subtitle clearance, offline node status, and immediate port-probe UI refresh and `Faulted` recovery.
+
+**v4.2.1 is released.** Windows is the primary platform; macOS remains Beta. Physical desktop, mixed-DPI, human takeover, and real provider integration still have unverified scenarios; see the release notes for the exact acceptance scope.
 
 Windows v4.0.0 improved background console responsiveness, remote generation and emergency-stop safeguards, and bounded image processing. Pillow remains the default; the native PNG and large-frame experiments are default off. macOS remains Beta; synthetic tests are not real desktop or provider acceptance.
 
@@ -51,17 +53,17 @@ Each release ships 9 separate Windows x64 language packages, each containing a l
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| English | `en-US` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.0/Open-Computer-Use-v4.2.0-win64-en-US.zip) | [Guide](docs/locales/README.en-US.md) |
-| 简体中文 | `zh-CN` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.0/Open-Computer-Use-v4.2.0-win64-zh-CN.zip) | [Guide](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.0/Open-Computer-Use-v4.2.0-win64-zh-TW.zip) | [Guide](docs/locales/README.zh-TW.md) |
-| 日本語 | `ja-JP` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.0/Open-Computer-Use-v4.2.0-win64-ja-JP.zip) | [Guide](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.0/Open-Computer-Use-v4.2.0-win64-ko-KR.zip) | [Guide](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.0/Open-Computer-Use-v4.2.0-win64-fr-FR.zip) | [Guide](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.0/Open-Computer-Use-v4.2.0-win64-de-DE.zip) | [Guide](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.0/Open-Computer-Use-v4.2.0-win64-it-IT.zip) | [Guide](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.0/Open-Computer-Use-v4.2.0-win64-ru-RU.zip) | [Guide](docs/locales/README.ru-RU.md) |
-| Default (Simplified Chinese content, no locale suffix; for older updaters) | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.0/Open-Computer-Use-v4.2.0-win64.zip) | — |
-| macOS Beta | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.0/Open-Computer-Use-v4.2.0-macOS-Beta.zip) | — |
+| English | `en-US` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-en-US.zip) | [Guide](docs/locales/README.en-US.md) |
+| 简体中文 | `zh-CN` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-zh-CN.zip) | [Guide](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-zh-TW.zip) | [Guide](docs/locales/README.zh-TW.md) |
+| 日本語 | `ja-JP` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-ja-JP.zip) | [Guide](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-ko-KR.zip) | [Guide](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-fr-FR.zip) | [Guide](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-de-DE.zip) | [Guide](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-it-IT.zip) | [Guide](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-ru-RU.zip) | [Guide](docs/locales/README.ru-RU.md) |
+| Default (Simplified Chinese content, no locale suffix; for older updaters) | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64.zip) | — |
+| macOS Beta | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-macOS-Beta.zip) | — |
 
 **macOS Beta architecture:** the macOS ZIP is gated on a universal Swift launcher containing both Apple Silicon (arm64) and Intel (x86_64) Mach-O slices. It targets macOS 13.0+; if either SDK cross-build fails, release packaging stops rather than publishing a thin binary under the generic name. The Python backend is installed for the local architecture via uv. Architecture/build verification is not physical-Mac testing or a guarantee of feature parity on both architectures.
 
