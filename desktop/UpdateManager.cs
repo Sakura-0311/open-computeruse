@@ -19,6 +19,8 @@ namespace OpenComputerUseDesktop
     {
         public string CurrentVersion;
         public string LatestVersion;
+        public string TagName;
+        public string ReleaseSource;
         public bool UpdateAvailable;
         public string ReleaseUrl;
         public string ZipUrl;
@@ -372,6 +374,24 @@ namespace OpenComputerUseDesktop
             throw new UpdateCheckException(UpdateCheckErrorKind.Unknown, "Exhausted update check retries");
         }
 
+        private UpdateStatusSnapshot BuildNotModifiedSnapshot(UpdateStatusSnapshot cached, string apiUrl, long nowEpoch, string activeLocale)
+        {
+            if (cached == null || string.IsNullOrEmpty(cached.LatestVersion))
+                throw new InvalidDataException("Unexpected update cache response");
+            ValidateSnapshot(cached, TrustedRepo());
+            cached.LastCheckedAt = nowEpoch;
+            cached.NotModified = true;
+            cached.CurrentVersion = GetLocalVersion();
+            cached.UpdateAvailable = IsNewerVersion(cached.LatestVersion, cached.CurrentVersion);
+            if (string.IsNullOrEmpty(cached.TagName))
+                cached.TagName = "v" + cached.LatestVersion;
+            if (string.IsNullOrEmpty(cached.ReleaseSource))
+                cached.ReleaseSource = apiUrl;
+            if (string.IsNullOrEmpty(cached.Locale))
+                cached.Locale = activeLocale;
+            return cached;
+        }
+
         private UpdateStatusSnapshot CheckApiOnce(string apiUrl, UpdateStatusSnapshot cached, string activeLocale, long nowEpoch)
         {
             var req = (HttpWebRequest)WebRequest.Create(apiUrl);
@@ -382,8 +402,11 @@ namespace OpenComputerUseDesktop
             req.Timeout = CheckTimeoutMs;
             req.ReadWriteTimeout = CheckTimeoutMs;
             req.Proxy = ResolveWebProxy(new Uri(apiUrl));
+            bool sameSource = string.IsNullOrEmpty(cached.ReleaseSource) ||
+                string.Equals(cached.ReleaseSource, apiUrl, StringComparison.Ordinal);
             if (!string.IsNullOrEmpty(cached.ETag) &&
-                string.Equals(cached.Locale ?? "", activeLocale, StringComparison.OrdinalIgnoreCase))
+                string.Equals(cached.Locale ?? "", activeLocale, StringComparison.OrdinalIgnoreCase) &&
+                sameSource)
                 req.Headers[HttpRequestHeader.IfNoneMatch] = cached.ETag;
 
             try
@@ -391,11 +414,15 @@ namespace OpenComputerUseDesktop
                 using (var deadline = new Timer(_ => { try { req.Abort(); } catch { } }, null, CheckTimeoutMs, Timeout.Infinite))
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 {
+                    if (resp.StatusCode == HttpStatusCode.NotModified)
+                        return BuildNotModifiedSnapshot(cached, apiUrl, nowEpoch, activeLocale);
                     if (resp.StatusCode != HttpStatusCode.OK)
                         throw new InvalidDataException("Unexpected release metadata status: " + (int)resp.StatusCode);
                     string body = ReadBoundedText(resp, MetadataLimit, CheckTimeoutMs);
                     string newEtag = resp.Headers["ETag"];
-                    return ParseReleaseResponse(body, string.IsNullOrEmpty(newEtag) ? cached.ETag : newEtag, nowEpoch, activeLocale);
+                    var parsed = ParseReleaseResponse(body, string.IsNullOrEmpty(newEtag) ? cached.ETag : newEtag, nowEpoch, activeLocale);
+                    parsed.ReleaseSource = apiUrl;
+                    return parsed;
                 }
             }
             catch (WebException ex)
@@ -403,14 +430,7 @@ namespace OpenComputerUseDesktop
                 using (var httpResp = ex.Response as HttpWebResponse)
                 {
                     if (httpResp != null && httpResp.StatusCode == HttpStatusCode.NotModified)
-                    {
-                        cached.LastCheckedAt = nowEpoch;
-                        cached.NotModified = true;
-                        cached.CurrentVersion = GetLocalVersion();
-                        cached.UpdateAvailable = !string.IsNullOrEmpty(cached.LatestVersion) &&
-                            IsNewerVersion(cached.LatestVersion, cached.CurrentVersion);
-                        return cached;
-                    }
+                        return BuildNotModifiedSnapshot(cached, apiUrl, nowEpoch, activeLocale);
                     throw ClassifyWebException(ex);
                 }
             }
@@ -499,6 +519,8 @@ namespace OpenComputerUseDesktop
             {
                 CurrentVersion = localVer,
                 LatestVersion = latestVersion,
+                TagName = tag,
+                ReleaseSource = webLatestUrl,
                 UpdateAvailable = IsNewerVersion(latestVersion, localVer),
                 ReleaseUrl = releaseUrl,
                 ZipUrl = zipUrl,
@@ -689,6 +711,7 @@ namespace OpenComputerUseDesktop
             {
                 CurrentVersion = localVer,
                 LatestVersion = latestVersion,
+                TagName = tag,
                 UpdateAvailable = !string.IsNullOrEmpty(latestVersion) && IsNewerVersion(latestVersion, localVer),
                 ReleaseUrl = htmlUrl,
                 ZipUrl = zipUrl,
@@ -834,6 +857,8 @@ namespace OpenComputerUseDesktop
                 {
                     CurrentVersion = localVer,
                     LatestVersion = latest,
+                    TagName = dict.ContainsKey("tag_name") && dict["tag_name"] != null ? dict["tag_name"].ToString() : null,
+                    ReleaseSource = dict.ContainsKey("release_source") && dict["release_source"] != null ? dict["release_source"].ToString() : null,
                     UpdateAvailable = !string.IsNullOrEmpty(latest) && IsNewerVersion(latest, localVer),
                     ReleaseUrl = dict.ContainsKey("release_url") && dict["release_url"] != null ? dict["release_url"].ToString() : null,
                     ZipUrl = dict.ContainsKey("zip_url") && dict["zip_url"] != null ? dict["zip_url"].ToString() : null,
@@ -860,9 +885,11 @@ namespace OpenComputerUseDesktop
                 var payload = new Dictionary<string, object>
                 {
                     { "etag", snap.ETag ?? "" },
+                    { "release_source", snap.ReleaseSource ?? "" },
                     { "locale", snap.Locale ?? "" },
                     { "last_checked_at", snap.LastCheckedAt },
                     { "latest_version", snap.LatestVersion },
+                    { "tag_name", snap.TagName ?? (string.IsNullOrEmpty(snap.LatestVersion) ? "" : "v" + snap.LatestVersion) },
                     { "update_available", snap.UpdateAvailable },
                     { "release_url", snap.ReleaseUrl },
                     { "zip_url", snap.ZipUrl },
@@ -1175,6 +1202,8 @@ namespace OpenComputerUseDesktop
             {
                 CurrentVersion = s.CurrentVersion,
                 LatestVersion = s.LatestVersion,
+                TagName = s.TagName,
+                ReleaseSource = s.ReleaseSource,
                 UpdateAvailable = s.UpdateAvailable,
                 ReleaseUrl = s.ReleaseUrl,
                 ZipUrl = s.ZipUrl,

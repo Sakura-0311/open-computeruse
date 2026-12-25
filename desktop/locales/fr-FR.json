@@ -148,7 +148,7 @@
   "explain.update_recovery": "Restauration de la mise à jour incomplète. Fermez OCU et exécutez manuellement .state/update-recovery/Recover.ps1 -RecoverOnly dans le dossier d’installation.",
   "explain.safe_missing_env": "L'environnement d'exécution n'est pas encore installé. Cliquez sur Installer l'environnement et attendez la fin de la fenêtre d'installation (le premier lancement télécharge des composants et prend quelques minutes).",
   "explain.safe_missing_public": "L'environnement est prêt ; il manque encore un point d'entrée public. Activez le mode sans domaine ci-dessous ou configurez votre propre reverse proxy selon le README, puis démarrez.",
-  "explain.safe_missing_uv": "L'installation nécessite d'abord uv : exécutez winget install astral-sh.uv dans un terminal, rouvrez cette application, puis cliquez à nouveau.",
+  "explain.safe_missing_uv": "L’installation nécessite d’abord uv. Copiez la commande, exécutez-la dans un terminal, puis cliquez sur Revérifier sans redémarrer l’application.",
   "explain.safe_install_failed": "L'installation de l'environnement ne s'est pas terminée. Vérifiez l'erreur dans la fenêtre d'installation (souvent un problème de réseau), corrigez-la, puis cliquez à nouveau.",
   "explain.safe_port_busy": "Le port {0} est déjà utilisé. Fermez l'application concernée.",
   "explain.safe_already_running": "Un autre lanceur V2 est déjà actif. Arrêtez-le d'abord.",
@@ -1300,7 +1300,7 @@
   "collab.status_active": "{0} paire(s) active(s)",
   "collab.status_emergency": "Interrompu (arrêt)",
   "collab.matrix_title": "Matrice d'approbation (ligne = émetteur · colonne = cible)",
-  "collab.matrix_hint": "Tout est désactivé par défaut, à activer paire par paire sans transfert de droits. La v4.2.1 ouvre uniquement Désactivé et Message direct ; la délégation n'est pas encore disponible.",
+  "collab.matrix_hint": "Tout est désactivé par défaut, à activer paire par paire sans transfert de droits. La v4.2.2 ouvre uniquement Désactivé et Message direct ; la délégation n'est pas encore disponible.",
   "collab.matrix_axis": "Émetteur ↓  /  Cible →",
   "collab.matrix_empty": "Aucun nœud connecté. Les agents autorisés apparaîtront ici par empreinte d'identifiant.",
   "collab.level_off": "Désactivé",
@@ -1392,7 +1392,13 @@
   "port.dialog_owner": "Processus : {0}\nChemin : {1}",
   "port.dialog_no_owner": "Aucun PID local détecté (blocage pare-feu ou service système possible).",
   "port.state_timeout": "Sonde expirée",
-  "collab.level_delegate_unavailable": "Déléguer (indisponible en v4.2.1)",
+  "collab.level_delegate_unavailable": "Déléguer (indisponible en v4.2.2)",
   "collab.shared_bearer_hint": "Le mode sécurisé avec jeton partagé ne prend en charge qu'un seul client. Pour la collaboration multi-agents, utilisez des identifiants distincts ou OAuth.",
-  "collab.sidebar_st_offline": "Hors ligne"
+  "collab.sidebar_st_offline": "Hors ligne",
+  "uv_guide.title": "Installer uv d’abord",
+  "uv_guide.body": "uv n’est pas encore détecté. Copiez et exécutez cette commande dans un terminal, puis cliquez sur Revérifier pour continuer directement.",
+  "uv_guide.copy_cmd": "Copier la commande",
+  "uv_guide.copied": "Commande copiée dans le presse-papiers.",
+  "uv_guide.recheck": "Revérifier",
+  "uv_guide.still_missing": "uv est toujours introuvable. Terminez l’exécution de la commande ci-dessus puis cliquez à nouveau sur Revérifier."
 }

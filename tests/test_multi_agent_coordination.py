@@ -305,9 +305,9 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                     self.assertTrue(stop_res["stopped"])
                     self.assertEqual(stop_res["coordination"]["lock_count"], 0)
                     self.assertTrue(stop_res["coordination"]["emergency_stopped"])
-                    frozen = claude.tool("hub_lock", action="acquire", resource="foreground_input", ttl_s=10)
-                    self.assertFalse(frozen["acquired"])
-                    self.assertEqual(frozen["error_code"], "EMERGENCY_STOP")
+                    frozen = claude.tool("hub_lock", action="acquire", resource="foreground_input", ttl_s=10, denied=True)
+                    frozen_text = frozen["content"][0]["text"]
+                    self.assertIn("EMERGENCY_STOPPED", frozen_text)
                 finally:
                     codex.request("DELETE")
                     claude.request("DELETE")
@@ -569,8 +569,12 @@ class MultiAgentCoordinationTests(unittest.TestCase):
                 from open_computeruse.interop import fingerprint_from_credential_material
                 fp_a = fingerprint_from_credential_material("oauth:oauth-family:" + sha256(json.dumps(["oauth-family", "client-gemini-a", "fam-a", "https://gemini.example.com/mcp", MCP_SCOPE, "local_http"], ensure_ascii=True).encode()).hexdigest())
                 fp_b = fingerprint_from_credential_material("oauth:oauth-family:" + sha256(json.dumps(["oauth-family", "client-gemini-b", "fam-b", "https://gemini.example.com/mcp", MCP_SCOPE, "local_http"], ensure_ascii=True).encode()).hexdigest())
+                fp_bridge = fingerprint_from_credential_material(
+                    "bearer:" + sha256(f"Bearer {state.token()}".encode("latin-1")).hexdigest()
+                )
                 controls.interop.set_swarm_enabled(True)
                 controls.interop.set_matrix_entry(fp_b, fp_a, "message", risk_acknowledged=True)
+                controls.interop.set_matrix_entry(fp_bridge, fp_a, "message", risk_acknowledged=True)
 
                 def init_session(client: TestClient, headers: dict[str, str]) -> str:
                     r = client.post(

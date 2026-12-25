@@ -148,7 +148,7 @@
   "explain.update_recovery": "更新未完全恢复。请关闭本程序，在安装目录中手动运行 .state/update-recovery/Recover.ps1 -RecoverOnly。",
   "explain.safe_missing_env": "还没安装运行环境。点「一键安装环境」，等安装窗口跑完即可（首次需要下载，耗时几分钟）。",
   "explain.safe_missing_public": "环境已就绪，还差公网入口：在下方开启无域名模式，或按 README 配置自备反代，之后就能启动。",
-  "explain.safe_missing_uv": "安装环境需要先装 uv：在终端运行 winget install astral-sh.uv，装完重开本程序再点一键安装。",
+  "explain.safe_missing_uv": "安装环境需要先装 uv。可复制下方命令在终端运行，完成后直接点「重新检测」，无需重开本程序。",
   "explain.safe_install_failed": "环境安装没成功。看一下安装窗口里的报错，常见原因是网络问题；处理后可再点一次一键安装。",
   "explain.safe_port_busy": "端口 {0} 已被使用。关闭占用它的程序后再试。",
   "explain.safe_already_running": "已有 V2 启动器正在运行。请先停止它。",
@@ -1300,7 +1300,7 @@
   "collab.status_active": "已启用 {0} 条关系",
   "collab.status_emergency": "急停已断链",
   "collab.matrix_title": "节点指挥批准矩阵（行 = 指挥方 · 列 = 被指挥方）",
-  "collab.matrix_hint": "默认全关，逐对开启，授权不传递。v4.2.1 仅开放「关 / 消息直达」，「可委派操作」档在本版暂未开放。",
+  "collab.matrix_hint": "默认全关，逐对开启，授权不传递。v4.2.2 仅开放「关 / 消息直达」，「可委派操作」档在本版暂未开放。",
   "collab.matrix_axis": "指挥方 ↓  /  被指挥方 →",
   "collab.matrix_empty": "暂无已接入节点。通过授权连接 Agent 后，这里会按凭据指纹列出可配置矩阵。",
   "collab.level_off": "关",
@@ -1392,7 +1392,13 @@
   "port.dialog_owner": "进程：{0}\n路径：{1}",
   "port.dialog_no_owner": "未读取到本机占用 PID（可能被防火墙静默丢弃或属于受保护系统进程）。",
   "port.state_timeout": "探测超时",
-  "collab.level_delegate_unavailable": "可委派操作（v4.2.1 暂未开放）",
+  "collab.level_delegate_unavailable": "可委派操作（v4.2.2 暂未开放）",
   "collab.shared_bearer_hint": "安全模式使用共享凭据时仅支持单客户端；如需多 Agent 协同，请使用独立凭据或 OAuth 连接。",
-  "collab.sidebar_st_offline": "离线"
+  "collab.sidebar_st_offline": "离线",
+  "uv_guide.title": "需要先安装 uv",
+  "uv_guide.body": "当前未检测到 uv。请复制下方命令在终端运行，安装完成后直接点击「重新检测」即可继续安装。",
+  "uv_guide.copy_cmd": "复制命令",
+  "uv_guide.copied": "命令已复制到剪贴板。",
+  "uv_guide.recheck": "重新检测",
+  "uv_guide.still_missing": "仍未检测到 uv，请确认上述命令已执行完成后再点「重新检测」。"
 }

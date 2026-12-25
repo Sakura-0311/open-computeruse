@@ -148,7 +148,7 @@
   "explain.update_recovery": "Update recovery is incomplete. Close OCU and manually run .state/update-recovery/Recover.ps1 -RecoverOnly in its installation directory.",
   "explain.safe_missing_env": "The runtime environment is not installed yet. Click Install Environment and wait for the installer window to finish (first run downloads components and takes a few minutes).",
   "explain.safe_missing_public": "Environment is ready; a public entry point is still missing. Enable no-domain mode below, or set up your own reverse proxy per the README, then start.",
-  "explain.safe_missing_uv": "Installing the environment needs uv first: run winget install astral-sh.uv in a terminal, reopen this app, then click Install Environment again.",
+  "explain.safe_missing_uv": "Installing the environment needs uv first. Copy the install command, run it in a terminal, then click Re-check without restarting this app.",
   "explain.safe_install_failed": "Environment installation did not finish. Check the error in the installer window (network issues are the usual cause), fix it, and click Install Environment again.",
   "explain.safe_port_busy": "Port {0} is already in use. Close the occupying app and retry.",
   "explain.safe_already_running": "Another V2 launcher is already running. Stop it first.",
@@ -1300,7 +1300,7 @@
   "collab.status_active": "{0} Pair(s) Active",
   "collab.status_emergency": "Broken by E-Stop",
   "collab.matrix_title": "Node Command Approval Matrix (Row = Commander · Col = Target)",
-  "collab.matrix_hint": "All pairs default to off and must be enabled one by one. In v4.2.1 only Off and Direct Message are open; Delegate is unavailable in this version. Authorization is never transferred.",
+  "collab.matrix_hint": "All pairs default to off and must be enabled one by one. In v4.2.2 only Off and Direct Message are open; Delegate is unavailable in this version. Authorization is never transferred.",
   "collab.matrix_axis": "Commander ↓  /  Target →",
   "collab.matrix_empty": "No nodes connected yet. Once authorized agents connect, they appear here by credential fingerprint.",
   "collab.level_off": "Off",
@@ -1392,7 +1392,13 @@
   "port.dialog_owner": "Process: {0}\nPath: {1}",
   "port.dialog_no_owner": "No local owning PID was reported (it may be blocked by a firewall rule or system service).",
   "port.state_timeout": "Probe timed out",
-  "collab.level_delegate_unavailable": "Delegate (unavailable in v4.2.1)",
+  "collab.level_delegate_unavailable": "Delegate (unavailable in v4.2.2)",
   "collab.shared_bearer_hint": "Safe Mode with a shared bearer token supports a single client only. For multi-Agent collaboration, use distinct credentials or OAuth.",
-  "collab.sidebar_st_offline": "Offline"
+  "collab.sidebar_st_offline": "Offline",
+  "uv_guide.title": "Install uv first",
+  "uv_guide.body": "uv was not detected yet. Copy and run this command in a terminal, then click Re-check to continue installation directly.",
+  "uv_guide.copy_cmd": "Copy command",
+  "uv_guide.copied": "Command copied to clipboard.",
+  "uv_guide.recheck": "Re-check",
+  "uv_guide.still_missing": "uv is still not found. Finish running the command above and click Re-check again."
 }

@@ -285,6 +285,36 @@ try {
     Write-InstallLog "PowerShell: $($PSVersionTable.PSVersion)"
 
     $uvCmd = Get-Command uv -ErrorAction SilentlyContinue
+    if (-not $uvCmd) {
+        $uvCandidates = New-Object System.Collections.Generic.List[string]
+        if ($env:USERPROFILE) {
+            $uvCandidates.Add((Join-Path $env:USERPROFILE '.local\bin\uv.exe'))
+            $uvCandidates.Add((Join-Path $env:USERPROFILE '.cargo\bin\uv.exe'))
+        }
+        $localDataRoot = [Environment]::GetFolderPath('LocalApplicationData')
+        if ($localDataRoot) {
+            $uvCandidates.Add((Join-Path $localDataRoot 'Microsoft\WinGet\Links\uv.exe'))
+        }
+        foreach ($regTarget in @('User', 'Machine')) {
+            try {
+                $regPath = [Environment]::GetEnvironmentVariable('Path', $regTarget)
+                if ($regPath) {
+                    foreach ($dir in ([Environment]::ExpandEnvironmentVariables($regPath) -split ';')) {
+                        $cleanDir = $dir.Trim().Trim('"')
+                        if ($cleanDir) { $uvCandidates.Add((Join-Path $cleanDir 'uv.exe')) }
+                    }
+                }
+            } catch { }
+        }
+        foreach ($cand in $uvCandidates) {
+            if ($cand -and (Test-Path -LiteralPath $cand -PathType Leaf)) {
+                $candDir = Split-Path -Parent $cand
+                $env:PATH = "$candDir;$env:PATH"
+                $uvCmd = Get-Command uv -ErrorAction SilentlyContinue
+                break
+            }
+        }
+    }
     if ($uvCmd) {
         Write-InstallLog "uv: $($uvCmd.Source)"
     } else {

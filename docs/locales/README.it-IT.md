@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v4.2.1) — Guida rapida
+# Open Computer Use MCP (v4.2.2) — Guida rapida
 
 > Lingua predefinita di questo pacchetto: **Italiano (`it-IT`)** impostata in `package-locale.json`. Puoi cambiare lingua in qualsiasi momento dal menu in alto a destra in `opencomputeruse.exe`; la scelta viene salvata in `%LOCALAPPDATA%\OpenComputerUse\`.
 

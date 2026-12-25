@@ -141,6 +141,9 @@ class Controls:
         self._emergency_finish_lock = threading.Lock()
         self._emergency_cleanup_started = False
         self._emergency_cleanup_ok = False
+        self._emergency_interop_done = False
+        self._emergency_interop_ok = True
+        self._emergency_interop_error: str | None = None
         self._session_aliases: dict[str, str] = {}
         approval_settings = ApprovalSettings.from_config(state.config)
         self.desktop_backend = create_desktop_backend(tesseract_path=state.optional_path("tesseract_path"))
@@ -443,9 +446,16 @@ class Controls:
                            if name in self._emergency_expected_durable or name in self._emergency_durable_listeners
                            else "not_required")
                     for name in ("oauth_revoke", "remote_close")}
-        durable = all(value in {"confirmed", "not_required"} for value in outcomes.values())
+        interop_ok = bool(getattr(self, "_emergency_interop_ok", True))
+        interop_error = getattr(self, "_emergency_interop_error", None)
+        durable = all(value in {"confirmed", "not_required"} for value in outcomes.values()) and interop_ok
+        error = None
+        if not durable:
+            error = interop_error if (not interop_ok and interop_error) else "emergency_stop_persistence_unconfirmed"
         return {"local_stopped": self.stopped.is_set(),
                 "local_stop_handlers_completed": self._emergency_cleanup_ok,
+                "interop_stop_confirmed": interop_ok,
+                "interop_stop_error": interop_error,
                 "durable_confirmed": durable,
                 "durable_outcomes": outcomes,
                 "in_progress": False,
@@ -453,7 +463,7 @@ class Controls:
                 "canceled": self._emergency_canceled,
                 "restart_safe": durable,
                 "retry_stop_before_restart": not durable,
-                "error": None if durable else "emergency_stop_persistence_unconfirmed",
+                "error": error,
                 "ok": self.stopped.is_set() and self._emergency_cleanup_ok and durable}
 
     def stop(self) -> dict:
@@ -486,8 +496,6 @@ class Controls:
                 cleanup(clear_grants)
                 def release_coordination():
                     self._emergency_released = self.hub.set_emergency_stopped(True)
-                    with suppress(Exception):
-                        self.interop.on_emergency_stop()
                 cleanup(release_coordination)
                 cleanup(self._confirm_worker_job_cleanup)
                 for listener in list(self._emergency_stop_listeners):
@@ -504,6 +512,18 @@ class Controls:
                     cleanup(lambda: self.loop.call_soon_threadsafe(self._close_browser_when_idle))
                 cleanup(lambda: self.worker.submit(self._confirm_idle_worker_cleanup))
                 self._emergency_cleanup_ok = cleanup_ok
+            interop = getattr(self, "interop", None)
+            if interop is not None and not getattr(self, "_emergency_interop_done", False):
+                try:
+                    interop.on_emergency_stop()
+                except Exception as exc:
+                    self._emergency_interop_ok = False
+                    self._emergency_interop_error = f"interop_emergency_stop_failed:{type(exc).__name__}"
+                    logger.warning("Emergency stop interop persistence did not confirm: %s", exc)
+                else:
+                    self._emergency_interop_done = True
+                    self._emergency_interop_ok = True
+                    self._emergency_interop_error = None
             # Always try all required durable operations, even after another
             # failed. Only failed/pending entries retry on a subsequent Stop.
             for name, listener in list(self._emergency_durable_listeners.items()):

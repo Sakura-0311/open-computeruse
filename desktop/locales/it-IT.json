@@ -148,7 +148,7 @@
   "explain.update_recovery": "Ripristino aggiornamento incompleto. Chiudi OCU ed esegui manualmente .state/update-recovery/Recover.ps1 -RecoverOnly nella cartella di installazione.",
   "explain.safe_missing_env": "L'ambiente di esecuzione non è ancora installato. Fai clic su Installa ambiente e attendi la fine della finestra di installazione (la prima volta scarica componenti e richiede alcuni minuti).",
   "explain.safe_missing_public": "L'ambiente è pronto; manca ancora un punto di accesso pubblico. Attiva la modalità senza dominio qui sotto oppure configura il tuo reverse proxy secondo il README, poi avvia.",
-  "explain.safe_missing_uv": "Per installare l'ambiente serve prima uv: esegui winget install astral-sh.uv in un terminale, riapri questa app e fai di nuovo clic.",
+  "explain.safe_missing_uv": "Per installare l’ambiente serve prima uv. Copia il comando, eseguilo nel terminale e poi fai clic su Ricontrolla senza riavviare l’app.",
   "explain.safe_install_failed": "L'installazione dell'ambiente non è riuscita. Controlla l'errore nella finestra di installazione (di solito è un problema di rete), risolvilo e fai di nuovo clic.",
   "explain.safe_port_busy": "La porta {0} è già in uso. Chiudi il programma che la occupa.",
   "explain.safe_already_running": "Un altro launcher V2 è già attivo. Fermalo prima.",
@@ -1300,7 +1300,7 @@
   "collab.status_active": "{0} coppie attive",
   "collab.status_emergency": "Interrotto (Stop)",
   "collab.matrix_title": "Matrice di approvazione (riga = mittente · colonna = destinatario)",
-  "collab.matrix_hint": "Tutte le coppie sono disattive per impostazione predefinita e vanno attivate una per una senza trasferire permessi. La v4.2.1 apre solo Disattivo e Messaggio diretto.",
+  "collab.matrix_hint": "Tutte le coppie sono disattive per impostazione predefinita e vanno attivate una per una senza trasferire permessi. La v4.2.2 apre solo Disattivo e Messaggio diretto.",
   "collab.matrix_axis": "Mittente ↓  /  Destinatario →",
   "collab.matrix_empty": "Nessun nodo connesso. Gli agent autorizzati compariranno qui per impronta credenziale.",
   "collab.level_off": "Spento",
@@ -1392,7 +1392,13 @@
   "port.dialog_owner": "Processo: {0}\nPercorso: {1}",
   "port.dialog_no_owner": "Nessun PID locale rilevato (possibile blocco firewall o servizio di sistema).",
   "port.state_timeout": "Sonda scaduta",
-  "collab.level_delegate_unavailable": "Delega (non disponibile in v4.2.1)",
+  "collab.level_delegate_unavailable": "Delega (non disponibile in v4.2.2)",
   "collab.shared_bearer_hint": "La modalità sicura con token condiviso supporta un solo client. Per la collaborazione multi-agente usa credenziali distinte o OAuth.",
-  "collab.sidebar_st_offline": "Offline"
+  "collab.sidebar_st_offline": "Offline",
+  "uv_guide.title": "Installa prima uv",
+  "uv_guide.body": "uv non è ancora stato rilevato. Copia ed esegui questo comando in un terminale, poi fai clic su Ricontrolla per proseguire subito.",
+  "uv_guide.copy_cmd": "Copia comando",
+  "uv_guide.copied": "Comando copiato negli appunti.",
+  "uv_guide.recheck": "Ricontrolla",
+  "uv_guide.still_missing": "uv non è ancora presente. Completa il comando sopra e fai nuovamente clic su Ricontrolla."
 }

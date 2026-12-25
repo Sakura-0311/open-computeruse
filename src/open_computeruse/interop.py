@@ -23,6 +23,7 @@ import sqlite3
 import threading
 import time
 from typing import Any, Callable
+import unicodedata
 from urllib.parse import unquote
 
 LEVEL_OFF = "off"
@@ -60,54 +61,89 @@ MAX_STORED_INTEROP_MESSAGES = 1000
 MAX_STORED_TIMELINE_EVENTS = 2000
 
 _ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u2060\ufeff]")
-_BASE64_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{20,}={0,2}(?![A-Za-z0-9+/=_-])")
+_BASE64_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{8,}={0,2}(?![A-Za-z0-9+/=_-])")
+_HEX_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9])(?:0[xX])?(?:[0-9a-fA-F]{2}){10,}(?![A-Za-z0-9])")
+_MAX_B64_CANDIDATES = 256
+_MAX_B64_DECODED_BYTES = 256 * 1024
+_MAX_HEX_CANDIDATES = 64
+
+_KV_VALUE_PATTERN = r"(?:[A-Za-z0-9._~+/=!@#$%^&*?-]{12,}|(?=[A-Za-z0-9._~+/=!@#$%^&*?-]*[0-9!@#$%^&*_-])[A-Za-z0-9._~+/=!@#$%^&*?-]{8,})"
 
 _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "bearer_header",
-        re.compile(r"(?i)(?:authorization\s*:\s*bearer\s+\S+|bearer\s+[A-Za-z0-9._~+/=-]{16,})"),
+        re.compile(
+            r"(?i)(?:authorization\s*:\s*(?:bearer|basic|token)\s+\S+|"
+            r"\bbearer\s+[A-Za-z0-9._~+/=-]{12,}|"
+            r"\bbasic\s+(?=[A-Za-z0-9+/=]*[0-9+/=])[A-Za-z0-9+/=]{12,})"
+        ),
     ),
     (
         "ocu_credential",
         re.compile(
-            r"\b(?:gcu-(?:fal|fap|oa|rt)\.[A-Za-z0-9_-]{16,}|"
+            r"(?:gcu-(?:fal|fap|oa|rt)\.[A-Za-z0-9_-]{16,}|"
             r"gcu-secret-[A-Za-z0-9_-]{16,}|"
-            r"ocu_[A-Za-z0-9_-]{16,})\b"
+            r"ocu_[A-Za-z0-9_-]{16,})"
         ),
     ),
     (
         "api_key_prefix",
         re.compile(
-            r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|"
+            r"(?:sk-[A-Za-z0-9_-]{16,}|"
+            r"(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|"
+            r"whsec_[A-Za-z0-9]{16,}|"
+            r"gh[pousr]_[A-Za-z0-9]{20,}|"
             r"github_pat_[A-Za-z0-9_]{20,}|"
-            r"AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{12,}|"
-            r"AKIA[0-9A-Z]{16})\b"
+            r"glpat-[A-Za-z0-9_-]{16,}|"
+            r"hf_[A-Za-z0-9]{20,}|"
+            r"gsk_[A-Za-z0-9]{20,}|"
+            r"pypi-[A-Za-z0-9_-]{20,}|"
+            r"AIza[0-9A-Za-z_-]{20,}|"
+            r"xox[baprs]-[A-Za-z0-9-]{12,}|"
+            r"A(?:K|S)IA[0-9A-Z]{16}|"
+            r"AccountKey=[A-Za-z0-9+/]{24,}={0,2}|"
+            r"SharedAccessKey=[A-Za-z0-9+/]{24,}={0,2})"
         ),
     ),
     (
         "jwt_token",
-        re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
+        re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
     ),
     (
         "private_key_pem",
-        re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
+        re.compile(r"-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?|PGP PRIVATE KEY BLOCK)-----"),
     ),
     (
         "credential_kv",
         re.compile(
-            r"(?i)(?:(?<![A-Za-z0-9_])|[A-Za-z0-9_.-]*_)"
-            r"(?:token|secret|password|passwd|api[_-]?key|cookie|credential)"
-            r"\b['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9._~+/=-]{12,}"
+            r"(?i)(?:(?<![A-Za-z0-9_])|[A-Za-z0-9_.-]*)"
+            r"(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|cookie|credential)"
+            r"(?![A-Za-z0-9_])['\"]?\s*[:=]\s*['\"]?"
+            + _KV_VALUE_PATTERN
+        ),
+    ),
+    (
+        "credential_kv_zh",
+        re.compile(
+            r"(?:访问令牌|刷新令牌|密码|密钥|口令|令牌|私钥)\s*[:=：为是]\s*['\"]?"
+            + _KV_VALUE_PATTERN
         ),
     ),
     (
         "url_credentials",
-        re.compile(r"https?://[^/\s:@]+:[^/\s@]+@"),
+        re.compile(
+            r"(?i)(?:https?|wss?|ftps?|s?ftp|ssh|postgres(?:ql)?|mysql|mariadb|"
+            r"mongodb(?:\+srv)?|rediss?|amqps?|socks5h?)://[^/\s:@]*:[^/\s@]+@"
+        ),
     ),
 )
 
-_SIX_DIGIT_STANDALONE_RE = re.compile(r"^\s*\d{3}(?:[\s-]?\d{3})\s*$")
-_SIX_DIGIT_CONTEXT_RE = re.compile(r"(?<!\d)\d{3}(?:[\s-]?\d{3})(?!\d)")
+_SIX_DIGIT_STANDALONE_RE = re.compile(
+    r"^\s*(?:\d{6}|\d{3}[\s-]\d{3}|\d{2}[\s-]\d{2}[\s-]\d{2}|(?:\d[\s-]){5}\d)\s*$"
+)
+_SIX_DIGIT_CONTEXT_RE = re.compile(
+    r"(?<!\d)(?:\d{6}|\d{3}[\s-]\d{3}|\d{2}[\s-]\d{2}[\s-]\d{2}|(?:\d[\s-]){5}\d)(?!\d)"
+)
 _SIX_DIGIT_KEYWORDS_RE = re.compile(
     r"(?i)(?:验证码|六位|配对|口令|授权码|动态码|校验码|安全码|确认码|(?<![代编页行号])码|otp|pin|code|pair|totp|2fa|auth)"
 )
@@ -166,9 +202,42 @@ def _scan_single_view(text: str, hits: set[str], *, check_six_digit: bool = True
             return
 
 
+def _strip_invisible(text: str) -> str:
+    """Normalize with NFKC and strip all format/control chars (preserving whitespace) and variation selectors."""
+    normalized = unicodedata.normalize("NFKC", text)
+    out: list[str] = []
+    for ch in normalized:
+        if ch in "\r\n\t":
+            out.append(ch)
+            continue
+        code = ord(ch)
+        if code == 0x034F or 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF:
+            continue
+        cat = unicodedata.category(ch)
+        if cat in ("Cf", "Cc"):
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
+def _unquote_iter(text: str, max_rounds: int = 3) -> str:
+    cur = text
+    for _ in range(max_rounds):
+        nxt = unquote(cur)
+        if nxt == cur:
+            break
+        cur = nxt
+    return cur
+
+
 def _try_decode_base64(token: str) -> str | None:
     raw = token.strip()
-    if len(raw) < 20 or len(raw) > 8192:
+    if len(raw) < 8 or len(raw) > 8192:
+        return None
+    if len(raw) < 12 and not (
+        raw.endswith("=")
+        or (any(c.isdigit() for c in raw) and any(c.isupper() for c in raw) and any(c.islower() for c in raw))
+    ):
         return None
     pad = (-len(raw)) % 4
     padded = raw + ("=" * pad)
@@ -188,29 +257,89 @@ def _try_decode_base64(token: str) -> str | None:
     return None
 
 
+def _try_decode_hex(token: str) -> str | None:
+    raw = token.strip()
+    if raw.lower().startswith("0x"):
+        raw = raw[2:]
+    if len(raw) < 20 or len(raw) > 8192 or len(raw) % 2 != 0:
+        return None
+    try:
+        decoded_bytes = bytes.fromhex(raw)
+    except ValueError:
+        return None
+    if not decoded_bytes or len(decoded_bytes) > 4096:
+        return None
+    try:
+        decoded = decoded_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if decoded and all(ch.isprintable() or ch in "\r\n\t" for ch in decoded):
+        return decoded
+    return None
+
+
 def scan_secret_morphology(text: str) -> list[str]:
     """Return sorted rule names if text resembles a token, key, password, or 6-digit code."""
     if not text:
         return []
     hits: set[str] = set()
-    cleaned = _ZERO_WIDTH_RE.sub("", text)
-    views = [cleaned]
+    cleaned = _strip_invisible(text)
+    stripped_raw = _ZERO_WIDTH_RE.sub("", text)
+    views: list[str] = [cleaned]
     if text != cleaned:
         views.append(text)
-    decoded_url = unquote(cleaned)
-    if decoded_url != cleaned:
-        views.append(decoded_url)
+    if stripped_raw not in (text, cleaned):
+        views.append(stripped_raw)
+    unquoted = _unquote_iter(cleaned, max_rounds=3)
+    if unquoted != cleaned:
+        unquoted_clean = _strip_invisible(unquoted)
+        views.append(unquoted_clean)
+        if unquoted != unquoted_clean:
+            views.append(unquoted)
+
     for view in views:
         _scan_single_view(view, hits, check_six_digit=True)
-    # Inspect candidate base64 tokens for hidden credential prefixes/headers.
-    checked_b64 = 0
-    for match in _BASE64_CANDIDATE_RE.finditer(cleaned):
-        if checked_b64 >= 24:
+
+    # Inspect candidate Base64 tokens (up to 2 rounds) with 6-digit detection enabled.
+    seen_b64: set[str] = set()
+    b64_bytes_budget = _MAX_B64_DECODED_BYTES
+    frontier: list[str] = list(dict.fromkeys(views))
+    for _round in range(2):
+        next_frontier: list[str] = []
+        for view in frontier:
+            for match in _BASE64_CANDIDATE_RE.finditer(view):
+                if len(seen_b64) >= _MAX_B64_CANDIDATES or b64_bytes_budget <= 0:
+                    break
+                tok = match.group(0)
+                if tok in seen_b64 or len(set(tok)) < 5:
+                    continue
+                seen_b64.add(tok)
+                decoded = _try_decode_base64(tok)
+                if not decoded:
+                    continue
+                b64_bytes_budget -= len(decoded.encode("utf-8", errors="ignore"))
+                norm_dec = _strip_invisible(_unquote_iter(decoded, max_rounds=3))
+                _scan_single_view(norm_dec, hits, check_six_digit=True)
+                if _round == 0:
+                    next_frontier.append(norm_dec)
+        frontier = next_frontier
+        if not frontier or len(seen_b64) >= _MAX_B64_CANDIDATES or b64_bytes_budget <= 0:
             break
-        checked_b64 += 1
-        decoded = _try_decode_base64(match.group(0))
-        if decoded:
-            _scan_single_view(_ZERO_WIDTH_RE.sub("", decoded), hits, check_six_digit=False)
+
+    # Inspect candidate Hex-encoded printable UTF-8 payloads.
+    seen_hex: set[str] = set()
+    for view in dict.fromkeys(views):
+        for match in _HEX_CANDIDATE_RE.finditer(view):
+            if len(seen_hex) >= _MAX_HEX_CANDIDATES:
+                break
+            tok = match.group(0)
+            if tok in seen_hex or len(set(tok)) < 4:
+                continue
+            seen_hex.add(tok)
+            decoded = _try_decode_hex(tok)
+            if decoded:
+                norm_dec = _strip_invisible(_unquote_iter(decoded, max_rounds=3))
+                _scan_single_view(norm_dec, hits, check_six_digit=True)
     return sorted(hits)
 
 
@@ -513,6 +642,8 @@ class AgentInteropBus:
             raise InteropError("REMOTE_INTEROP_DISABLED", "互通工具默认仅限本机，远程参与需在控制台单独开启。")
         if not cfg["swarm_enabled"]:
             raise InteropError("SWARM_DISABLED", "协同模式 → 蜂群子功能已关闭，已拒绝多 Agent 互通操作。")
+        if cfg.get("global_paused"):
+            raise InteropError("CHAIN_PAUSED", "协同链已全局暂停，已拒绝多 Agent 互通操作。")
         if target_fp is not None and commander_fp is not None and commander_fp != target_fp:
             with self._lock:
                 self._ensure_conn_locked()
@@ -796,7 +927,7 @@ class AgentInteropBus:
         if lvl not in MATRIX_LEVELS:
             raise InteropError("INVALID_LEVEL", f"不支持的矩阵档位：{level}")
         if lvl == LEVEL_DELEGATE and not self._allow_delegate_tier:
-            raise InteropError("DELEGATE_TIER_DISABLED", "v4.2.1 仅开放「消息直达」档，「可委派操作」档暂未开放。")
+            raise InteropError("DELEGATE_TIER_DISABLED", "v4.2.2 仅开放「消息直达」档，「可委派操作」档暂未开放。")
         if commander_fp == target_fp and lvl != LEVEL_OFF:
             raise InteropError("SELF_COMMAND_FORBIDDEN", "不允许对自己开启指挥关系。")
         now = time.time()
@@ -958,6 +1089,8 @@ class AgentInteropBus:
         chain_id: str | None = None,
         to_fp: str | None = None,
     ) -> dict[str, Any]:
+        if self._emergency_stopped:
+            raise InteropError("EMERGENCY_STOPPED", "急停已激活，多 Agent 互通已断开。")
         body = (text or "").strip()
         if not body:
             raise InteropError("EMPTY_MESSAGE", "插话内容不能为空。")
@@ -1270,7 +1403,7 @@ class AgentInteropBus:
         if kind not in {"message", "delegate"}:
             raise InteropError("INVALID_KIND", f"不支持的消息类型：{kind}")
         if kind == "delegate" and not self._allow_delegate_tier:
-            raise InteropError("DELEGATE_TIER_DISABLED", "v4.2.1 暂未开放「可委派操作」档，仅允许「消息直达」。")
+            raise InteropError("DELEGATE_TIER_DISABLED", "v4.2.2 暂未开放「可委派操作」档，仅允许「消息直达」。")
         body = (text or "").strip()
         if not body:
             raise InteropError("EMPTY_MESSAGE", "消息正文不能为空。")
@@ -1681,7 +1814,7 @@ class AgentInteropBus:
         if kind not in {"message", "delegate"}:
             raise InteropError("INVALID_KIND", f"不支持的消息类型：{kind}")
         if kind == "delegate" and not self._allow_delegate_tier:
-            raise InteropError("DELEGATE_TIER_DISABLED", "v4.2.1 暂未开放「可委派操作」档，仅允许「消息直达」。")
+            raise InteropError("DELEGATE_TIER_DISABLED", "v4.2.2 暂未开放「可委派操作」档，仅允许「消息直达」。")
         body = (text or "").strip()
         if not body:
             raise InteropError("EMPTY_MESSAGE", "广播正文不能为空。")

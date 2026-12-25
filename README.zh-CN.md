@@ -31,7 +31,9 @@ Windows v4.2.0 新增 **协同模式**（默认全关、逐对开启、授权不
 
 Windows v4.2.1 是针对协同模式与端口诊断的安全与稳定性补丁：补全敏感凭据形态拦截（覆盖 Open Computer Use 自有全部令牌格式、JSON 与下划线键值、JWT、GitHub/AWS 密钥、零宽字符剥离、URL/Base64 还原复扫以及带连字符/空格/远关键词六位码）；修复超过 200 条消息后最新消息从交流区与侧边栏消失的问题；将旧协调工具（`agent_register`、`hub_mail`、`hub_task`、`hub_dispatch`）统一纳入协同与蜂群总闸，关闭协同即关闭全部多 Agent 互通，不保留兼容双轨；补齐回传远程门禁与双参数身份校验、急停与终态不可复活/不可覆盖保护、手改委派档位一致降级显示、蜂群广播单链上限与密钥脱敏落痕及统一剪裁、用户插话全体可达与已读确认、蜂群排队分支琥珀色呼吸与减少动画闪烁、动画定时器停表与字典剪枝、`WM_DPICHANGED` 响应、极窄高缩放字幕避让、离线节点状态保留、急停瞬时锁存，以及端口探测状态切换刷新与重试恢复。
 
-**v4.2.1 已正式发布。** Windows 为主要支持平台；macOS 仍为 Beta。实体桌面、混合 DPI、真人接管及真实模型接入仍有未覆盖场景，具体验收范围见发行说明。
+Windows v4.2.2 是针对更新器、多 Agent 安全门禁、急停回执与首次安装 `uv` 引导的热修版：修复桌面端更新器在正常响应路径遇到 `304 Not Modified` 的异常，并与 `updater.py` 对齐 `update-state.json`（补齐 `tag_name`、`release_source`）；将 `hub_lock` 纳入统一蜂群与急停门禁，`hub_task` 的 `claim_next` 与 `update assigned_to` 按单向批准矩阵过滤校验，并在 `require_swarm_gate` 中拦截全局暂停；补齐 `hub_task` 全文本入参敏感信息扫描，将密钥形态检测升级为 NFKC 归一化、剔除全部 `Cf`/`Cc` 不可见字符、循环 URL 解码、Base64/Hex 复扫，覆盖驼峰与中文键名、强密码字符集、数据库 URI、常见厂商前缀及分组六位码；保留 `fp_`、`full-access-`、`local_user` 审计来源与脱敏后的明细，移除急停互通落盘的静默吞错并在失败时降级回执支持重试，同时在 `user_interject` 增加急停拦截；修复 `start-public.py` 代理路径过滤误将 `\r`/`\n` 写成双字符的问题，并改进缺少 `uv` 时的引导，动态读取注册表 `PATH` 与 `WinGet\Links\uv.exe`，提供「复制命令 / 重新检测」按钮。
+
+**v4.2.2 已正式发布。** Windows 为主要支持平台；macOS 仍为 Beta。实体桌面、混合 DPI、真人接管及真实模型接入仍有未覆盖场景，具体验收范围见发行说明。
 
 Windows v4.0.0 改进了控制台后台响应、远程代次、急停门禁和有界图像处理。Pillow 仍为默认编码器，原生 PNG 与大帧实验默认关闭。macOS 仍为 Beta；合成测试不等于真实桌面或模型验收。
 
@@ -54,17 +56,17 @@ Windows v3.8.0 重做伴行胶囊框、支持共享规划模型连接及默认�
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
-| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
-| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
-| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-win64.zip) | — |
-| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.1/Open-Computer-Use-v4.2.1-macOS-Beta.zip) | — |
+| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.2/Open-Computer-Use-v4.2.2-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.2/Open-Computer-Use-v4.2.2-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
+| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.2/Open-Computer-Use-v4.2.2-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
+| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.2/Open-Computer-Use-v4.2.2-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.2/Open-Computer-Use-v4.2.2-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.2/Open-Computer-Use-v4.2.2-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.2/Open-Computer-Use-v4.2.2-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.2/Open-Computer-Use-v4.2.2-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.2/Open-Computer-Use-v4.2.2-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
+| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.2/Open-Computer-Use-v4.2.2-win64.zip) | — |
+| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.2.2/Open-Computer-Use-v4.2.2-macOS-Beta.zip) | — |
 
 **macOS Beta 架构：** macOS ZIP 必须包含同时具备 Apple Silicon（arm64）和 Intel（x86_64）两个 Mach-O 架构的通用 Swift 启动器，目标系统为 macOS 13.0 及以上。任一架构无法用 SDK 交叉构建时，发版打包将失败，不以通用包名称发布单架构文件。Python 后端通过 uv 按本机架构安装；架构及构建校验不等于两种架构均完成实体 Mac 真机验收，也不代表所有功能在两种架构完全一致。
 

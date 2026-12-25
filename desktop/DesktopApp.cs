@@ -2533,7 +2533,8 @@ namespace OpenComputerUseDesktop
             if (!IsUvAvailable())
             {
                 description.Text = I18n.T("explain.safe_missing_uv");
-                return;
+                if (!ShowMissingUvDialog())
+                    return;
             }
             installInProgress = true;
             UpdateView();
@@ -2592,27 +2593,193 @@ namespace OpenComputerUseDesktop
             }
         }
 
-        private static bool IsUvAvailable()
+        private bool ShowMissingUvDialog()
+        {
+            const string cmd = "winget install astral-sh.uv";
+            bool found = false;
+            var dlg = new Window
+            {
+                Owner = window,
+                Title = I18n.T("uv_guide.title"),
+                Width = 520,
+                Height = 290,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                ResizeMode = ResizeMode.NoResize
+            };
+            DesignSystem.Apply(dlg);
+            var root = new StackPanel { Margin = new Thickness(20) };
+            root.Children.Add(new TextBlock
+            {
+                Text = I18n.T("uv_guide.title"),
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = window.TryFindResource("Ink") as Brush ?? Brushes.White,
+                TextWrapping = TextWrapping.Wrap
+            });
+            root.Children.Add(new TextBlock
+            {
+                Text = I18n.T("uv_guide.body"),
+                FontSize = 12,
+                Foreground = Muted,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 10, 0, 10)
+            });
+            var cmdBox = new TextBox
+            {
+                Text = cmd,
+                IsReadOnly = true,
+                FontFamily = window.TryFindResource("MonoFamily") as FontFamily,
+                MinHeight = 30
+            };
+            root.Children.Add(cmdBox);
+            var statusNote = new TextBlock
+            {
+                Text = "",
+                FontSize = 12,
+                Foreground = Muted,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 8, 0, 0),
+                MinHeight = 18
+            };
+            root.Children.Add(statusNote);
+            var btns = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 12, 0, 0)
+            };
+            var copyBtn = new Button
+            {
+                Content = I18n.T("uv_guide.copy_cmd"),
+                Style = window.TryFindResource("SecondaryButton") as Style,
+                Margin = new Thickness(0, 0, 8, 0),
+                Padding = new Thickness(12, 4, 12, 4)
+            };
+            copyBtn.Click += delegate
+            {
+                try
+                {
+                    SetPrivateClipboardText(cmd);
+                    copyBtn.Content = I18n.T("uv_guide.copied");
+                    statusNote.Text = I18n.T("uv_guide.copied");
+                }
+                catch { }
+            };
+            var recheckBtn = new Button
+            {
+                Content = I18n.T("uv_guide.recheck"),
+                Style = window.TryFindResource("PrimaryButton") as Style,
+                Margin = new Thickness(0, 0, 8, 0),
+                Padding = new Thickness(14, 4, 14, 4)
+            };
+            recheckBtn.Click += delegate
+            {
+                if (IsUvAvailable())
+                {
+                    found = true;
+                    dlg.Close();
+                }
+                else
+                {
+                    statusNote.Text = I18n.T("uv_guide.still_missing");
+                }
+            };
+            var closeBtn = new Button
+            {
+                Content = I18n.T("common.close"),
+                Style = window.TryFindResource("SecondaryButton") as Style,
+                Padding = new Thickness(12, 4, 12, 4)
+            };
+            closeBtn.Click += delegate { dlg.Close(); };
+            btns.Children.Add(copyBtn);
+            btns.Children.Add(recheckBtn);
+            btns.Children.Add(closeBtn);
+            root.Children.Add(btns);
+            dlg.Content = root;
+            dlg.ShowDialog();
+            return found;
+        }
+
+        private static string ReadRegistryPath(bool machine)
         {
             try
             {
-                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                if (!string.IsNullOrEmpty(home) &&
-                    System.IO.File.Exists(System.IO.Path.Combine(home, ".local", "bin", "uv.exe")))
-                    return true;
-                var path = Environment.GetEnvironmentVariable("PATH") ?? "";
-                foreach (var dir in path.Split(';'))
+                var root = machine ? Microsoft.Win32.Registry.LocalMachine : Microsoft.Win32.Registry.CurrentUser;
+                var subKey = machine
+                    ? @"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+                    : @"Environment";
+                using (var key = root.OpenSubKey(subKey, false))
                 {
-                    if (string.IsNullOrWhiteSpace(dir))
-                        continue;
-                    if (System.IO.File.Exists(System.IO.Path.Combine(dir.Trim(), "uv.exe")))
+                    if (key == null) return "";
+                    var val = key.GetValue("Path", "", Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                    return string.IsNullOrEmpty(val) ? "" : Environment.ExpandEnvironmentVariables(val);
+                }
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        private static bool IsUvAvailableIn(
+            string userProfile,
+            string localAppData,
+            string processPath,
+            string userPath,
+            string machinePath)
+        {
+            try
+            {
+                var directCandidates = new List<string>();
+                if (!string.IsNullOrWhiteSpace(userProfile))
+                {
+                    directCandidates.Add(System.IO.Path.Combine(userProfile.Trim(), ".local", "bin", "uv.exe"));
+                    directCandidates.Add(System.IO.Path.Combine(userProfile.Trim(), ".cargo", "bin", "uv.exe"));
+                }
+                if (!string.IsNullOrWhiteSpace(localAppData))
+                {
+                    directCandidates.Add(System.IO.Path.Combine(localAppData.Trim(), "Microsoft", "WinGet", "Links", "uv.exe"));
+                }
+                foreach (var candidate in directCandidates)
+                {
+                    if (System.IO.File.Exists(candidate))
                         return true;
+                }
+                foreach (var pathValue in new[] { processPath, userPath, machinePath })
+                {
+                    if (string.IsNullOrWhiteSpace(pathValue))
+                        continue;
+                    var expanded = Environment.ExpandEnvironmentVariables(pathValue);
+                    foreach (var rawDir in expanded.Split(';'))
+                    {
+                        var dir = rawDir.Trim().Trim('"');
+                        if (string.IsNullOrWhiteSpace(dir))
+                            continue;
+                        try
+                        {
+                            if (System.IO.File.Exists(System.IO.Path.Combine(dir, "uv.exe")))
+                                return true;
+                        }
+                        catch
+                        {
+                        }
+                    }
                 }
             }
             catch
             {
             }
             return false;
+        }
+
+        private static bool IsUvAvailable()
+        {
+            return IsUvAvailableIn(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                Environment.GetEnvironmentVariable("PATH") ?? "",
+                ReadRegistryPath(false),
+                ReadRegistryPath(true));
         }
 
         private void RefreshUpdateButton()

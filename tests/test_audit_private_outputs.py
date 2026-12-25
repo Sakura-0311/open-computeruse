@@ -161,3 +161,46 @@ class PrivateOutputTests(unittest.TestCase):
             self.assertNotIn("line one", result)
             self.assertNotIn("line two", result)
             self.assertNotIn("ZmFrZQ==", result)
+
+    def test_audit_client_id_and_detail_retention_with_redaction(self):
+        from open_computeruse.state import LocalState
+        with tempfile.TemporaryDirectory() as tmp:
+            state = LocalState(Path(tmp))
+            state.audit(
+                "interop_matrix_update", "L0", "success", 0,
+                client_id="fp_0123456789abcdef",
+                detail="commander_fp=fp_0123456789abcdef target_fp=fp_fedcba9876543210 prev=off level=message ack=True",
+            )
+            state.audit(
+                "interop_user_interject", "L0", "success", 0,
+                client_id="local_user",
+                detail="msg=msg_123456 chain=ch_abcd to=*",
+            )
+            state.audit(
+                "tool_call", "L0", "success", 0,
+                client_id="full-access-session1",
+                detail="ok [retry] (1+2)",
+            )
+            state.audit(
+                "bad_client", "L0", "denied", 0,
+                client_id="arbitrary-spoof!",
+                detail="token=sk-abcdefghijklmnopqrstuvwxyz0123 " + ("x" * 240),
+            )
+            state.audit(
+                "interop_chain_pause", "L0", "success", 0,
+                client_id="local_user",
+                detail="全部协同链已暂停（2 条）",
+            )
+            entries = state.recent_audit(10)
+        self.assertEqual(len(entries), 5)
+        self.assertEqual(entries[0]["client_id"], "fp_0123456789abcdef")
+        self.assertIn("commander_fp=fp_0123456789abcdef", entries[0]["detail"])
+        self.assertEqual(entries[1]["client_id"], "local_user")
+        self.assertEqual(entries[1]["detail"], "msg=msg_123456 chain=ch_abcd to=*")
+        self.assertEqual(entries[2]["client_id"], "full-access-session1")
+        self.assertEqual(entries[2]["detail"], "ok [retry] (1+2)")
+        self.assertNotIn("client_id", entries[3])
+        self.assertTrue(entries[3]["detail"].startswith("[redacted:"))
+        self.assertNotIn("sk-", entries[3]["detail"])
+        self.assertEqual(entries[4]["client_id"], "local_user")
+        self.assertEqual(entries[4]["detail"], "全部协同链已暂停（2 条）")

@@ -3195,6 +3195,7 @@ def _build_mcp_server(
         ttl_s: Annotated[int, Field(ge=1, le=600)] = 60,
         wait_timeout_s: Annotated[float, Field(ge=0.0, le=30.0)] = 0.0,
     ) -> dict[str, Any]:
+        _enforce_hub_swarm_gate(ctx)
         skey = coordination_key_for(ctx)
         try:
             if action == "status":
@@ -3512,9 +3513,57 @@ def _build_mcp_server(
         limit: Annotated[int, Field(ge=1, le=200)] = 50,
         agent_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
     ) -> dict[str, Any]:
-        _enforce_hub_swarm_gate(ctx)
+        caller_fp, _, caller_ingress, _ = _enforce_hub_swarm_gate(ctx)
         skey = coordination_key_for(ctx)
         caller_id = await asyncio.to_thread(controls.hub.resolve_agent_id, skey, agent_id)
+
+        def _collect_text_values(value: Any, out: list[str], budget: list[int]) -> None:
+            if budget[0] <= 0 or value is None:
+                return
+            if isinstance(value, str):
+                out.append(value)
+                budget[0] -= len(value)
+            elif isinstance(value, dict):
+                for k, v in value.items():
+                    _collect_text_values(k, out, budget)
+                    _collect_text_values(v, out, budget)
+            elif isinstance(value, (list, tuple)):
+                for item in value:
+                    _collect_text_values(item, out, budget)
+
+        def _scan_task_texts(*values: Any) -> None:
+            parts: list[str] = []
+            budget = [65536]
+            for val in values:
+                _collect_text_values(val, parts, budget)
+            if not parts:
+                return
+            hits = scan_secret_morphology("\n".join(parts))
+            if hits:
+                raise ToolError(json.dumps(
+                    InteropError(
+                        "SECRET_PATTERN_BLOCKED",
+                        f"任务内容包含疑似令牌/六位码/凭据（{', '.join(hits)}），已拦截。",
+                        details={"rules": hits},
+                    ).to_dict(),
+                    ensure_ascii=False,
+                ))
+
+        def _allow_creator(creator_id: str) -> bool:
+            creator_fp = controls.interop.resolve_hub_agent_fp(creator_id)
+            if creator_fp is None:
+                return False
+            try:
+                controls.interop.require_swarm_gate(
+                    caller_fp,
+                    ingress_scope=caller_ingress,
+                    commander_fp=creator_fp,
+                    target_fp=caller_fp,
+                )
+            except InteropError:
+                return False
+            return True
+
         try:
             if action == "create":
                 if created_by and created_by.strip() != caller_id:
@@ -3524,6 +3573,7 @@ def _build_mcp_server(
                 controls.hub.require_known_agent(assigned_to)
                 if assigned_to and assigned_to != caller_id:
                     _enforce_hub_swarm_gate(ctx, target_agent=assigned_to)
+                _scan_task_texts(title, description, summary, base_ref, required_resources, artifacts, result, repo_path)
                 if parent_task_id and not controls.hub.get_task(task_id=parent_task_id, viewer=caller_id).get("ok"):
                     raise ToolError("Unknown or unauthorized parent task.")
                 res = await asyncio.to_thread(
@@ -3551,6 +3601,7 @@ def _build_mcp_server(
                     controls.hub.require_known_agent(assignee)
                     if assignee and assignee != caller_id:
                         _enforce_hub_swarm_gate(ctx, target_agent=assignee)
+                _scan_task_texts(title, description, subtasks, artifacts, result, repo_path)
                 if parent_task_id and not controls.hub.get_task(task_id=parent_task_id, viewer=caller_id).get("ok"):
                     raise ToolError("Unknown or unauthorized parent task.")
                 res = await asyncio.to_thread(
@@ -3588,11 +3639,15 @@ def _build_mcp_server(
                     session_key=skey,
                     parent_task_id=parent_task_id,
                     auto_lock=auto_lock,
+                    allow_creator=_allow_creator,
                 )
             elif action == "update":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task update.")
                 controls.hub.require_known_agent(assigned_to)
+                if assigned_to and assigned_to != caller_id:
+                    _enforce_hub_swarm_gate(ctx, target_agent=assigned_to)
+                _scan_task_texts(title, description, summary, artifacts, result, repo_path)
                 res = await asyncio.to_thread(
                     controls.hub.update_task,
                     task_id=task_id,
@@ -3607,6 +3662,7 @@ def _build_mcp_server(
             elif action == "complete":
                 if not task_id:
                     raise ToolError("task_id is required for hub_task complete.")
+                _scan_task_texts(title, description, summary, artifacts, result, repo_path)
                 res = await asyncio.to_thread(
                     controls.hub.complete_task,
                     task_id=task_id,
@@ -3624,6 +3680,7 @@ def _build_mcp_server(
                 controls.hub.require_known_agent(dest_agent)
                 if dest_agent and dest_agent != caller_id:
                     _enforce_hub_swarm_gate(ctx, target_agent=dest_agent)
+                _scan_task_texts(title, description, summary, artifacts, result, repo_path)
                 res = await asyncio.to_thread(
                     controls.hub.reassign_task,
                     task_id=task_id,
@@ -3682,7 +3739,7 @@ def _build_mcp_server(
         client = transport_for(ctx) if (
             full_access is not None or state.config.get("require_distinct_client_credentials") is True
         ) else None
-        target_label = task_id or (res.get("task", {}).get("task_id") if isinstance(res, dict) else None) or "*"
+        target_label = task_id or ((res.get("task") or {}).get("task_id") if isinstance(res, dict) else None) or "*"
         detail = f"{action}:{target_label}"
         if action in {"pause_swarm", "resume_swarm"}:
             # Stable pseudonymous actor, not the raw transport key or untrusted label.

@@ -1,6 +1,6 @@
 {
   "name": "dsh-sidekick",
-  "version": "4.2.1",
+  "version": "4.2.2",
   "description": "dsh-Sidekick: optional DSH native planning, local SenseVoice and OCU installation guide (Windows)",
   "type": "module",
   "main": "./index.mjs",

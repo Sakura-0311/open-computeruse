@@ -1663,6 +1663,7 @@ class CoordinationHub:
         session_key: str,
         parent_task_id: str | None = None,
         auto_lock: bool = True,
+        allow_creator: Callable[[str], bool] | None = None,
     ) -> dict[str, Any]:
         """Claim the highest-priority eligible pending task for agent_id, locking declared resources."""
         now = time.time()
@@ -1697,6 +1698,10 @@ class CoordinationHub:
 
         last_lock_conflict: dict[str, Any] | None = None
         for row in rows:
+            creator = row["created_by"] if "created_by" in row.keys() else None
+            if allow_creator is not None and creator != agent_id:
+                if not creator or not allow_creator(str(creator)):
+                    continue
             task_id = row["id"]
             deps = json.loads(row["depends_on_json"])
             with self._lock:

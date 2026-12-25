@@ -306,29 +306,29 @@ jobs:
         shell: bash
         env:
           RELEASE_BODY: |
-            ## Open Computer Use（伴行）· 本版更新（v4.2.1）
+            ## Open Computer Use（伴行）· 本版更新（v4.2.2）
 
-            本次 `v4.2.1` 是针对 `v4.2.0` 协同模式与端口探测的安全与稳定性修复补丁，不新增功能。
+            本次 `v4.2.2` 是更新器与安全门禁热修版，只修复关键缺陷，不新增功能。
 
-            - **补全敏感凭据形态拦截**：现在会拦截 Open Computer Use 自有的全部令牌格式（`gcu-fal.`、`gcu-fap.`、`gcu-oa.`、`gcu-rt.`、`gcu-secret-`），同时补齐 JSON/下划线键值、JWT、GitHub 细粒度 PAT、AWS 密钥、带连字符或空格的六位码、长距离上下文六位码，以及零宽字符剥离、URL 解码与 Base64 还原复扫；常规代码行号、版本号和说明文字不会误拦。
-            - **统一收口全部多 Agent 互通总闸**：我把旧协调工具（`agent_register`、`hub_mail`、`hub_task`、`hub_dispatch`）也纳入协同与蜂群总闸，关闭协同或蜂群会同时关闭全部多 Agent 互通，不保留兼容双轨；矩阵未批准或方向不匹配一律拒绝。
-            - **修复最新消息不可见与用户插话**：`admin_snapshot` 改为取最新 200 条消息，避免消息超过 200 条后交流区和侧边栏停止更新；用户群发插话现在可被全体节点按已读确认接收一次，不再无限重复也不再占用 Agent 单链配额。
-            - **加固状态机、身份校验与限额**：补齐 `agent_reply` 远程门禁与身份校验、`agent_send` 双身份字段同验、急停瞬时锁存、急停后禁回传、已取消/拦截/超时消息禁复活、已回复结果禁覆盖；手改数据库委派档位时会统一钳制为「消息直达」并与 UI/审计一致；蜂群广播补齐单链上限、脱敏落痕与统一留存剪裁，被拒分支不再消耗每小时额度；Full Access OAuth 改为绑定 `family_id` 稳定指纹，并在安全模式共享凭据时于控制台明确提示单客户端限制。
-            - **修复动画、DPI 与端口探测刷新细节**：蜂群广播中排队（`Limited`）分支改画琥珀色门前呼吸灯并在减少动画模式下正确闪烁对应节点色点；有限动画播完后自动停表并剪枝历史信号字典；侧边栏补齐 `WM_DPICHANGED` 与极窄高缩放多行字幕避让、保留离线节点状态；端口从被占切换为半死监听时立即刷新 UI，重试探测确认空闲后自动从失败态恢复为空闲。
-            - **9 种语言同步更新**：全部 9 个语言包已同步更新提示文案与离线状态。
+            - **更新器修复**：修复桌面端查新时在正常响应路径遇到 `304 Not Modified` 导致查新失败的问题（复用缓存快照并刷新检查时间，保留原有异常兜底）；补齐 `update-state.json` 的 `tag_name` 与 `release_source` 字段，与 Python 端更新器对齐，避免跨仓库或跨来源误带 ETag。
+            - **安全门禁补齐**：我把 `hub_lock` 纳入统一的协同/蜂群与急停门禁；`hub_task` 的 `claim_next` 改按 `created_by → 调用方` 单向批准矩阵过滤，`update` 修改 `assigned_to` 时同样校验批准矩阵边；`require_swarm_gate` 补上全局暂停（`global_paused`）拦截。
+            - **密钥形态拦截加固**：为 `hub_task` 全部文本入参补上敏感信息扫描；升级 `scan_secret_morphology`，加入 NFKC 归一化、剔除全部 `Cf`/`Cc` 不可见字符与变体选择符、循环 URL 解码（最多 3 轮）、Base64 复扫（开启六位码检测并治理 24 槽上限）以及 Hex 可打印 UTF-8 解码；放宽前缀词边界，补齐驼峰与中文键名、强密码字符集、`Authorization: Basic/Token`、数据库与常见协议 URI、Stripe/`ASIA`/`hf_`/`glpat-`/PGP/Azure 前缀和分组六位码。
+            - **审计与急停回执修复**：放宽 `LocalState.audit` 的 `detail` 字符集（先脱敏再截断至 200 字符）和 `client_id` 范围（保留 `fp_` 指纹、`full-access-` 作用域与 `local_user`）；移除 `core.py` 对 `interop.on_emergency_stop()` 的异常吞没，失败时会如实降级急停回执并允许重试；`user_interject` 补上急停拦截。
+            - **代理路径与 `uv` 安装体验修复**：修复 `start-public.py` 中误把 `\r`/`\n` 写成双字符导致含 `\r` 或 `\n` 路径前缀被错误过滤的问题；桌面端与 `install.ps1` 动态读取注册表 `PATH` 并检查 `WinGet\Links\uv.exe`，未检测到 `uv` 时提供带「复制命令 / 重新检测」按钮的引导弹窗，不再要求用户重开程序。
+            - **9 种语言同步更新**：全部 9 个桌面语言包已同步更新 `uv` 安装引导与版本提示。
 
             **建议更新**。覆盖升级会保留已有配置和授权。
 
-            ## Open Computer Use (Sidekick / Banxing) · What's new in v4.2.1
+            ## Open Computer Use (Sidekick / Banxing) · What's new in v4.2.2
 
-            `v4.2.1` is a security and stability patch for Collaboration Mode and port diagnostics in `v4.2.0`, with no new features.
+            `v4.2.2` is a focused hotfix for the updater and security gates, with no new features.
 
-            - **Expanded secret-pattern blocking**: Now catches all Open Computer Use token formats (`gcu-fal.`, `gcu-fap.`, `gcu-oa.`, `gcu-rt.`, `gcu-secret-`), JSON/underscore credential keys, JWTs, fine-grained GitHub PATs, AWS keys, hyphenated/spaced and far-keyword 6-digit codes, zero-width stripping, URL decoding, and Base64 rescanning, while keeping normal prose, line numbers, and version strings unblocked.
-            - **Unified multi-Agent interop gate**: I moved legacy coordination tools (`agent_register`, `hub_mail`, `hub_task`, `hub_dispatch`) under the same Collaboration/Swarm approval gate. Turning Collaboration or Swarm off now disables all multi-Agent interop with no bypass track, and unapproved or reverse-direction pairs are denied.
-            - **Latest-200 snapshot & user interjections**: `admin_snapshot` now fetches the newest 200 messages instead of the oldest 200, so Agent Chat and the sidebar keep updating past 200 messages. Broadcast user interjections now reach every node once with read acknowledgment and no longer consume Agent per-chain quotas.
-            - **Hardened state machine, identity, and caps**: Added remote gating and identity checks on `agent_reply`, dual-field identity verification on `agent_send`, immediate emergency-stop latching, terminal-state protection (no replies during emergency stop, no resurrecting canceled/blocked/timed-out items, no overwriting replied results), consistent clamping of hand-edited `delegate` DB entries to direct message across backend/UI/audit, Swarm broadcast chain caps, redacted secret audit entries and retention pruning (rejected branches no longer spend hourly quota), stable `family_id`-based fingerprints for Full Access OAuth, and a console notice explaining the single-client limit under Safe Mode shared bearer tokens.
-            - **Sidebar animation, DPI, and port-probe fixes**: Queued (`Limited`) Swarm branches now render as amber breathing lines and blink correctly in reduced-motion mode; finite animations stop their timer and prune stale signal entries; the sidebar now handles `WM_DPICHANGED`, leaves clearance for multiline subtitles on narrow high-DPI screens, and preserves offline node status; port probes now emit updates on occupied-to-half-dead transitions and clear port-related failure states when a retry finds the port free.
-            - **9-locale parity**: All 9 language packs are updated with matching keys and placeholders.
+            - **Updater fix**: Fixed the desktop updater failing on `304 Not Modified` returned on the normal response path (reusing the cached snapshot and refreshing `last_checked_at`, while keeping the `WebException` fallback). Added `tag_name` and `release_source` to `update-state.json` to match `updater.py` and avoid sending stale ETags across sources.
+            - **Security gate hardening**: I placed `hub_lock` behind the unified Collaboration/Swarm and emergency-stop gate. `hub_task` `claim_next` now filters candidates by directional `created_by → caller` matrix edges, `update` checks matrix edges when changing `assigned_to`, and `require_swarm_gate` now rejects calls while globally paused.
+            - **Stronger secret-pattern blocking**: Added secret scanning across all `hub_task` text fields. Upgraded `scan_secret_morphology` with NFKC normalization, stripping all `Cf`/`Cc` invisible chars and variation selectors, iterative URL decoding (up to 3 rounds), Base64 rescanning (with 6-digit detection and a governed candidate cap), and printable UTF-8 Hex decoding. Relaxed prefix boundaries and added CamelCase/Chinese KV keys, strong-password charsets, `Authorization: Basic/Token`, DB/protocol URIs, Stripe/`ASIA`/`hf_`/`glpat-`/PGP/Azure prefixes, and grouped 6-digit codes.
+            - **Audit & emergency-stop receipts**: Relaxed `LocalState.audit` `detail` characters (redacting secrets before truncating to 200 chars) and accepted `fp_`, `full-access-`, and `local_user` client IDs. Removed silent exception suppression around `interop.on_emergency_stop()` in `core.py` so failures honestly downgrade the stop receipt and allow retry. Added an emergency-stop check to `user_interject`.
+            - **Proxy path & `uv` onboarding fixes**: Fixed `start-public.py` matching literal `\r`/`\n` escape pairs instead of control characters when filtering `sys.executable`. Updated desktop and `install.ps1` `uv` discovery to read User/Machine registry `PATH` and `WinGet\Links\uv.exe`, and replaced the reopen-app prompt with a dialog offering Copy Command and Re-check.
+            - **9-locale parity**: All 9 desktop language packs are synced with the new `uv` onboarding copy and version strings.
 
             Should you update? **Recommended**. Updating in place keeps your existing settings and authorizations.
 

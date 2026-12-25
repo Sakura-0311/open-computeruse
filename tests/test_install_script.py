@@ -200,3 +200,78 @@ class InstallScriptTests(unittest.TestCase):
             self.assertEqual((root/".state"/"install.log").read_bytes(),b"outside fixture")
             self.assertTrue((root/".state"/"install-incomplete").exists())
             self.assertIn("no longer safe",result.stdout+result.stderr)
+
+    @unittest.skipUnless(os.name == "nt", "Windows desktop uv discovery only")
+    def test_uv_available_in_checks_winget_and_registry_paths(self):
+        exe = Path(os.environ.get("OCU_TEST_UPDATER_EXE", str(REPO_ROOT / "opencomputeruse.exe")))
+        with TemporaryDirectory(prefix="ocu-uv-detect-") as temp:
+            base = Path(temp)
+            winget_dir = base / "localapp" / "Microsoft" / "WinGet" / "Links"
+            winget_dir.mkdir(parents=True)
+            (winget_dir / "uv.exe").write_bytes(b"")
+            user_bin = base / "userbin"
+            user_bin.mkdir()
+            (user_bin / "uv.exe").write_bytes(b"")
+            mach_bin = base / "machbin"
+            mach_bin.mkdir()
+            (mach_bin / "uv.exe").write_bytes(b"")
+            empty_dir = base / "empty"
+            empty_dir.mkdir()
+            ps = base / "test_uv.ps1"
+            ps.write_text(r"""
+param([string]$Assembly,[string]$BaseDir)
+$ErrorActionPreference = 'Stop'
+$asm = [Reflection.Assembly]::LoadFile($Assembly)
+$type = $asm.GetType('OpenComputerUseDesktop.DesktopView')
+$static = [Reflection.BindingFlags]'Static,NonPublic'
+$fn = $type.GetMethod('IsUvAvailableIn', $static)
+if ($null -eq $fn) { throw 'IsUvAvailableIn not found' }
+$empty = [string](Join-Path $BaseDir 'empty')
+$localApp = [string](Join-Path $BaseDir 'localapp')
+$userBin = [string](Join-Path $BaseDir 'userbin')
+$machBin = [string](Join-Path $BaseDir 'machbin')
+if ($fn.Invoke($null, [object[]]@($empty, $empty, '', '', ''))) { throw 'Expected false when absent' }
+if (-not $fn.Invoke($null, [object[]]@($empty, $localApp, '', '', ''))) { throw 'Expected true for WinGet\Links' }
+if (-not $fn.Invoke($null, [object[]]@($empty, $empty, '', $userBin, ''))) { throw 'Expected true for User PATH' }
+if (-not $fn.Invoke($null, [object[]]@($empty, $empty, '', '', $machBin))) { throw 'Expected true for Machine PATH' }
+Write-Output 'OK'
+""", encoding="utf-8")
+            proc = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                 "-File", str(ps), str(exe.resolve()), str(base)],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("OK", proc.stdout)
+
+    def test_start_public_proxy_path_check_allows_backslash_r_and_n(self):
+        import importlib.util
+        from unittest.mock import MagicMock, patch
+        spec = importlib.util.spec_from_file_location("start_public_mod", REPO_ROOT / "start-public.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        gw = mod.Gateway(
+            host="gw.example.com",
+            port=22,
+            origin="https://gw.example.com",
+            account="u",
+            identity=Path("k"),
+            known_hosts=Path("kh"),
+        )
+        for exe_path, expect_proxy in [
+            (r"C:\Users\ryan\python.exe", True),
+            (r"D:\new\python.exe", True),
+            ("C:\\bad\rpath\\python.exe", False),
+            ("C:\\bad\npath\\python.exe", False),
+            ('C:\\bad"path\\python.exe', False),
+            ("C:\\bad%path\\python.exe", False),
+        ]:
+            with self.subTest(exe_path=exe_path), \
+                 patch.object(mod.sys, "executable", exe_path), \
+                 patch.object(mod, "ssh_proxy", return_value="http://127.0.0.1:7890"), \
+                 patch.object(mod.subprocess, "Popen", return_value=MagicMock()) as popen:
+                mod.start_ssh(gw, use_proxy=True)
+                args = popen.call_args.args[0]
+                env = popen.call_args.kwargs["env"]
+                has_proxy = mod.PROXY_KEY in env and any("ProxyCommand=" in str(a) for a in args)
+                self.assertEqual(has_proxy, expect_proxy)

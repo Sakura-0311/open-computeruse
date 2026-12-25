@@ -964,7 +964,7 @@ def start_ssh(gateway: Gateway, *, use_proxy: bool = False) -> subprocess.Popen:
             env.setdefault(name.upper() + "_PROXY", value)
     if use_proxy:
         proxy = ssh_proxy(gateway.host)
-        if proxy and not any(c in sys.executable for c in ('"', '%', '\\r', '\\n')):
+        if proxy and not any(c in sys.executable for c in ('"', '%', '\r', '\n')):
             env[PROXY_KEY] = proxy
             env["PYTHONPATH"] = str(APP_DIRECTORY / "src")
             args[1:1] = ["-o", f'ProxyCommand="{sys.executable}" -B -m open_computeruse.tunnel_network %h %p']

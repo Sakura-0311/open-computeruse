@@ -148,7 +148,7 @@
   "explain.update_recovery": "Update-Wiederherstellung unvollständig. Schließen Sie OCU und führen Sie .state/update-recovery/Recover.ps1 -RecoverOnly im Installationsordner manuell aus.",
   "explain.safe_missing_env": "Die Laufzeitumgebung ist noch nicht installiert. Klicken Sie auf Umgebung installieren und warten Sie, bis das Installationsfenster fertig ist (beim ersten Mal werden Komponenten geladen, das dauert einige Minuten).",
   "explain.safe_missing_public": "Die Umgebung ist bereit; es fehlt noch ein öffentlicher Zugang. Aktivieren Sie unten den Modus ohne Domain oder richten Sie laut README einen eigenen Reverse Proxy ein, dann starten.",
-  "explain.safe_missing_uv": "Für die Installation wird zuerst uv benötigt: Führen Sie winget install astral-sh.uv in einem Terminal aus, öffnen Sie diese App erneut und klicken Sie dann noch einmal.",
+  "explain.safe_missing_uv": "Für die Installation wird zuerst uv benötigt. Kopieren Sie den Befehl, führen Sie ihn im Terminal aus und klicken Sie ohne Neustart auf Erneut prüfen.",
   "explain.safe_install_failed": "Die Installation der Umgebung ist nicht abgeschlossen. Prüfen Sie den Fehler im Installationsfenster (meist Netzwerkprobleme), beheben Sie ihn und klicken Sie erneut.",
   "explain.safe_port_busy": "Port {0} ist belegt. Schließen Sie das belegende Programm.",
   "explain.safe_already_running": "Ein anderer V2-Launcher läuft bereits. Bitte zuerst stoppen.",
@@ -1300,7 +1300,7 @@
   "collab.status_active": "{0} Paar(e) aktiv",
   "collab.status_emergency": "Not-Aus getrennt",
   "collab.matrix_title": "Freigabematrix (Zeile = Auftraggeber · Spalte = Ziel)",
-  "collab.matrix_hint": "Standardmäßig sind alle Paare aus und werden einzeln ohne Rechteübertragung aktiviert. v4.2.1 bietet nur Aus und Direktnachricht; Delegieren ist in dieser Version nicht verfügbar.",
+  "collab.matrix_hint": "Standardmäßig sind alle Paare aus und werden einzeln ohne Rechteübertragung aktiviert. v4.2.2 bietet nur Aus und Direktnachricht; Delegieren ist in dieser Version nicht verfügbar.",
   "collab.matrix_axis": "Auftraggeber ↓  /  Ziel →",
   "collab.matrix_empty": "Noch keine Knoten verbunden. Autorisierte Agents erscheinen hier nach Fingerabdruck.",
   "collab.level_off": "Aus",
@@ -1392,7 +1392,13 @@
   "port.dialog_owner": "Prozess: {0}\nPfad: {1}",
   "port.dialog_no_owner": "Keine lokale PID ermittelt (möglicherweise durch Firewall blockiert).",
   "port.state_timeout": "Prüfung abgelaufen",
-  "collab.level_delegate_unavailable": "Delegieren (in v4.2.1 nicht verfügbar)",
+  "collab.level_delegate_unavailable": "Delegieren (in v4.2.2 nicht verfügbar)",
   "collab.shared_bearer_hint": "Der sichere Modus mit gemeinsamem Token unterstützt nur einen Client. Nutze für Multi-Agent-Zusammenarbeit getrennte Zugangsdaten oder OAuth.",
-  "collab.sidebar_st_offline": "Offline"
+  "collab.sidebar_st_offline": "Offline",
+  "uv_guide.title": "Zuerst uv installieren",
+  "uv_guide.body": "uv wurde noch nicht gefunden. Kopieren Sie diesen Befehl, führen Sie ihn im Terminal aus und klicken Sie dann auf Erneut prüfen, um direkt fortzufahren.",
+  "uv_guide.copy_cmd": "Befehl kopieren",
+  "uv_guide.copied": "Befehl in die Zwischenablage kopiert.",
+  "uv_guide.recheck": "Erneut prüfen",
+  "uv_guide.still_missing": "uv wurde weiterhin nicht gefunden. Schließen Sie den Befehl oben ab und klicken Sie erneut auf Erneut prüfen."
 }

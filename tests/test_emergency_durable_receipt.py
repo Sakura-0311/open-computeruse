@@ -678,3 +678,31 @@ class HotkeyShutdownBoundaryTests(unittest.TestCase):
     def test_real_launcher_normal_exit_no_emergency_and_registration_failure(self):
         self._serve_fixture()
         self._serve_fixture(registered=False)
+
+    def test_interop_emergency_stop_failure_downgrades_receipt_and_retries(self):
+        c = fake_controls()
+        c.interop = SimpleNamespace(
+            latch_emergency_stop=Mock(),
+            on_emergency_stop=Mock(side_effect=OSError("sqlite locked")),
+        )
+        first = c.stop()
+        self.assertTrue(first["local_stopped"])
+        self.assertFalse(first["interop_stop_confirmed"])
+        self.assertEqual(first["interop_stop_error"], "interop_emergency_stop_failed:OSError")
+        self.assertFalse(first["durable_confirmed"])
+        self.assertFalse(first["restart_safe"])
+        self.assertTrue(first["retry_stop_before_restart"])
+        self.assertFalse(first["ok"])
+        self.assertEqual(set(first["durable_outcomes"].keys()), {"oauth_revoke", "remote_close"})
+
+        # Subsequent stop retries interop persistence and confirms cleanly.
+        c.interop.on_emergency_stop.side_effect = None
+        c.interop.on_emergency_stop.return_value = {"voided": 0, "broken": 0, "chains": 0}
+        second = c.stop()
+        self.assertTrue(second["interop_stop_confirmed"])
+        self.assertIsNone(second["interop_stop_error"])
+        self.assertTrue(second["durable_confirmed"])
+        self.assertTrue(second["restart_safe"])
+        self.assertFalse(second["retry_stop_before_restart"])
+        self.assertTrue(second["ok"])
+        self.assertEqual(c.interop.on_emergency_stop.call_count, 2)

@@ -892,3 +892,294 @@ class V421RegressionTests(unittest.TestCase):
                     self.assertTrue(r.json()["interop"]["shared_bearer_single_client"])
             finally:
                 controls.shutdown()
+
+    def test_v422_secret_morphology_29_new_bypasses_and_24_benign_controls(self):
+        import base64
+        b64_double = base64.b64encode(
+            base64.b64encode(b"sk-abcdefghijklmnopqrstuvwxyz0123")
+        ).decode("ascii")
+        b64_otp = base64.b64encode(b"OTP 483927").decode("ascii")
+        b64_after_fillers = " ".join(
+            f"{'A' * 4}{'B' * 4}{'C' * 4}{'D' * 4}{'E' * 4}" for _ in range(28)
+        ) + " " + base64.b64encode(b"sk-abcdefghijklmnopqrstuvwxyz0123").decode("ascii")
+        hex_sk = b"sk-abcdefghijklmnopqrstuvwxyz0123".hex()
+        hex_otp = b"OTP 483927".hex()
+
+        new_bypasses = [
+            "ｓｋ－ａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ０１２３",  # 1. fullwidth NFKC
+            "sk\u2061-abcdefghijklmnopqrstuvwxyz0123",  # 2. Cf invisible function application
+            "sk\u00ad-abcdefghijklmnopqrstuvwxyz0123",  # 3. Cf soft hyphen
+            "sk\u034f-abcdefghijklmnopqrstuvwxyz0123",  # 4. CGJ
+            "sk\x00-abcdefghijklmnopqrstuvwxyz0123",  # 5. Cc NUL
+            "sk\ufe0f-abcdefghijklmnopqrstuvwxyz0123",  # 6. variation selector
+            "%2573%256b%252dabcdefghijklmnopqrstuvwxyz0123",  # 7. double url encode
+            "%252573%25256b%25252dabcdefghijklmnopqrstuvwxyz0123",  # 8. triple url encode
+            b64_double,  # 9. double base64
+            b64_otp,  # 10. base64 6-digit OTP
+            b64_after_fillers,  # 11. base64 past 24 filler slots
+            hex_sk,  # 12. hex-encoded key
+            "0x" + hex_sk,  # 13. 0x-prefixed hex key
+            hex_otp,  # 14. hex-encoded OTP
+            "密钥sk-abcdefghijklmnopqrstuvwxyz0123",  # 15. CJK adjacent sk-
+            "key_AKIAIOSFODNN7EXAMPLE",  # 16. underscore adjacent AKIA
+            "prefix_gcu-fal.abcdefghijklmnopqrstuvwxyz0123456789AB",  # 17. underscore adjacent gcu-fal
+            "accessToken=abcdef1234567890",  # 18. CamelCase KV
+            'clientSecret: "mySecretVal123"',  # 19. CamelCase secret KV
+            "密码：Abc!1234",  # 20. Chinese KV + strong password charset
+            'password="P@ssw0rd!23"',  # 21. strong password charset
+            "Authorization: Basic dXNlcjpwYXNz",  # 22. Authorization Basic
+            "Authorization: Token abcdef1234567890",  # 23. Authorization Token
+            "Basic c2VjcmV0OnBhc3M=",  # 24. standalone Basic
+            "postgres://admin:s3cr3t@db.local:5432/app",  # 25. postgres URI
+            "redis://:mysecret@localhost:6379/0",  # 26. redis URI
+            "mongodb+srv://user:pass@cluster.example/db",  # 27. mongodb+srv URI
+            "mysql://root:pw@localhost/db",  # 28. mysql URI
+            "amqp://guest:guest@mq.local/vhost",  # 29. amqp URI
+            "wss://user:pass@ws.example/sock",  # 30. wss URI
+            "sk_live_0123456789abcdefABCDEF",  # 31. Stripe live
+            "rk_live_0123456789abcdefABCDEF",  # 32. Stripe restricted
+            "whsec_0123456789abcdefABCDEF",  # 33. Stripe webhook
+            "ASIAIOSFODNN7EXAMPLE",  # 34. AWS STS
+            "hf_abcdefghijklmnopqrstuvwxyz1234",  # 35. HuggingFace
+            "glpat-abcdefghijklmnopqrst",  # 36. GitLab
+            "gsk_abcdefghijklmnopqrstuvwxyz1234",  # 37. Groq
+            "pypi-abcdefghijklmnopqrstuvwxyz1234",  # 38. PyPI
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----",  # 39. PGP private key block
+            "AccountKey=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=",  # 40. Azure AccountKey
+            "SharedAccessKey=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=",  # 41. Azure SharedAccessKey
+            "验证码 12-34-56",  # 42. grouped 2-2-2
+            "OTP 1 2 3 4 5 6",  # 43. spaced single digits
+            "12 34 56",  # 44. standalone 2-2-2
+            "1-2-3-4-5-6",  # 45. standalone 1-1-1-1-1-1
+        ]
+        for sample in new_bypasses:
+            self.assertTrue(scan_secret_morphology(sample), f"Missed bypass sample: {sample!r}")
+
+        benign_controls = [
+            "请帮我 review 这段 clamp 函数的边界条件。",
+            "Please check the return value when lo > hi.",
+            "tokenizer = AutoTokenizer.from_pretrained('gpt2')",
+            "当前版本号是 4.2.2，端口 8001 空闲。",
+            "commit 123456 修复了空指针异常",
+            "请帮我看一下代码第 123456 行",
+            "HTTP status error code 200 ok",
+            '{"name": "open-computeruse", "version": "4.2.2"}',
+            "https://github.com/Sakura-0311/open-computeruse/releases/tag/v4.2.2",
+            "单测结果：1551 passed, 0 failed, 10 skipped",
+            "Git commit ed36122511e42cdb102d0a0934e757967fce6e0f is the baseline.",
+            "SHA-256 7554c52bdd76be300a8412ce815577a09c24dc53f9db33e72539ac8c586b1989",
+            "发布日期 2026-12-25，准备更新文档。",
+            "Basic configuration options are listed in config.toml.",
+            'password_policy = "strict-mode"',
+            '{"password": "required", "token": "disabled"}',
+            "https://example.com/docs/getting-started?page=2",
+            "请检查 update-state.json 里的 last_checked_at 字段。",
+            "maxTokens = 4096, temperature = 0.2",
+            "已修复 Windows 混合 DPI 下的窗口布局偏移。",
+            "第 1 2 3 4 5 6 行需要对齐缩进。",
+            "Build succeeded in 12.4 seconds with 0 warnings.",
+            "Run winget install astral-sh.uv in your terminal.",
+            "postgres://example.com/public-docs",
+        ]
+        self.assertGreaterEqual(len(benign_controls), 24)
+        for sample in benign_controls:
+            self.assertEqual(scan_secret_morphology(sample), [], f"False positive on benign: {sample!r}")
+
+    def test_v422_user_interject_blocked_after_emergency_stop(self):
+        with tempfile.TemporaryDirectory() as td:
+            bus = AgentInteropBus(Path(td) / "interop.db")
+            try:
+                bus.on_emergency_stop()
+                with self.assertRaises(InteropError) as ctx:
+                    bus.user_interject("should be blocked")
+                self.assertEqual(ctx.exception.code, "EMERGENCY_STOPPED")
+            finally:
+                bus.close()
+
+    def test_v422_require_swarm_gate_rejects_global_paused(self):
+        with tempfile.TemporaryDirectory() as td:
+            bus = AgentInteropBus(Path(td) / "interop.db")
+            try:
+                fa = fingerprint_from_credential_material("p-a")
+                fb = fingerprint_from_credential_material("p-b")
+                bus.touch_node(fa, display_name="A")
+                bus.touch_node(fb, display_name="B")
+                bus.set_matrix_entry(fa, fb, LEVEL_MESSAGE, risk_acknowledged=True)
+                bus.set_swarm_enabled(True)
+                bus.require_swarm_gate(fa, target_fp=fb)
+                bus.pause_chain(paused=True)
+                with self.assertRaises(InteropError) as ctx:
+                    bus.require_swarm_gate(fa, target_fp=fb)
+                self.assertEqual(ctx.exception.code, "CHAIN_PAUSED")
+            finally:
+                bus.close()
+
+    def test_v422_hub_lock_task_gates_and_secret_scan_e2e(self):
+        from starlette.testclient import TestClient
+        from open_computeruse.core import Controls
+        from open_computeruse.full_access import FullAccess
+        from open_computeruse.full_access_tokens import FullAccessTokenStore
+        from open_computeruse.oauth import MCP_SCOPE, OAuthClient
+        from open_computeruse.server import create_app
+        from open_computeruse.state import LocalState
+
+        with tempfile.TemporaryDirectory(prefix="ocu-v422-gates-") as td:
+            root = Path(td)
+            state = LocalState(root, startup_config={"tool_profile": "gemini_v1_full", "data_roots": []})
+            fa = FullAccess.issue()
+            controls = Controls(state, full_access=fa, coordination_db_path=root / "coord.db")
+            controls.hotkey_registered = True
+            try:
+                app = create_app(
+                    state,
+                    controls,
+                    port=48197,
+                    public_url="https://example.invalid/mcp",
+                    oauth_clients_path=root / "oauth-clients.json",
+                    oauth_access_tokens_path=root / "oauth-access.json",
+                )
+                for cid in ("client-alpha", "client-beta", "client-gamma"):
+                    app.oauth._clients[cid] = OAuthClient(
+                        cid, ("http://127.0.0.1:9999/cb",), cid, issuer=app.oauth.endpoints.issuer
+                    )
+                tok_a = json.loads(app.oauth._issue_token_pair(
+                    "client-alpha", MCP_SCOPE, "https://example.invalid/mcp", "fam-a"
+                ).body)["access_token"]
+                tok_b = json.loads(app.oauth._issue_token_pair(
+                    "client-beta", MCP_SCOPE, "https://example.invalid/mcp", "fam-b"
+                ).body)["access_token"]
+                tok_c = json.loads(app.oauth._issue_token_pair(
+                    "client-gamma", MCP_SCOPE, "https://example.invalid/mcp", "fam-c"
+                ).body)["access_token"]
+
+                with TestClient(app, base_url="http://127.0.0.1:48197", client=("127.0.0.1", 43210)) as http:
+                    def open_session(tok: str) -> dict[str, str]:
+                        hdr = {
+                            "Authorization": f"Bearer {tok}",
+                            "Accept": "application/json, text/event-stream",
+                            "Content-Type": "application/json",
+                        }
+                        init = http.post("/mcp", headers=hdr, json={
+                            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                            "params": {"protocolVersion": "2025-11-25", "clientInfo": {"name": "t", "version": "1"}, "capabilities": {}},
+                        })
+                        self.assertEqual(init.status_code, 200, init.text)
+                        hdr["Mcp-Session-Id"] = init.headers["mcp-session-id"]
+                        hdr["Mcp-Protocol-Version"] = "2025-11-25"
+                        http.post("/mcp", headers=hdr, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+                        return hdr
+
+                    def call_tool(hdr: dict[str, str], name: str, args: dict):
+                        r = http.post("/mcp", headers=hdr, json={
+                            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                            "params": {"name": name, "arguments": args},
+                        })
+                        self.assertEqual(r.status_code, 200, r.text)
+                        data = json.loads(next(ln[5:] for ln in r.text.splitlines() if ln.startswith("data:")))
+                        res = data["result"]
+                        text = res["content"][0]["text"]
+                        if text.startswith("Error executing tool "):
+                            _, _, rest = text.partition(": ")
+                            text = rest
+                        return bool(res.get("isError")), json.loads(text)
+
+                    hdr_a = open_session(tok_a)
+                    hdr_b = open_session(tok_b)
+                    hdr_c = open_session(tok_c)
+
+                    # Discover fingerprints
+                    _, list_a = call_tool(hdr_a, "agent_list", {"display_name": "Alpha"})
+                    _, list_b = call_tool(hdr_b, "agent_list", {"display_name": "Beta"})
+                    _, list_c = call_tool(hdr_c, "agent_list", {"display_name": "Gamma"})
+                    fp_a = list_a["self_fingerprint"]
+                    fp_b = list_b["self_fingerprint"]
+                    fp_c = list_c["self_fingerprint"]
+
+                    # hub_lock rejected when swarm is off
+                    err, body = call_tool(hdr_a, "hub_lock", {"action": "status"})
+                    self.assertTrue(err)
+                    self.assertEqual(body["error_code"], "SWARM_DISABLED")
+
+                    # Enable swarm without matrix edge -> MATRIX_NOT_APPROVED
+                    controls.interop.set_swarm_enabled(True)
+                    err, body = call_tool(hdr_a, "hub_lock", {"action": "acquire", "resource": "r1"})
+                    self.assertTrue(err)
+                    self.assertEqual(body["error_code"], "MATRIX_NOT_APPROVED")
+
+                    # Approve A->B only (NOT A->C, NOT B->C)
+                    controls.interop.set_matrix_entry(fp_a, fp_b, LEVEL_MESSAGE, risk_acknowledged=True)
+                    controls.interop.set_matrix_entry(fp_b, fp_c, LEVEL_MESSAGE, risk_acknowledged=True)
+
+                    # Register agents
+                    self.assertFalse(call_tool(hdr_a, "agent_register", {"action": "register", "agent_id": "alpha"})[0])
+                    self.assertFalse(call_tool(hdr_b, "agent_register", {"action": "register", "agent_id": "beta"})[0])
+                    self.assertFalse(call_tool(hdr_c, "agent_register", {"action": "register", "agent_id": "gamma"})[0])
+
+                    # hub_lock works when approved and swarm enabled
+                    err, body = call_tool(hdr_a, "hub_lock", {"action": "acquire", "resource": "clipboard"})
+                    self.assertFalse(err, body)
+                    self.assertTrue(body["ok"])
+
+                    # global_paused blocks hub_lock with CHAIN_PAUSED
+                    controls.interop.pause_chain(paused=True)
+                    err, body = call_tool(hdr_a, "hub_lock", {"action": "status"})
+                    self.assertTrue(err)
+                    self.assertEqual(body["error_code"], "CHAIN_PAUSED")
+                    controls.interop.pause_chain(paused=False)
+
+                    # hub_task secret scans block create/split/update/complete/reassign
+                    secret = "sk-abcdefghijklmnopqrstuvwxyz0123"
+                    err, body = call_tool(hdr_a, "hub_task", {"action": "create", "title": secret})
+                    self.assertTrue(err)
+                    self.assertEqual(body["error_code"], "SECRET_PATTERN_BLOCKED")
+                    err, body = call_tool(hdr_a, "hub_task", {
+                        "action": "split",
+                        "subtasks": [{"title": "ok", "description": secret}],
+                    })
+                    self.assertTrue(err)
+                    self.assertEqual(body["error_code"], "SECRET_PATTERN_BLOCKED")
+
+                    # Create clean task from A (unassigned) -> C must NOT claim_next it (no A->C edge), B CAN claim_next it
+                    err, created = call_tool(hdr_a, "hub_task", {"action": "create", "title": "clean task"})
+                    self.assertFalse(err, created)
+                    tid = created["task"]["task_id"]
+
+                    err, c_claim = call_tool(hdr_c, "hub_task", {"action": "claim_next"})
+                    self.assertFalse(err, c_claim)
+                    self.assertFalse(c_claim["claimed"])
+
+                    # A updating assigned_to -> gamma (no A->C edge) must be rejected
+                    err, upd_bad = call_tool(hdr_a, "hub_task", {"action": "update", "task_id": tid, "assigned_to": "gamma"})
+                    self.assertTrue(err)
+                    self.assertEqual(upd_bad["error_code"], "MATRIX_NOT_APPROVED")
+
+                    # Secret scan on update/complete/reassign
+                    for act in ("update", "complete", "reassign"):
+                        args = {"action": act, "task_id": tid, "summary": secret}
+                        if act == "reassign":
+                            args["target_agent_id"] = "beta"
+                        err, sec_res = call_tool(hdr_a, "hub_task", args)
+                        self.assertTrue(err, act)
+                        self.assertEqual(sec_res["error_code"], "SECRET_PATTERN_BLOCKED")
+
+                    # B has A->B edge so claim_next succeeds
+                    err, b_claim = call_tool(hdr_b, "hub_task", {"action": "claim_next"})
+                    self.assertFalse(err, b_claim)
+                    self.assertTrue(b_claim["claimed"])
+                    self.assertEqual(b_claim["task"]["task_id"], tid)
+
+                    # Interop emergency stop latch blocks hub_lock at the tool gate
+                    controls.interop.latch_emergency_stop()
+                    err, estop_res = call_tool(hdr_a, "hub_lock", {"action": "status"})
+                    self.assertTrue(err)
+                    self.assertEqual(estop_res["error_code"], "EMERGENCY_STOPPED")
+
+                    # Full Controls.latch_stop() additionally closes HTTP auth (401)
+                    controls.latch_stop()
+                    r_closed = http.post("/mcp", headers=hdr_a, json={
+                        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                        "params": {"name": "hub_lock", "arguments": {"action": "status"}},
+                    })
+                    self.assertEqual(r_closed.status_code, 401)
+            finally:
+                controls.shutdown()

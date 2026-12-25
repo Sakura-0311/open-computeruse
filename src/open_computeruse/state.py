@@ -15,7 +15,10 @@ from types import MappingProxyType
 from .phase_timing import PHASES
 from .private_files import create_private_bytes, read_private_bytes
 
-_AUDIT_DETAIL = re.compile(r"[a-z0-9.,\-_ ]{1,200}")
+_AUDIT_DETAIL = re.compile(r"[A-Za-z0-9.,\-_:= /@+*()\[\]\u4e00-\u9fff（）→]{1,200}")
+_AUDIT_CLIENT_ID = re.compile(
+    r"^(?:local_user|full-access(?:-[a-z0-9_-]{1,32})?|fp_[0-9a-f]{8,32}|oauth-[a-z0-9_-]{1,48})$"
+)
 TRANSPORT_TRACE_LINE_BYTES = 1024
 _EVENT_FILE_BYTES = 1024 * 1024
 
@@ -169,15 +172,26 @@ class LocalState:
             "result": outcome,
             "duration_ms": duration_ms,
         }
-        if client_id in (*CLIENT_CREDENTIALS, "full-access"):
+        if client_id is not None and (
+            client_id in CLIENT_CREDENTIALS or _AUDIT_CLIENT_ID.fullmatch(str(client_id))
+        ):
             entry["client_id"] = client_id
         if phases:
             entry.update({name: value for name, value in phases.items() if name in PHASES})
         if detail is not None:
-            # Only plain host lists reach this field; anything else is dropped.
-            cleaned = " ".join(str(detail).split()).casefold()[:200]
-            if _AUDIT_DETAIL.fullmatch(cleaned):
-                entry["detail"] = cleaned
+            collapsed = " ".join(str(detail).split())
+            if collapsed:
+                try:
+                    from .interop import scan_secret_morphology
+                    secret_hits = scan_secret_morphology(collapsed)
+                except Exception:
+                    secret_hits = []
+                if secret_hits:
+                    cleaned = f"[redacted:{','.join(secret_hits)}]"[:200]
+                else:
+                    cleaned = collapsed[:200]
+                if _AUDIT_DETAIL.fullmatch(cleaned):
+                    entry["detail"] = cleaned
         self._write_event(self.audit_path, entry)
 
     def trace_transport(self, event: dict) -> None:
