@@ -5,7 +5,7 @@
 
 ## Original result / 原始调查结果
 
-At the time of this investigation, ordinary direct use of an already logged-in third-party Agent was **not supported**. The installed local Agent connection is an MCP configuration, not a proof of login or a no-tool inference API. We will not automatically launch a vendor CLI or choose the first detected Agent. The planner connection now prioritizes an explicit paired Agent route without a cloud API key, and separately labels the API fallback. A paired route is the existing, user-initiated `ocu-text-agent` bridge, not direct native Agent invocation. It cannot give the Agent desktop execution/approval tools through that bridge.
+At the time of this investigation, ordinary direct use of an already logged-in third-party Agent was **not supported**. The installed local Agent connection is an MCP configuration, not a proof of login or a no-tool inference API. Open Computer Use does not automatically launch a vendor CLI or choose the first detected Agent. The planner connection now prioritizes an explicit paired Agent route without a cloud API key, and separately labels the API fallback. A paired route is the existing, user-initiated `ocu-text-agent` bridge, not direct native Agent invocation. It cannot give the Agent desktop execution/approval tools through that bridge.
 
 **本次原始调查中普通直连未支持。** 控制台已有 MCP 配置不能证明 Agent 已登录，也不能证明具备安全无工具推理接口。不会自动启动第三方 CLI，不会在多个 Agent 中静默选择。规划连接优先提供现有手动配对路线（不需要云端 API Key），API 另列为主动选择的备用路线；绝不将配对或 API 冒充厂商原生直连。配对服务仅能申请一步、读取已授权观察、提交当前快照单个候选，执行和 L3 逐次确认仍由 OCU 原门处理。
 

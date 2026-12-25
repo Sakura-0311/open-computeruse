@@ -143,7 +143,7 @@ namespace OpenComputerUseDesktop
                 }
                 // Auto-prepare only on user/environment read if prerequisites are missing; this
                 // never enables the profile, grants origins or approves full access.
-                if ((action == "read" || action == "setup") && (!TabFlag(result, "host") || !TabFlag(result, "extension_present")))
+                if ((action == "read" || action == "setup") && ((!TabFlag(result, "host") && !TabFlag(result, "other_mode_host")) || !TabFlag(result, "extension_present")))
                 {
                     try
                     {
@@ -307,6 +307,8 @@ namespace OpenComputerUseDesktop
                 Find<TextBlock>("TabHostStatus").Text = I18n.T("tabs.registration_failed");
             else if (state.ContainsKey("extension_present") && !TabFlag(state, "extension_present"))
                 Find<TextBlock>("TabHostStatus").Text = I18n.T("tabs.bundle_missing");
+            else if (TabFlag(state, "other_mode_host") && !TabFlag(state, "host"))
+                Find<TextBlock>("TabHostStatus").Text = I18n.T("tabs.other_mode_host");
             else if (TabFlag(state, "host") && !connected && !String.Equals(state["extension_installation"] as string, "record_detected", StringComparison.Ordinal))
                 Find<TextBlock>("TabHostStatus").Text = I18n.T("tabs.host_ready");
             object extensionPath, installation, developer;

@@ -97,14 +97,22 @@ namespace OpenComputerUseDesktop
         {
             get
             {
+                return !restartBlocked && CanStartEnvironment;
+            }
+        }
+
+        // Environment readiness for manual recovery entry only (not watchdog auto-restart).
+        internal bool CanStartEnvironment
+        {
+            get
+            {
                 McpEndpointSettings loadedEndpoint;
-                return !restartBlocked && endpoint != null && root != null && !RuntimeController.HasPendingRecovery(root) && McpEndpoint.TryLoad(root, out loadedEndpoint) &&
+                return endpoint != null && root != null && !RuntimeController.HasPendingRecovery(root) && McpEndpoint.TryLoad(root, out loadedEndpoint) &&
                     File.Exists(Path.Combine(root, ".venv", "Scripts", "python.exe")) &&
                     File.Exists(Path.Combine(root, "src", "open_computeruse", "__main__.py")) &&
                     File.Exists(ShimPath);
             }
         }
-
         internal int Port { get { return endpoint == null ? 0 : endpoint.BindPort; } }
         internal int TunnelPort { get { return endpoint == null ? 0 : endpoint.TunnelPort; } }
         internal string LocalAddress
@@ -297,11 +305,8 @@ namespace OpenComputerUseDesktop
                 return;
 
             InvalidatePortObservation();
-            if (restartBlocked)
-            {
-                SetState(FullAccessMode.Faulted, "emergency-restart-blocked");
-                return;
-            }
+            // Explicit user start is the recovery entry from emergency block.
+            restartBlocked = false;
             if (!CanStart)
             {
                 SetState(FullAccessMode.Faulted, RuntimeController.HasPendingRecovery(root) ? "update-recovery" : "missing-config");

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
@@ -198,6 +198,8 @@ namespace OpenComputerUseDesktop
             SyncSettingsModeBadge();
             if (sidekick && sidekickPage != null) sidekickPage.UpdateSuiteSummary();
             Find<ScrollViewer>("BodyScroll").ScrollToTop();
+            FrameworkElement shownPage = home ? (FrameworkElement)Find<Grid>("ConsolePage") : sidekick ? (FrameworkElement)Find<ContentControl>("SidekickPageHost") : (FrameworkElement)Find<StackPanel>("Settings" + route + "Page");
+            DesignSystem.PlayEntrance(shownPage);
         }
 
         private void SyncSettingsModeBadge()
@@ -206,9 +208,14 @@ namespace OpenComputerUseDesktop
             var full = FullAccess;
             var text = Find<TextBlock>("SettingsModeText");
             text.Text = I18n.T("mode.section_title") + ": " + I18n.T(full ? "mode.full" : "mode.safe");
-            text.Foreground = Paint.Brush(full ? "#8A4A12" : "#1F6E47");
-            Find<Ellipse>("SettingsModeDot").Fill = Paint.Brush(full ? "#B26212" : "#1F6E47");
+            text.Foreground = SemanticFg(full ? SemanticTone.Warn : SemanticTone.Ok);
+            Find<Ellipse>("SettingsModeDot").Fill = SemanticDotBrush(full ? SemanticTone.Warn : SemanticTone.Ok);
             var badge = Find<Border>("SettingsModeBadge");
+            badge.CornerRadius = new CornerRadius(10);
+            badge.Background = SemanticBg(full ? SemanticTone.Warn : SemanticTone.Ok);
+            badge.BorderBrush = SemanticBorder(full ? SemanticTone.Warn : SemanticTone.Ok);
+            badge.BorderThickness = new Thickness(1);
+            badge.Padding = new Thickness(10, 4, 12, 4);
             AutomationProperties.SetName(badge, text.Text);
         }
 

@@ -122,6 +122,24 @@ function Write-InstallLog {
     [OcuInstallIo]::WriteText($logPath, $line + [Environment]::NewLine, $true)
 }
 
+function Stop-InstallUvWarmup {
+    if ($null -eq $uvWarmupProcess) { return }
+    try {
+        $proc = $uvWarmupProcess
+        $uvWarmupProcess = $null
+        if (-not $proc.HasExited) {
+            try {
+                $taskkill = Join-Path $env:SystemRoot 'System32\taskkill.exe'
+                if (Test-Path -LiteralPath $taskkill -PathType Leaf -and $null -ne $proc.Id) {
+                    & $taskkill /PID $proc.Id /T /F 2>&1 | Out-Null
+                }
+            } catch { }
+            try { if (-not $proc.HasExited) { $proc.Kill() } } catch { }
+        }
+        try { $proc.Dispose() } catch { }
+    } catch { }
+}
+
 # OCU-UV-WARMUP-FINISH: bounded wait, mirror fallback and cache marker recording.
 function Complete-InstallUvWarmup {
     if ($null -eq $uvWarmupProcess) { return }
@@ -162,9 +180,19 @@ function Complete-InstallUvWarmup {
                 try {
                     $hasIo = ($null -ne ('OcuInstallIo' -as [type]))
                     if ($hasIo -and $uvWarmupIndexStatePath -and $uvWarmupMarkerPath) {
-                        [OcuInstallIo]::WriteText($uvWarmupIndexStatePath, ($currentIdxUrl + "`n"), $false)
-                        $markerBody = "open-computeruse --help`r`npreparedAtUtc=" + [DateTime]::UtcNow.ToString('O') + "`r`nindexUrl=" + $currentIdxUrl + "`r`n"
-                        [OcuInstallIo]::WriteText($uvWarmupMarkerPath, $markerBody, $false)
+                        $statePinTmp = $null
+                        $cachePinTmp = $null
+                        try {
+                            $stateParent = [IO.Path]::GetDirectoryName($uvWarmupIndexStatePath)
+                            if ($stateParent) { $statePinTmp = [OcuInstallIo]::EnsurePinnedDirectory($stateParent) }
+                            [OcuInstallIo]::WriteText($uvWarmupIndexStatePath, ($currentIdxUrl + "`n"), $false)
+                        } finally { if ($statePinTmp) { $statePinTmp.Dispose() } }
+                        try {
+                            $cacheParent = [IO.Path]::GetDirectoryName($uvWarmupMarkerPath)
+                            if ($cacheParent) { $cachePinTmp = [OcuInstallIo]::EnsurePinnedDirectory($cacheParent) }
+                            $markerBody = "open-computeruse --help`r`npreparedAtUtc=" + [DateTime]::UtcNow.ToString('O') + "`r`nindexUrl=" + $currentIdxUrl + "`r`n"
+                            [OcuInstallIo]::WriteText($uvWarmupMarkerPath, $markerBody, $false)
+                        } finally { if ($cachePinTmp) { $cachePinTmp.Dispose() } }
                     }
                 } catch {
                     Write-InstallLog ("提示: 记录本地 Agent 预热标记失败（不影响后续使用）: " + $_.Exception.Message)
@@ -316,11 +344,14 @@ try {
             }
             if (-not $uvWarmupCacheDir) { $uvWarmupCacheDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'uv\cache' }
             $uvWarmupMarkerPath = Join-Path $uvWarmupCacheDir '.ocu-open-computeruse-warmup-v1'
+            $uvWarmupOverridesPin = $null
             try {
-                [OcuInstallIo]::ValidateDirectory($uvWarmupStateDir)
+                $uvWarmupOverridesPin = [OcuInstallIo]::EnsurePinnedDirectory($uvWarmupStateDir)
                 [OcuInstallIo]::WriteText($uvWarmupOverridesPath, ("opencv-python; python_version < `"0`"`n"), $false)
             } catch {
                 Write-InstallLog ("提示: 本地 Agent uv 覆盖配置预写入跳过: " + $_.Exception.Message)
+            } finally {
+                if ($uvWarmupOverridesPin) { $uvWarmupOverridesPin.Dispose() }
             }
 
             $uvWarmupSkipReady = $false
@@ -443,7 +474,11 @@ try {
     }
 } finally {
     # Prewarm has its own timeout/catch and never changes the installer exit code.
-    if (-not $uvWarmupHandled) { Complete-InstallUvWarmup }
+    # On installer failure, terminate background warmup immediately so exit never stalls.
+    if (-not $uvWarmupHandled) {
+        if ($exitCode -ne 0) { Stop-InstallUvWarmup }
+        else { Complete-InstallUvWarmup }
+    }
     $env:UV_PROJECT_ENVIRONMENT = $oldEnvironment
     $env:PLAYWRIGHT_BROWSERS_PATH = $oldBrowserPath
     if ($browserPin) { $browserPin.Dispose() }

@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v4.0.0) — 简体中文使用指南
+# Open Computer Use MCP (v4.1.0) — 简体中文使用指南
 
 > 本压缩包默认界面语言为 **简体中文 (`zh-CN`)**（由同目录 `package-locale.json` 指定）。你也可随时在 `opencomputeruse.exe` 顶部语言下拉框中切换其他 8 种语言，设置会持久保存在 `%LOCALAPPDATA%\OpenComputerUse\`。
 

@@ -1235,5 +1235,13 @@
   "agent.warmup_error_generic": "依賴準備出現異常：{0}；請點擊「重新整理」重試或查看測試日誌",
   "model_connection.codex_testing": "我正在測試原生 Codex 連線與唯讀工作階段…",
   "model_connection.codex_model_error": "模型呼叫未成功，請檢查模型可用性或稍後重試",
-  "app.lang_persist_failed": "語言已在本次工作階段中切換，但無法儲存語言偏好。下次啟動可能恢復原語言。"
+  "app.lang_persist_failed": "語言已在本次工作階段中切換，但無法儲存語言偏好。下次啟動可能恢復原語言。",
+  "oauth.bar.open_popup": "開啟授權視窗",
+  "update.err_rate_limit": "GitHub API 目前觸發速率限制（常見於共用代理 IP），且網頁降級檢查未成功。",
+  "update.err_timeout": "檢查更新逾時，請確認網路或代理連線穩定後重試。",
+  "update.err_network": "無法連線至更新伺服器，請檢查本機網路或防火牆設定。",
+  "update.err_proxy": "代理連線或驗證失敗，請檢查系統代理及 HTTP_PROXY/HTTPS_PROXY 環境變數。",
+  "update.err_validation": "回傳的發佈資訊或校驗碼未通過安全驗證，已中止更新檢查。",
+  "update.open_release_prompt": "是否在瀏覽器中開啟 GitHub Releases 頁面手動查看？\n{0}",
+  "tabs.other_mode_host": "Native Host 目前綁定於另一執行模式；如需在本模式使用，請點擊「註冊 Native Host」切換。"
 }

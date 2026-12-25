@@ -171,7 +171,7 @@ class PortProbeTests(unittest.TestCase):
         self.assertIn("idlePortPoll.Stop()", code)
         app = (ROOT / "desktop/DesktopApp.cs").read_text(encoding="utf-8-sig")
         self.assertIn("var locked = running || closing || portChecking", app)
-        self.assertIn("fullAccess.CanStart && !portUnknown", app)
+        self.assertIn("fullAccess.CanStartEnvironment && !portUnknown", app)
         # The decorative radar signal stays gone, but the connection indicator keeps its
         # status feedback: breathing while connecting, one completion beat when connected.
         self.assertNotIn("lastFullSignal", app)

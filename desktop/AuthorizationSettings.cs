@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -310,12 +310,12 @@ namespace OpenComputerUseDesktop
 
     internal sealed class AuthorizationSettingsWindow : Window
     {
-        private static readonly Brush Ink = Paint.Brush("#1E322B");
-        private static readonly Brush Muted = Paint.Brush("#52665D");
-        private static readonly Brush Line = Paint.Brush("#DCE0D3");
-        private static readonly Brush Paper = Paint.Brush("#FCFCF6");
-        private static readonly Brush ErrorInk = Paint.Brush("#954635");
-        private static readonly Brush FeedbackInk = Paint.Brush("#1D5B44");
+        private static Brush Ink { get { return UiTokens.Get("DsInk", "#EBF4EE"); } }
+        private static Brush Muted { get { return UiTokens.Get("DsMuted", "#9DBBA9"); } }
+        private static Brush Line { get { return UiTokens.Get("Line", "#25483A"); } }
+        private static Brush Paper { get { return UiTokens.Get("Paper", "#132B21"); } }
+        private static Brush ErrorInk { get { return UiTokens.Get("SemanticFg_Error", "#FF898F"); } }
+        private static Brush FeedbackInk { get { return UiTokens.Get("SemanticFg_Ok", "#63E79E"); } }
         private readonly AuthorizationPreferencesStore store;
         private readonly Style buttonStyle;
         private readonly RadioButton session;
@@ -339,13 +339,13 @@ namespace OpenComputerUseDesktop
             MaxHeight = Math.Max(180, SystemParameters.WorkArea.Height - 24);
             FontFamily = owner.FontFamily;
             Foreground = Ink;
-            Background = Paint.Brush("#F3F1E8");
+            Background = UiTokens.Get("Canvas", "#0B1D16");
             UseLayoutRounding = true;
 
             store = new AuthorizationPreferencesStore(root);
             buttonStyle = (Style)owner.FindResource("PlainButton");
             var page = new StackPanel { Margin = new Thickness(23, 19, 23, 18) };
-            var grants = Action(I18n.T("bar.remember"), Paint.Brush("#E0F2A3"), Ink, new Thickness(0, 0, 0, 12));
+            var grants = Action(I18n.T("bar.remember"), UiTokens.Get("DsPrimaryBg", "#277452"), Ink, new Thickness(0, 0, 0, 12));
             grants.Click += delegate { new GrantsWindow(this, root).ShowDialog(); };
             page.Children.Add(grants);
             page.Children.Add(Text(I18n.T("auth_dlg.validity_heading"), 18, Ink, new Thickness(0, 0, 0, 12), true));
@@ -423,7 +423,7 @@ namespace OpenComputerUseDesktop
             var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
             var cancel = Action(I18n.T("auth_dlg.close"), Paper, Ink, new Thickness(0, 0, 8, 0));
             cancel.IsCancel = true;
-            var save = Action(I18n.T("auth_dlg.save"), Paint.Brush("#E0F2A3"), Ink, new Thickness());
+            var save = Action(I18n.T("auth_dlg.save"), UiTokens.Get("DsPrimaryBg", "#277452"), Ink, new Thickness());
             save.IsDefault = true;
             actions.Children.Add(cancel);
             actions.Children.Add(save);

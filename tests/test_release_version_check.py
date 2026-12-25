@@ -33,7 +33,7 @@ class ReleaseVersionTest(unittest.TestCase):
             "desktop/LocalAgentConnector.cs": f'\\"version\\":\\"{EXPECTED}\\"',
             "desktop/TextPlanner.cs": f'version = "{EXPECTED}"',
             "dsh_host/package.json": f'"version": "{EXPECTED}"',
-            "dsh_host/ocu-install.psm1": f'UserAgent.ParseAdd(\'OpenComputerUse-DSH-Installer/{EXPECTED}\')',
+            "dsh_host/ocu-install.psm1": f"$script:Version='{EXPECTED}'",
             "dsh_host/locale/en-US.json": f'v{EXPECTED}',
             "dsh_host/README.md": f'dsh-sidekick@{EXPECTED}',
             "docs/dsh-host-companion.md": f'dsh-sidekick-{EXPECTED}.tgz',
@@ -92,18 +92,18 @@ class ReleaseVersionTest(unittest.TestCase):
 
     def test_assembly_product_and_installer_product_name_strict(self):
         product_literal = 'AssemblyProduct("' + gate.PRODUCT_NAME + '")'
-        installer_literal = "$ver.ProductName -cne '" + gate.PRODUCT_NAME + "'"
+        installer_literal = "$script:ProductNames=@('" + gate.PRODUCT_NAME + "','Open Computer Use Console')"
         for field, fragment, replacement in (
             ("desktop/AssemblyInfo.cs", product_literal, 'AssemblyProduct("Open Computer Use Console")'),
             (
                 "dsh_host/ocu-install.psm1",
                 installer_literal,
-                "($ver.ProductName -cne 'opencomputeruse Console' -or $ver.ProductName -cne 'Open Computer Use Console')",
+                "$script:ProductNames=@('Open Computer Use Console')",
             ),
             (
                 "dsh_host/ocu-install.psm1",
                 installer_literal,
-                "$ver.ProductName -cne 'Open Computer Use Console'",
+                "$script:ProductNames=@('Wrong Product Console','Open Computer Use Console')",
             ),
         ):
             with self.subTest(field=field, replacement=replacement):

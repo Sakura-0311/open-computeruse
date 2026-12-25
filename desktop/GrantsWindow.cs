@@ -46,9 +46,44 @@ namespace OpenComputerUseDesktop
         private readonly DockPanel page = new DockPanel { Margin = new Thickness(24, 20, 24, 18) };
 
         private static string T(string key) { return I18n.T("grants." + key); }
-        private static Brush Ink(string hex) { return SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Paint.Brush(hex); }
-        private static Brush Surface(string hex) { return SystemParameters.HighContrast ? SystemColors.WindowBrush : Paint.Brush(hex); }
-        private static Brush Edge(string hex) { return SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Paint.Brush(hex); }
+        private static Brush Ink(string hex)
+        {
+            if (SystemParameters.HighContrast) return SystemColors.WindowTextBrush;
+            switch (hex.ToUpperInvariant())
+            {
+                case "#872F23": return UiTokens.Get("SemanticFg_Error", "#FF898F");
+                case "#805514": case "#785412": case "#6A4A20": return UiTokens.Get("SemanticFg_Warn", "#FBBF58");
+                case "#344F72": return UiTokens.Get("SemanticFg_Progress", "#72C4FF");
+                case "#5C7168": case "#54615B": return UiTokens.Get("Muted", "#9DBBA9");
+                case "#20563F": return UiTokens.Get("SemanticFg_Ok", "#63E79E");
+                default: return UiTokens.Get("Ink", "#EBF4EE");
+            }
+        }
+
+        private static Brush Surface(string hex)
+        {
+            if (SystemParameters.HighContrast) return SystemColors.WindowBrush;
+            switch (hex.ToUpperInvariant())
+            {
+                case "#F4F7F4": return UiTokens.Get("Canvas", "#0B1D16");
+                case "#FCEDE7": return UiTokens.Get("SemanticBg_Error", "#3E1D20");
+                case "#FFF5DD": case "#FFF0D4": case "#FAEAC9": return UiTokens.Get("SemanticBg_Warn", "#3B2C14");
+                case "#FFFDF6": return UiTokens.Get("SecondaryBg", "#1A3B2D");
+                case "#EDF6EF": case "#D6ECDB": return UiTokens.Get("SemanticBg_Ok", "#153A2B");
+                case "#EEF2F7": return UiTokens.Get("SemanticBg_Progress", "#14314A");
+                case "#E8EDE9": return UiTokens.Get("SecondaryBg", "#1A3B2D");
+                case "#E8F1EC": case "#EAF3ED": return UiTokens.Get("SecondaryBg", "#1A3B2D");
+                default: return UiTokens.Get("Surface", "#183628");
+            }
+        }
+
+        private static Brush Edge(string hex)
+        {
+            if (SystemParameters.HighContrast) return SystemColors.WindowTextBrush;
+            if (string.Equals(hex, "#E6C2B7", StringComparison.OrdinalIgnoreCase))
+                return UiTokens.Get("SemanticBorder_Error", "#8B3B41");
+            return UiTokens.Get("Line", "#25483A");
+        }
 
         private static TextBlock Line(string value, int size)
         {
@@ -191,8 +226,7 @@ namespace OpenComputerUseDesktop
             page.Children.Add(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 1, 3, 1) });
             Content = page;
-            DesignSystem.Apply(this);
-            DesignSystem.NormalizeForm(page);
+            DialogTheme.Apply(this, owner, Title);
             Loaded += delegate { LoadEntries("list", null); };
         }
 

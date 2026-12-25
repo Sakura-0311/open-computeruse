@@ -1235,5 +1235,13 @@
   "agent.warmup_error_generic": "Dependency preparation failed: {0}. Click 'Refresh' to retry or view the test log",
   "model_connection.codex_testing": "I am testing the native Codex connection and read-only session…",
   "model_connection.codex_model_error": "The model call did not succeed. Check model availability or try again shortly",
-  "app.lang_persist_failed": "The language changed for this session, but the preference could not be saved. It may revert next time."
+  "app.lang_persist_failed": "The language changed for this session, but the preference could not be saved. It may revert next time.",
+  "oauth.bar.open_popup": "Open approval popup",
+  "update.err_rate_limit": "GitHub API rate limit reached (common on shared proxy IPs), and the web fallback check also failed.",
+  "update.err_timeout": "Update check timed out. Check network or proxy stability and try again.",
+  "update.err_network": "Could not reach the update server. Check your internet connection or firewall settings.",
+  "update.err_proxy": "Proxy connection or authentication failed. Check system proxy and HTTP_PROXY/HTTPS_PROXY settings.",
+  "update.err_validation": "The release metadata or checksum failed security validation; update check aborted.",
+  "update.open_release_prompt": "Open the GitHub Releases page in your browser instead?\n{0}",
+  "tabs.other_mode_host": "Native Host is currently bound to the other run mode. Click \"Register Native Host\" to switch it here."
 }

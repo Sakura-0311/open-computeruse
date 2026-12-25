@@ -1922,7 +1922,7 @@ namespace OpenComputerUseDesktop
                     {
                         Action guard = () => Check(settings,life.Token,probe);
                         var rpc = new Rpc(child, guard);
-                        await rpc.Call("initialize", new { clientInfo = new { name = "open-computeruse", title = "OCU experimental planner", version = "4.0.0" }, capabilities = new { experimentalApi = true } }).ConfigureAwait(false);
+                        await rpc.Call("initialize", new { clientInfo = new { name = "open-computeruse", title = "OCU experimental planner", version = "4.1.0" }, capabilities = new { experimentalApi = true } }).ConfigureAwait(false);
                         await rpc.Send(new Json { {"jsonrpc","2.0"},{"method","initialized"} }).ConfigureAwait(false);
                         // Issue account/read and thread/start concurrently: Codex handles them independently,
                         // so a slow first-time backend account query never delays thread/start. Probe never

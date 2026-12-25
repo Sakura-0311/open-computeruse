@@ -370,6 +370,7 @@ class SidekickReplayTests(unittest.TestCase):
                 f"/reference:{framework / 'System.Drawing.dll'}",
                 str(harness),
                 str(REPO_ROOT / "desktop" / "AppPaths.cs"),
+                str(REPO_ROOT / "desktop" / "UiTokens.cs"),
                 str(REPO_ROOT / "desktop" / "SidekickSettings.cs"),
                 str(REPO_ROOT / "desktop" / "SubtitleOverlay.cs"),
                 str(REPO_ROOT / "desktop" / "CapsuleText.cs"),

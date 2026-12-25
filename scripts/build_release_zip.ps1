@@ -50,7 +50,20 @@ if (-not $OutputDir) {
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 
 # Explicit allowlist of runtime directories and root files
-$IncludeDirs = @('src', 'desktop', 'extension', 'native_host', 'scripts', 'docs')
+$IncludeDirs = @('src', 'desktop', 'extension', 'native_host', 'scripts')
+# Explicit allowlist of user-facing docs (excludes internal POCs, baselines, and dev logs).
+$IncludeDocDirs = @('docs/locales')
+$IncludeDocFiles = @(
+    'docs/browser-tabs-v3.7.1.md',
+    'docs/console-preauthorization-3.9.md',
+    'docs/dsh-host-companion.md',
+    'docs/egolite-optional-v3.7.1.md',
+    'docs/FULL_ACCESS_TUNNEL_GUIDE.md',
+    'docs/local-agents-v3.4.0.md',
+    'docs/SHARED_PUBLIC_TUNNEL_SETUP.md',
+    'docs/sidekick-v3.8.0.md',
+    'docs/voice-routing-v3.8.0.md'
+)
 $IncludeFiles = @(
     'LICENSE',
     'pyproject.toml',
@@ -139,6 +152,22 @@ try {
         $srcDir = Join-Path $RepoRoot $dirName
         if (Test-Path -LiteralPath $srcDir) {
             Copy-FilteredTree -SourceDir $srcDir -DestDir (Join-Path $BaseDir $dirName)
+        }
+    }
+
+    foreach ($docDir in $IncludeDocDirs) {
+        $srcDocDir = Join-Path $RepoRoot $docDir
+        if (Test-Path -LiteralPath $srcDocDir) {
+            Copy-FilteredTree -SourceDir $srcDocDir -DestDir (Join-Path $BaseDir $docDir)
+        }
+    }
+
+    foreach ($docFile in $IncludeDocFiles) {
+        $srcDocFile = Join-Path $RepoRoot $docFile
+        if (Test-Path -LiteralPath $srcDocFile -PathType Leaf) {
+            $dstDocFile = Join-Path $BaseDir $docFile
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dstDocFile) | Out-Null
+            Copy-Item -LiteralPath $srcDocFile -Destination $dstDocFile -Force
         }
     }
 

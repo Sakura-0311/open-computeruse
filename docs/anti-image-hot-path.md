@@ -16,7 +16,7 @@ Padded rows, reversed/noncontiguous arrays, incompatible formats/shapes and comp
 
 Unchanged: the 40M size gate, requested HWND, cursor/secondary-window flags, client geometry clamp and crop, control.stop() finally, blank detection, original/captured dimensions, 1536 thumbnail, PNG format, foreground and pre/post protected-field checks, target identity, cancellation/worker lifecycle, OCR/ROI observation identity, and transport auto-format logic. The source diff is one helper plus one call site; no other production files changed.
 
-We did not bypass the lossless captured PNG/IPC boundary. That PNG is consumed by observation, OCR and ROI and is distinct from the outbound transport encoding; replacing it with raw buffers would increase IPC data size and require an independently verified protocol redesign.
+This path does not bypass the lossless captured PNG/IPC boundary. That PNG is consumed by observation, OCR and ROI and is distinct from the outbound transport encoding; replacing it with raw buffers would increase IPC data size and require an independently verified protocol redesign.
 
 ## Correctness
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
@@ -66,7 +66,7 @@ namespace OpenComputerUseDesktop
                 : new Func<CancellationToken, List<AcpDiscovery.Candidate>>(token => { var rows = new List<AcpDiscovery.Candidate>(); foreach (string kind in acpKinds) if (kind != "custom") { token.ThrowIfCancellationRequested(); rows.AddRange(findAcp(kind, token)); } token.ThrowIfCancellationRequested(); return rows; }));
             Owner = owner; Title = T("title"); ShowInTaskbar = false; WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Width = Math.Min(600, SystemParameters.WorkArea.Width - 24); MaxHeight = SystemParameters.WorkArea.Height - 24; SizeToContent = SizeToContent.Height;
-            Background = Paint.Brush("#F3F1E8"); Foreground = Paint.Brush("#1E322B");
+            Background = UiTokens.Get("Canvas", "#0B1D16"); Foreground = UiTokens.Get("DsInk", "#EBF4EE");
             var panel = new StackPanel { Margin = new Thickness(24, 16, 24, 16) };
             panel.Children.Add(new TextBlock { Text = T("intro"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
             provider.ItemsSource = new[] { T("paired_agent"), T("api_fallback") + " · OpenAI", T("api_fallback") + " · DeepSeek", T("api_fallback") + " · Alibaba Cloud", T("api_fallback") + " · " + T("custom"), T("codex_route"), I18n.T("dsh.route"), T("acp_route") };

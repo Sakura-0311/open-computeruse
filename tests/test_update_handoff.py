@@ -83,11 +83,12 @@ class UpdateHandoffTests(unittest.TestCase):
             "private async Task RunUpdateClickAsync", 1
         )[1].split("string blockReason", 1)[0]
         self.assertNotIn("CheckSilentAsync", app)
-        failure = app.index('I18n.T("update.check_failed")')
+        failure = app.index('string errKey = "update.check_failed";')
         disabled = app.index('I18n.T("update.check_disabled")')
         current = app.index('I18n.F("update.already_latest"')
         self.assertLess(failure, disabled)
         self.assertLess(disabled, current)
+        self.assertIn("I18n.T(errKey)", app[failure:disabled])
         self.assertIn("return;", app[failure:disabled])
         self.assertIn("return;", app[disabled:current])
 

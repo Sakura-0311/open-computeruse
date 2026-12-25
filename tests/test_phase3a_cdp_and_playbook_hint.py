@@ -145,6 +145,19 @@ def test_cdp_policy_gate_disabled_and_ssrf_url_validation() -> None:
         with _stage_3a(Path(tmp)) as (state, _controls, port):
             client = Client(port, state.token())
             with patch.dict(os.environ, {"GEMINI_MCP_ALLOW_CDP_ATTACH": "1"}, clear=False):
+                bad_empty = client.tool(
+                    "browser_batch",
+                    denied=True,
+                    mode="cdp_attach",
+                    cdp_url="http://192.168.1.5:9222",
+                    steps=[{"action": "extract"}],
+                )
+            assert "CDP_ALLOWED_HOSTS_REQUIRED" in bad_empty["content"][0]["text"]
+
+    with TemporaryDirectory() as tmp:
+        with _stage_3a(Path(tmp), allowed_hosts=["example.com"]) as (state, _controls, port):
+            client = Client(port, state.token())
+            with patch.dict(os.environ, {"GEMINI_MCP_ALLOW_CDP_ATTACH": "1"}, clear=False):
                 bad = client.tool(
                     "browser_batch",
                     denied=True,

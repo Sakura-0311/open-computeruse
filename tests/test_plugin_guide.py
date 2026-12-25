@@ -126,7 +126,7 @@ class PluginGuideTests(unittest.TestCase):
         self.assertIn('tabSetupPending = false;', source)
         self.assertIn('LoadTabs("setup");', source)
         self.assertIn('(action == "verify" || action == "setup") ? "read" : action', source)
-        self.assertIn('(action == "read" || action == "setup") && (!TabFlag(result, "host")', source)
+        self.assertIn('(action == "read" || action == "setup") && ((!TabFlag(result, "host") && !TabFlag(result, "other_mode_host"))', source)
         auto = next(l for l in source.splitlines() if 'if ((action == "save"' in l)
         self.assertIn('action == "setup"', auto)
         self.assertNotIn('action == "read"', auto)

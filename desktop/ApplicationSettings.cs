@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -40,8 +40,8 @@ namespace OpenComputerUseDesktop
             Height = Math.Min(410, Math.Max(260, SystemParameters.WorkArea.Height - 28));
             ShowInTaskbar = false;
             FontFamily = owner.FontFamily;
-            Background = Paint.Brush("#F3F1E8");
-            Foreground = Paint.Brush("#1E322B");
+            Background = UiTokens.Get("Canvas", "#0B1D16");
+            Foreground = UiTokens.Get("DsInk", "#EBF4EE");
             Closed += delegate { closed = true; };
 
             var page = new DockPanel { Margin = new Thickness(19) };
@@ -81,7 +81,7 @@ namespace OpenComputerUseDesktop
         private static Button SettingsButton(string label, Style style)
         {
             return new Button {
-                Content = label, Style = style, Background = Paint.Brush("#EBEFE2"),
+                Content = label, Style = style, Background = UiTokens.Get("SecondaryBg", "#1A3B2D"),
                 Margin = new Thickness(0, 0, 8, 0), MinHeight = 34, Padding = new Thickness(9, 4, 9, 4),
             };
         }

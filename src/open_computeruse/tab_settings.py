@@ -193,7 +193,8 @@ def configure(project, request, remove_keys, replace):
         blocked = override and (action == "disable" or override != REAL_TAB_PROFILE)
         if root.resolve() != root or path.resolve() != path or blocked:
             raise ValueError("Redirected configuration or profile override")
-        updates = {"tool_profile": "gemini_v1_full"}
+        updates = {"tool_profile": "gemini_v1_full" if full else "gemini_v1_lean"}
+        keys_to_remove = {"tool_profile", "real_tab_allowed_origins"} if action == "disable" else set(updates)
         values = []
         if action == "save":
             values = request["sites"].replace(",", " ").split()
@@ -204,21 +205,29 @@ def configure(project, request, remove_keys, replace):
                 return {"error": "invalid"}
             if values:
                 updates = {"tool_profile": REAL_TAB_PROFILE, "real_tab_allowed_origins": values}
+                keys_to_remove = set(updates)
         # A restrictive policy update is effective in running services without restart.
         # A failed subsequent TOML write cannot grant origins outside their frozen config.
         policy = update_policy(control, policy, replace,
                                **{("full_origins" if full else "ordinary_origins"): tuple(values)})
-        body = remove_keys(source, set(updates))
+        body = remove_keys(source, keys_to_remove)
         text = "".join(f"{key} = {json.dumps(value)}\n" for key, value in updates.items()) + body
-        if tomllib.loads(text) != {**config, **updates}:
+        expected = {k: v for k, v in config.items() if k not in keys_to_remove}
+        expected.update(updates)
+        if tomllib.loads(text) != expected:
             raise ValueError("Other configuration would change")
         replace(path, previous, text.encode("utf-8"))
+        for k in keys_to_remove:
+            config.pop(k, None)
         config.update(updates)
     auto_error = ""
     installed = browser_installed(browser)
+    other_directory = (safe if full else private) / "tab-native"
+    is_registered = registered(directory, browser)
+    other_mode_host = (not is_registered) and registered(other_directory, browser)
     if action == "auto" and not installed:
         auto_error = "browser_missing"
-    if action == "register" or (action == "auto" and installed and not registered(directory, browser)):
+    if action == "register" or (action == "auto" and installed and not is_registered and not other_mode_host):
         if directory.resolve() != directory:
             raise ValueError("Redirected host directory")
         directory.mkdir(parents=True, exist_ok=True)
@@ -228,13 +237,15 @@ def configure(project, request, remove_keys, replace):
                         "-Directory", str(directory), "-Browser", browser, "-Prepare"]
         # Auto discovery must never replace a host registered by a different mode.
         if action == "register":
-            command.extend(["-PreviousDirectory", str((safe if full else private) / "tab-native")])
+            command.extend(["-PreviousDirectory", str(other_directory)])
         try:
             subprocess.run(command, check=True, capture_output=True, timeout=20,
                            creationflags=subprocess.CREATE_NO_WINDOW)
         except (OSError, subprocess.SubprocessError):
             auto_error = "registration_failed"
-    state = diagnose(config, registered(directory, browser), override)
+    is_registered = registered(directory, browser)
+    other_mode_host = (not is_registered) and registered(other_directory, browser)
+    state = diagnose(config, is_registered, override)
     sites = policy.full_origins if full else policy.ordinary_origins
     state["origins"] = bool(sites and state["origins"] and set(sites) <= set(config.get("real_tab_allowed_origins", [])))
     # Existing TOML alone is not consent for the newly introduced switch.
@@ -256,6 +267,7 @@ def configure(project, request, remove_keys, replace):
                  confirmation_method=policy.confirmation_method, browser_installed=installed,
                  extension_supported_install=False, extension_status="connected" if connected else "manual_required",
                  extension_directory=str(extension_directory), extension_present=extension_present, auto_error=auto_error,
+                 other_mode_host=other_mode_host,
                  config_error=config_error, extension_installation=installation, developer_mode=developer, guide_present=guide_present, extension_manager_url=extension_manager_url(browser),
                  guide_launch_requested=guide_launch_requested)
     return state

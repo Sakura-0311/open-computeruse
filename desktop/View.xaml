@@ -1,9 +1,10 @@
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+﻿<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        xmlns:ds="clr-namespace:OpenComputerUseDesktop;assembly=opencomputeruse"
         Title="opencomputeruse · 连接控制台" Width="1080" Height="860" MinWidth="580" MinHeight="580"
         WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize"
-        Background="#F1F1F3" Foreground="#18181B"
+        Background="#0B1D16" Foreground="#EBF4EE"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"
         SnapsToDevicePixels="True" UseLayoutRounding="True">
     <shell:WindowChrome.WindowChrome>
@@ -12,32 +13,114 @@
     </shell:WindowChrome.WindowChrome>
     <Window.Resources>
         <!-- Design tokens. Neutral canvas + a single brand accent; colour only encodes status. -->
-        <SolidColorBrush x:Key="Ink" Color="#18181B"/>
-        <SolidColorBrush x:Key="Muted" Color="#52525B"/>
-        <SolidColorBrush x:Key="Faint" Color="#71717A"/>
-        <SolidColorBrush x:Key="Canvas" Color="#F1F1F3"/>
-        <SolidColorBrush x:Key="Paper" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="Surface" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="Inset" Color="#F4F4F5"/>
-        <SolidColorBrush x:Key="Hover" Color="#E9E9ED"/>
-        <SolidColorBrush x:Key="Pressed" Color="#DCDCE2"/>
-        <SolidColorBrush x:Key="Line" Color="#E4E4E7"/>
-        <SolidColorBrush x:Key="LineStrong" Color="#D4D4D8"/>
-        <!-- Single brand accent. -->
-        <SolidColorBrush x:Key="Accent" Color="#1F6E47"/>
-        <SolidColorBrush x:Key="AccentInk" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="AccentSoft" Color="#EAF3EE"/>
-        <SolidColorBrush x:Key="FocusRingBrush" Color="#1F6E47"/>
-        <SolidColorBrush x:Key="DeepTeal" Color="#18181B"/>
-        <!-- Status colours: dots and text only, never filled badges. -->
-        <SolidColorBrush x:Key="StatusOk" Color="#1F6E47"/>
-        <SolidColorBrush x:Key="StatusProgress" Color="#1E5EA8"/>
-        <SolidColorBrush x:Key="StatusWarn" Color="#B26212"/>
-        <SolidColorBrush x:Key="StatusError" Color="#B33232"/>
-        <SolidColorBrush x:Key="WarnSoft" Color="#FEF7EC"/>
-        <SolidColorBrush x:Key="WarnLine" Color="#E8C79A"/>
-        <SolidColorBrush x:Key="WarnInk" Color="#8A4A12"/>
-        <SolidColorBrush x:Key="IconInk" Color="#52525B"/>
+        <SolidColorBrush x:Key="Ink" Color="#EBF4EE"/>
+        <SolidColorBrush x:Key="Muted" Color="#9DBBA9"/>
+        <SolidColorBrush x:Key="Faint" Color="#7B9E89"/>
+        <SolidColorBrush x:Key="Canvas" Color="#0B1D16"/>
+        <SolidColorBrush x:Key="Paper" Color="#132B21"/>
+        <SolidColorBrush x:Key="Surface" Color="#183628"/>
+        <SolidColorBrush x:Key="SecondaryBg" Color="#1A3B2D"/>
+        <SolidColorBrush x:Key="Inset" Color="#0E231A"/>
+        <SolidColorBrush x:Key="RowBgToken" Color="#0F251C"/>
+        <SolidColorBrush x:Key="Hover" Color="#1D4030"/>
+        <SolidColorBrush x:Key="Pressed" Color="#28533F"/>
+        <SolidColorBrush x:Key="Line" Color="#25483A"/>
+        <SolidColorBrush x:Key="LineStrong" Color="#386650"/>
+        <SolidColorBrush x:Key="LineToken" Color="#25483A"/>
+        <SolidColorBrush x:Key="LineStrongToken" Color="#386650"/>
+        <SolidColorBrush x:Key="TextInkToken" Color="#EBF4EE"/>
+        <SolidColorBrush x:Key="Accent" Color="#277452"/>
+        <SolidColorBrush x:Key="AccentInk" Color="#F7FBF8"/>
+        <SolidColorBrush x:Key="AccentSoft" Color="#1C4734"/>
+        <SolidColorBrush x:Key="FocusRingBrush" Color="#4CC38A"/>
+        <SolidColorBrush x:Key="FocusRingToken" Color="#4CC38A"/>
+        <SolidColorBrush x:Key="DeepTeal" Color="#143D30"/>
+        <SolidColorBrush x:Key="TabActiveBg" Color="#236B4B"/>
+        <SolidColorBrush x:Key="TabActiveHoverBg" Color="#2B7D59"/>
+        <SolidColorBrush x:Key="TabActivePressedBg" Color="#19553B"/>
+        <SolidColorBrush x:Key="TabActiveFg" Color="#F4FBF6"/>
+        <SolidColorBrush x:Key="StatusOk" Color="#3AD982"/>
+        <SolidColorBrush x:Key="StatusProgress" Color="#3DADFF"/>
+        <SolidColorBrush x:Key="StatusWarn" Color="#F5A31B"/>
+        <SolidColorBrush x:Key="StatusError" Color="#FF6B72"/>
+        <SolidColorBrush x:Key="WarnSoft" Color="#3B2C14"/>
+        <SolidColorBrush x:Key="WarnLine" Color="#846229"/>
+        <SolidColorBrush x:Key="WarnInk" Color="#FBBF58"/>
+        <SolidColorBrush x:Key="IconInk" Color="#A5C6B3"/>
+        <SolidColorBrush x:Key="NavStripBg" Color="#0F241C"/>
+        <SolidColorBrush x:Key="StatusStripBg" Color="#0D2119"/>
+        <SolidColorBrush x:Key="ThumbBg" Color="#24513E"/>
+        <SolidColorBrush x:Key="ThumbLine" Color="#3D735B"/>
+        <SolidColorBrush x:Key="ThumbInkActive" Color="#F2FAF4"/>
+        <SolidColorBrush x:Key="ThumbInkWarn" Color="#FBD07A"/>
+        <SolidColorBrush x:Key="SegBg" Color="#10291E"/>
+        <SolidColorBrush x:Key="SegLine" Color="#2B5644"/>
+        <SolidColorBrush x:Key="SegActiveBg" Color="#225A42"/>
+        <SolidColorBrush x:Key="SegActiveLine" Color="#4A9B75"/>
+        <SolidColorBrush x:Key="CodeInk" Color="#8CF5B4"/>
+        <SolidColorBrush x:Key="DangerBg" Color="#3B1C1F"/>
+        <SolidColorBrush x:Key="DangerFg" Color="#FF8A90"/>
+        <SolidColorBrush x:Key="DangerBorder" Color="#8A3A40"/>
+        <SolidColorBrush x:Key="BtnHoverTint" Color="#16FFFFFF"/>
+        <SolidColorBrush x:Key="BtnPressedTint" Color="#28FFFFFF"/>
+        <SolidColorBrush x:Key="UpdateSoftBg" Color="#1C4232"/>
+        <SolidColorBrush x:Key="HeroCtaIdleBg" Color="#E0F2A3"/>
+        <SolidColorBrush x:Key="HeroCtaIdleInk" Color="#122E22"/>
+        <SolidColorBrush x:Key="HeroCtaFullIdleBg" Color="#F0CF7A"/>
+        <SolidColorBrush x:Key="HeroCtaStopBg" Color="#EAF5EE"/>
+        <SolidColorBrush x:Key="HeroCtaStopInk" Color="#143D30"/>
+        <SolidColorBrush x:Key="HeroCtaLine" Color="#B8D26E"/>
+        <SolidColorBrush x:Key="HeroBorderToken" Color="#2B5E4B"/>
+        <SolidColorBrush x:Key="HeroBadgeBg" Color="#18493A"/>
+        <SolidColorBrush x:Key="HeroBadgeLine" Color="#2E6854"/>
+        <SolidColorBrush x:Key="HeroModeBg" Color="#1B4C3C"/>
+        <SolidColorBrush x:Key="HeroModeLine" Color="#336E58"/>
+        <SolidColorBrush x:Key="HeroModeFgSafe" Color="#D8ECE0"/>
+        <SolidColorBrush x:Key="HeroModeFgWarn" Color="#F7D58B"/>
+        <SolidColorBrush x:Key="PrimaryLimeBg" Color="#E0F2A3"/>
+        <SolidColorBrush x:Key="HeroFg_Ok" Color="#6FF0A8"/>
+        <SolidColorBrush x:Key="HeroFg_Progress" Color="#7CC9FF"/>
+        <SolidColorBrush x:Key="HeroFg_Warn" Color="#FFC15E"/>
+        <SolidColorBrush x:Key="HeroFg_Error" Color="#FF8C91"/>
+        <SolidColorBrush x:Key="HeroFg_Neutral" Color="#D2E2D8"/>
+        <SolidColorBrush x:Key="SemanticDotHero_Ok" Color="#5BF2A0"/>
+        <SolidColorBrush x:Key="SemanticDotHero_Progress" Color="#5BB8FF"/>
+        <SolidColorBrush x:Key="SemanticDotHero_Warn" Color="#FFB85C"/>
+        <SolidColorBrush x:Key="SemanticDotHero_Error" Color="#FF7373"/>
+        <SolidColorBrush x:Key="SemanticDotHero_Neutral" Color="#A8BFB3"/>
+        <SolidColorBrush x:Key="SemanticFg_Ok" Color="#63E79E"/>
+        <SolidColorBrush x:Key="SemanticDot_Ok" Color="#3AD982"/>
+        <SolidColorBrush x:Key="SemanticBg_Ok" Color="#153A2B"/>
+        <SolidColorBrush x:Key="SemanticBorder_Ok" Color="#2E6E4E"/>
+        <SolidColorBrush x:Key="SemanticFg_Progress" Color="#72C4FF"/>
+        <SolidColorBrush x:Key="SemanticDot_Progress" Color="#3DADFF"/>
+        <SolidColorBrush x:Key="SemanticBg_Progress" Color="#132F47"/>
+        <SolidColorBrush x:Key="SemanticBorder_Progress" Color="#2C628E"/>
+        <SolidColorBrush x:Key="SemanticFg_Warn" Color="#FBBF58"/>
+        <SolidColorBrush x:Key="SemanticDot_Warn" Color="#F5A31B"/>
+        <SolidColorBrush x:Key="SemanticBg_Warn" Color="#3B2C14"/>
+        <SolidColorBrush x:Key="SemanticBorder_Warn" Color="#846229"/>
+        <SolidColorBrush x:Key="SemanticFg_Error" Color="#FF898F"/>
+        <SolidColorBrush x:Key="SemanticDot_Error" Color="#F55A60"/>
+        <SolidColorBrush x:Key="SemanticBg_Error" Color="#3E1D20"/>
+        <SolidColorBrush x:Key="SemanticBorder_Error" Color="#8B3B41"/>
+        <SolidColorBrush x:Key="SemanticFg_Neutral" Color="#A9C4B3"/>
+        <SolidColorBrush x:Key="SemanticDot_Neutral" Color="#829D8C"/>
+        <SolidColorBrush x:Key="SemanticBg_Neutral" Color="#183127"/>
+        <SolidColorBrush x:Key="SemanticBorder_Neutral" Color="#315847"/>
+        <SolidColorBrush x:Key="ShadowColorBrush" Color="#020B07"/>
+        <Color x:Key="ShadowColor">#020B07</Color>
+        <DropShadowEffect x:Key="CardShadow" Color="#020B07" BlurRadius="20" ShadowDepth="3" Opacity="0.42" Direction="270"/>
+        <DropShadowEffect x:Key="HeroShadow" Color="#020B07" BlurRadius="24" ShadowDepth="4" Opacity="0.50" Direction="270"/>
+        <DropShadowEffect x:Key="PopupShadow" Color="#020B07" BlurRadius="20" ShadowDepth="4" Opacity="0.48" Direction="270"/>
+        <LinearGradientBrush x:Key="HeroSurface" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#0E342A" Offset="0"/>
+            <GradientStop Color="#123E31" Offset="0.55"/>
+            <GradientStop Color="#184B3A" Offset="1"/>
+        </LinearGradientBrush>
+        <SolidColorBrush x:Key="HeroTitleInk" Color="#F0F8F2"/>
+        <SolidColorBrush x:Key="HeroDescInk" Color="#B9DCC8"/>
+        <ds:StatusLitOpacityConverter x:Key="LitOpacity"/>
 
         <FontFamily x:Key="MonoFamily">Cascadia Mono, Consolas, Courier New</FontFamily>
 
@@ -47,7 +130,7 @@
         </Style>
 
         <!-- Button family. Radius 6, 13px label, 1px hairline, no shadow. -->
-        <Style x:Key="PlainButton" TargetType="Button">
+                <Style x:Key="PlainButton" TargetType="Button">
             <Setter Property="Foreground" Value="{StaticResource Ink}"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
@@ -62,27 +145,27 @@
                         <Grid>
                             <Border x:Name="Surface" Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="6"/>
-                            <Border x:Name="StateTint" Background="#00000000" CornerRadius="6" IsHitTestVisible="False"/>
+                                    CornerRadius="8"/>
+                            <Border x:Name="StateTint" Background="Transparent" CornerRadius="8" IsHitTestVisible="False"/>
                             <ContentPresenter x:Name="Face" RecognizesAccessKey="True"
                                               HorizontalAlignment="Center" VerticalAlignment="Center"
                                               Margin="{TemplateBinding Padding}"/>
-                            <Border x:Name="FocusRing" BorderThickness="1" CornerRadius="6"
+                            <Border x:Name="FocusRing" BorderThickness="1.5" CornerRadius="8" Margin="-2"
                                     BorderBrush="{DynamicResource FocusRingBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="StateTint" Property="Background" Value="#0A18181B"/>
+                                <Setter TargetName="StateTint" Property="Background" Value="{DynamicResource BtnHoverTint}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="StateTint" Property="Background" Value="#1418181B"/>
+                                <Setter TargetName="StateTint" Property="Background" Value="{DynamicResource BtnPressedTint}"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Face" Property="Opacity" Value="0.45"/>
-                                <Setter TargetName="Surface" Property="Opacity" Value="0.6"/>
+                                <Setter TargetName="Face" Property="Opacity" Value="0.42"/>
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.55"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -95,7 +178,7 @@
             <Setter Property="Cursor" Value="Arrow"/>
             <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
         </Style>
-        <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
+                <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
             <Setter Property="Background" Value="{StaticResource Accent}"/>
             <Setter Property="Foreground" Value="{StaticResource AccentInk}"/>
             <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
@@ -105,47 +188,50 @@
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
         </Style>
-        <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
-            <Setter Property="Background" Value="{StaticResource Paper}"/>
+                <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
+            <Setter Property="Background" Value="{StaticResource SecondaryBg}"/>
             <Setter Property="BorderBrush" Value="{StaticResource LineStrong}"/>
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
             <Setter Property="MinHeight" Value="32"/>
-            <Setter Property="MinWidth" Value="72"/>
+            <Setter Property="MinWidth" Value="0"/>
             <Setter Property="Padding" Value="12,5,12,5"/>
             <Setter Property="FontSize" Value="13"/>
         </Style>
-        <Style x:Key="SmallActionButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
-            <Setter Property="Background" Value="{StaticResource Paper}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource LineStrong}"/>
-            <Setter Property="MinHeight" Value="32"/>
-            <Setter Property="MinWidth" Value="0"/>
-            <Setter Property="Padding" Value="10,4,10,4"/>
-            <Setter Property="FontSize" Value="13"/>
-        </Style>
-        <Style x:Key="GhostOnDark" TargetType="Button" BasedOn="{StaticResource PlainButton}">
-            <Setter Property="Background" Value="{StaticResource Paper}"/>
+                <Style x:Key="SmallActionButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
+            <Setter Property="Background" Value="{StaticResource SecondaryBg}"/>
             <Setter Property="BorderBrush" Value="{StaticResource LineStrong}"/>
             <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Padding" Value="11,4,11,4"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+                <Style x:Key="GhostOnDark" TargetType="Button" BasedOn="{StaticResource PlainButton}">
+            <Setter Property="Background" Value="{StaticResource HeroModeBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource HeroModeLine}"/>
+            <Setter Property="Foreground" Value="{StaticResource HeroModeFgSafe}"/>
             <Setter Property="MinHeight" Value="32"/>
             <Setter Property="MinWidth" Value="96"/>
             <Setter Property="Padding" Value="14,6,14,6"/>
             <Setter Property="FontSize" Value="13"/>
         </Style>
         <!-- Destructive variant: same geometry, status colour on the label only. -->
-        <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
-            <Setter Property="Background" Value="{StaticResource Paper}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource LineStrong}"/>
-            <Setter Property="Foreground" Value="{StaticResource StatusError}"/>
+                <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
+            <Setter Property="Background" Value="{StaticResource DangerBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource DangerBorder}"/>
+            <Setter Property="Foreground" Value="{StaticResource DangerFg}"/>
             <Setter Property="MinHeight" Value="32"/>
             <Setter Property="MinWidth" Value="0"/>
-            <Setter Property="Padding" Value="10,4,10,4"/>
-            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="11,4,11,4"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
         </Style>
 
         <!-- Primary navigation tab. Active state = accent-soft fill + 2px accent underline. -->
-        <Style x:Key="DsTab" TargetType="Button" BasedOn="{StaticResource PlainButton}">
-            <Setter Property="MinHeight" Value="36"/>
+                <Style x:Key="DsTab" TargetType="Button" BasedOn="{StaticResource PlainButton}">
+            <Setter Property="MinHeight" Value="34"/>
             <Setter Property="MinWidth" Value="0"/>
-            <Setter Property="Padding" Value="12,4,12,4"/>
+            <Setter Property="Padding" Value="14,5,14,5"/>
             <Setter Property="Margin" Value="0,0,4,0"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="Normal"/>
@@ -157,18 +243,19 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid>
-                            <Border x:Name="DsTabFill" Background="{TemplateBinding Background}" CornerRadius="6"/>
-                            <Border x:Name="DsTabUnderline" Height="2" VerticalAlignment="Bottom" Margin="8,0,8,0"
-                                    Background="{StaticResource Accent}" CornerRadius="1" Opacity="0"/>
+                            <Border x:Name="DsTabFill" Background="{TemplateBinding Background}" CornerRadius="8"/>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
                                               Margin="{TemplateBinding Padding}"/>
-                            <Border x:Name="DsTabFocusRing" BorderThickness="1" CornerRadius="6"
+                            <Border x:Name="DsTabFocusRing" BorderThickness="1.5" CornerRadius="8" Margin="-2"
                                     BorderBrush="{DynamicResource FocusRingBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="DsTabFill" Property="Background" Value="{StaticResource Hover}"/>
                                 <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="DsTabFill" Property="Background" Value="{StaticResource Pressed}"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="DsTabFocusRing" Property="Visibility" Value="Visible"/>
@@ -181,23 +268,27 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <Style x:Key="DsTabActive" TargetType="Button" BasedOn="{StaticResource DsTab}">
-            <Setter Property="Background" Value="{StaticResource AccentSoft}"/>
-            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+                <Style x:Key="DsTabActive" TargetType="Button" BasedOn="{StaticResource DsTab}">
+            <Setter Property="Background" Value="{StaticResource TabActiveBg}"/>
+            <Setter Property="Foreground" Value="{StaticResource TabActiveFg}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid>
-                            <Border x:Name="DsTabActiveFill" Background="{TemplateBinding Background}" CornerRadius="6"/>
-                            <Border x:Name="DsTabActiveUnderline" Height="2" VerticalAlignment="Bottom" Margin="8,0,8,0"
-                                    Background="{StaticResource Accent}" CornerRadius="1"/>
+                            <Border x:Name="DsTabActiveFill" Background="{TemplateBinding Background}" CornerRadius="8"/>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
                                               Margin="{TemplateBinding Padding}"/>
-                            <Border x:Name="DsTabActiveFocusRing" BorderThickness="1" CornerRadius="6"
+                            <Border x:Name="DsTabActiveFocusRing" BorderThickness="1.5" CornerRadius="8" Margin="-2"
                                     BorderBrush="{DynamicResource FocusRingBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
                         </Grid>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="DsTabActiveFill" Property="Background" Value="{StaticResource TabActiveHoverBg}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="DsTabActiveFill" Property="Background" Value="{StaticResource TabActivePressedBg}"/>
+                            </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="DsTabActiveFocusRing" Property="Visibility" Value="Visible"/>
                             </Trigger>
@@ -211,25 +302,54 @@
         </Style>
 
         <!-- Dropdown menu surfaces -->
-        <Style x:Key="DsMenuTop" TargetType="MenuItem">
+                <Style x:Key="DsMenuTop" TargetType="MenuItem">
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Foreground" Value="{StaticResource Ink}"/>
             <Setter Property="Padding" Value="10,6"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         </Style>
-        <Style x:Key="DsMenuItem" TargetType="MenuItem">
+                <Style x:Key="DsMenuItem" TargetType="MenuItem">
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Foreground" Value="{StaticResource Ink}"/>
             <Setter Property="Padding" Value="10,6"/>
             <Setter Property="MinWidth" Value="168"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Border x:Name="Item" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="8" Padding="{TemplateBinding Padding}" Margin="2,1" MinHeight="34" MinWidth="{TemplateBinding MinWidth}">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <Path x:Name="MenuTick" Data="M 1,5 L 4,8 L 10,1" Stroke="{StaticResource Accent}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" VerticalAlignment="Center"/>
+                                <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="MenuTick" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="Item" Property="Background" Value="{StaticResource AccentSoft}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Item" Property="Background" Value="{StaticResource Hover}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Item" Property="BorderBrush" Value="{StaticResource FocusRingBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
 
-        <Style x:Key="CompactLanguageCombo" TargetType="ComboBox">
+                <Style x:Key="CompactLanguageCombo" TargetType="ComboBox">
             <Setter Property="Foreground" Value="{StaticResource Ink}"/>
-            <Setter Property="Background" Value="{StaticResource Paper}"/>
+            <Setter Property="Background" Value="{StaticResource SecondaryBg}"/>
             <Setter Property="BorderBrush" Value="{StaticResource LineStrong}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="MinHeight" Value="32"/>
@@ -249,11 +369,14 @@
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="ComboBoxItem">
-                                    <Border x:Name="ItemBorder" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}" Margin="2,1,2,1">
+                                    <Border x:Name="ItemBorder" Background="Transparent" CornerRadius="8" Padding="{TemplateBinding Padding}" Margin="2,1">
                                         <ContentPresenter VerticalAlignment="Center"/>
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource Hover}"/>
+                                        </Trigger>
+                                        <Trigger Property="IsHighlighted" Value="True">
                                             <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource Hover}"/>
                                         </Trigger>
                                         <Trigger Property="IsSelected" Value="True">
@@ -276,21 +399,18 @@
                                     <ControlTemplate TargetType="ToggleButton">
                                         <Border x:Name="Border" Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}"
                                                 BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}"
-                                                BorderThickness="{Binding BorderThickness, RelativeSource={RelativeSource AncestorType=ComboBox}}"
-                                                CornerRadius="6" Padding="10,0,9,0">
+                                                BorderThickness="1"
+                                                CornerRadius="8" Padding="10,0,9,0">
                                             <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Path Grid.Column="1" Data="M 1,1 L 4.5,4.5 L 8,1" Stroke="{StaticResource IconInk}" StrokeThickness="1.2"
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <Path Grid.Column="1" Data="M 1,1 L 4.5,4.5 L 8,1" Stroke="{StaticResource IconInk}" StrokeThickness="1.4"
                                                       StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                                       Width="9" Height="5" Stretch="Uniform" VerticalAlignment="Center"/>
                                             </Grid>
                                         </Border>
                                         <ControlTemplate.Triggers>
                                             <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource Muted}"/>
+                                                <Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource Accent}"/>
                                             </Trigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
@@ -302,40 +422,47 @@
                                               ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
                                               ContentStringFormat="{Binding SelectionBoxItemStringFormat, RelativeSource={RelativeSource TemplatedParent}}"
                                               Margin="10,0,26,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-                            <Border x:Name="ComboFocusRing" CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource FocusRingBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
+                            <Border x:Name="ComboFocusRing" CornerRadius="8" BorderThickness="1.5" Margin="-2" BorderBrush="{DynamicResource FocusRingBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
                             <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="None">
-                                <Border Margin="0,4,0,0" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="320"
-                                        Background="{StaticResource Paper}" BorderBrush="{StaticResource LineStrong}"
-                                        BorderThickness="1" CornerRadius="8" Padding="3">
-                                    <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
-                                        <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
-                                    </ScrollViewer>
+                                <Border Background="Transparent" Padding="8" Margin="-8,0,-8,0">
+                                    <Border Margin="0,2,0,0" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="320"
+                                            Background="{StaticResource Surface}" BorderBrush="{StaticResource LineStrong}"
+                                            BorderThickness="1" CornerRadius="10" Padding="4" Effect="{StaticResource PopupShadow}">
+                                        <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
+                                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                        </ScrollViewer>
+                                    </Border>
                                 </Border>
                             </Popup>
                         </Grid>
-                        <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="ComboFocusRing" Property="Visibility" Value="Visible"/></Trigger><Trigger Property="IsDropDownOpen" Value="True"><Setter TargetName="ComboFocusRing" Property="Visibility" Value="Visible"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.6"/></Trigger></ControlTemplate.Triggers>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="ComboFocusRing" Property="Visibility" Value="Visible"/></Trigger>
+                            <Trigger Property="IsDropDownOpen" Value="True"><Setter TargetName="ComboFocusRing" Property="Visibility" Value="Visible"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
 
         <!-- Permission scope chip: 1px hairline, accent only when checked. -->
-        <Style x:Key="ScopeChip" TargetType="ToggleButton">
+                <Style x:Key="ScopeChip" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Foreground" Value="{StaticResource Muted}"/>
             <Setter Property="Margin" Value="0,0,8,8"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="Pill" CornerRadius="6" Padding="10,5,12,5" MinHeight="32"
-                                Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}" BorderThickness="1">
+                        <Border x:Name="Pill" CornerRadius="10" Padding="10,5,12,5" MinHeight="32"
+                                Background="{StaticResource SecondaryBg}" BorderBrush="{StaticResource LineStrong}" BorderThickness="1">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border x:Name="Mark" Width="14" Height="14" CornerRadius="6" Margin="0,0,8,0"
-                                        BorderBrush="{StaticResource LineStrong}" BorderThickness="1" Background="Transparent">
+                                <Border x:Name="Mark" Width="15" Height="15" CornerRadius="5" Margin="0,0,7,0"
+                                        BorderBrush="{StaticResource LineStrong}" BorderThickness="1" Background="{StaticResource Surface}">
                                     <Path x:Name="Tick" Data="M 1,6 L 4.5,9.5 L 11,2.5" Stroke="{StaticResource AccentInk}"
-                                          StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                           StrokeLineJoin="Round" Width="9" Height="9" Stretch="Uniform"
                                           HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0"/>
                                 </Border>
@@ -344,8 +471,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Pill" Property="BorderBrush" Value="{StaticResource LineStrong}"/>
-                                <Setter TargetName="Pill" Property="Background" Value="{StaticResource Hover}"/>
+                                <Setter TargetName="Pill" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Pill" Property="Background" Value="{StaticResource Pressed}"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Pill" Property="Background" Value="{StaticResource AccentSoft}"/>
@@ -354,9 +483,11 @@
                                 <Setter TargetName="Mark" Property="BorderBrush" Value="{StaticResource Accent}"/>
                                 <Setter TargetName="Tick" Property="Opacity" Value="1"/>
                                 <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="Pill" Property="BorderBrush" Value="{StaticResource FocusRingBrush}"/>
+                                <Setter TargetName="Pill" Property="BorderThickness" Value="1.5"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Pill" Property="Opacity" Value="0.5"/>
@@ -368,36 +499,35 @@
         </Style>
 
         <!-- Switch toggle: 32x18 track, accent when on. -->
-        <Style x:Key="SwitchToggle" TargetType="CheckBox">
+                <Style x:Key="SwitchToggle" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
                         <Grid Background="Transparent">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Border x:Name="Track" Width="32" Height="18" CornerRadius="6" BorderThickness="1" BorderBrush="{StaticResource LineStrong}" Background="{StaticResource Pressed}"
-                                    VerticalAlignment="Center">
-                                <Border x:Name="Knob" Width="12" Height="12" CornerRadius="6" Background="{StaticResource Paper}"
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Border x:Name="Track" Width="36" Height="20" CornerRadius="10" BorderThickness="1" BorderBrush="{StaticResource LineStrong}" Background="{StaticResource Pressed}" VerticalAlignment="Center">
+                                <Border x:Name="Knob" Width="14" Height="14" CornerRadius="7" Background="{StaticResource Surface}"
                                         HorizontalAlignment="Left" Margin="2,0,0,0"/>
                             </Border>
-                            <Border x:Name="SwitchFocusRing" Grid.Column="0" BorderBrush="{DynamicResource FocusRingBrush}" BorderThickness="1" CornerRadius="6" Width="36" Height="22" Visibility="Collapsed" IsHitTestVisible="False"/>
+                            <Border x:Name="SwitchFocusRing" Grid.Column="0" BorderBrush="{DynamicResource FocusRingBrush}" BorderThickness="1.5" CornerRadius="10" Width="40" Height="26" VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False"/>
                             <ContentPresenter Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center"/>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="SwitchFocusRing" Property="Visibility" Value="Visible"/></Trigger>
-                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource Muted}"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource Accent}"/></Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Track" Property="Background" Value="{StaticResource Accent}"/>
                                 <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource Accent}"/>
                                 <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
                                 <Setter TargetName="Knob" Property="Margin" Value="0,0,2,0"/>
+                                <Setter TargetName="Knob" Property="Background" Value="#F7FBF8"/>
                             </Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Track" Property="Opacity" Value="0.85"/></Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Track" Property="Opacity" Value="0.5"/>
+                                <Setter TargetName="Track" Property="Opacity" Value="0.45"/>
                                 <Setter TargetName="Knob" Property="Opacity" Value="0.7"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -407,7 +537,7 @@
         </Style>
 
         <!-- Segmented control button (mode switch, transport switch). -->
-        <Style x:Key="SegmentButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
+                <Style x:Key="SegmentButton" TargetType="Button" BasedOn="{StaticResource PlainButton}">
             <Setter Property="MinHeight" Value="32"/>
             <Setter Property="Padding" Value="12,4,12,4"/>
             <Setter Property="FontSize" Value="13"/>
@@ -417,48 +547,49 @@
         </Style>
 
         <!-- Card shell: 1px hairline on paper, radius 8, 16px padding. No nested cards. -->
-        <Style x:Key="SectionCard" TargetType="Border">
-            <Setter Property="CornerRadius" Value="10"/>
+                <Style x:Key="SectionCard" TargetType="Border">
+            <Setter Property="CornerRadius" Value="12"/>
             <Setter Property="Padding" Value="24,20,24,20"/>
             <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Background" Value="{StaticResource Paper}"/>
+            <Setter Property="Effect" Value="{StaticResource CardShadow}"/>
         </Style>
 
         <!-- Flat section: whitespace plus a 1px hairline. No card chrome, no nested cards. -->
-        <Style x:Key="SectionRule" TargetType="Border">
-            <Setter Property="CornerRadius" Value="0"/>
-            <Setter Property="Padding" Value="0,20,0,20"/>
-            <Setter Property="Background" Value="Transparent"/>
+                <Style x:Key="SectionRule" TargetType="Border">
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="24,18,24,18"/>
+            <Setter Property="Background" Value="{StaticResource Paper}"/>
             <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
-            <Setter Property="BorderThickness" Value="0,1,0,0"/>
+            <Setter Property="BorderThickness" Value="1"/>
         </Style>
 
         <!-- Inset block: replaces nested cards. Luminance step only, no border. -->
-        <Style x:Key="InsetBlock" TargetType="Border">
-            <Setter Property="CornerRadius" Value="6"/>
+                <Style x:Key="InsetBlock" TargetType="Border">
+            <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="Padding" Value="12,10,12,10"/>
             <Setter Property="Background" Value="{StaticResource Inset}"/>
             <Setter Property="BorderThickness" Value="0"/>
         </Style>
 
         <!-- Table row: bottom hairline only. -->
-        <Style x:Key="TableRow" TargetType="Border">
-            <Setter Property="CornerRadius" Value="0"/>
-            <Setter Property="Padding" Value="0,10,0,10"/>
-            <Setter Property="Background" Value="Transparent"/>
+                <Style x:Key="TableRow" TargetType="Border">
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="12,10,12,10"/>
+            <Setter Property="Background" Value="{StaticResource RowBgToken}"/>
             <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
-            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+            <Setter Property="BorderThickness" Value="0"/>
         </Style>
 
         <!-- Status ribbon item: flat row on the canvas, no card chrome, 32px minimum. -->
-        <Style x:Key="StatusChipPill" TargetType="Border">
-            <Setter Property="CornerRadius" Value="0"/>
-            <Setter Property="Padding" Value="0"/>
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="MinHeight" Value="32"/>
+                <Style x:Key="StatusChipPill" TargetType="Border">
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="12,6,12,6"/>
+            <Setter Property="Background" Value="{StaticResource SemanticBg_Neutral}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource SemanticBorder_Neutral}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="MinHeight" Value="34"/>
         </Style>
 
         <!-- Thin, non-decorative horizontal scrollbar for the nav strip. -->
@@ -496,7 +627,7 @@
         </Style>
     </Window.Resources>
 
-    <Grid>
+    <Grid Background="{StaticResource Canvas}">
         <Grid.RowDefinitions>
             <RowDefinition MinHeight="48" Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -516,7 +647,7 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <Border x:Name="BrandMark" Grid.Column="0" Width="26" Height="26" CornerRadius="6" Background="{StaticResource Accent}" VerticalAlignment="Center">
+                <Border x:Name="BrandMark" Grid.Column="0" Width="28" Height="28" CornerRadius="8" Background="{StaticResource Accent}" VerticalAlignment="Center">
                     <Grid Width="16" Height="16">
                         <Path Data="M 4,14 L 8,14 L 14,8 L 18,8" Stroke="{StaticResource AccentInk}" StrokeThickness="1.5"
                               StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
@@ -531,7 +662,7 @@
                                FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                     <TextBlock x:Name="HeaderSubtitle" Text="连接控制台" FontSize="12" Margin="0,1,0,0" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
-                <Border x:Name="HeaderModeChip" Grid.Column="2" Margin="12,0,0,0" CornerRadius="6" MinHeight="24" Padding="8,2,10,2"
+                <Border x:Name="HeaderModeChip" Grid.Column="2" Margin="12,0,0,0" CornerRadius="10" MinHeight="24" Padding="8,2,10,2"
                         VerticalAlignment="Center" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Ellipse x:Name="HeaderModeDot" Width="6" Height="6" Margin="0,0,6,0" Fill="{StaticResource StatusOk}"/>
@@ -572,7 +703,7 @@
         </Grid>
 
         <!-- Row 1: Primary navigation. Seven destinations on one level; scrolls horizontally when narrow. -->
-        <Border Grid.Row="1" x:Name="NavStrip" Background="{StaticResource Paper}"
+        <Border Grid.Row="1" x:Name="NavStrip" Background="{StaticResource NavStripBg}"
                 BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,1">
             <Grid Margin="20,0,12,0">
                 <Grid.ColumnDefinitions>
@@ -610,15 +741,15 @@
                         <Button x:Name="LegacyCompactUpdate" Style="{StaticResource DsTab}" Visibility="Collapsed"/>
                     </StackPanel>
                 </ScrollViewer>
-                <TextBlock x:Name="NavShortcutHint" Grid.Column="1" Text="Ctrl 1–7" FontSize="12"
+                <TextBlock x:Name="NavShortcutHint" Grid.Column="1" Text="Ctrl 1–7" FontSize="11" Opacity="0.6"
                            FontFamily="{StaticResource MonoFamily}" Foreground="{StaticResource Faint}"
                            VerticalAlignment="Center" Margin="12,0,0,0"/>
             </Grid>
         </Border>
 
         <!-- Row 2: Pinned 4-item live status bar -->
-        <Border Grid.Row="2" x:Name="StatusBarStrip" Background="{StaticResource Canvas}" BorderBrush="{StaticResource Line}"
-                BorderThickness="0,1,0,1" Padding="20,4,20,4">
+        <Border Grid.Row="2" x:Name="StatusBarStrip" Background="{StaticResource StatusStripBg}" BorderBrush="{StaticResource Line}"
+                BorderThickness="0,1,0,1" Padding="20,12,20,12">
             <Grid x:Name="StatusBarGrid" MaxWidth="960" HorizontalAlignment="Stretch">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
@@ -634,34 +765,54 @@
                         <TextBlock x:Name="BarModeValue" Text="安全日常" FontSize="12" FontFamily="{StaticResource MonoFamily}" Foreground="{StaticResource Ink}" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                 </Border>
-                <Border x:Name="BarLocalPill" Grid.Column="0" Style="{StaticResource StatusChipPill}" Margin="0,0,24,0">
-                    <Grid x:Name="BarLocalLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+                <Border x:Name="BarLocalPill" Grid.Column="0" Style="{StaticResource StatusChipPill}" Margin="0,0,12,0">
+    <DockPanel LastChildFill="True">
+        <Path DockPanel.Dock="Left" Data="M 1.5,2.5 H 12.5 V 10 H 1.5 Z M 4.5,12.5 H 9.5 M 7,10 V 12.5" Width="14" Height="14" Stretch="Uniform" Fill="Transparent"
+              Stroke="{Binding Fill, ElementName=BarLocalDot}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+              Margin="0,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+        <Grid x:Name="BarLocalLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
                         <Ellipse x:Name="BarLocalDot" Width="6" Height="6" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{StaticResource Faint}"/>
                         <TextBlock x:Name="BarLocalLabel" Grid.Column="1" TextWrapping="Wrap" Text="本机服务" FontSize="12" Foreground="{StaticResource Faint}" Margin="0,0,8,0"/>
                         <TextBlock x:Name="BarLocalValue" Grid.Column="2" TextWrapping="Wrap" Text="未运行" FontSize="12" FontFamily="{StaticResource MonoFamily}" Foreground="{StaticResource Ink}" />
                     </Grid>
-                </Border>
-                <Border x:Name="BarTunnelPill" Grid.Column="1" Style="{StaticResource StatusChipPill}" Margin="0,0,24,0">
-                    <Grid x:Name="BarTunnelLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+    </DockPanel>
+</Border>
+                <Border x:Name="BarTunnelPill" Grid.Column="1" Style="{StaticResource StatusChipPill}" Margin="0,0,12,0">
+    <DockPanel LastChildFill="True">
+        <Path DockPanel.Dock="Left" Data="M 1.5,12.5 V 6.5 C 1.5,3.5 3.8,1.5 7,1.5 C 10.2,1.5 12.5,3.5 12.5,6.5 V 12.5 M 4.5,12.5 V 6.8 C 4.5,5 5.5,4 7,4 C 8.5,4 9.5,5 9.5,6.8 V 12.5" Width="14" Height="14" Stretch="Uniform" Fill="Transparent"
+              Stroke="{Binding Fill, ElementName=BarTunnelDot}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+              Margin="0,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+        <Grid x:Name="BarTunnelLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
                         <Ellipse x:Name="BarTunnelDot" Width="6" Height="6" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{StaticResource Faint}"/>
                         <TextBlock x:Name="BarTunnelLabel" Grid.Column="1" TextWrapping="Wrap" Text="公网隧道" FontSize="12" Foreground="{StaticResource Faint}" Margin="0,0,8,0"/>
                         <TextBlock x:Name="BarTunnelValue" Grid.Column="2" TextWrapping="Wrap" Text="未连接" FontSize="12" FontFamily="{StaticResource MonoFamily}" Foreground="{StaticResource Ink}" />
                     </Grid>
-                </Border>
-                <Border x:Name="BarEntryPill" Grid.Column="2" Style="{StaticResource StatusChipPill}" Margin="0,0,24,0">
-                    <Grid x:Name="BarEntryLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+    </DockPanel>
+</Border>
+                <Border x:Name="BarEntryPill" Grid.Column="2" Style="{StaticResource StatusChipPill}" Margin="0,0,12,0">
+    <DockPanel LastChildFill="True">
+        <Path DockPanel.Dock="Left" Data="M 7,1.5 A 5.5,5.5 0 1 0 7,12.5 A 5.5,5.5 0 1 0 7,1.5 M 1.5,7 H 12.5 M 7,1.5 C 5,4 5,10 7,12.5 C 9,10 9,4 7,1.5" Width="14" Height="14" Stretch="Uniform" Fill="Transparent"
+              Stroke="{Binding Fill, ElementName=BarEntryDot}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+              Margin="0,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+        <Grid x:Name="BarEntryLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
                         <Ellipse x:Name="BarEntryDot" Width="6" Height="6" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{StaticResource Faint}"/>
                         <TextBlock x:Name="BarEntryLabel" Grid.Column="1" TextWrapping="Wrap" Text="入口验证" FontSize="12" Foreground="{StaticResource Faint}" Margin="0,0,8,0"/>
                         <TextBlock x:Name="BarEntryValue" Grid.Column="2" TextWrapping="Wrap" Text="未验证" FontSize="12" FontFamily="{StaticResource MonoFamily}" Foreground="{StaticResource Ink}" />
                     </Grid>
-                </Border>
+    </DockPanel>
+</Border>
                 <Border x:Name="BarSidekickPill" Grid.Column="3" Style="{StaticResource StatusChipPill}" Margin="0" Cursor="Hand">
-                    <Grid x:Name="BarSidekickLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+    <DockPanel LastChildFill="True">
+        <Path DockPanel.Dock="Left" Data="M 7,1.5 L 8.6,5.4 L 12.5,7 L 8.6,8.6 L 7,12.5 L 5.4,8.6 L 1.5,7 L 5.4,5.4 Z" Width="14" Height="14" Stretch="Uniform" Fill="Transparent"
+              Stroke="{Binding Fill, ElementName=BarSidekickDot}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+              Margin="0,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+        <Grid x:Name="BarSidekickLayout"><Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
                         <Ellipse x:Name="BarSidekickDot" Width="6" Height="6" Margin="0" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{StaticResource Faint}"/>
                         <TextBlock x:Name="BarSidekickLabel" Grid.Column="1" TextWrapping="Wrap" Text="伴行模式" FontSize="12" Foreground="{StaticResource Faint}" Margin="0,0,8,0"/>
                         <TextBlock x:Name="BarSidekickValue" Grid.Column="2" TextWrapping="Wrap" Text="已关闭" FontSize="12" FontFamily="{StaticResource MonoFamily}" Foreground="{StaticResource Ink}" />
                     </Grid>
-                </Border>
+    </DockPanel>
+</Border>
                 <!-- Persistent local control, independent of the body/settings route. -->
                 <Grid x:Name="PinnedControlStrip" Grid.Row="1" Grid.ColumnSpan="4" Margin="4,7,4,0">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -712,30 +863,34 @@
                     </Grid.RowDefinitions>
 
                 <!-- Connection card: run state + primary action. No gradient, no decoration layer. -->
-                <Border x:Name="Hero" MinHeight="156" Style="{StaticResource SectionCard}" Padding="28,24,28,24">
+                <Border x:Name="Hero" MinHeight="168" Style="{StaticResource SectionCard}" Padding="28,22,28,22" Background="{StaticResource HeroSurface}" BorderBrush="{StaticResource HeroBorderToken}" CornerRadius="12" Effect="{StaticResource HeroShadow}">
                     <Grid x:Name="HeroGrid">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <StackPanel x:Name="HeroContent" MaxWidth="640" HorizontalAlignment="Left">
-                            <Border x:Name="StatusBadge" HorizontalAlignment="Left" Background="Transparent" BorderThickness="0" Padding="0">
+                        <Ellipse Width="320" Height="150" Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-28,-24,0,0" Opacity="0.20" Fill="{Binding Foreground, ElementName=HeroState}" IsHitTestVisible="False">
+    <Ellipse.Effect><BlurEffect Radius="28"/></Ellipse.Effect>
+</Ellipse>
+<StackPanel x:Name="HeroContent" MaxWidth="640" HorizontalAlignment="Left">
+                            <Border x:Name="StatusBadge" HorizontalAlignment="Left" Background="{StaticResource HeroBadgeBg}" BorderBrush="{StaticResource HeroBadgeLine}" BorderThickness="1" CornerRadius="16" Padding="13,4,15,4">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Grid x:Name="StatusDotHost" Width="14" Height="14" Margin="0,0,12,0" VerticalAlignment="Center">
-                                        <Ellipse x:Name="StatusDot" Fill="{StaticResource Faint}" Width="12" Height="12"/>
+                                        <Ellipse Width="14" Height="14" Fill="{Binding Fill, ElementName=StatusDot}" Opacity="0.28" IsHitTestVisible="False"/>
+                                        <Ellipse x:Name="StatusDot" Fill="{StaticResource Faint}" Width="10" Height="10"/>
                                     </Grid>
-                                    <TextBlock x:Name="HeroState" Text="未运行" FontSize="28" FontWeight="SemiBold"
-                                               Foreground="{StaticResource Ink}" VerticalAlignment="Center"
+                                    <TextBlock x:Name="HeroState" Text="未运行" FontSize="34" FontWeight="SemiBold"
+                                               Foreground="{StaticResource HeroFg_Neutral}" VerticalAlignment="Center"
                                                AutomationProperties.LiveSetting="Polite"/>
-                                    <Path x:Name="StatusCheck" Data="M 1,6 L 4.5,9.5 L 11,2.5" Stroke="{StaticResource StatusOk}"
+                                    <Path x:Name="StatusCheck" Data="M 1,6 L 4.5,9.5 L 11,2.5" Stroke="{StaticResource HeroFg_Ok}"
                                           StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                           Width="16" Height="16" Stretch="Uniform" Opacity="0" Margin="12,0,0,0" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Border>
-                            <TextBlock x:Name="HeroTitle" Text="连接你的电脑" Margin="0,16,0,0" FontSize="16"
-                                       FontWeight="SemiBold" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="HeroTitle" Text="连接你的电脑" Margin="0,14,0,0" FontSize="16"
+                                       FontWeight="SemiBold" Foreground="{StaticResource HeroTitleInk}" TextWrapping="Wrap"/>
                             <TextBlock x:Name="HeroDescription" Text="启动后，Gemini 与本地 Agent 可安全连接这台电脑。"
-                                       Margin="0,6,0,0" FontSize="14" Foreground="{StaticResource Muted}"
+                                       Margin="0,6,0,0" FontSize="13" Foreground="{StaticResource HeroDescInk}"
                                        TextWrapping="Wrap" MaxWidth="620" HorizontalAlignment="Left"/>
                             <Border x:Name="FullAccessNotice" Margin="0,14,0,0" CornerRadius="8" Padding="12,10,12,10"
                                     Background="{StaticResource WarnSoft}" BorderBrush="{StaticResource WarnLine}" BorderThickness="1"
@@ -772,12 +927,41 @@
                             </WrapPanel>
 
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Margin="28,0,0,0" VerticalAlignment="Center" MinWidth="180">
-                            <Border x:Name="HeroModeBadge" CornerRadius="8" MinHeight="28" Padding="12,3,14,3"
-                                    Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1">
-                                <TextBlock x:Name="HeroModeText" Text="安全日常" FontSize="13"
-                                           Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1" Margin="24,0,0,0" VerticalAlignment="Center" MinWidth="180">
+                            <Border x:Name="HeroModeBadge" CornerRadius="10" MinHeight="28" Padding="12,4,14,4" HorizontalAlignment="Right"
+                                    Background="{StaticResource HeroModeBg}" BorderBrush="{StaticResource HeroModeLine}" BorderThickness="1">
+                                <TextBlock x:Name="HeroModeText" Text="安全日常" FontSize="12"
+                                           Foreground="{StaticResource HeroModeFgSafe}" VerticalAlignment="Center"/>
                             </Border>
+<Canvas Width="340" Height="118" Margin="0,20,0,0" HorizontalAlignment="Right" IsHitTestVisible="False">
+<Ellipse Width="136" Height="136" Canvas.Left="220" Canvas.Top="-26" Stroke="#2A5B4A" StrokeThickness="1" Opacity="0.30"/>
+<Ellipse Width="102" Height="102" Canvas.Left="237" Canvas.Top="-9" Stroke="#2A5B4A" StrokeThickness="1" StrokeDashArray="2,4" Opacity="0.38"/>
+<Line X1="71" Y1="42" X2="148" Y2="42" Stroke="#2A5B4A" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+<Line X1="190" Y1="42" X2="267" Y2="42" Stroke="#2A5B4A" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+<Line X1="71" Y1="42" X2="148" Y2="42" Stroke="{Binding Fill, ElementName=BarLocalDot}" StrokeThickness="8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="{Binding Fill, ElementName=BarLocalDot, Converter={StaticResource LitOpacity}, ConverterParameter=glow}"/>
+<Line X1="71" Y1="42" X2="148" Y2="42" Stroke="{Binding Fill, ElementName=BarLocalDot}" StrokeThickness="2.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="{Binding Fill, ElementName=BarLocalDot, Converter={StaticResource LitOpacity}}"/>
+<Line X1="190" Y1="42" X2="267" Y2="42" Stroke="{Binding Fill, ElementName=BarEntryDot}" StrokeThickness="8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="{Binding Fill, ElementName=BarEntryDot, Converter={StaticResource LitOpacity}, ConverterParameter=glow}"/>
+<Line X1="190" Y1="42" X2="267" Y2="42" Stroke="{Binding Fill, ElementName=BarEntryDot}" StrokeThickness="2.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="{Binding Fill, ElementName=BarEntryDot, Converter={StaticResource LitOpacity}}"/>
+<Ellipse x:Name="RouteScanPulse" Width="8" Height="8" Canvas.Left="71" Canvas.Top="38" Fill="#DFFFC4" Opacity="0"/>
+<Ellipse Width="56" Height="56" Canvas.Left="22" Canvas.Top="14" Fill="{Binding Fill, ElementName=BarLocalDot}" Opacity="{Binding Fill, ElementName=BarLocalDot, Converter={StaticResource LitOpacity}, ConverterParameter=glow}">
+<Ellipse.Effect><BlurEffect Radius="10"/></Ellipse.Effect></Ellipse>
+<Ellipse Width="42" Height="42" Canvas.Left="29" Canvas.Top="21" Fill="#10372C" Stroke="{Binding Fill, ElementName=BarLocalDot}" StrokeThickness="1.6" Opacity="{Binding Fill, ElementName=BarLocalDot, Converter={StaticResource LitOpacity}, ConverterParameter=node}"/>
+<Path Data="M 2,3 H 14 V 10.5 H 2 Z M 5.5,13 H 10.5 M 8,10.5 V 13" Canvas.Left="40" Canvas.Top="32" Width="20" Height="20" Stretch="Uniform" Fill="Transparent" Stroke="{Binding Fill, ElementName=BarLocalDot}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Opacity="{Binding Fill, ElementName=BarLocalDot, Converter={StaticResource LitOpacity}, ConverterParameter=node}"/>
+<TextBlock Canvas.Left="2" Canvas.Top="72" Width="96" TextAlignment="Center" Text="{Binding Text, ElementName=BarLocalLabel}" FontSize="11" Foreground="#C6E4D2" Opacity="{Binding Fill, ElementName=BarLocalDot, Converter={StaticResource LitOpacity}, ConverterParameter=label}"/>
+<TextBlock Canvas.Left="2" Canvas.Top="90" Width="96" TextAlignment="Center" Text="{Binding Text, ElementName=BarLocalValue}" FontSize="9" FontFamily="{StaticResource MonoFamily}" Foreground="#8EC4A6" TextTrimming="CharacterEllipsis"/>
+<Ellipse Width="56" Height="56" Canvas.Left="141" Canvas.Top="14" Fill="{Binding Fill, ElementName=BarTunnelDot}" Opacity="{Binding Fill, ElementName=BarTunnelDot, Converter={StaticResource LitOpacity}, ConverterParameter=glow}">
+<Ellipse.Effect><BlurEffect Radius="10"/></Ellipse.Effect></Ellipse>
+<Ellipse Width="42" Height="42" Canvas.Left="148" Canvas.Top="21" Fill="#10372C" Stroke="{Binding Fill, ElementName=BarTunnelDot}" StrokeThickness="1.6" Opacity="{Binding Fill, ElementName=BarTunnelDot, Converter={StaticResource LitOpacity}, ConverterParameter=node}"/>
+<Path Data="M 2,13.5 V 7 C 2,4 4.5,2 8,2 C 11.5,2 14,4 14,7 V 13.5 M 5,13.5 V 7.2 C 5,5.5 6.2,4.5 8,4.5 C 9.8,4.5 11,5.5 11,7.2 V 13.5" Canvas.Left="159" Canvas.Top="32" Width="20" Height="20" Stretch="Uniform" Fill="Transparent" Stroke="{Binding Fill, ElementName=BarTunnelDot}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Opacity="{Binding Fill, ElementName=BarTunnelDot, Converter={StaticResource LitOpacity}, ConverterParameter=node}"/>
+<TextBlock Canvas.Left="121" Canvas.Top="72" Width="96" TextAlignment="Center" Text="{Binding Text, ElementName=BarTunnelLabel}" FontSize="11" Foreground="#C6E4D2" Opacity="{Binding Fill, ElementName=BarTunnelDot, Converter={StaticResource LitOpacity}, ConverterParameter=label}"/>
+<TextBlock Canvas.Left="121" Canvas.Top="90" Width="96" TextAlignment="Center" Text="{Binding Text, ElementName=BarTunnelValue}" FontSize="9" FontFamily="{StaticResource MonoFamily}" Foreground="#8EC4A6" TextTrimming="CharacterEllipsis"/>
+<Ellipse Width="56" Height="56" Canvas.Left="260" Canvas.Top="14" Fill="{Binding Fill, ElementName=BarEntryDot}" Opacity="{Binding Fill, ElementName=BarEntryDot, Converter={StaticResource LitOpacity}, ConverterParameter=glow}">
+<Ellipse.Effect><BlurEffect Radius="10"/></Ellipse.Effect></Ellipse>
+<Ellipse Width="42" Height="42" Canvas.Left="267" Canvas.Top="21" Fill="#10372C" Stroke="{Binding Fill, ElementName=BarEntryDot}" StrokeThickness="1.6" Opacity="{Binding Fill, ElementName=BarEntryDot, Converter={StaticResource LitOpacity}, ConverterParameter=node}"/>
+<Path Data="M 8,2 A 6,6 0 1 0 8,14 A 6,6 0 1 0 8,2 M 2,8 H 14 M 8,2 C 5.8,4.8 5.8,11.2 8,14 C 10.2,11.2 10.2,4.8 8,2" Canvas.Left="278" Canvas.Top="32" Width="20" Height="20" Stretch="Uniform" Fill="Transparent" Stroke="{Binding Fill, ElementName=BarEntryDot}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Opacity="{Binding Fill, ElementName=BarEntryDot, Converter={StaticResource LitOpacity}, ConverterParameter=node}"/>
+<TextBlock Canvas.Left="240" Canvas.Top="72" Width="96" TextAlignment="Center" Text="{Binding Text, ElementName=BarEntryLabel}" FontSize="11" Foreground="#C6E4D2" Opacity="{Binding Fill, ElementName=BarEntryDot, Converter={StaticResource LitOpacity}, ConverterParameter=label}"/>
+<TextBlock Canvas.Left="240" Canvas.Top="90" Width="96" TextAlignment="Center" Text="{Binding Text, ElementName=BarEntryValue}" FontSize="9" FontFamily="{StaticResource MonoFamily}" Foreground="#8EC4A6" TextTrimming="CharacterEllipsis"/>
+</Canvas>
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -792,7 +976,7 @@
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                <Border Width="34" Height="32" CornerRadius="6" Background="{StaticResource Inset}" Margin="0,0,12,0" VerticalAlignment="Top">
+                                <Border Width="36" Height="34" CornerRadius="8" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1" Margin="0,0,12,0" VerticalAlignment="Top">
                                     <Path Data="M 6,1.5 C 3.8,1.5 2,3.3 2,5.5 C 2,7.1 3,8.5 4.4,9.1 L 4.4,11 L 6,11 L 6,9.4 L 7.6,9.4 L 7.6,7.8 L 6.2,7.8 C 5.6,7.8 5.2,7.4 5.2,6.8 C 5.2,6.2 5.6,5.8 6.2,5.8 L 8.6,5.8 C 9.4,5.8 10,5.2 10,4.4 C 10,2.7 8.3,1.5 6,1.5 Z M 8.4,3.4 A 0.9,0.9 0 1 1 8.4,5.2 A 0.9,0.9 0 0 1 8.4,3.4 Z"
                                           Width="16" Height="16" Stretch="Uniform" Stroke="{StaticResource IconInk}" StrokeThickness="1.2"
                                           StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
@@ -809,7 +993,7 @@
                                     </Grid>
                                     <TextBlock x:Name="OAuthBarSource" Text="" FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                     <StackPanel x:Name="OAuthBarCodeRow" Orientation="Horizontal" Margin="0,10,0,0" Visibility="Collapsed">
-                                        <TextBlock x:Name="OAuthBarCode" FontFamily="{StaticResource MonoFamily}" FontSize="28" FontWeight="Bold"
+                                        <TextBlock x:Name="OAuthBarCode" FontFamily="{StaticResource MonoFamily}" FontSize="30" FontWeight="Bold" Foreground="{StaticResource CodeInk}"
                                                    Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
                                         <TextBlock x:Name="OAuthBarCountdown" FontSize="12" Margin="14,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
                                     </StackPanel>
@@ -830,7 +1014,7 @@
                         </Border>
 
                         <!-- Connection section: MCP Address -->
-                        <Border x:Name="ModeCard" Style="{StaticResource SectionRule}" Margin="0,0,0,0">
+                        <Border x:Name="ModeCard" Style="{StaticResource SectionCard}" Margin="0,14,0,0" Padding="24,20">
                             <StackPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -838,7 +1022,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="ModeTitle" Text="运行模式" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                                    <Border x:Name="ModeSwitchHost" Grid.Column="1" MinWidth="240" MinHeight="36" CornerRadius="8"
+                                    <Border x:Name="ModeSwitchHost" Grid.Column="1" MinWidth="240" MinHeight="38" CornerRadius="10"
                                             Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}"
                                             BorderThickness="1" Padding="3" VerticalAlignment="Center">
                                         <Grid>
@@ -846,7 +1030,7 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
-                                            <Border x:Name="ModeThumb" Grid.Column="0" CornerRadius="6" Background="{StaticResource Paper}"
+                                            <Border x:Name="ModeThumb" Grid.Column="0" CornerRadius="8" Background="{StaticResource Paper}"
                                                     BorderBrush="{StaticResource LineStrong}" BorderThickness="1" Margin="0">
                                                 <Border.RenderTransform>
                                                     <TranslateTransform x:Name="ModeThumbTransform" X="0"/>
@@ -877,7 +1061,7 @@
                                            AutomationProperties.LiveSetting="Polite"/>
                             </StackPanel>
                         </Border>
-                        <Border x:Name="AddressCard" Style="{StaticResource SectionRule}" Margin="0,0,0,0">
+                        <Border x:Name="AddressCard" Style="{StaticResource SectionCard}" Margin="0,14,0,0" Padding="24,20">
                             <StackPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -889,7 +1073,7 @@
                                         <TextBlock x:Name="AddressHint" Text="将此地址粘贴到远程 MCP 客户端配置。"
                                                    FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
                                     </StackPanel>
-                                    <Border x:Name="AddressEntryBadge" Grid.Column="1" CornerRadius="6" MinHeight="26" Padding="10,3,10,3"
+                                    <Border x:Name="AddressEntryBadge" Grid.Column="1" CornerRadius="10" MinHeight="26" Padding="10,3,10,3"
                                             VerticalAlignment="Top" Background="{StaticResource Paper}" BorderBrush="{StaticResource Line}" BorderThickness="1">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <Ellipse x:Name="AddressEntryDot" Width="7" Height="7" Margin="0,0,6,0" Fill="{StaticResource Faint}"/>
@@ -903,8 +1087,8 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <Border x:Name="AddressField" Grid.Column="0" MinHeight="36" Padding="12,8,12,8" Margin="0,0,10,0"
-                                            CornerRadius="6" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1">
+                                    <Border x:Name="AddressField" Grid.Column="0" MinHeight="38" Padding="12,8,12,8" Margin="0,0,10,0"
+                                            CornerRadius="8" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="22"/>
@@ -960,7 +1144,7 @@
 
 
 
-                    <Border Style="{StaticResource SectionRule}" Margin="0,0,0,0">
+                    <Border Style="{StaticResource SectionCard}" Margin="0,14,0,0" Padding="20,14">
                     <StackPanel><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><CheckBox x:Name="MainSidekickToggle" Style="{StaticResource SwitchToggle}"><TextBlock x:Name="MainSidekickToggleLabel" TextWrapping="Wrap" FontSize="14"/></CheckBox>
 
                     <Button x:Name="MainSidekickSettings" Grid.Column="1" Style="{StaticResource SmallActionButton}" HorizontalAlignment="Right" Margin="16,0,0,0"/></Grid><TextBlock x:Name="MainSidekickFeedback" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
@@ -1018,7 +1202,7 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <Border Width="32" Height="32" CornerRadius="6" Background="{StaticResource Inset}" Margin="0,0,12,0">
+                                    <Border Width="32" Height="32" CornerRadius="8" Background="{StaticResource Inset}" Margin="0,0,12,0">
                                         <Path Data="M 1,1 H 13 V 9 H 1 Z M 7,9 V 12 M 4,12 H 10" Width="15" Height="13" Stretch="Uniform"
                                               Stroke="{StaticResource IconInk}" StrokeThickness="1.15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
@@ -1040,7 +1224,7 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <Border Width="32" Height="32" CornerRadius="6" Background="{StaticResource Inset}" Margin="0,0,12,0">
+                                    <Border Width="32" Height="32" CornerRadius="8" Background="{StaticResource Inset}" Margin="0,0,12,0">
                                         <Path Data="M 1,11 C 1,5 2,2 6,2 C 10,2 11,5 11,11 M 4,11 C 4,7 4,5 6,5 C 8,5 8,7 8,11"
                                               Width="14" Height="13" Stretch="Uniform" Stroke="{StaticResource IconInk}" StrokeThickness="1.15"
                                               StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -1088,7 +1272,7 @@
                                     <Button x:Name="TabSave" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
                                     <Button x:Name="TabRegister" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
                                     <Button x:Name="TabRefresh" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
-                                    <Button x:Name="TabDisable" Style="{StaticResource SmallActionButton}" Margin="0,3,6,3"/>
+                                    <Button x:Name="TabDisable" Style="{StaticResource DangerButton}" Margin="0,3,6,3"/>
                                 </WrapPanel>
                                 <TextBlock x:Name="TabGuideStatus" Margin="0,8,0,3" TextWrapping="Wrap" FontSize="12"
                                            AutomationProperties.LiveSetting="Polite"/>
@@ -1207,7 +1391,7 @@
                                             <Button x:Name="LocalTokenRotateButton" Style="{StaticResource SmallActionButton}" Margin="0,0,6,0">
                                                 <TextBlock x:Name="LocalTokenRotateLabel" Text="轮换" FontSize="12"/>
                                             </Button>
-                                            <Button x:Name="LocalTokenRevokeButton" Style="{StaticResource SmallActionButton}">
+                                            <Button x:Name="LocalTokenRevokeButton" Style="{StaticResource DangerButton}">
                                                 <TextBlock x:Name="LocalTokenRevokeLabel" Text="撤销" FontSize="12" Foreground="{StaticResource StatusError}"/>
                                             </Button>
                                         </WrapPanel>
@@ -1239,7 +1423,7 @@
                                             <Button x:Name="TunnelTokenRotateButton" Style="{StaticResource SmallActionButton}" Margin="0,0,6,0">
                                                 <TextBlock x:Name="TunnelTokenRotateLabel" Text="轮换" FontSize="12"/>
                                             </Button>
-                                            <Button x:Name="TunnelTokenRevokeButton" Style="{StaticResource SmallActionButton}">
+                                            <Button x:Name="TunnelTokenRevokeButton" Style="{StaticResource DangerButton}">
                                                 <TextBlock x:Name="TunnelTokenRevokeLabel" Text="撤销" FontSize="12" Foreground="{StaticResource StatusError}"/>
                                             </Button>
                                         </WrapPanel>
@@ -1283,7 +1467,7 @@
                                     </WrapPanel>
                                 </Grid>
                     <Border x:Name="CustomDomainPanel" Visibility="Collapsed" Margin="0,10,0,0"
-                                        CornerRadius="6" Background="{StaticResource Inset}"
+                                        CornerRadius="8" Background="{StaticResource Inset}"
                                         BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="12,10,12,10">
                                     <StackPanel>
                                         <StackPanel>
@@ -1318,7 +1502,7 @@
                                 </Border>
                     </StackPanel>
                     </Border>
-                    <Border x:Name="RemoteMasterCard" Visibility="{Binding Visibility, ElementName=FullAccessTokensCard}" CornerRadius="6" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                    <Border x:Name="RemoteMasterCard" Visibility="{Binding Visibility, ElementName=FullAccessTokensCard}" CornerRadius="8" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1"
                                         Padding="14,10,14,10" Margin="0,12,0,0">
                                     <StackPanel>
 
@@ -1427,7 +1611,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <Border Grid.Column="0" CornerRadius="6" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="2">
+                                    <Border Grid.Column="0" CornerRadius="8" Background="{StaticResource Inset}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="2">
                                         <StackPanel Orientation="Horizontal">
                                             <Button x:Name="AgentTransportStdioButton" Style="{StaticResource SegmentButton}" MinHeight="30" Padding="12,3,12,3" FontSize="12"
                                                     Background="{StaticResource Paper}" BorderBrush="{StaticResource LineStrong}">

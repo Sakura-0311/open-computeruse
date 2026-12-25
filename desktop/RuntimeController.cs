@@ -339,12 +339,23 @@ namespace OpenComputerUseDesktop
         {
             get
             {
-                return !restartBlocked && HasLocalEnv && (HasSshConfig || IsExtensionModeEnabled() || CustomDomainSettings.IsCustomDomainEnabled());
+                return !restartBlocked && CanStartEnvironment;
+            }
+        }
+
+        // Environment/config readiness without the emergency restart block latch.
+        // Used only for the manual recovery entry; watchdog auto-restart stays blocked.
+        public bool CanStartEnvironment
+        {
+            get
+            {
+                return HasLocalEnv && (HasSshConfig || IsExtensionModeEnabled() || CustomDomainSettings.IsCustomDomainEnabled());
             }
         }
 
         // Which first-run prerequisite is missing, so the UI can say exactly
         // what to do next instead of one generic "config not found" message.
+
         public string MissingReason()
         {
             if (restartBlocked)
@@ -419,11 +430,9 @@ namespace OpenComputerUseDesktop
         {
             if (disposed || current != null)
                 return;
-            if (restartBlocked)
-            {
-                SetState(LauncherMode.Faulted, false, "emergency-restart-blocked");
-                return;
-            }
+            // Explicit user-initiated start is the recovery entry from emergency block.
+            // Automatic watchdog restarts remain gated in TryScheduleWatchdogRestart.
+            restartBlocked = false;
             if (Root == null)
                 Root = FindRoot();
             if (!localOnly)
@@ -683,9 +692,10 @@ namespace OpenComputerUseDesktop
                 // the same structured reason. No watchdog restart on a hotkey conflict.
                 if (exitCode == 23) run.FailureReason = "emergency-hotkey-unavailable";
                 if (exitCode == 24) run.FailureReason = "update-recovery";
-                if (exitCode == 25 || exitCode == 26 || run.EmergencyObserved || run.ForcedStop ||
+                bool userStopClean = run.StopRequested && exitCode == 0 && !run.ForcedStop && !run.EmergencyObserved;
+                if (!userStopClean && (exitCode == 25 || exitCode == 26 || run.EmergencyObserved || run.ForcedStop ||
                     run.FailureReason == "emergency-restart-blocked" ||
-                    (run.StopRequested && (exitCode != 0 || (!run.LocalOnly && !run.ReportedStopped))))
+                    (run.StopRequested && (exitCode != 0 || (!run.LocalOnly && !run.ReportedStopped)))))
                 {
                     restartBlocked = true;
                     restartPending = false;

@@ -26,14 +26,14 @@ namespace OpenComputerUseDesktop
     {
         private const string MaskedCode = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
-        private static readonly Brush Ink = Paint.Brush("#1E322B");
-        private static readonly Brush Muted = Paint.Brush("#52665D");
-        private static readonly Brush Line = Paint.Brush("#DCE0D3");
-        private static readonly Brush Inset = Paint.Brush("#F5F6ED");
-        private static readonly Brush Paper = Paint.Brush("#FCFCF6");
-        private static readonly Brush SuccessInk = Paint.Brush("#1D5B44");
-        private static readonly Brush ErrorInk = Paint.Brush("#954635");
-        private static readonly Brush PendingInk = Paint.Brush("#8A4A12");
+        private static Brush Ink { get { return UiTokens.Get("DsInk", "#EBF4EE"); } }
+        private static Brush Muted { get { return UiTokens.Get("DsMuted", "#9DBBA9"); } }
+        private static Brush Line { get { return UiTokens.Get("Line", "#25483A"); } }
+        private static Brush Inset { get { return UiTokens.Get("Inset", "#0E231A"); } }
+        private static Brush Paper { get { return UiTokens.Get("Paper", "#132B21"); } }
+        private static Brush SuccessInk { get { return UiTokens.Get("SemanticFg_Ok", "#63E79E"); } }
+        private static Brush ErrorInk { get { return UiTokens.Get("SemanticFg_Error", "#FF898F"); } }
+        private static Brush PendingInk { get { return UiTokens.Get("SemanticFg_Warn", "#FBBF58"); } }
 
         private readonly TextBlock titleText;
         private readonly TextBlock introText;
@@ -81,7 +81,7 @@ namespace OpenComputerUseDesktop
             Width = 392;
             FontFamily = owner.FontFamily;
             Foreground = Ink;
-            Background = Paint.Brush("#F3F1E8");
+            Background = UiTokens.Get("Canvas", "#0B1D16");
             UseLayoutRounding = true;
 
             var page = new StackPanel { Margin = new Thickness(20, 16, 20, 18) };
@@ -115,7 +115,7 @@ namespace OpenComputerUseDesktop
                 FontFamily = new FontFamily("Cascadia Mono, Consolas, Courier New"),
                 FontSize = 34,
                 FontWeight = FontWeights.Bold,
-                Foreground = Ink,
+                Foreground = UiTokens.Get("CodeInk", "#8CF5B4"),
                 TextAlignment = TextAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 TextWrapping = TextWrapping.NoWrap
@@ -272,7 +272,7 @@ namespace OpenComputerUseDesktop
             currentExpiresAt = expiresAt;
             approved = locallyApproved || !string.IsNullOrEmpty(currentCode);
             codeText.FontSize = 34;
-            codeText.Foreground = Ink;
+            codeText.Foreground = UiTokens.Get("CodeInk", "#8CF5B4");
             codeText.Text = revealed && !string.IsNullOrEmpty(currentCode) ? currentCode : MaskedCode;
             introText.Text = string.IsNullOrEmpty(currentClientName)
                 ? I18n.T("oauth.popup.intro_anonymous")
@@ -286,7 +286,7 @@ namespace OpenComputerUseDesktop
             UpdateCountdown(now);
         }
 
-        private static string DisplayField(string value)
+        internal static string DisplayField(string value)
         {
             // No invisible format/control characters can forge another field.
             var safe = new System.Text.StringBuilder();
@@ -299,6 +299,18 @@ namespace OpenComputerUseDesktop
                 else safe.Append(c);
             }
             return safe.ToString();
+        }
+
+        internal void BringToFrontForUser()
+        {
+            try
+            {
+                if (!IsVisible) ShowWithoutActivation();
+                if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+                Activate();
+                Topmost = true;
+            }
+            catch (InvalidOperationException) { }
         }
 
         private void RenderDetails()

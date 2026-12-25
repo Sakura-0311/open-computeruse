@@ -100,11 +100,19 @@ class VersionCheck:
                     self.equal(lock_path + " packages[''].version", npm_lock.get("packages", {}).get("", {}).get("version"))
         installer = "dsh_host/ocu-install.psm1"
         self.fields(installer, r"\$script:Version='([^']+)'")
-        self.fields(installer, r"\$script:Release='https://github\.com/Sakura-0311/open-computeruse/releases/download/v([^/]+)/'")
-        self.fields(installer, r"UserAgent\.ParseAdd\('OpenComputerUse-DSH-Installer/([^']+)'\)")
-        self.fields(installer, r"\$ver\.ProductVersion\s+-cne\s+'([^']+)'", expected=four)
-        self.fields(installer, r"\$ver\.FileVersion\s+-cne\s+'([^']+)'", expected=four)
-        self.fields(installer, r"\$ver\.ProductName\s+-cne\s+'([^']+)'", expected=PRODUCT_NAME)
+        self.fields(installer, r'\$script:Release="(https://github\.com/Sakura-0311/open-computeruse/releases/download/v\$script:Version/)"',
+                    expected="https://github.com/Sakura-0311/open-computeruse/releases/download/v$script:Version/")
+        self.fields(installer, r'UserAgent\.ParseAdd\("(OpenComputerUse-DSH-Installer/\$script:Version)"\)',
+                    expected="OpenComputerUse-DSH-Installer/$script:Version")
+        self.fields(installer, r'\$script:ExpectedFileVersion="(\$script:Version\.0)"',
+                    expected="$script:Version.0")
+        self.fields(installer, r"\$ver\.ProductVersion\s+-cne\s+(\$script:ExpectedFileVersion)",
+                    expected="$script:ExpectedFileVersion")
+        self.fields(installer, r"\$ver\.FileVersion\s+-cne\s+(\$script:ExpectedFileVersion)",
+                    expected="$script:ExpectedFileVersion")
+        self.fields(installer, r"\$script:ProductNames=@\('([^']+)'", expected=PRODUCT_NAME)
+        self.fields(installer, r"\(\$ver\.ProductName\s+-cnotin\s+(\$script:ProductNames)\)",
+                    expected="$script:ProductNames")
         for locale in DSH_LOCALES:
             path = f"dsh_host/locale/{locale}.json"
             item = self.obj(path, json.loads).get("install", {})

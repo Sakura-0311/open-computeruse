@@ -152,6 +152,7 @@ class Controls:
             else (lambda: None)
         )
         self.stopped = threading.Event()
+        self.launcher_stopping = False
         self.paused = threading.Event()
         self.cancelled = Cancellation()
         self._capture_worker = getattr(self.observer, "capture_worker", None)
@@ -317,9 +318,14 @@ class Controls:
                 if close_browser and self.browser and client == self.browser_transport:
                     self._release_browser()
 
+    def mark_launcher_stop(self) -> None:
+        with self._control_changed:
+            self.launcher_stopping = True
+            self._control_changed.notify_all()
+
     def _activity(self) -> str:
         if self.stopped.is_set():
-            return "emergency"
+            return "paused" if self.launcher_stopping else "emergency"
         if self.paused.is_set():
             return "pausing" if self._working else "paused"
         return "active" if self._working else "idle"
@@ -1862,6 +1868,11 @@ class Controls:
                 raise BrowserError(
                     "CDP attach is disabled by policy. Set browser_policy.allow_cdp_attach=true or GEMINI_MCP_ALLOW_CDP_ATTACH=1.",
                     code="CDP_ATTACH_DISABLED",
+                )
+            if not self.browser_hosts:
+                raise BrowserError(
+                    "Configure browser_allowed_hosts locally to enable CDP attach.",
+                    code="CDP_ALLOWED_HOSTS_REQUIRED",
                 )
             safe_cdp_url = validate_cdp_url(cdp_url)
             if (

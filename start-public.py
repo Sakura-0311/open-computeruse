@@ -313,7 +313,7 @@ def wait_for_backend(backend: subprocess.Popen | None, stop: threading.Event) ->
     while not stop.is_set():
         if backend is not None and backend.poll() is not None:
             if backend.returncode == 23:  # emergency-stop registration failed
-                raise LauncherError("Emergency stop Ctrl+Alt+F11 is unavailable; release the shortcut and restart.", "emergency-hotkey-unavailable")
+                raise LauncherError("Emergency stop Esc is unavailable (occupied by another program); release the shortcut and restart.", "emergency-hotkey-unavailable")
             if backend.returncode == UPDATE_RECOVERY_EXIT:
                 raise LauncherError(RECOVERY_MESSAGE, "update-recovery")
             raise LauncherError("The local V2 service stopped before becoming ready.", "backend-exited")

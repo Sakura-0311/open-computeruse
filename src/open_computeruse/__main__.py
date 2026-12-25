@@ -192,6 +192,7 @@ def watch_launcher_input(server: uvicorn.Server, controls: Controls) -> None:
         for line in sys.stdin:
             command = line.rstrip("\r\n")
             if command == "STOP":
+                controls.mark_launcher_stop()
                 receipt = controls.stop()
                 if receipt["durable_confirmed"]:
                     server.should_exit = True

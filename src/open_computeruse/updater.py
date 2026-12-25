@@ -36,7 +36,7 @@ _VERSION_RE = re.compile(
 )
 _PRERELEASE_COMPACT = re.compile(r"^([a-z]+)([0-9]+)$")
 _PRERELEASE_STAGES = {"a": "alpha", "alpha": "alpha", "b": "beta", "beta": "beta", "rc": "rc"}
-UPDATE_CHECK_TIMEOUT_SECONDS = 4.0
+UPDATE_CHECK_TIMEOUT_SECONDS = 15.0
 UPDATE_CHECK_INTERVAL_SECONDS = 24 * 3600
 _LOGGER = logging.getLogger(__name__)
 _METADATA_LIMIT = 4 * 1024 * 1024

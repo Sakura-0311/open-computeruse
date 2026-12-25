@@ -306,40 +306,35 @@ jobs:
         shell: bash
         env:
           RELEASE_BODY: |
-            ## Open Computer Use（伴行）· 这版改了什么（说人话）
+            ## Open Computer Use（伴行）· 本版更新（v4.1.0）
 
-            这版我主要把日常用起来最容易卡心的地方做了加固：后台状态轮询更顺、窗口操作更稳，远程连接的授权跟代次绑定，旧票据不能越权续用，急停也加了持久化核验。Windows 桌面端提供 9 种语言随时切换，授权验证码在首页就能看到和复制；macOS 菜单栏版继续以 Beta 提供（Intel 与 Apple 芯片双架构启动器）。
+            **是否建议更新：建议更新。** 本版修复了多项安全边界与日常使用痛点，并重做了全深色界面。
 
-            想直接用桌面版的，下面按语言挑一个 ZIP 下载解压即可，所有包都支持 9 语言热切换并通过 `SHA256SUMS.txt` 校验；习惯命令行就 `pip install open-computeruse` 或 `uvx --from open-computeruse open-computeruse --stdio`。提醒一句：这是开源工具，macOS 端仍是 Beta，Apple Silicon 原生运行、真人接管和真实厂商模型联调还有未覆盖的场景，具体验收边界看下面原始清单。
+            - **全深色新界面。** 主界面、授权管理弹窗、通用弹窗标题栏与托盘统一为全深色样式，清理了白底与白标题栏闪烁，并修复语言切换后的空态卡片折叠。
+            - **授权码改到防截屏弹窗。** 6 位授权验证码不再直接画在首页，首页只提示客户端信息与「打开授权弹窗」按钮；验证码仅在受系统防截屏保护的弹窗内显示，避免录屏或截图泄露。同时移除了仅凭公开 `client_id` 静默直通的路径，重连走持密 `refresh_token` 续期。
+            - **检查更新修好限流失败。** 超时放宽到 15 秒并支持自动重试一次；读取 `HTTPS_PROXY`/`HTTP_PROXY` 环境变量并回退系统代理；遇到 GitHub API 403/429 限流时自动改走官方 `releases/latest` 跳转和 `SHA256SUMS.txt` 判新；失败按限流/超时/网络/代理/校验分类并写入 `update.log`，弹窗附带 Release 页面打开入口，且失败后按钮状态正常复位。
+            - **关闭重启不再被阻断、急停更可靠。** 修复了关闭/重启控制台被误拦截的问题；`Esc` 全局急停改用命名互斥体协调多实例，发现被其他程序占用时拒绝静默启动并明确报错。
+            - **安装器与安全边界修复。** 修好全新机器首次运行 `install.ps1` 的预热目录创建问题，步骤失败时立即结束后台预热进程树不再卡死；关闭「重启后保持连接」时清理已持久化令牌；收紧 CDP 附加白名单、浏览器插件模式切换与 Host 规范化校验；补齐 9 种语言的缺失译文与防漏翻门禁。
 
-            ## Open Computer Use (Sidekick / Banxing) · Plain-Language Release Notes
+            **升级注意：** 覆盖安装会保留原有配置与授权设置。由于本版收紧了远程 OAuth 授权校验，已有活跃远程客户端在首次重新 authorize 时需要重新人工确认一次（正常 `refresh_token` 续期不受影响）。
 
-            Here is what matters in daily use: smoother background status refresh, steadier window reads, generation-bound remote authorization so stale tokens cannot silently regain control, and a stronger durable emergency stop. Windows gets 9 switchable UI languages and one-time approval codes directly on the home screen; the macOS menu bar app ships alongside as a Beta with a universal Intel + Apple Silicon launcher.
+            ## Open Computer Use (Sidekick / Banxing) · What's new in v4.1.0
 
-            Download the ZIP matching your language below and unzip to run, or install with `pip install open-computeruse`. Please read the scope notes: Windows is the primary desktop platform while macOS remains Beta — native Apple Silicon execution, full human-takeover parity, and real vendor model integrations still have unverified scenarios listed in detail below.
+            **Update recommendation: Recommended update.** This release tightens key security boundaries, fixes daily-use bugs, and introduces a unified dark UI.
+
+            - **Full dark UI.** The main window, Grants dialog, modal title bars, and tray now share a consistent dark theme with no white chrome or white panels, plus locale-safe empty-state card collapsing.
+            - **Capture-protected OAuth consent popup.** The 6-digit verification code is no longer rendered on the Home screen. Home only displays escaped request details and a button to open the consent popup, which hides the code from screen capture. Silent re-authorization using only a public `client_id` is removed; renewals use `refresh_token`.
+            - **Rate-limit-resilient updater.** Check timeout is raised to 15s with one backoff retry, respects `HTTPS_PROXY`/`HTTP_PROXY` (falling back to system proxy), falls back to the official `releases/latest` redirect and `SHA256SUMS.txt` on GitHub API 403/429 rate limits, logs failures to `update.log`, classifies errors clearly with a Release link, and resets button state on failure.
+            - **Unblocked close/restart & stricter Esc emergency stop.** Fixed false blocks when closing or restarting the console. The global `Esc` stop hotkey now coordinates instances via a named mutex and refuses to start silently when another app occupies `Esc`.
+            - **Installer & security boundary fixes.** Fresh-machine `install.ps1` now safely creates pinned cache/state directories before writing preheat markers, and terminates the warmup process tree immediately on failure. Turning off persistent full-access tokens purges stored tokens; CDP attach enforces non-empty HTTPS host allowlists; plugin mode switching avoids false errors; all 9 locales are complete with a missing-translation gate.
+
+            **Upgrade notes:** Overwrite installation preserves settings and preferences. Because remote OAuth authorization checks are tighter, existing remote clients initiating a new authorize flow require one-time manual confirmation (`refresh_token` renewal continues unaffected).
 
             ---
 
-            ## What's new in v4.0.0
-            - **Responsive Windows console.** Background single-flight status and port observation, bounded freshness and truthful unknown states; mode/start changes fail closed when availability is uncertain. Stop remains available. Ego preference changes use guarded background writes.
-            - **Safer remote control.** Generation-bound enabling, strict credential storage and recovery veto, epoch-bound pending requests and commit guards protect the covered operations against stale authorization. Existing durable rules remain; a newly admitted generation uses a new Agent ID for coordination rather than silently rebinding the old owner. Explicit credential recovery is a design proposal, not a shipped reset workflow.
-            - **Emergency stop.** Durable stop outcomes and independent verification, pending fast receipts and guarded restart. If all persistence paths fail, restart must not be attempted; no guarantee can be made across process death in that extreme case.
-            - **Performance and reliability groundwork.** Bounded small-ROI image processing, unique UIA references, serialized stdio recovery without replaying uncertain requests, and capture profiling. The packed WGC path avoids one redundant intermediate buffer copy, with legacy fallback for incompatible buffers; only synthetic evidence is available. Pillow remains the default; Rust PNG is opt-in/source-only, with no official tested MSVC native binary. UIA worker prewarm is measured only, not enabled. The default-off large-frame experiment only applies to resized static PNG at least 4,000,000 pixels, encodes PNG and WebP and chooses the smaller (PNG on ties). Normal Windows capture is limited to a 1536-pixel edge before transport, so that experiment cannot trigger on the default capture path. Synthetic Tab readiness is not a verified live wire feature.
-            - **macOS Beta.** Stricter identity, visibility and secure capture/approval boundaries. Native Apple Silicon execution, full desktop/approval parity, physical mixed-DPI and human takeover remain unverified. The macOS Beta blocks a restart within the same app session after a managed stop without a verified durable receipt. ACP remains opt-in and is not a sandbox; vendor tools are outside OCU's approval boundary. DSH remains limited to Host 0.1.7-alpha.1 and 0.3.0-rc.3; 0.3.0-rc.3 only returned one live authenticated arithmetic reply (42); full task integration and voice remain unverified for both. Specifically, full Sidekick task integration, voice, and actual alpha.1 Host loading remain unverified. Native model tasks, microphone, live Tab transport and EgoLite (experimental, default off) remain unverified. Chrome/Edge extension installation requires user confirmation; fixtures are not real model or desktop acceptance.
-            - **Release integrity.** Source and artifact version consistency checks supplement the unchanged frozen 26-asset checksum contract. Windows is the primary platform; macOS remains Beta. The original Windows EXE committed at 7bb6dbb predates later defensive source changes, is not the latest candidate, and cannot validate a newer build. A matching version or synthetic test alone is not acceptance.
+            **Verification scope:** Windows is the primary platform; macOS remains Beta. Release requires the full Windows suite locally on the final candidate. Hosted Windows CI runs the reproducible subset; macOS CI runs its platform tests, Swift build, and universal arm64+x86_64 launcher verification on Intel runners. DSH Host compatibility remains limited to `0.1.7-alpha.1` and `0.3.0-rc.3`; `0.3.0-rc.3` only returned one live authenticated arithmetic reply (42); full task integration and voice remain unverified for both. Specifically, full Sidekick task integration, voice, and actual alpha.1 Host loading remain unverified. Native Apple Silicon execution, physical mixed-DPI multi-monitor, human takeover, real microphone voice, and real vendor model integration still have unverified scenarios; synthetic test alone is not acceptance.
 
-            ## 本版更新（v4.0.0）
-            - **Windows 控制台响应优化。** 状态与端口采用后台单路观察、有界时效和如实未知状态；不确定时禁止启动或切换模式，停止仍可用。Ego 偏好采用有保护的后台写入。
-            - **远程控制加固。** 开启绑定代次、凭据严格校验与恢复阻断、已接纳请求的代次及受覆盖动作提交门禁，防止陈旧授权继续生效。已持久化授权规则保留；新代次协作需新 Agent ID，不自动绑定旧所有者。显式凭据恢复仅设计方案，并非已交付重置流程。
-            - **急停。** 持久化结果独立核验、等待中快速回执及重启门禁。若所有存储路径均失败，不得尝试重启；极端情况下无法保证进程退出后的持久化。
-            - **性能与可靠性基础。** 有界小区域图像处理、UIA 引用唯一性、stdio 串行恢复且不重试结果未知的调用、捕获性能测量。packed WGC 路径省去一次中间缓冲复制，不兼容的缓冲使用旧路径；仅有合成证据。Pillow 仍默认；Rust PNG 为主动启用的源码实验，未分发正式验证的 MSVC 原生二进制。UIA worker 预热仅测量，未启用。大帧实验默认关闭，仅针对需缩放且至少 400 万像素的静态 PNG，双编码后择小（相同时 PNG）。Windows 默认捕获在传输前限制最长边为 1536 像素，因此不会触发该实验。Tab readiness 为合成原型，不代表实际通信已验。
-            - **macOS Beta。** 加强身份、可见性、安全捕获与审批边界。Apple Silicon 原生执行、完整桌面与审批等价性、实体混合 DPI、真人接管仍未验。 macOS Beta 受控停止缺少可靠持久化回执时，会阻止同一应用会话内重新启动。ACP 仍须主动启用且不是沙箱，厂商工具不受 OCU 审批门约束。DSH 仍仅适配 Host 0.1.7-alpha.1 和 0.3.0-rc.3，后者此前真实登录算术回复不代表完整任务或语音已验。原生模型任务、真人麦克风、真实 Tab 通信与 EgoLite（默认关闭实验性）仍待验；Chrome/Edge 扩展需用户确认安装。合成测试不等于实机验收。
-            - **发行完整性。** 新增源码及产物版本一致性检查，原 26 项冻结资产及校验和契约保持不变。Windows 为主要支持平台；macOS 仍为 Beta。原 Windows EXE 提交于 7bb6dbb，早于后续防御性源码修改，并非最新候选，不能据此确认新版构建。版本一致或合成测试通过均不能单独作为验收依据。
-            ---
-
-            **Verification scope:** release requires the complete Windows suite locally (including standard-user native shell and private pinned P1 rollback) on the final candidate. Hosted Windows CI runs the reproducible subset; macOS CI runs its platform tests, Swift build and dual-architecture verification. Cloud Linux differential/compile checks are not Windows/macOS runtime acceptance. macOS CI uses Intel runners due to hosted ARM64 capacity; both signed launcher slices are verified, but native Apple Silicon execution and full macOS desktop/approval parity are not established.
-
-            **验收范围：** 正式发版须在最终候选上通过 Windows 本机完整回归（含普通用户原生 Shell 和本地 P1 回滚基线）；云端 Windows 运行可复现子集，macOS 运行平台测试、Swift 构建和双架构验证。Linux 云端差分及交叉编译不等于 Windows/macOS 真机通过。 因 ARM64 云端容量不足，本版 macOS CI 使用 Intel 机器；验证双架构签名启动器，但未验 Apple Silicon 原生运行或完整 macOS 桌面与审批功能。
+            **验收范围：** Windows 为主要支持平台；macOS 仍为 Beta。正式发版须在最终候选上通过 Windows 本机完整回归；云端 Windows 运行可复现子集，macOS 在 Intel runner 上运行平台测试、Swift 构建与双架构启动器校验。DSH 仍仅适配 Host `0.1.7-alpha.1` 与 `0.3.0-rc.3`，后者此前仅验证真实登录返回算术答案 42，两个版本的完整伴行任务联调、语音及 alpha.1 真实 Host 加载仍待验。Apple Silicon 原生运行、实体混合 DPI 双屏、真人接管、真麦克风语音与真实厂商模型接入仍有未覆盖场景；合成测试通过均不能单独作为验收依据。
 
             ### Multi-Language Windows Packages (9 Locales)
 

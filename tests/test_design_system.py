@@ -30,9 +30,11 @@ class DesignSystemTests(unittest.TestCase):
         self.assertIn("StyleTertiary",src)
 
     def test_main_and_secondary_install_same_theme(self):
-        for file in ("DesktopApp.cs","DialogTheme.cs","GrantsWindow.cs","OAuthConsentWindow.cs"):
+        for file in ("DesktopApp.cs","DialogTheme.cs","OAuthConsentWindow.cs"):
             src=(ROOT/file).read_text(encoding="utf-8-sig")
             self.assertIn("DesignSystem.Apply(",src,file)
+        grants_src=(ROOT/"GrantsWindow.cs").read_text(encoding="utf-8-sig")
+        self.assertTrue("DialogTheme.Apply(" in grants_src or "DesignSystem.Apply(" in grants_src,"GrantsWindow.cs")
         for file in ("DesktopApp.cs","DialogTheme.cs"):
             self.assertIn("DesignSystem.NormalizeForm(",(ROOT/file).read_text(encoding="utf-8-sig"))
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -312,7 +312,34 @@ namespace OpenComputerUseDesktop
         internal event Action<TaskTemplate> RunTemplateRequested;
 
         private static string T(string key) { return I18n.T("sidekick." + key); }
-        private static Brush BrushOf(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
+        private static Brush RawBrush(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
+        private static Brush BrushOf(string hex)
+        {
+            if (SystemParameters.HighContrast) return RawBrush(hex);
+            switch (hex.ToUpperInvariant())
+            {
+                case "#D8DDD0": return UiTokens.Get("Line", "#25483A");
+                case "#D6DDD0": return UiTokens.Get("Line", "#25483A");
+                case "#DCE1D5": return UiTokens.Get("Line", "#25483A");
+                case "#C6DC7B": return UiTokens.Get("PrimaryBg", "#277452");
+                case "#AFCB5D": return UiTokens.Get("PrimaryBg", "#277452");
+                case "#FCFCF7": return UiTokens.Get("Paper", "#132B21");
+                case "#F7F8F1": return UiTokens.Get("Inset", "#0E231A");
+                case "#F2F4EB": return UiTokens.Get("Inset", "#0E231A");
+                case "#EFF2EA": return UiTokens.Get("Inset", "#0E231A");
+                case "#EAEFE2": return UiTokens.Get("SecondaryBg", "#1A3B2D");
+                case "#E0F2A3": return UiTokens.Get("PrimaryBg", "#277452");
+                case "#182A23": return UiTokens.Get("Ink", "#EBF4EE");
+                case "#182C22": return UiTokens.Get("Ink", "#EBF4EE");
+                case "#44574E": return UiTokens.Get("Muted", "#9DBBA9");
+                case "#5F7067": return UiTokens.Get("Muted", "#9DBBA9");
+                case "#B33232": return UiTokens.Get("SemanticFg_Error", "#FF898F");
+                case "#1F6E47": return UiTokens.Get("SemanticFg_Ok", "#63E79E");
+                case "#1E5EA8": return UiTokens.Get("SemanticFg_Progress", "#72C4FF");
+                case "#101412": return UiTokens.Get("Canvas", "#0B1D16");
+                default: return RawBrush(hex);
+            }
+        }
 
         internal TemplatesSectionView()
         {

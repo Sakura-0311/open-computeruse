@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
@@ -45,14 +45,14 @@ namespace OpenComputerUseDesktop
                 <Thumb>
                   <Thumb.Template>
                     <ControlTemplate TargetType='Thumb'>
-                      <Border x:Name='ThumbFace' Background='#A5B2A0' CornerRadius='3'
+                      <Border x:Name='ThumbFace' Background='#386650' CornerRadius='3'
                               Width='5' HorizontalAlignment='Right' Margin='0,0,3,0'/>
                       <ControlTemplate.Triggers>
                         <Trigger Property='IsMouseOver' Value='True'>
-                          <Setter TargetName='ThumbFace' Property='Background' Value='#768B77'/>
+                          <Setter TargetName='ThumbFace' Property='Background' Value='{DynamicResource DsFocus}'/>
                         </Trigger>
                         <Trigger Property='IsDragging' Value='True'>
-                          <Setter TargetName='ThumbFace' Property='Background' Value='#607B68'/>
+                          <Setter TargetName='ThumbFace' Property='Background' Value='#4CC38A'/>
                         </Trigger>
                       </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -69,7 +69,7 @@ namespace OpenComputerUseDesktop
     </Setter>
   </Style>
   <Style TargetType='CheckBox'>
-    <Setter Property='Foreground' Value='#1E322B'/>
+    <Setter Property='Foreground' Value='{DynamicResource DsInk}'/>
     <Setter Property='FontSize' Value='13'/>
     <Setter Property='Cursor' Value='Hand'/>
     <Setter Property='VerticalContentAlignment' Value='Center'/>
@@ -82,22 +82,22 @@ namespace OpenComputerUseDesktop
               <ColumnDefinition Width='24'/>
               <ColumnDefinition Width='*'/>
             </Grid.ColumnDefinitions>
-            <Border x:Name='Box' Width='18' Height='18' CornerRadius='6' Background='#FCFCF6'
-                    BorderBrush='#CBD2C2' BorderThickness='1' VerticalAlignment='Center'/>
-            <Path x:Name='Tick' Grid.Column='0' Data='M 4.5,9.5 L 8,13 L 13.5,6' Stroke='#E4F2A8'
+            <Border x:Name='Box' Width='18' Height='18' CornerRadius='6' Background='{DynamicResource DsField}'
+                    BorderBrush='{DynamicResource DsLineStrong}' BorderThickness='1' VerticalAlignment='Center'/>
+            <Path x:Name='Tick' Grid.Column='0' Data='M 4.5,9.5 L 8,13 L 13.5,6' Stroke='{DynamicResource DsPrimaryFg}'
                   StrokeThickness='1.8' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round'
                   Visibility='Collapsed' VerticalAlignment='Center' HorizontalAlignment='Center'/>
             <Border x:Name='Ring' Grid.Column='0' Width='24' Height='24' CornerRadius='9' BorderThickness='2'
-                    BorderBrush='#526C47' Visibility='Collapsed' VerticalAlignment='Center' HorizontalAlignment='Center'/>
+                    BorderBrush='{DynamicResource DsFocus}' Visibility='Collapsed' VerticalAlignment='Center' HorizontalAlignment='Center'/>
             <ContentPresenter Grid.Column='1' Margin='9,0,0,0' VerticalAlignment='Center' RecognizesAccessKey='True'/>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property='IsMouseOver' Value='True'>
-              <Setter TargetName='Box' Property='BorderBrush' Value='#768B77'/>
+              <Setter TargetName='Box' Property='BorderBrush' Value='{DynamicResource DsFocus}'/>
             </Trigger>
             <Trigger Property='IsChecked' Value='True'>
-              <Setter TargetName='Box' Property='Background' Value='#1F4A3B'/>
-              <Setter TargetName='Box' Property='BorderBrush' Value='#1F4A3B'/>
+              <Setter TargetName='Box' Property='Background' Value='{DynamicResource DsPrimaryBg}'/>
+              <Setter TargetName='Box' Property='BorderBrush' Value='{DynamicResource DsPrimaryBg}'/>
               <Setter TargetName='Tick' Property='Visibility' Value='Visible'/>
             </Trigger>
             <Trigger Property='IsKeyboardFocused' Value='True'>
@@ -112,7 +112,7 @@ namespace OpenComputerUseDesktop
     </Setter>
   </Style>
   <Style TargetType='RadioButton'>
-    <Setter Property='Foreground' Value='#1E322B'/>
+    <Setter Property='Foreground' Value='{DynamicResource DsInk}'/>
     <Setter Property='FontSize' Value='13'/>
     <Setter Property='FontWeight' Value='SemiBold'/>
     <Setter Property='Cursor' Value='Hand'/>
@@ -126,20 +126,20 @@ namespace OpenComputerUseDesktop
               <ColumnDefinition Width='24'/>
               <ColumnDefinition Width='*'/>
             </Grid.ColumnDefinitions>
-            <Border x:Name='Box' Width='18' Height='18' CornerRadius='9' Background='#FCFCF6'
-                    BorderBrush='#CBD2C2' BorderThickness='1' VerticalAlignment='Center'/>
-            <Ellipse x:Name='Dot' Width='8' Height='8' Fill='#1F4A3B' Visibility='Collapsed'
+            <Border x:Name='Box' Width='18' Height='18' CornerRadius='9' Background='{DynamicResource DsField}'
+                    BorderBrush='{DynamicResource DsLineStrong}' BorderThickness='1' VerticalAlignment='Center'/>
+            <Ellipse x:Name='Dot' Width='8' Height='8' Fill='{DynamicResource DsPrimaryBg}' Visibility='Collapsed'
                      VerticalAlignment='Center' HorizontalAlignment='Center'/>
             <Border x:Name='Ring' Width='24' Height='24' CornerRadius='12' BorderThickness='2'
-                    BorderBrush='#526C47' Visibility='Collapsed' VerticalAlignment='Center' HorizontalAlignment='Center'/>
+                    BorderBrush='{DynamicResource DsFocus}' Visibility='Collapsed' VerticalAlignment='Center' HorizontalAlignment='Center'/>
             <ContentPresenter Grid.Column='1' Margin='9,0,0,0' VerticalAlignment='Center' RecognizesAccessKey='True'/>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property='IsMouseOver' Value='True'>
-              <Setter TargetName='Box' Property='BorderBrush' Value='#768B77'/>
+              <Setter TargetName='Box' Property='BorderBrush' Value='{DynamicResource DsFocus}'/>
             </Trigger>
             <Trigger Property='IsChecked' Value='True'>
-              <Setter TargetName='Box' Property='BorderBrush' Value='#1F4A3B'/>
+              <Setter TargetName='Box' Property='BorderBrush' Value='{DynamicResource DsPrimaryBg}'/>
               <Setter TargetName='Dot' Property='Visibility' Value='Visible'/>
             </Trigger>
             <Trigger Property='IsKeyboardFocused' Value='True'>
@@ -155,21 +155,21 @@ namespace OpenComputerUseDesktop
   </Style>
   <Style TargetType='TextBox'>
     <Setter Property='FontSize' Value='13'/>
-    <Setter Property='Foreground' Value='#1E322B'/>
-    <Setter Property='Background' Value='#FCFCF6'/>
-    <Setter Property='BorderBrush' Value='#CBD2C2'/>
+    <Setter Property='Foreground' Value='{DynamicResource DsInk}'/>
+    <Setter Property='Background' Value='{DynamicResource DsField}'/>
+    <Setter Property='BorderBrush' Value='{DynamicResource DsLineStrong}'/>
     <Setter Property='BorderThickness' Value='1'/>
     <Setter Property='Padding' Value='6,3,6,3'/>
     <Setter Property='Template'>
       <Setter.Value>
         <ControlTemplate TargetType='TextBox'>
           <Border Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
-                  BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='7'>
+                  BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='8'>
             <ScrollViewer x:Name='PART_ContentHost' Margin='{TemplateBinding Padding}' VerticalAlignment='Center'/>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property='IsKeyboardFocusWithin' Value='True'>
-              <Setter Property='BorderBrush' Value='#526C47'/>
+              <Setter Property='BorderBrush' Value='{DynamicResource DsFocus}'/>
             </Trigger>
             <Trigger Property='IsEnabled' Value='False'>
               <Setter Property='Opacity' Value='0.55'/>
@@ -185,8 +185,8 @@ namespace OpenComputerUseDesktop
 
         internal static void Apply(Window window, Window owner, string title)
         {
-            window.Resources.MergedDictionaries.Add(Shared);
             DesignSystem.Apply(window);
+            window.Resources.MergedDictionaries.Add(Shared);
             DesignSystem.NormalizeForm(window.Content as DependencyObject);
             WindowChrome.SetWindowChrome(window, new WindowChrome
             {
@@ -196,24 +196,38 @@ namespace OpenComputerUseDesktop
                 CornerRadius = new CornerRadius(0),
             });
             window.WindowStyle = WindowStyle.None;
-            window.BorderBrush = Paint.Brush("#CBD2C2");
+            window.Background = UiTokens.Get("Canvas", "#0B1D16");
+            window.BorderBrush = UiTokens.Get("LineStrong", "#386650");
             window.BorderThickness = new Thickness(1);
 
             var close = new Button
             {
                 Content = "✕",
-                Style = (Style)owner.FindResource("PlainButton"),
                 Width = 38,
                 Height = 34,
                 FontSize = 13,
-                Foreground = Paint.Brush("#52665D"),
+                Foreground = UiTokens.Get("DsMuted", "#9DBBA9"),
+                Background = Brushes.Transparent,
+                BorderBrush = Brushes.Transparent,
                 Cursor = System.Windows.Input.Cursors.Arrow,
             };
+            if (owner != null)
+            {
+                var plainStyle = owner.TryFindResource("PlainButton") as Style;
+                if (plainStyle != null) close.Style = plainStyle;
+            }
             WindowChrome.SetIsHitTestVisibleInChrome(close, true);
             AutomationProperties.SetName(close, I18n.T("app.close"));
             close.Click += delegate { window.Close(); };
 
-            var header = new Grid { MinHeight = 56, Margin = new Thickness(24, 0, 0, 1) };
+            var header = new Grid { MinHeight = 56, Margin = new Thickness(24, 0, 0, 1), Background = Brushes.Transparent };
+            header.MouseLeftButtonDown += delegate(object s, System.Windows.Input.MouseButtonEventArgs e)
+            {
+                if (e.ButtonState == System.Windows.Input.MouseButtonState.Pressed && e.OriginalSource != close)
+                {
+                    try { window.DragMove(); } catch (InvalidOperationException) { }
+                }
+            };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -227,7 +241,7 @@ namespace OpenComputerUseDesktop
                 FontSize = 15,
                 TextWrapping = TextWrapping.Wrap,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = Paint.Brush("#1E322B"),
+                Foreground = UiTokens.Get("DsInk", "#EBF4EE"),
                 Margin = new Thickness(10, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
             };

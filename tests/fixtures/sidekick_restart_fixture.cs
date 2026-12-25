@@ -216,6 +216,9 @@ internal static class SidekickRestartFixture
         string state=Environment.GetEnvironmentVariable("GEMINI_MCP_STATE_DIR");
         Check(!String.IsNullOrEmpty(state)&&Path.GetFileName(state)=="fixture"&&Directory.Exists(state),"Fixture state required");
         source=Assembly.LoadFile(Path.GetFullPath(args[0]));
+        AppDomain.CurrentDomain.AssemblyResolve+=delegate(object s,ResolveEventArgs e){
+            return e.Name!=null && e.Name.StartsWith("opencomputeruse",StringComparison.OrdinalIgnoreCase) ? source : null;
+        };
         Check((string)Invoke(T("AppPaths"),"GetUserDataDir")==state,"Wrong state directory");
         if(args[1]=="save")
         {

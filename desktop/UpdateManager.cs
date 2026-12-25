@@ -30,11 +30,37 @@ namespace OpenComputerUseDesktop
         public bool NotModified;
     }
 
+    internal enum UpdateCheckErrorKind
+    {
+        None,
+        RateLimited,
+        Timeout,
+        NetworkUnreachable,
+        ProxyError,
+        ValidationFailed,
+        Unknown
+    }
+
+    internal sealed class UpdateCheckException : Exception
+    {
+        internal UpdateCheckErrorKind Kind { get; private set; }
+        internal string Detail { get; private set; }
+
+        internal UpdateCheckException(UpdateCheckErrorKind kind, string detail, Exception inner = null)
+            : base(string.IsNullOrEmpty(detail) ? kind.ToString() : detail, inner)
+        {
+            Kind = kind;
+            Detail = detail ?? "";
+        }
+    }
+
     internal sealed class UpdateManager
     {
         private const string DefaultRepo = "Sakura-0311/open-computeruse";
         private const string UserAgent = "Open-Computer-Use-Updater/1.0";
-        private const int CheckTimeoutMs = 4000;
+        private const int CheckTimeoutMs = 15000;
+        private const int CheckRetryBackoffMs = 800;
+        private const long UpdateLogLimitBytes = 256L * 1024;
         private const int DownloadTimeoutMs = 120000;
         private const long MetadataLimit = 4L * 1024 * 1024;
         private const long ChecksumLimit = 65536;
@@ -143,13 +169,208 @@ namespace OpenComputerUseDesktop
                 string.Equals(confirmed.Sha256Url, latest.Sha256Url, StringComparison.Ordinal);
         }
 
+        internal string DefaultReleasesPageUrl()
+        {
+            string repo = DefaultRepo;
+            try { repo = TrustedRepo(); } catch (Exception) { }
+            return "https://github.com/" + repo + "/releases/latest";
+        }
+
+        internal static IWebProxy ResolveWebProxy(Uri target)
+        {
+            try
+            {
+                string noProxy = Environment.GetEnvironmentVariable("NO_PROXY")
+                    ?? Environment.GetEnvironmentVariable("no_proxy");
+                if (!string.IsNullOrWhiteSpace(noProxy) && target != null && ShouldBypassProxy(target.Host, noProxy))
+                    return null;
+
+                string[] envKeys = (target != null && string.Equals(target.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+                    ? new[] { "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy" }
+                    : new[] { "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy" };
+                foreach (string key in envKeys)
+                {
+                    string raw = Environment.GetEnvironmentVariable(key);
+                    if (string.IsNullOrWhiteSpace(raw)) continue;
+                    string candidate = raw.Trim();
+                    if (candidate.IndexOf("://", StringComparison.Ordinal) < 0)
+                        candidate = "http://" + candidate;
+                    Uri proxyUri;
+                    if (Uri.TryCreate(candidate, UriKind.Absolute, out proxyUri) &&
+                        (proxyUri.Scheme == Uri.UriSchemeHttp || proxyUri.Scheme == Uri.UriSchemeHttps))
+                    {
+                        var proxy = new WebProxy(proxyUri);
+                        if (!string.IsNullOrEmpty(proxyUri.UserInfo))
+                        {
+                            int colon = proxyUri.UserInfo.IndexOf(':');
+                            string user = colon >= 0 ? Uri.UnescapeDataString(proxyUri.UserInfo.Substring(0, colon)) : Uri.UnescapeDataString(proxyUri.UserInfo);
+                            string pass = colon >= 0 ? Uri.UnescapeDataString(proxyUri.UserInfo.Substring(colon + 1)) : "";
+                            proxy.Credentials = new NetworkCredential(user, pass);
+                        }
+                        return proxy;
+                    }
+                }
+            }
+            catch (Exception) { }
+            return WebRequest.DefaultWebProxy;
+        }
+
+        private static bool ShouldBypassProxy(string host, string noProxy)
+        {
+            if (string.IsNullOrEmpty(host)) return false;
+            string[] items = noProxy.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (string rawItem in items)
+            {
+                string item = rawItem.Trim().TrimStart('.');
+                if (item == "*") return true;
+                if (string.Equals(host, item, StringComparison.OrdinalIgnoreCase) ||
+                    host.EndsWith("." + item, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        private void LogUpdateCheckFailure(string mode, UpdateCheckErrorKind kind, string detail)
+        {
+            try
+            {
+                Directory.CreateDirectory(userDataDir);
+                string sanitized = Regex.Replace(detail ?? "", @"(?i)(https?://)[^/@\s]+@", "$1***@");
+                if (sanitized.Length > 400) sanitized = sanitized.Substring(0, 400);
+                string line = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture)
+                    + " [" + mode + "] kind=" + kind + " detail=" + sanitized + Environment.NewLine;
+                if (File.Exists(logFilePath))
+                {
+                    var info = new FileInfo(logFilePath);
+                    if (info.Length > UpdateLogLimitBytes)
+                    {
+                        string text = File.ReadAllText(logFilePath, Encoding.UTF8);
+                        if (text.Length > 131072) text = text.Substring(text.Length - 131072);
+                        File.WriteAllText(logFilePath, text + line, new UTF8Encoding(false));
+                        return;
+                    }
+                }
+                File.AppendAllText(logFilePath, line, new UTF8Encoding(false));
+            }
+            catch (Exception) { }
+        }
+
+        private static bool IsRateLimitResponse(HttpWebResponse resp, out string bodyHint)
+        {
+            bodyHint = "";
+            if (resp == null) return false;
+            int code = (int)resp.StatusCode;
+            if (code == 429) return true;
+            if (code != 403) return false;
+            string remaining = resp.Headers["X-RateLimit-Remaining"];
+            if (string.Equals(remaining, "0", StringComparison.Ordinal)) return true;
+            try
+            {
+                bodyHint = ReadBoundedText(resp, 65536, CheckTimeoutMs);
+                if (bodyHint.IndexOf("rate limit", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        private static UpdateCheckException ClassifyWebException(WebException ex)
+        {
+            var httpResp = ex.Response as HttpWebResponse;
+            if (httpResp != null)
+            {
+                int status = (int)httpResp.StatusCode;
+                if (status == 407)
+                    return new UpdateCheckException(UpdateCheckErrorKind.ProxyError, "HTTP 407 Proxy Authentication Required", ex);
+                string hint;
+                if (IsRateLimitResponse(httpResp, out hint))
+                    return new UpdateCheckException(UpdateCheckErrorKind.RateLimited, "HTTP " + status + " GitHub API rate limit exceeded", ex);
+                return new UpdateCheckException(UpdateCheckErrorKind.Unknown, "HTTP " + status + " " + httpResp.StatusDescription, ex);
+            }
+            if (ex.Status == WebExceptionStatus.Timeout || ex.Status == WebExceptionStatus.RequestCanceled)
+                return new UpdateCheckException(UpdateCheckErrorKind.Timeout, ex.Message, ex);
+            if (ex.Status == WebExceptionStatus.ProxyNameResolutionFailure)
+                return new UpdateCheckException(UpdateCheckErrorKind.ProxyError, ex.Message, ex);
+            if (ex.Status == WebExceptionStatus.NameResolutionFailure ||
+                ex.Status == WebExceptionStatus.ConnectFailure ||
+                ex.Status == WebExceptionStatus.ConnectionClosed ||
+                ex.Status == WebExceptionStatus.SendFailure ||
+                ex.Status == WebExceptionStatus.ReceiveFailure ||
+                ex.Status == WebExceptionStatus.SecureChannelFailure ||
+                ex.Status == WebExceptionStatus.TrustFailure ||
+                ex.Status == WebExceptionStatus.KeepAliveFailure)
+                return new UpdateCheckException(UpdateCheckErrorKind.NetworkUnreachable, ex.Status + ": " + ex.Message, ex);
+            return new UpdateCheckException(UpdateCheckErrorKind.Unknown, ex.Status + ": " + ex.Message, ex);
+        }
+
         internal UpdateStatusSnapshot CheckWithETag()
         {
             EnsureTls12();
             var cached = LoadCachedSnapshot();
             string repo = TrustedRepo();
             string apiUrl = "https://api.github.com/repos/" + repo + "/releases/latest";
+            string activeLocale = I18n.CurrentLocale;
+            long nowEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    var parsed = CheckApiOnce(apiUrl, cached, activeLocale, nowEpoch);
+                    SaveCachedSnapshot(parsed);
+                    lock (sync) { current = parsed; }
+                    return Clone(parsed);
+                }
+                catch (UpdateCheckException uce)
+                {
+                    if (uce.Kind == UpdateCheckErrorKind.RateLimited)
+                    {
+                        LogUpdateCheckFailure("check", uce.Kind, uce.Detail + "; trying web fallback");
+                        try
+                        {
+                            var fallback = CheckViaWebRedirect(repo, activeLocale, nowEpoch);
+                            SaveCachedSnapshot(fallback);
+                            lock (sync) { current = fallback; }
+                            return Clone(fallback);
+                        }
+                        catch (UpdateCheckException fbErr)
+                        {
+                            LogUpdateCheckFailure("fallback", fbErr.Kind, fbErr.Detail);
+                            throw uce; // Surface rate-limit clearly if fallback also fails
+                        }
+                        catch (Exception fbEx)
+                        {
+                            LogUpdateCheckFailure("fallback", UpdateCheckErrorKind.Unknown, fbEx.Message);
+                            throw uce;
+                        }
+                    }
+                    bool transient = (uce.Kind == UpdateCheckErrorKind.Timeout || uce.Kind == UpdateCheckErrorKind.NetworkUnreachable);
+                    if (attempt == 0 && transient)
+                    {
+                        Thread.Sleep(CheckRetryBackoffMs);
+                        continue;
+                    }
+                    LogUpdateCheckFailure("check", uce.Kind, uce.Detail);
+                    throw;
+                }
+                catch (InvalidDataException ide)
+                {
+                    var valErr = new UpdateCheckException(UpdateCheckErrorKind.ValidationFailed, ide.Message, ide);
+                    LogUpdateCheckFailure("check", valErr.Kind, valErr.Detail);
+                    throw valErr;
+                }
+                catch (Exception ex)
+                {
+                    var unkErr = new UpdateCheckException(UpdateCheckErrorKind.Unknown, ex.Message, ex);
+                    LogUpdateCheckFailure("check", unkErr.Kind, unkErr.Detail);
+                    throw unkErr;
+                }
+            }
+            throw new UpdateCheckException(UpdateCheckErrorKind.Unknown, "Exhausted update check retries");
+        }
+
+        private UpdateStatusSnapshot CheckApiOnce(string apiUrl, UpdateStatusSnapshot cached, string activeLocale, long nowEpoch)
+        {
             var req = (HttpWebRequest)WebRequest.Create(apiUrl);
             req.Method = "GET";
             req.Accept = "application/vnd.github+json";
@@ -157,42 +378,134 @@ namespace OpenComputerUseDesktop
             req.UserAgent = UserAgent;
             req.Timeout = CheckTimeoutMs;
             req.ReadWriteTimeout = CheckTimeoutMs;
-            string activeLocale = I18n.CurrentLocale;
+            req.Proxy = ResolveWebProxy(new Uri(apiUrl));
             if (!string.IsNullOrEmpty(cached.ETag) &&
                 string.Equals(cached.Locale ?? "", activeLocale, StringComparison.OrdinalIgnoreCase))
                 req.Headers[HttpRequestHeader.IfNoneMatch] = cached.ETag;
 
-            long nowEpoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             try
             {
                 using (var deadline = new Timer(_ => { try { req.Abort(); } catch { } }, null, CheckTimeoutMs, Timeout.Infinite))
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 {
-                    if (resp.StatusCode != HttpStatusCode.OK) throw new InvalidDataException("Unexpected release metadata status");
+                    if (resp.StatusCode != HttpStatusCode.OK)
+                        throw new InvalidDataException("Unexpected release metadata status: " + (int)resp.StatusCode);
                     string body = ReadBoundedText(resp, MetadataLimit, CheckTimeoutMs);
                     string newEtag = resp.Headers["ETag"];
-                    var parsed = ParseReleaseResponse(body, string.IsNullOrEmpty(newEtag) ? cached.ETag : newEtag, nowEpoch, activeLocale);
-                    SaveCachedSnapshot(parsed);
-                    lock (sync) { current = parsed; }
-                    return Clone(parsed);
+                    return ParseReleaseResponse(body, string.IsNullOrEmpty(newEtag) ? cached.ETag : newEtag, nowEpoch, activeLocale);
                 }
             }
             catch (WebException ex)
             {
-                var httpResp = ex.Response as HttpWebResponse;
-                if (httpResp != null && httpResp.StatusCode == HttpStatusCode.NotModified)
+                using (var httpResp = ex.Response as HttpWebResponse)
                 {
-                    cached.LastCheckedAt = nowEpoch;
-                    cached.NotModified = true;
-                    cached.CurrentVersion = GetLocalVersion();
-                    cached.UpdateAvailable = !string.IsNullOrEmpty(cached.LatestVersion) &&
-                        IsNewerVersion(cached.LatestVersion, cached.CurrentVersion);
-                    SaveCachedSnapshot(cached);
-                    lock (sync) { current = cached; }
-                    return Clone(cached);
+                    if (httpResp != null && httpResp.StatusCode == HttpStatusCode.NotModified)
+                    {
+                        cached.LastCheckedAt = nowEpoch;
+                        cached.NotModified = true;
+                        cached.CurrentVersion = GetLocalVersion();
+                        cached.UpdateAvailable = !string.IsNullOrEmpty(cached.LatestVersion) &&
+                            IsNewerVersion(cached.LatestVersion, cached.CurrentVersion);
+                        return cached;
+                    }
+                    throw ClassifyWebException(ex);
                 }
-                throw;
             }
+        }
+
+        internal UpdateStatusSnapshot CheckViaWebRedirect(string repo, string activeLocale, long nowEpoch)
+        {
+            string webLatestUrl = "https://github.com/" + repo + "/releases/latest";
+            var req = (HttpWebRequest)WebRequest.Create(webLatestUrl);
+            req.Method = "GET";
+            req.AllowAutoRedirect = false;
+            req.UserAgent = UserAgent;
+            req.Timeout = CheckTimeoutMs;
+            req.ReadWriteTimeout = CheckTimeoutMs;
+            req.Proxy = ResolveWebProxy(new Uri(webLatestUrl));
+
+            string location;
+            try
+            {
+                using (var deadline = new Timer(_ => { try { req.Abort(); } catch { } }, null, CheckTimeoutMs, Timeout.Infinite))
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                {
+                    location = resp.Headers["Location"];
+                }
+            }
+            catch (WebException ex)
+            {
+                using (var httpResp = ex.Response as HttpWebResponse)
+                {
+                    int status = httpResp != null ? (int)httpResp.StatusCode : 0;
+                    if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
+                        location = httpResp.Headers["Location"];
+                    else
+                        throw ClassifyWebException(ex);
+                }
+            }
+
+            if (string.IsNullOrEmpty(location))
+                throw new UpdateCheckException(UpdateCheckErrorKind.ValidationFailed, "Missing redirect location from releases/latest");
+
+            Uri locUri;
+            if (!Uri.TryCreate(new Uri(webLatestUrl), location, out locUri) || !SecureUri(locUri) ||
+                !string.Equals(locUri.Host, "github.com", StringComparison.OrdinalIgnoreCase))
+                throw new UpdateCheckException(UpdateCheckErrorKind.ValidationFailed, "Untrusted redirect target: " + location);
+
+            string expectedPrefix = "/" + repo + "/releases/tag/";
+            if (!locUri.AbsolutePath.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+                throw new UpdateCheckException(UpdateCheckErrorKind.ValidationFailed, "Unexpected release redirect path");
+
+            string tag = locUri.AbsolutePath.Substring(expectedPrefix.Length).Trim().TrimEnd('/');
+            if (!Regex.IsMatch(tag, @"^[vV]?\d+\.\d+\.\d+$"))
+                throw new UpdateCheckException(UpdateCheckErrorKind.ValidationFailed, "Invalid release tag in redirect: " + tag);
+
+            string latestVersion = tag.TrimStart('v', 'V');
+            string releaseUrl = "https://github.com/" + repo + "/releases/tag/" + tag;
+            string shaUrl = "https://github.com/" + repo + "/releases/download/" + tag + "/SHA256SUMS.txt";
+            string zipName = null;
+            string zipUrl = null;
+
+            // Fetch official SHA256SUMS.txt (no API rate limit) to discover exact verified ZIP filenames.
+            try
+            {
+                string shaText = DownloadString(shaUrl, CheckTimeoutMs);
+                var zipAssets = new List<KeyValuePair<string, string>>();
+                foreach (string rawLine in shaText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string[] parts = rawLine.Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length < 2 || !Regex.IsMatch(parts[0], "^[0-9a-fA-F]{64}$")) continue;
+                    string assetName = parts[parts.Length - 1].TrimStart('*');
+                    if (Regex.IsMatch(assetName.ToLowerInvariant(), @"-win64(?:-[a-z]{2}-[a-z]{2})?\.zip$"))
+                    {
+                        string dl = "https://github.com/" + repo + "/releases/download/" + tag + "/" + assetName;
+                        if (IsReleaseAssetUrl(dl, repo, tag, assetName))
+                            zipAssets.Add(new KeyValuePair<string, string>(assetName, dl));
+                    }
+                }
+                SelectBestZipAsset(zipAssets, I18n.NormalizeSupportedLocale(activeLocale) ?? I18n.CurrentLocale, out zipName, out zipUrl);
+            }
+            catch (Exception ex)
+            {
+                LogUpdateCheckFailure("fallback-sums", UpdateCheckErrorKind.NetworkUnreachable, ex.Message);
+            }
+
+            string localVer = GetLocalVersion();
+            return new UpdateStatusSnapshot
+            {
+                CurrentVersion = localVer,
+                LatestVersion = latestVersion,
+                UpdateAvailable = IsNewerVersion(latestVersion, localVer),
+                ReleaseUrl = releaseUrl,
+                ZipUrl = zipUrl,
+                ZipName = zipName,
+                Sha256Url = zipName != null ? shaUrl : null,
+                ETag = "",
+                Locale = I18n.NormalizeSupportedLocale(activeLocale) ?? I18n.CurrentLocale,
+                LastCheckedAt = nowEpoch,
+                NotModified = false
+            };
         }
 
         internal static bool IsGitWorkingTree(string directory)
@@ -670,6 +983,7 @@ namespace OpenComputerUseDesktop
                 request.UserAgent = UserAgent;
                 request.Timeout = remaining;
                 request.ReadWriteTimeout = remaining;
+                request.Proxy = ResolveWebProxy(uri);
                 using (var deadline = new Timer(_ => { try { request.Abort(); } catch { } }, null, remaining, Timeout.Infinite))
                 using (var response = (HttpWebResponse)request.GetResponse())
                 {

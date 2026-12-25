@@ -1235,5 +1235,13 @@
   "agent.warmup_error_generic": "依赖准备出现异常：{0}；请点击「刷新」重试或查看测试日志",
   "model_connection.codex_testing": "我正在测试原生 Codex 连接与只读会话…",
   "model_connection.codex_model_error": "模型调用未成功，请检查模型可用性或稍后重试",
-  "app.lang_persist_failed": "语言已在本次会话中切换，但无法保存语言偏好。下次启动可能恢复原语言。"
+  "app.lang_persist_failed": "语言已在本次会话中切换，但无法保存语言偏好。下次启动可能恢复原语言。",
+  "oauth.bar.open_popup": "打开授权弹窗",
+  "update.err_rate_limit": "GitHub API 当前触发限流（常见于共享代理 IP），且网页降级检查未成功。",
+  "update.err_timeout": "检查更新超时，请确认网络或代理连接稳定后重试。",
+  "update.err_network": "无法连接更新服务器，请检查本机网络或防火墙设置。",
+  "update.err_proxy": "代理连接或认证失败，请检查系统代理及 HTTP_PROXY/HTTPS_PROXY 环境变量。",
+  "update.err_validation": "返回的发布信息或校验和未通过安全验证，已中止更新检查。",
+  "update.open_release_prompt": "是否在浏览器中打开 GitHub Releases 页面手动查看？\n{0}",
+  "tabs.other_mode_host": "Native Host 当前绑定在另一运行模式；如需在本模式使用，请点击「注册 Native Host」切换。"
 }

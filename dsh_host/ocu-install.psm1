@@ -1,8 +1,11 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
-$script:Version='4.0.0'
+$script:Version='4.1.0'
 $script:Locales=@('zh-CN','zh-TW','en-US','ja-JP','ko-KR','fr-FR','de-DE','it-IT','ru-RU')
-$script:Release='https://github.com/Sakura-0311/open-computeruse/releases/download/v4.0.0/'
+$script:Release="https://github.com/Sakura-0311/open-computeruse/releases/download/v$script:Version/"
+$script:ExpectedFileVersion="$script:Version.0"
+$script:ExeNames=@('opencomputeruse.exe','Open Computer Use.exe')
+$script:ProductNames=@('opencomputeruse Console','Open Computer Use Console')
 $script:ZipLimit=512MB
 function Stop-Install([string]$Code){throw [InvalidOperationException]::new($Code)}
 function Get-OcuAsset([string]$Locale){
@@ -62,7 +65,7 @@ function Get-OfficialAsset([string]$Asset,[string]$Destination,[long]$Limit){
  $handler.AllowAutoRedirect=$false;$handler.UseCookies=$false;$handler.UseProxy=$false;$handler.UseDefaultCredentials=$false
  $client=[Net.Http.HttpClient]::new($handler)
  $client.Timeout=[TimeSpan]::FromSeconds(180)
- $client.DefaultRequestHeaders.UserAgent.ParseAdd('OpenComputerUse-DSH-Installer/4.0.0')
+ $client.DefaultRequestHeaders.UserAgent.ParseAdd("OpenComputerUse-DSH-Installer/$script:Version")
  $cts=[Threading.CancellationTokenSource]::new();$cts.CancelAfter(180000)
  $uri=[uri]($script:Release+$Asset)
  try{
@@ -146,7 +149,11 @@ function Expand-SafeZip([string]$Zip,[string]$Destination,[string]$RootName){
    $total+=$e.Length
    if($e.Length -gt 512MB -or $total -gt 1GB -or ($e.Length -gt 10MB -and ($e.CompressedLength -eq 0 -or $e.Length/$e.CompressedLength -gt 500))){Stop-Install 'size_limit'}
   }
-  if(!$map.ContainsKey("$RootName/opencomputeruse.exe") -or $map["$RootName/opencomputeruse.exe"] -ne 'file'){Stop-Install 'unsafe_zip'}
+  $hasExe=$false
+  foreach($exeName in $script:ExeNames){
+   if($map.ContainsKey("$RootName/$exeName") -and $map["$RootName/$exeName"] -ceq 'file'){$hasExe=$true;break}
+  }
+  if(!$hasExe){Stop-Install 'unsafe_zip'}
   foreach($e in $archive.Entries){
    $n=$e.FullName.Replace('\','/');$dir=$n.EndsWith('/');$n=$n.TrimEnd('/')
    $target=Join-Path $Destination ($n.Replace('/','\'))
@@ -191,8 +198,14 @@ function Invoke-OcuInstall([string]$Locale,[string]$Base,[scriptblock]$Confirm,[
   & $Fetch $asset $zip $script:ZipLimit
   if((Get-Item -LiteralPath $zip).Length-gt $script:ZipLimit -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()-cne $expected){Stop-Install 'checksum_invalid'}
   $inner=Expand-SafeZip $zip (Join-Path $stage 'extracted') $stem
-  $exe=Join-Path $inner 'opencomputeruse.exe';$ver=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
-  if($ver.ProductVersion -cne '4.0.0.0' -or $ver.FileVersion -cne '4.0.0.0' -or ($ver.ProductName -cne 'opencomputeruse Console')){Stop-Install 'version_invalid'}
+  $matchedExeName=$null
+  foreach($exeName in $script:ExeNames){
+   $cand=Join-Path $inner $exeName
+   if(Test-Path -LiteralPath $cand -PathType Leaf){$matchedExeName=$exeName;break}
+  }
+  if(!$matchedExeName){Stop-Install 'unsafe_zip'}
+  $exe=Join-Path $inner $matchedExeName;$ver=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+  if($ver.ProductVersion -cne $script:ExpectedFileVersion -or $ver.FileVersion -cne $script:ExpectedFileVersion -or ($ver.ProductName -cnotin $script:ProductNames)){Stop-Install 'version_invalid'}
   $exeHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
   # One last local confirmation after verification and before any committed
   # directory or process. Cancel removes only this temporary staging.
@@ -200,7 +213,7 @@ function Invoke-OcuInstall([string]$Locale,[string]$Base,[scriptblock]$Confirm,[
   Assert-NoReparse $Base;Assert-NoReparse $inner
   if((Test-Path -LiteralPath $target) -or (& $Installed $Base)){return 'already_installed'}
   [IO.Directory]::Move($inner,$target)
-  $launchExe=Join-Path $target 'opencomputeruse.exe';Assert-NoReparse $launchExe
+  $launchExe=Join-Path $target $matchedExeName;Assert-NoReparse $launchExe
   if((Get-FileHash -LiteralPath $launchExe -Algorithm SHA256).Hash-cne $exeHash){Stop-Install 'checksum_invalid'}
   try { & $Launch $launchExe $target } catch { return 'launch_failed' }
   return 'launched'

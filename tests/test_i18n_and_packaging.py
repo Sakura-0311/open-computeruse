@@ -92,6 +92,26 @@ class I18nAndPackagingTests(unittest.TestCase):
                     f"Placeholder mismatch in {loc}:{key}",
                 )
 
+        # Gate against newly added UI sentences left untranslated (identical to en-US).
+        en_map = loaded["en-US"]
+        allow_identical = {
+            "navigation.shortcut_hint",
+            "cd.mode_tailscale",
+            "model_connection.endpoint",
+            "update.title",
+        }
+        untranslated: list[str] = []
+        for loc in LOCALES:
+            if loc == "en-US":
+                continue
+            for key, value in loaded[loc].items():
+                if key in allow_identical:
+                    continue
+                en_val = en_map.get(key, "")
+                if len(en_val) >= 15 and " " in en_val and value == en_val:
+                    untranslated.append(f"{loc}:{key}")
+        self.assertEqual(untranslated, [], f"Untranslated UI strings identical to en-US: {untranslated}")
+
     def test_locale_onboarding_docs_present_and_utf8(self):
         docs_dir = REPO_ROOT / "docs" / "locales"
         for loc in LOCALES:

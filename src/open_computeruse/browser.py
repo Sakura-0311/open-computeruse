@@ -1641,11 +1641,12 @@ class CdpAttachedBrowser:
         return self._browser is not None and self._page is not None
 
     def validate_navigation(self, url: str) -> str:
-        if self.allowed_hosts:
-            return _https_url(url, self.allowed_hosts)
-        if browser_origin(url) == "about:blank":
-            raise BrowserError("Expected an HTTP/HTTPS URL.", code="browser_invalid_url")
-        return url
+        if not self.allowed_hosts:
+            raise BrowserError(
+                "Configure browser_allowed_hosts locally to enable CDP attach.",
+                code="CDP_ALLOWED_HOSTS_REQUIRED",
+            )
+        return _https_url(url, self.allowed_hosts)
 
     def connect(self, cdp_url: str, *, tab_hint: str | None = None) -> dict[str, Any]:
         safe_url = validate_cdp_url(cdp_url)
@@ -1669,9 +1670,29 @@ class CdpAttachedBrowser:
                 code="CDP_CONNECT_FAILED",
             ) from None
 
-        pages: list[Any] = []
+        raw_pages: list[Any] = []
         for ctx in getattr(browser, "contexts", ()) or ():
-            pages.extend(getattr(ctx, "pages", ()) or ())
+            raw_pages.extend(getattr(ctx, "pages", ()) or ())
+
+        # Filter to allowed HTTPS public origins BEFORE any tab_hint matching or selection
+        # so an agent cannot probe titles/URLs of unauthorized tabs.
+        pages: list[Any] = []
+        for pg in raw_pages:
+            u = str(getattr(pg, "url", "") or "")
+            if not u or u.lower().startswith(_INTERNAL_TAB_PREFIXES):
+                continue
+            try:
+                self.validate_navigation(u)
+                pages.append(pg)
+            except BrowserError:
+                continue
+
+        if not pages:
+            self._disconnect_only(browser, pw)
+            raise BrowserError(
+                json.dumps({"code": "TAB_NOT_FOUND", "message": "No open tab matched the allowed origins."}, ensure_ascii=False),
+                code="TAB_NOT_FOUND",
+            )
 
         def _tab_label(idx: int, pg: Any) -> str:
             try:
@@ -1685,7 +1706,6 @@ class CdpAttachedBrowser:
         if tab_hint and tab_hint.strip():
             needle = tab_hint.strip().casefold()
             matches: list[tuple[int, Any]] = []
-            all_labels: list[str] = []
             for idx, pg in enumerate(pages):
                 try:
                     t = str(pg.title() or "").casefold()
@@ -1708,15 +1728,7 @@ class CdpAttachedBrowser:
                 )
             chosen = matches[0][1]
         else:
-            normal_pages = [
-                pg for pg in pages
-                if not str(getattr(pg, "url", "") or "").lower().startswith(_INTERNAL_TAB_PREFIXES)
-            ]
-            pool = normal_pages or pages
-            if not pool:
-                self._disconnect_only(browser, pw)
-                raise BrowserError("No open browser tabs available on CDP endpoint.", code="TAB_NOT_FOUND")
-            chosen = pool[-1]
+            chosen = pages[-1]
 
         current_url = str(getattr(chosen, "url", "") or "")
         if self.allowed_hosts and current_url and not current_url.lower().startswith(_INTERNAL_TAB_PREFIXES):
@@ -1839,7 +1851,7 @@ class CdpAttachedBrowser:
         return {
             "snapshot_id": state.snapshot_id if state else secrets.token_urlsafe(12),
             "url": page.url,
-            "title": str(page.title() or ""),
+            "title": _redact(str(page.title() or ""))["text"],
             "elements": elements,
             "accessibility_tree": _redact("\n".join(lines))["text"][:12000],
         }

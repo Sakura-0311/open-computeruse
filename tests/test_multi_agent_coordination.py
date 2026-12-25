@@ -344,6 +344,14 @@ class MultiAgentCoordinationTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows-only path/COM/job-object semantics")
     def test_dual_stdio_subprocesses_share_single_hub_daemon(self):
+        import ctypes
+        user32_probe = ctypes.WinDLL("user32", use_last_error=True)
+        if not user32_probe.RegisterHotKey(None, 0x778, 0x4000, 0x1B):
+            self.skipTest(
+                "Global Esc hotkey is currently held by another live process on this host "
+                "(e.g., running OCU session); skipped to avoid disturbing host state"
+            )
+        user32_probe.UnregisterHotKey(None, 0x778)
         with RetiringTemporaryDirectory() as tmp:
             root = Path(tmp)
             runtime_path = root / "hub-runtime.json"

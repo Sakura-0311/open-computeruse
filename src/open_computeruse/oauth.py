@@ -1095,6 +1095,7 @@ class OAuthServer:
             return self._consent_error(scope, "invalid_redirect_uri", 400)
 
         def error_redirect(code: str, desc: str) -> RedirectResponse:
+            self._record_auth_progress("authorize_rejected", client_name=client.client_name, detail=code)
             target = _append_query_params(redirect_uri, {
                 "error": code,
                 "error_description": desc,
@@ -1709,7 +1710,9 @@ class OAuthServer:
                         needs_prune = True
                         continue
                     if self.access_mode == "full" and rec.access_mode == "full" and (
-                            not self._emergency_epoch_valid or rec.emergency_epoch != self._emergency_epoch):
+                            not self.persist_access_tokens
+                            or not self._emergency_epoch_valid
+                            or rec.emergency_epoch != self._emergency_epoch):
                         continue
                     if len(self._access_tokens) >= MAX_ACTIVE_TOKENS and rec.token_hash not in self._access_tokens:
                         self._access_tokens.popitem(last=False)
@@ -1743,6 +1746,31 @@ class OAuthServer:
             path.unlink(missing_ok=True)
         except OSError:
             pass
+
+    def purge_persisted_full_access_tokens(self) -> None:
+        """Remove any persisted Full Access access_token hashes from disk."""
+        with self._lock:
+            if not self._access_tokens_path.is_file():
+                return
+            try:
+                raw = read_private_bytes(self._access_tokens_path)
+                doc = json.loads(raw.decode("utf-8"))
+                items = doc.get("tokens", []) if isinstance(doc, dict) else []
+                if not isinstance(items, list):
+                    return
+                kept = [
+                    row for row in items
+                    if isinstance(row, dict) and row.get("access_mode", "safe") != "full"
+                ]
+                if len(kept) == len(items):
+                    return
+                doc["tokens"] = kept
+                _write_oauth_private_bytes(
+                    self._access_tokens_path,
+                    json.dumps(doc, ensure_ascii=False, indent=2).encode("utf-8"),
+                )
+            except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+                _logger.warning("[OAuth] 清理持久化 full access_token 失败 (%s): %s", self._access_tokens_path, exc)
 
     def stop_issuance(self) -> None:
         """Latch this service instance stopped; preserve existing safe-mode persisted grants."""

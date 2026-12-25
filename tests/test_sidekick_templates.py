@@ -123,6 +123,7 @@ class SidekickTemplatesTests(unittest.TestCase):
                 f"/reference:{framework / 'System.Web.Extensions.dll'}",
                 str(harness),
                 str(REPO_ROOT / "desktop" / "AppPaths.cs"),
+                str(REPO_ROOT / "desktop" / "UiTokens.cs"),
                 str(REPO_ROOT / "desktop" / "I18n.cs"),
                 str(REPO_ROOT / "desktop" / "SidekickTemplates.cs"),
             ]

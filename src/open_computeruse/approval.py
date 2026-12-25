@@ -25,6 +25,9 @@ from .scope_prompt import render
 STOP_HOTKEY_LABEL = "Esc"
 FULL_ACCESS_STOP_HOTKEY_LABEL = "Esc"
 _HOTKEY_BROADCAST_ENV = "OCU_STOP_BROADCAST_FILE"
+_OWNER_MUTEX_PREFIX = "Local\\OpenComputerUseEscOwner"
+_MUTEX_SYNCHRONIZE = 0x00100000
+_ERROR_ALREADY_EXISTS = 183
 _LOGGER = logging.getLogger(__name__)
 _DIALOG_TITLE = f"{BRAND_NAME} — 本机授权"
 _APPROVE = 100
@@ -407,9 +410,65 @@ class StopHotkey:
         self._accepted_stop = threading.Event()
         self._registered = False
         self._active = False
+        self._owner_mutex = None
+        self._default_broadcast = broadcast_path is None and not os.environ.get(_HOTKEY_BROADCAST_ENV)
         self._broadcast_path = Path(broadcast_path) if broadcast_path is not None else _default_broadcast_path()
         self._baseline_ts = 0.0
         self._last_published_ts = 0.0
+
+    def _owner_mutex_name(self) -> str:
+        if self._default_broadcast:
+            return _OWNER_MUTEX_PREFIX
+        import hashlib
+        key = str(self._broadcast_path.resolve(strict=False)).lower().encode("utf-8", "replace")
+        return f"{_OWNER_MUTEX_PREFIX}_{hashlib.sha256(key).hexdigest()[:16]}"
+
+    def _acquire_owner_mutex(self, kernel32) -> int | None:
+        try:
+            kernel32.CreateMutexW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
+            kernel32.CreateMutexW.restype = wintypes.HANDLE
+            kernel32.ReleaseMutex.argtypes = (wintypes.HANDLE,)
+            kernel32.ReleaseMutex.restype = wintypes.BOOL
+            kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+            kernel32.CloseHandle.restype = wintypes.BOOL
+            ctypes.set_last_error(0)
+            handle = kernel32.CreateMutexW(None, True, self._owner_mutex_name())
+            err = ctypes.get_last_error()
+            if not handle:
+                return None
+            if err == _ERROR_ALREADY_EXISTS:
+                kernel32.CloseHandle(handle)
+                return None
+            return handle
+        except Exception:
+            return None
+
+    def _ocu_owner_mutex_alive(self, kernel32) -> bool:
+        try:
+            kernel32.OpenMutexW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
+            kernel32.OpenMutexW.restype = wintypes.HANDLE
+            kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+            kernel32.CloseHandle.restype = wintypes.BOOL
+            handle = kernel32.OpenMutexW(_MUTEX_SYNCHRONIZE, False, self._owner_mutex_name())
+            if handle:
+                kernel32.CloseHandle(handle)
+                return True
+            return False
+        except Exception:
+            return False
+
+    def _release_owner_mutex(self, kernel32) -> None:
+        handle = self._owner_mutex
+        self._owner_mutex = None
+        if handle and kernel32 is not None:
+            try:
+                kernel32.ReleaseMutex(handle)
+            except Exception:
+                pass
+            try:
+                kernel32.CloseHandle(handle)
+            except Exception:
+                pass
 
     def start(self) -> bool:
         if os.name != "nt":
@@ -514,8 +573,10 @@ class StopHotkey:
 
     def _run(self) -> None:
         user32 = None
+        kernel32 = None
         try:
             user32 = ctypes.WinDLL("user32", use_last_error=True)
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
             user32.RegisterHotKey.argtypes = (wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT)
             user32.RegisterHotKey.restype = wintypes.BOOL
             user32.UnregisterHotKey.argtypes = (wintypes.HWND, ctypes.c_int)
@@ -532,10 +593,16 @@ class StopHotkey:
             self._baseline_ts = baseline if baseline is not None else 0.0
             self._last_published_ts = self._baseline_ts
             if user32.RegisterHotKey(None, _HOTKEY_ID, self._modifiers, self._virtual_key):
+                self._owner_mutex = self._acquire_owner_mutex(kernel32)
                 self._registered = True
                 self._active = True
-            elif self._broadcast_channel_usable():
+            elif self._ocu_owner_mutex_alive(kernel32) and self._broadcast_channel_usable():
                 self._active = True
+            else:
+                _LOGGER.warning(
+                    "Emergency stop hotkey %s is occupied by another program (no live Open Computer Use owner detected); refusing to start.",
+                    self.label,
+                )
             if not self._active:
                 return
             self._started.set()
@@ -556,11 +623,13 @@ class StopHotkey:
                     if mono - last_takeover_attempt >= 0.25:
                         last_takeover_attempt = mono
                         if user32.RegisterHotKey(None, _HOTKEY_ID, self._modifiers, self._virtual_key):
+                            self._owner_mutex = self._acquire_owner_mutex(kernel32)
                             self._registered = True
                 self._closing.wait(0.05)
         except Exception:
             _LOGGER.warning("Local Windows stop shortcut could not be registered")
         finally:
+            self._release_owner_mutex(kernel32)
             if user32 is not None and self._registered:
                 try:
                     user32.UnregisterHotKey(None, _HOTKEY_ID)

@@ -476,6 +476,17 @@ class BearerGate:
         return method[:80]
 
     @staticmethod
+    def _normalize_host_header(raw_host: str) -> bytes:
+        normalized = raw_host.strip().lower()
+        if normalized.endswith(":443") and not normalized.startswith("["):
+            host_only = normalized[:-4]
+            if host_only and ":" not in host_only:
+                normalized = host_only
+        elif normalized.startswith("[") and normalized.endswith("]:443"):
+            normalized = normalized[:-4]
+        return normalized.encode("latin-1")
+
+    @staticmethod
     def _has_proxy_forwarding_headers(headers: Headers) -> bool:
         for name in headers.keys():
             lowered = name.lower()
@@ -573,15 +584,16 @@ class BearerGate:
             if len(hosts) > 1:
                 await Response(status_code=400)(scope, receive, send)
                 return
-            if not hosts or hosts[0].encode("latin-1") not in self.oauth_hosts:
+            if not hosts or self._normalize_host_header(hosts[0]) not in self.oauth_hosts:
                 await Response(status_code=421)(scope, receive, send)
                 return
             request_route = self._classify_request_scope(scope, headers)
             if scope["path"] in self.oauth.endpoints.authorize_paths and scope["method"] == "POST":
                 origins = headers.getlist("origin")
+                normalized_host_text = self._normalize_host_header(hosts[0]).decode("latin-1")
                 expected_origin = (self.oauth.endpoints.origin if request_route == "public_tunnel"
-                                   else f"{scope.get('scheme', 'http')}://{hosts[0]}")
-                if len(origins) > 1 or (origins and origins[0] != expected_origin):
+                                   else f"{scope.get('scheme', 'http')}://{normalized_host_text}")
+                if len(origins) > 1 or (origins and origins[0].rstrip("/").lower() != expected_origin.rstrip("/").lower()):
                     await Response(status_code=403)(scope, receive, send)
                     return
             scope = {**scope, "_ocu_oauth_route": request_route, "_ocu_oauth_host": hosts[0]}
@@ -1288,7 +1300,7 @@ class BearerGate:
         origins = headers.getlist("origin")
         if len(hosts) > 1 or len(origins) > 1:
             return Response(status_code=400), "duplicate_headers"
-        if not hosts or hosts[0].encode("latin-1") not in self.hosts:
+        if not hosts or self._normalize_host_header(hosts[0]) not in self.hosts:
             return Response(status_code=421), "host"
         if origins and origins[0].encode("latin-1") not in self.origins:
             return Response(status_code=403), "origin"
@@ -4237,6 +4249,7 @@ def create_app(
         state=state,
         access_mode="full" if full_access is not None else "safe",
         persist_tokens=(full_access is None or persist_full_tokens),
+        persist_access_tokens=(full_access is None or persist_full_tokens),
         clients_path=oauth_clients_path,
         access_tokens_path=oauth_access_tokens_path,
         # Full Access state folders are per-instance (random suffix), so
@@ -4261,6 +4274,7 @@ def create_app(
         if not persist_full_tokens:
             # Setting switched off: remove anything stored while it was on.
             oauth.purge_persisted_refresh_tokens()
+            oauth.purge_persisted_full_access_tokens()
     def admin_status() -> dict[str, Any]:
         payload: dict[str, Any] = {
             "ok": True,

@@ -19,6 +19,15 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 class StdioAndRegistryTests(unittest.TestCase):
     def test_stdio_initialize_tools_list_and_get_status_handshake(self):
+        if os.name == "nt":
+            import ctypes
+            user32_probe = ctypes.WinDLL("user32", use_last_error=True)
+            if not user32_probe.RegisterHotKey(None, 0x778, 0x4000, 0x1B):
+                self.skipTest(
+                    "Global Esc hotkey is currently held by another live process on this host "
+                    "(e.g., running OCU session); skipped to avoid disturbing host state"
+                )
+            user32_probe.UnregisterHotKey(None, 0x778)
         with TemporaryDirectory() as tmp:
             env = {
                 **os.environ,

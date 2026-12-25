@@ -18,17 +18,17 @@ class ReleasePlatformDocumentation(unittest.TestCase):
         self.assertIn("Windows primary, macOS Beta", project["description"])
         self.assertIn("Windows Computer Use MCP (macOS Beta)", manifest["description"])
 
-    def test_readmes_distinguish_candidate_from_acceptance(self):
+    def test_readmes_distinguish_released_scope_from_unverified(self):
         en = read("README.md")
         zh = read("README.zh-CN.md")
         self.assertIn("Windows is the primary platform; macOS is Beta", en)
         self.assertIn("Windows 为主要支持平台；macOS 为 Beta", zh)
-        self.assertIn("not proof of publication or acceptance", en)
-        self.assertIn("不代表已发布或已验收", zh)
-        self.assertIn("not the latest candidate", en)
-        self.assertIn("并非最新候选", zh)
-        self.assertIn("7bb6dbb", en)
-        self.assertIn("7bb6dbb", zh)
+        self.assertNotIn("**Candidate status:**", en)
+        self.assertNotIn("**候选版状态：**", zh)
+        self.assertNotIn("7bb6dbb", en)
+        self.assertNotIn("7bb6dbb", zh)
+        self.assertIn("unverified scenarios", en)
+        self.assertIn("未覆盖场景", zh)
 
     def test_project_individual_voice(self):
         en, zh = read("README.md"), read("README.zh-CN.md")
@@ -38,11 +38,9 @@ class ReleasePlatformDocumentation(unittest.TestCase):
         self.assertNotIn("We studied Skydive", en)
         self.assertNotIn("我们", zh)
 
-    def test_release_notes_keep_platform_and_binary_limits_bilingual(self):
+    def test_release_notes_keep_platform_and_scope_limits_bilingual(self):
         notes = read(".github/workflows/release.yml")
         self.assertIn("Windows is the primary platform; macOS remains Beta", notes)
         self.assertIn("Windows 为主要支持平台；macOS 仍为 Beta", notes)
-        self.assertIn("original Windows EXE committed at 7bb6dbb", notes)
-        self.assertIn("原 Windows EXE 提交于 7bb6dbb", notes)
         self.assertIn("synthetic test alone is not acceptance", notes)
         self.assertIn("合成测试通过均不能单独作为验收依据", notes)
