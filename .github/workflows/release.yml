@@ -306,35 +306,35 @@ jobs:
         shell: bash
         env:
           RELEASE_BODY: |
-            ## Open Computer Use（伴行）· 本版更新（v4.1.0）
+            ## Open Computer Use（伴行）· 本版更新（v4.1.1）
 
-            **是否建议更新：建议更新。** 本版修复了多项安全边界与日常使用痛点，并重做了全深色界面。
+            这一版我主要把日常体验、界面细节、多语言和稳定性再打磨了一轮：
 
-            - **全深色新界面。** 主界面、授权管理弹窗、通用弹窗标题栏与托盘统一为全深色样式，清理了白底与白标题栏闪烁，并修复语言切换后的空态卡片折叠。
-            - **授权码改到防截屏弹窗。** 6 位授权验证码不再直接画在首页，首页只提示客户端信息与「打开授权弹窗」按钮；验证码仅在受系统防截屏保护的弹窗内显示，避免录屏或截图泄露。同时移除了仅凭公开 `client_id` 静默直通的路径，重连走持密 `refresh_token` 续期。
-            - **检查更新修好限流失败。** 超时放宽到 15 秒并支持自动重试一次；读取 `HTTPS_PROXY`/`HTTP_PROXY` 环境变量并回退系统代理；遇到 GitHub API 403/429 限流时自动改走官方 `releases/latest` 跳转和 `SHA256SUMS.txt` 判新；失败按限流/超时/网络/代理/校验分类并写入 `update.log`，弹窗附带 Release 页面打开入口，且失败后按钮状态正常复位。
-            - **关闭重启不再被阻断、急停更可靠。** 修复了关闭/重启控制台被误拦截的问题；`Esc` 全局急停改用命名互斥体协调多实例，发现被其他程序占用时拒绝静默启动并明确报错。
-            - **安装器与安全边界修复。** 修好全新机器首次运行 `install.ps1` 的预热目录创建问题，步骤失败时立即结束后台预热进程树不再卡死；关闭「重启后保持连接」时清理已持久化令牌；收紧 CDP 附加白名单、浏览器插件模式切换与 Host 规范化校验；补齐 9 种语言的缺失译文与防漏翻门禁。
+            - **首开引导与深色界面细节**：还没配置公网入口时，首页改成中性的「待配置」提示并附上直达「远程访问」按钮，不再误报大红「启动失败」；高级设置页去掉了顶部空白卡，展开箭头也换成了深色样式；关于页的检查更新按钮边框已统一到深色主题。
+            - **连接状态与授权排队提示更一致**：自有域名的首页卡片、三节点和顶部胶囊改由同一探活结果驱动，未通过验证前不允许复制地址；如果前面有一条待审授权请求挡住了新请求，429 页面和控制台会直接提示先拒绝或清除旧请求。
+            - **本地 Agent 与子代理更可靠**：测试连接现在严格只读并探测真实已配命令（含 Codex TOML 与真实 URL/令牌指纹），超时会真正中断请求；Gemini 子代理在长任务期间会续租全局锁，急停时会先结束子进程树再释放锁，并修复了 Windows 下 `gemini.cmd` 的安全解析。
+            - **伴行语音、高分屏与问答改进**：新增过短/静音录音拦截，避免误触上传；暂停态会在录音前直接提醒，不再录完不能发；实时问答补充了脱敏后的可见正文；切换语言后会立即刷新已打开的悬浮胶囊，原先漏出的硬编码中文错误文案也已迁入 9 语言包。
+            - **扩展、DSH、安装卸载与稳定性**：浏览器插件握手后控制台会自动变绿，无需手动重检；`dsh-Sidekick` 已核对并放宽至 DSH `0.3.1` / `0.3.2` 的规划接口（同时说明这两个 Desktop 运行包暂不含本地 SenseVoice）；补充了旧名 `open-computer-use.exe` 兼容、按系统语言排序预热镜像、带清单确认的完整卸载选项、休眠唤醒探活、日志体积轮转、死端口运行文件清理与端口占用诊断。
 
-            **升级注意：** 覆盖安装会保留原有配置与授权设置。由于本版收紧了远程 OAuth 授权校验，已有活跃远程客户端在首次重新 authorize 时需要重新人工确认一次（正常 `refresh_token` 续期不受影响）。
+            **建议更新**。覆盖升级会保留已有配置和授权。
 
-            ## Open Computer Use (Sidekick / Banxing) · What's new in v4.1.0
+            ## Open Computer Use (Sidekick / Banxing) · What's new in v4.1.1
 
-            **Update recommendation: Recommended update.** This release tightens key security boundaries, fixes daily-use bugs, and introduces a unified dark UI.
+            In this update, I focused on stability, interface polish, multi-language completeness, and everyday usability:
 
-            - **Full dark UI.** The main window, Grants dialog, modal title bars, and tray now share a consistent dark theme with no white chrome or white panels, plus locale-safe empty-state card collapsing.
-            - **Capture-protected OAuth consent popup.** The 6-digit verification code is no longer rendered on the Home screen. Home only displays escaped request details and a button to open the consent popup, which hides the code from screen capture. Silent re-authorization using only a public `client_id` is removed; renewals use `refresh_token`.
-            - **Rate-limit-resilient updater.** Check timeout is raised to 15s with one backoff retry, respects `HTTPS_PROXY`/`HTTP_PROXY` (falling back to system proxy), falls back to the official `releases/latest` redirect and `SHA256SUMS.txt` on GitHub API 403/429 rate limits, logs failures to `update.log`, classifies errors clearly with a Release link, and resets button state on failure.
-            - **Unblocked close/restart & stricter Esc emergency stop.** Fixed false blocks when closing or restarting the console. The global `Esc` stop hotkey now coordinates instances via a named mutex and refuses to start silently when another app occupies `Esc`.
-            - **Installer & security boundary fixes.** Fresh-machine `install.ps1` now safely creates pinned cache/state directories before writing preheat markers, and terminates the warmup process tree immediately on failure. Turning off persistent full-access tokens purges stored tokens; CDP attach enforces non-empty HTTPS host allowlists; plugin mode switching avoids false errors; all 9 locales are complete with a missing-translation gate.
+            - **Cleaner first-run & dark UI polish**: When no public entry is configured yet, the home screen now shows a neutral "Setup needed" badge with a direct button to Remote Access instead of a red startup error. I also removed an empty card on the Advanced settings page, replaced the white expander arrow circle with a dark chevron, and aligned the About update button border with the dark theme.
+            - **More consistent connection status & OAuth recovery**: Custom-domain probes now drive the hero card, three status nodes, and top capsules from the same result, and copying an address stays gated until verification succeeds. If a pending OAuth request blocks a new request, the 429 page and console now guide you to deny or clear the existing request first.
+            - **Stronger local Agent & Gemini subagent reliability**: Testing a local Agent connection is now strictly read-only against the actual configured command (including Codex TOML entries and real URL/token fingerprints) and properly aborts on timeout. Gemini subagent tasks renew their cross-process lock during long runs, terminate child process trees before releasing the lock on emergency stop, and resolve Windows `gemini.cmd` wrappers safely.
+            - **Sidekick voice, DPI & Q&A improvements**: Short or silent taps on the mic button are filtered out before uploading, paused tasks warn before recording instead of failing afterward, Q&A peeks include redacted visible document text, and overlay/dialog DPI handling is updated. Switching languages now updates open Sidekick capsules immediately, and remaining hardcoded prompts/messages are translated across all 9 languages.
+            - **Browser extension, DSH, installer & stability updates**: Console auto-refresh picks up newly connected browser extensions without manual re-checks. `dsh-Sidekick` widens its declared host range to cover DSH `0.3.1` and `0.3.2` LLM contracts (while noting local SenseVoice is absent in those Desktop runtimes). I also added legacy `open-computer-use.exe` compatibility, locale-aware warmup mirror ordering, expanded uninstall options with confirmation, wake-from-sleep probing, bounded log rotation, stale hub runtime cleanup, and clear port-in-use diagnostics.
 
-            **Upgrade notes:** Overwrite installation preserves settings and preferences. Because remote OAuth authorization checks are tighter, existing remote clients initiating a new authorize flow require one-time manual confirmation (`refresh_token` renewal continues unaffected).
+            Should you update? **Recommended** for smoother setup, clearer status reporting, and more reliable local Agent and Sidekick behavior. Updating in place keeps your existing settings and authorizations.
 
             ---
 
-            **Verification scope:** Windows is the primary platform; macOS remains Beta. Release requires the full Windows suite locally on the final candidate. Hosted Windows CI runs the reproducible subset; macOS CI runs its platform tests, Swift build, and universal arm64+x86_64 launcher verification on Intel runners. DSH Host compatibility remains limited to `0.1.7-alpha.1` and `0.3.0-rc.3`; `0.3.0-rc.3` only returned one live authenticated arithmetic reply (42); full task integration and voice remain unverified for both. Specifically, full Sidekick task integration, voice, and actual alpha.1 Host loading remain unverified. Native Apple Silicon execution, physical mixed-DPI multi-monitor, human takeover, real microphone voice, and real vendor model integration still have unverified scenarios; synthetic test alone is not acceptance.
+            **Verification scope:** Windows is the primary platform; macOS remains Beta. Release requires the full Windows suite locally on the final candidate. Hosted Windows CI runs the reproducible subset; macOS CI runs its platform tests, Swift build, and universal arm64+x86_64 launcher verification on Intel runners. DSH Host compatibility covers `0.1.7-alpha.1`, `0.3.0-rc.3`, `0.3.1`, and `0.3.2`; `0.3.0-rc.3` only returned one live authenticated arithmetic reply (42); `0.3.1`/`0.3.2` vendor LLM contracts match while `dsh-experimental-speech-to-text` is absent; full task integration and voice remain unverified across all versions. Specifically, full Sidekick task integration, voice, and actual alpha.1 Host loading remain unverified. Native Apple Silicon execution, physical mixed-DPI multi-monitor, human takeover, real microphone voice, and real vendor model integration still have unverified scenarios; synthetic test alone is not acceptance.
 
-            **验收范围：** Windows 为主要支持平台；macOS 仍为 Beta。正式发版须在最终候选上通过 Windows 本机完整回归；云端 Windows 运行可复现子集，macOS 在 Intel runner 上运行平台测试、Swift 构建与双架构启动器校验。DSH 仍仅适配 Host `0.1.7-alpha.1` 与 `0.3.0-rc.3`，后者此前仅验证真实登录返回算术答案 42，两个版本的完整伴行任务联调、语音及 alpha.1 真实 Host 加载仍待验。Apple Silicon 原生运行、实体混合 DPI 双屏、真人接管、真麦克风语音与真实厂商模型接入仍有未覆盖场景；合成测试通过均不能单独作为验收依据。
+            **验收范围：** Windows 为主要支持平台；macOS 仍为 Beta。正式发版须在最终候选上通过 Windows 本机完整回归；云端 Windows 运行可复现子集，macOS 在 Intel runner 上运行平台测试、Swift 构建与双架构启动器校验。DSH 适配 Host `0.1.7-alpha.1`、`0.3.0-rc.3`、`0.3.1` 与 `0.3.2`；`0.3.0-rc.3` 此前仅验证真实登录返回算术答案 42，`0.3.1`/`0.3.2` 已核对规划接口匹配但不含本地语音插件包，各版本的完整伴行任务联调、语音及 alpha.1 真实 Host 加载仍待验。Apple Silicon 原生运行、实体混合 DPI 双屏、真人接管、真麦克风语音与真实厂商模型接入仍有未覆盖场景；合成测试通过均不能单独作为验收依据。
 
             ### Multi-Language Windows Packages (9 Locales)
 

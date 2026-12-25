@@ -261,7 +261,7 @@ class MigrationHarness {
             Assert(AppPaths.FindProjectRoot(runtime, documents, "open-computeruse") == own, "Stale Documents root hijacked new installation");
             string noProject = Path.Combine(tmp, "a", "b", "c", "d", "e", "f");
             Directory.CreateDirectory(noProject);
-            Assert(AppPaths.FindProjectRoot(noProject, documents, "open-computeruse") == stale, "Documents fallback missing");
+            Assert(AppPaths.FindProjectRoot(noProject, documents, "open-computeruse") == null, "Expected no Documents/ChatGPT fallback");
             string baseDir = Path.Combine(tmp, "lad");
             string legacy = Path.Combine(baseDir, AppPaths.LegacyAppDirName);
             Directory.CreateDirectory(legacy);

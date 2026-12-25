@@ -15,8 +15,8 @@ namespace OpenComputerUseDesktop
             int major = 0;
             InvokeCliCommand(cli, new[] { "--version" }, "opencode --version", null, delegate(string output)
             {
-                var match = Regex.Match(output.Trim(), @"^(?:opencode\s+)?v?([12])\.\d+\.", RegexOptions.IgnoreCase);
-                if (match.Success) major = int.Parse(match.Groups[1].Value);
+                var match = Regex.Match(output.Trim(), @"^(?:opencode\s+)?v?(\d+)\.\d+\.", RegexOptions.IgnoreCase);
+                if (match.Success) int.TryParse(match.Groups[1].Value, out major);
             });
             return major;
         }

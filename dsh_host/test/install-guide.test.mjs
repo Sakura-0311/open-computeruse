@@ -75,9 +75,10 @@ test('package declares official Web client entry and no hidden auto-install path
   assert.ok(pkg.files.includes('client.js'))
   assert.equal(pkg.dsh.client.platform,'web')
   assert.deepEqual(pkg.dsh.client.inject,['@deepseek-ai/dsh-client-locale','@deepseek-ai/dsh-client-ui-renderer','@deepseek-ai/dsh-client-ui-settings'])
-  const exact='0.1.7-alpha.1 || 0.3.0-rc.3'
+  const exact='0.1.7-alpha.1 || 0.3.0-rc.3 || 0.3.1 || 0.3.2'
+  const peerExact='0.1.5-rc.1 || 0.1.6-alpha.2 || 0.1.7-alpha.1 || 0.3.0-rc.3 || 0.3.1 || 0.3.2'
   assert.equal(pkg.engines.dsh,exact)
-  for(const range of Object.values(pkg.peerDependencies)) assert.equal(range,exact)
+  for(const range of Object.values(pkg.peerDependencies)) assert.equal(range,peerExact)
   assert.ok(!pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-settings-plugins'))
   const bundle=readFileSync(new URL('../cordis.patch.yml',import.meta.url),'utf8')
   assert.match(bundle,/disabled:\s*true/)

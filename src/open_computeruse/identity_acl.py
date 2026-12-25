@@ -400,6 +400,16 @@ def ensure_identity_acl(
         return AclEnsureResult(ok=False, changed=False, reason="identity-acl-failed", error="Identity file missing")
     if path.is_symlink():
         return AclEnsureResult(ok=False, changed=False, reason="identity-acl-failed", error="Refusing symlink identity file")
+    for parent in path.parents:
+        try:
+            if parent.is_symlink():
+                return AclEnsureResult(ok=False, changed=False, reason="identity-acl-failed", error="Refusing symlink parent directory")
+            if os.name == "nt":
+                st = os.lstat(parent)
+                if getattr(st, "st_file_attributes", 0) & 0x400:  # FILE_ATTRIBUTE_REPARSE_POINT
+                    return AclEnsureResult(ok=False, changed=False, reason="identity-acl-failed", error="Refusing reparse point parent directory")
+        except OSError:
+            break
 
     if os.name != "nt":
         try:

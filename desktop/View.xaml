@@ -498,6 +498,63 @@
             </Setter>
         </Style>
 
+        <!-- Dark Expander template: clean chevron instead of default Aero2 white circle. -->
+        <Style TargetType="Expander">
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Expander">
+                        <StackPanel>
+                            <ToggleButton x:Name="HeaderSite"
+                                          IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                          Content="{TemplateBinding Header}"
+                                          ContentTemplate="{TemplateBinding HeaderTemplate}"
+                                          Foreground="{TemplateBinding Foreground}"
+                                          Cursor="Hand" FocusVisualStyle="{x:Null}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="Hdr" Background="Transparent" CornerRadius="8" Padding="2,4">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="22"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Path x:Name="Chevron" Data="M 1,1 L 5,4.5 L 1,8"
+                                                      Stroke="{StaticResource Muted}" StrokeThickness="1.7"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                      Width="8" Height="10" Stretch="Uniform"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                <ContentPresenter Grid.Column="1" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Hdr" Property="Background" Value="{StaticResource SecondaryHover}"/>
+                                                <Setter TargetName="Chevron" Property="Stroke" Value="{StaticResource Ink}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Chevron" Property="Data" Value="M 1,2 L 4.5,6 L 8,2"/>
+                                                <Setter TargetName="Chevron" Property="Stroke" Value="{StaticResource Accent}"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter x:Name="ExpandSite" Visibility="Collapsed" Margin="0,4,0,0"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsExpanded" Value="True">
+                                <Setter TargetName="ExpandSite" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Switch toggle: 32x18 track, accent when on. -->
                 <Style x:Key="SwitchToggle" TargetType="CheckBox">
             <Setter Property="Foreground" Value="{StaticResource Ink}"/>
@@ -922,6 +979,11 @@
                                               Width="13" Height="13" Stretch="Uniform" Margin="0,0,10,0" VerticalAlignment="Center"/>
                                         <TextBlock x:Name="ActionLabel" Text="启动 MCP" FontSize="14"/>
                                     </StackPanel>
+                                </Button>
+                                <Button x:Name="OpenRemoteConfigButton" Style="{StaticResource SecondaryButton}"
+                                        MinHeight="40" Padding="16,0,16,0" Margin="10,0,0,0" Visibility="Collapsed"
+                                        AutomationProperties.Name="前往远程访问配置">
+                                    <TextBlock x:Name="OpenRemoteConfigLabel" Text="前往远程访问配置" FontSize="13"/>
                                 </Button>
 
                             </WrapPanel>
@@ -1760,7 +1822,7 @@
                         </Border>
                     </StackPanel>
                     <StackPanel x:Name="SettingsAdvancedPage" Visibility="Collapsed">
-                    <Border Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                    <Border x:Name="AdvancedControlCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0" Visibility="Collapsed">
                     <StackPanel>
                     <WrapPanel>
                     <Button x:Name="ControlButton" Style="{StaticResource SecondaryButton}"
@@ -1776,7 +1838,7 @@
                     <Border x:Name="AdvancedCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0" Padding="20,12,20,12">
                             <Expander x:Name="AdvancedExpander" IsExpanded="False" Foreground="{StaticResource Ink}">
                                 <Expander.Header>
-                                    <TextBlock x:Name="AdvancedTitle" Text="高级（授权记录、最近请求、Tailscale）"
+                                    <TextBlock x:Name="AdvancedTitle" Text="高级（授权记录与最近请求）"
                                                FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Ink}" VerticalAlignment="Center"/>
                                 </Expander.Header>
                                 <StackPanel Margin="0,12,0,4">

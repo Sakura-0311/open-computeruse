@@ -771,7 +771,7 @@ namespace OpenComputerUseDesktop
 
         private void BuildSettings()
         {
-            provider.ItemsSource = new[] { "—", "OpenAI", "DeepSeek", "Alibaba Cloud · 百炼", "OpenAI compatible", T("agent") };
+            provider.ItemsSource = new[] { "—", "OpenAI", "DeepSeek", I18n.T("provider.bailian"), "OpenAI compatible", T("agent") };
             provider.SelectionChanged += delegate {
                 if (provider.SelectedIndex < 0) return;
                 password.Clear();
@@ -858,7 +858,7 @@ namespace OpenComputerUseDesktop
             PlannerSettings edit; try { edit = PlannerSettings.ReadLocked(); } catch { edit = new PlannerSettings(); }
             if (!edit.Valid()) { string reason; edit = PlannerSettings.ResolveEffective(out reason) ?? new PlannerSettings(); }
             plannerEditOriginal = edit;
-            provider.ItemsSource = new[] { edit.IsAcp || edit.IsDsh || edit.IsNativeCodex ? edit.DisplayModel : "—", "OpenAI", "DeepSeek", "Alibaba Cloud · 百炼", "OpenAI compatible", T("agent") };
+            provider.ItemsSource = new[] { edit.IsAcp || edit.IsDsh || edit.IsNativeCodex ? edit.DisplayModel : "—", "OpenAI", "DeepSeek", I18n.T("provider.bailian"), "OpenAI compatible", T("agent") };
             provider.SelectedIndex = edit.IsNativeCodex || edit.IsDsh || edit.IsAcp ? 0 : edit.Provider;
             endpoint.Text = edit.Endpoint ?? "";
             password.Clear();
@@ -1181,6 +1181,24 @@ namespace OpenComputerUseDesktop
                     if(point.X<0||point.Y<0||point.X>w||point.Y>h||dx*dx+dy*dy>r*r){handled=true;return new IntPtr(-1);} // HTTRANSPARENT
                 }catch{}
             }
+            if (msg == 0x02E0) // WM_DPICHANGED
+            {
+                if (lParam != IntPtr.Zero)
+                {
+                    try
+                    {
+                        var suggested = (MonitorPlacement.RECT)Marshal.PtrToStructure(lParam, typeof(MonitorPlacement.RECT));
+                        SetWindowPos(hwnd, IntPtr.Zero, suggested.Left, suggested.Top,
+                            Math.Max(1, suggested.Right - suggested.Left),
+                            Math.Max(1, suggested.Bottom - suggested.Top),
+                            0x0014); // SWP_NOZORDER | SWP_NOACTIVATE
+                        ClampCapsule();
+                    }
+                    catch { }
+                }
+                handled = true;
+                return IntPtr.Zero;
+            }
             if (msg == WM_HOTKEY && wParam.ToInt32() == VoiceHotkeyId)
             {
                 handled = true;
@@ -1189,6 +1207,34 @@ namespace OpenComputerUseDesktop
                 else {RememberForegroundForDraft();StartVoiceCapture();}
             }
             return IntPtr.Zero;
+        }
+
+        internal void ApplyLanguage()
+        {
+            try
+            {
+                if (capsule != null) capsule.ApplyLanguage();
+                start.Content = T("run");
+                resumeBtn.Content = T("resume");
+                pause.Content = T("pause");
+                stop.Content = T("stop");
+                settings.Content = T("settings");
+                templatesBtn.Content = T("templates");
+                micBtn.Content = T("mic");
+                voiceQuestionDiscard.Content = T("voice_discard_question");
+                voiceQuestionSubmit.Content = T("voice_submit_question");
+                UpdatePinButton();
+                int idx = provider.SelectedIndex;
+                string first = (plannerEditOriginal != null && (plannerEditOriginal.IsAcp || plannerEditOriginal.IsDsh || plannerEditOriginal.IsNativeCodex))
+                    ? plannerEditOriginal.DisplayModel : "—";
+                provider.ItemsSource = new[] { first, "OpenAI", "DeepSeek", I18n.T("provider.bailian"), "OpenAI compatible", T("agent") };
+                if (idx >= 0 && idx < 6) provider.SelectedIndex = idx;
+                modelLabel.Text = T("model");
+                secretLabel.Text = (idx == 5) ? T("code") : I18n.T("model_connection.key");
+                RefreshQuestionDraft();
+                RefreshCapsuleControls();
+            }
+            catch { }
         }
 
         internal void ApplySidekickSettings(SidekickSettings nextSidekick, PlannerSettings nextPlanner, VoiceSettings nextVoice, SubtitleSettings nextSubtitle)
@@ -1540,6 +1586,15 @@ namespace OpenComputerUseDesktop
         private async void StartVoiceCapture()
         {
             if (previewOnly || closing || captureRestoring || unconfirmedStop!=null || voiceBusy || voiceOperation!=null || recorder == null || recorder.IsRecording || !Excluded() || sidekickSettings==null||!sidekickSettings.Enabled) return;
+            // Reject paused-state capture before touching the mic or ASR so users
+            // never record a question into a draft that cannot be submitted.
+            if (taskPaused && cancel == null)
+            {
+                string pausedHint = T("voice_question_paused_hint");
+                SetStatus("paused", pausedHint);
+                if (subtitle != null) subtitle.ShowMessage(pausedHint, "", false);
+                return;
+            }
             // Capture the user's intent at mic press, before DSH readiness or ASR
             // can outlive the task the user was asking about.
             var intent = new VoiceCaptureIntent(cancel != null || taskPaused, questionDraftRevision,
@@ -1613,6 +1668,15 @@ namespace OpenComputerUseDesktop
                 CancelVoiceCapture();
                 if(recorder!=null&&recorder.TooLong)SetStatus("failed",T("voice_audio_too_long"));
                 else if(recorder!=null&&recorder.CaptureFailed)SetStatus("failed",T("voice_capture_failed"));
+                return;
+            }
+            string speechGateReason;
+            if (!WaveRecorder.HasSufficientSpeech(wav, out speechGateReason))
+            {
+                Array.Clear(wav, 0, wav.Length);
+                CancelVoiceCapture();
+                SetStatus(cancel != null ? "executing" : "idle", T("voice_too_short_or_silent"));
+                if (subtitle != null && cancel == null) subtitle.ShowMessage(T("voice_too_short_or_silent"), "", false);
                 return;
             }
             var operation=voiceOperation;var route=pinnedVoiceRoute;var intent=pinnedVoiceIntent;

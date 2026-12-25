@@ -294,8 +294,11 @@ namespace OpenComputerUseDesktop
             {
                 var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(marker);
                 connected = TabFlag(state, "enabled") && (!FullAccess || TabFlag(state, "full_access_enabled")) &&
-                    String.Equals(state["extension_status"] as string, "connected", StringComparison.Ordinal) &&
-                    live && File.Exists(marker) && age >= TimeSpan.Zero && age < TimeSpan.FromSeconds(5);
+                    missing.Count == 0 && live && File.Exists(marker) && age >= TimeSpan.Zero && age < TimeSpan.FromSeconds(5);
+                if (connected)
+                    state["extension_status"] = "connected";
+                else if (String.Equals(state["extension_status"] as string, "connected", StringComparison.Ordinal))
+                    state["extension_status"] = "disconnected";
             }
             catch (IOException) { connected = false; }
             catch (UnauthorizedAccessException) { connected = false; }

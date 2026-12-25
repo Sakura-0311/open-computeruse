@@ -590,7 +590,10 @@ namespace OpenComputerUseDesktop
             var scanDot = Find<Ellipse>("RouteScanPulse");
             if (scanDot != null)
             {
-                var travel = new DoubleAnimation(71.0, 267.0, new Duration(TimeSpan.FromMilliseconds(1500)));
+                var travel = new DoubleAnimation(71.0, 267.0, new Duration(TimeSpan.FromMilliseconds(1500)))
+                {
+                    RepeatBehavior = RepeatBehavior.Forever
+                };
                 Storyboard.SetTarget(travel, scanDot);
                 Storyboard.SetTargetProperty(travel, new PropertyPath(Canvas.LeftProperty));
                 statusBreathing.Children.Add(travel);
@@ -776,6 +779,7 @@ namespace OpenComputerUseDesktop
                 LocalAgentWarmup.Changed -= HandleLocalAgentWarmupChanged;
                 LocalAgentWarmup.Stop();
                 I18n.Changed -= OnLanguageChanged;
+                Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
                 feedbackTimer.Stop();
                 connectorTimer.Stop();
                 coordinationTimer.Stop();
@@ -783,6 +787,7 @@ namespace OpenComputerUseDesktop
                 Interlocked.Increment(ref egoMutationEpoch);
                 if (egoStatusRefresh != null) egoStatusRefresh.Dispose();
                 oauthCountdownTimer.Stop();
+                oauthBarRevertTimer.Stop();
                 CloseOAuthConsentWindow();
                 fullAccessTunnelTimer.Stop();
                 customDomainTimer.Stop();
@@ -853,6 +858,10 @@ namespace OpenComputerUseDesktop
             languagePreferenceFeedback = new LanguagePreferenceFeedback(window, languageSelector);
             languageSelector.SelectionChanged += OnLanguageSelectionChanged;
             I18n.Changed += OnLanguageChanged;
+            Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
+            var openRemoteBtn = Find<Button>("OpenRemoteConfigButton");
+            if (openRemoteBtn != null)
+                openRemoteBtn.Click += delegate { NavigateSettings("Remote"); };
         }
 
         private void SelectLanguageInDropdown(string locale)
@@ -900,6 +909,8 @@ namespace OpenComputerUseDesktop
                 TranslateEgoBackend();
                 if (oauthPopup != null)
                     oauthPopup.Retranslate();
+                if (textBar != null)
+                    textBar.ApplyLanguage();
                 ApplyMode(animate: false);
                 UpdateView();
                 UpdateConnectorStatus();
@@ -943,6 +954,12 @@ namespace OpenComputerUseDesktop
             Find<TextBlock>("BarEntryLabel").Text = I18n.T("bar.entry");
             Find<TextBlock>("BarSidekickLabel").Text = I18n.T("sidekick.nav_tab");
             Find<TextBlock>("TextBarLabel").Text = I18n.T("sidekick.open_bar");
+            var openRemoteLbl = Find<TextBlock>("OpenRemoteConfigLabel");
+            if (openRemoteLbl != null) openRemoteLbl.Text = I18n.T("action.open_remote_config");
+            var openRemoteBtnA = Find<Button>("OpenRemoteConfigButton");
+            if (openRemoteBtnA != null) AutomationProperties.SetName(openRemoteBtnA, I18n.T("action.open_remote_config"));
+            var advTitle = Find<TextBlock>("AdvancedTitle");
+            if (advTitle != null) advTitle.Text = I18n.T("advanced.title");
             UpdateSidekickStatusPill();
             if (sidekickPage != null) sidekickPage.ApplyLanguage();
             TranslateSettingsNavigation();
@@ -1753,14 +1770,11 @@ namespace OpenComputerUseDesktop
                     detail = I18n.T("detail.safe_external_stopping");
             }
 
-            heroState.Text = stateText;
-            description.Text = detail;
-            ApplyHeroStatus(badgeColor, dotColor, animate: true, phase: SafePhase(state));
-
             var local = Find<TextBlock>("LocalState");
             local.Text = runtime.LocalReady ? I18n.T("state.running") : state == LauncherMode.Starting ? I18n.T("state.starting_short") : I18n.T("state.not_running");
             local.Foreground = runtime.LocalReady ? OnlineInk : state == LauncherMode.Starting ? PendingInk : Muted;
             var tunnel = Find<TextBlock>("TunnelState");
+            var heroPhase = SafePhase(state);
             if (CustomDomainActive)
             {
                 if (runtime.LocalReady)
@@ -1781,12 +1795,25 @@ namespace OpenComputerUseDesktop
                 SemanticTone cdEntryTone;
                 string cdHeroDetail;
                 EvaluateCustomDomainLights(runtime.LocalReady, out tunnelText, out cdTunnelTone, out cdEntryText, out cdEntryTone, out cdHeroDetail);
-                if (runtime.LocalReady && !String.IsNullOrEmpty(cdHeroDetail))
+                if (runtime.LocalReady)
                 {
-                    description.Text = cdHeroDetail;
-                    heroState.Text = (customDomainProbe != null && customDomainProbe.Ok)
-                        ? I18n.T("state.connected")
-                        : (customDomainProbe != null ? I18n.T("state.failed") : I18n.T("state.checking"));
+                    if (!String.IsNullOrEmpty(cdHeroDetail))
+                        detail = cdHeroDetail;
+                    if (customDomainProbe != null && customDomainProbe.Ok && customDomainProbe.EntryVerified)
+                    {
+                        stateText = I18n.T("state.connected");
+                        heroPhase = ConnectionPhase.Connected;
+                    }
+                    else if (customDomainProbe == null)
+                    {
+                        stateText = I18n.T("state.checking");
+                        heroPhase = ConnectionPhase.Connecting;
+                    }
+                    else
+                    {
+                        stateText = customDomainProbe.Category == "remote-disabled" ? I18n.T("cd.short_remote_disabled") : I18n.T("cd.entry_failed");
+                        heroPhase = ConnectionPhase.Failed;
+                    }
                 }
                 tunnel.Text = tunnelText;
                 tunnel.Foreground = cdTunnelTone == SemanticTone.Ok ? OnlineInk :
@@ -1822,12 +1849,28 @@ namespace OpenComputerUseDesktop
                     state == LauncherMode.Online ? I18n.T("bar.entry_verified") : I18n.T("bar.entry_unverified"),
                     state == LauncherMode.Online ? SemanticTone.Ok : SemanticTone.Neutral);
             }
+            heroState.Text = stateText;
+            description.Text = detail;
+            ApplyHeroStatus(badgeColor, dotColor, animate: true, phase: heroPhase);
 
             bool safeRunning = state == LauncherMode.Starting || state == LauncherMode.Connecting ||
                 state == LauncherMode.Online || state == LauncherMode.Reconnecting || state == LauncherMode.TunnelFailed;
             SyncHeroActionButton(false, safeRunning, state == LauncherMode.Stopping, externalOccupied, runtime.ObservingExternal, runtime.CanStartEnvironment);
 
             var idle = !safeRunning && state != LauncherMode.Stopping && !externalOccupied;
+            var openRemoteBtn = Find<Button>("OpenRemoteConfigButton");
+            var missingReason = runtime.CanStart ? "" : runtime.MissingReason();
+            var needRemoteSetup = idle && !runtime.CanStart && (missingReason == "missing-public" || missingReason == "missing-config");
+            if (openRemoteBtn != null)
+                openRemoteBtn.Visibility = needRemoteSetup ? Visibility.Visible : Visibility.Collapsed;
+            if (needRemoteSetup)
+            {
+                stateText = I18n.T("state.setup_needed");
+                detail = I18n.T("explain.safe_missing_public_remote");
+                heroState.Text = stateText;
+                description.Text = detail;
+                ApplyHeroStatus("#315648", "#B4C9B7", animate: true, phase: ConnectionPhase.Idle);
+            }
             var showInstall = idle && !runtime.CanStart && runtime.MissingReason() == "missing-env";
             installButton.Visibility = showInstall ? Visibility.Visible : Visibility.Collapsed;
             installButton.IsEnabled = !closing && !installInProgress;
@@ -1957,22 +2000,9 @@ namespace OpenComputerUseDesktop
                     break;
             }
 
-            heroState.Text = stateText;
-            description.Text = detail;
-            ApplyHeroStatus(badgeColor, dotColor, animate: true, phase: FullPhase(state, localReady, portUnknown));
-
             var local = Find<TextBlock>("LocalState");
-            local.Text = portUnknown ? I18n.T("state.checking") : localReady ? I18n.T("state.running") :
-                state == FullAccessMode.Launching ? I18n.T("state.starting_short") :
-                state == FullAccessMode.Stopping ? I18n.T("state.stopping_short") :
-                state == FullAccessMode.Faulted ? I18n.T("state.failed") : I18n.T(portUnknown ? "state.checking" : "state.not_running");
-            local.Foreground = portUnknown ? PendingInk : localReady ? OnlineInk :
-                state == FullAccessMode.Launching ? PendingInk :
-                state == FullAccessMode.Faulted ? ErrorInk : Muted;
-
-            var faLocalTone = portUnknown ? SemanticTone.Progress : localReady ? SemanticTone.Ok :
-                state == FullAccessMode.Launching ? SemanticTone.Progress :
-                state == FullAccessMode.Faulted ? SemanticTone.Error : SemanticTone.Neutral;
+            var faLocalTone = localReady ? SemanticTone.Ok : (state == FullAccessMode.Launching ? SemanticTone.Progress : SemanticTone.Neutral);
+            var faHeroPhase = FullPhase(state, localReady, portUnknown);
             if (CustomDomainActive)
             {
                 bool faReady = localReady;
@@ -1995,21 +2025,30 @@ namespace OpenComputerUseDesktop
                 SemanticTone cdEntryTone;
                 string cdHeroDetail;
                 EvaluateCustomDomainLights(faReady, out cdTunnelText, out cdTunnelTone, out cdEntryText, out cdEntryTone, out cdHeroDetail);
-                if (faReady && !String.IsNullOrEmpty(cdHeroDetail))
-                    description.Text = cdHeroDetail;
+                if (faReady)
+                {
+                    if (!String.IsNullOrEmpty(cdHeroDetail))
+                        detail = cdHeroDetail;
+                    if (customDomainProbe != null && customDomainProbe.Ok && customDomainProbe.EntryVerified)
+                        faHeroPhase = ConnectionPhase.Connected;
+                    else if (customDomainProbe == null)
+                        faHeroPhase = ConnectionPhase.Connecting;
+                    else
+                        faHeroPhase = ConnectionPhase.Failed;
+                }
                 var tunnelBlk = Find<TextBlock>("TunnelState");
                 tunnelBlk.Text = cdTunnelText;
                 tunnelBlk.Foreground = cdTunnelTone == SemanticTone.Ok ? OnlineInk :
                     cdTunnelTone == SemanticTone.Progress ? PendingInk :
                     cdTunnelTone == SemanticTone.Error ? ErrorInk : Muted;
                 Find<TextBlock>("TunnelAddress").Text = customDomainConfig.url;
-                Find<TextBlock>("AddressMask").Text = (customDomainProbe != null && customDomainProbe.Ok)
+                Find<TextBlock>("AddressMask").Text = (customDomainProbe != null && customDomainProbe.Ok && customDomainProbe.EntryVerified)
                     ? "https://••••••••••••/mcp"
                     : I18n.T("cd.mask_checking");
-                fullAccessPublicAddress = (customDomainProbe != null && customDomainProbe.Ok) ? customDomainConfig.url : null;
-                fullAccessTunnelStatus = (customDomainProbe != null && customDomainProbe.Ok)
+                fullAccessPublicAddress = (customDomainProbe != null && customDomainProbe.Ok && customDomainProbe.EntryVerified) ? customDomainConfig.url : null;
+                fullAccessTunnelStatus = (customDomainProbe != null && customDomainProbe.Ok && customDomainProbe.EntryVerified)
                     ? FullAccessTunnelState.Connected
-                    : (faReady ? FullAccessTunnelState.Checking : FullAccessTunnelState.Disconnected);
+                    : (faReady && customDomainProbe == null ? FullAccessTunnelState.Checking : FullAccessTunnelState.Disconnected);
                 UpdateTopStatusBar(true, local.Text, faLocalTone, cdTunnelText, cdTunnelTone, cdEntryText, cdEntryTone);
                 UpdateEntryBadge(cdEntryText, cdEntryTone);
             }
@@ -2030,6 +2069,9 @@ namespace OpenComputerUseDesktop
                 UpdateTopStatusBar(true, local.Text, faLocalTone, faTunnelText, faTunnelTone, faEntryText, faEntryTone);
                 UpdateEntryBadge(faEntryText, faEntryTone);
             }
+            heroState.Text = stateText;
+            description.Text = detail;
+            ApplyHeroStatus(badgeColor, dotColor, animate: true, phase: faHeroPhase);
 
             bool fullRunning = state == FullAccessMode.Launching || state == FullAccessMode.Running;
             SyncHeroActionButton(true, fullRunning, state == FullAccessMode.Stopping, externalListener, false, fullAccess.CanStartEnvironment && !portUnknown);
@@ -2095,10 +2137,12 @@ namespace OpenComputerUseDesktop
 
         private void UpdateAddressControls()
         {
-            var available = FullAccess
-                ? fullAccessTunnelStatus == FullAccessTunnelState.Connected &&
-                    !String.IsNullOrEmpty(fullAccessPublicAddress)
-                : (runtime.HasUrl || !String.IsNullOrEmpty(runtime.FallbackUrl)) && runtime.Mode != LauncherMode.TunnelFailed && runtime.Reason != "fallback-trying";
+            var available = CustomDomainActive
+                ? (customDomainProbe != null && customDomainProbe.Ok && customDomainProbe.EntryVerified) &&
+                  (FullAccess ? !String.IsNullOrEmpty(fullAccessPublicAddress) : runtime.LocalReady)
+                : (FullAccess
+                    ? fullAccessTunnelStatus == FullAccessTunnelState.Connected && !String.IsNullOrEmpty(fullAccessPublicAddress)
+                    : (runtime.HasUrl || !String.IsNullOrEmpty(runtime.FallbackUrl)) && runtime.Mode != LauncherMode.TunnelFailed && runtime.Reason != "fallback-trying");
             reveal.IsEnabled = available;
             copy.IsEnabled = available;
             if (revealed && !available)
@@ -2348,9 +2392,30 @@ namespace OpenComputerUseDesktop
                 var showAclFix = runtime.Reason == "identity-acl-failed" || fullAccess.TunnelReason == "identity-acl-failed";
                 fixAclBtn.Visibility = showAclFix ? Visibility.Visible : Visibility.Collapsed;
             }
+            var advCtrlCard = Find<Border>("AdvancedControlCard");
+            if (advCtrlCard != null)
+            {
+                advCtrlCard.Visibility = (control.Visibility == Visibility.Visible || controlStatus.Visibility == Visibility.Visible)
+                    ? Visibility.Visible : Visibility.Collapsed;
+            }
             // The pinned status is visible on every route, while the original
             // Advanced status remains the authoritative binding source.
             Notify(Find<TextBlock>("PinnedControlStatus"));
+        }
+
+        private void OnPowerModeChanged(object sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+        {
+            if (e.Mode != Microsoft.Win32.PowerModes.Resume || closing)
+                return;
+            window.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(delegate
+            {
+                if (closing) return;
+                runtime.Recheck();
+                if (CustomDomainActive) ProbeCustomDomainAsync(false);
+                if (FullAccess && fullAccess.Mode == FullAccessMode.Running) ProbeFullAccessTunnel(this, EventArgs.Empty);
+                RefreshCoordinationStatusAsync();
+                UpdateTabStatus();
+            }));
         }
 
         private string Explain(string reason)
@@ -2504,14 +2569,14 @@ namespace OpenComputerUseDesktop
             {
                 updateLabel.Text = I18n.F("update.available_label", snap.LatestVersion);
                 updateButton.Background = TokenBrush("PrimaryLimeBg", Paint.Brush("#E0F2A3"));
-                updateButton.BorderBrush = Paint.Brush("#B6CF6C");
+                updateButton.BorderBrush = TokenBrush("HeroCtaLine", Paint.Brush("#B6CF6C"));
                 updateButton.ToolTip = I18n.F("update.available_tooltip", snap.LatestVersion, snap.CurrentVersion);
             }
             else
             {
                 updateLabel.Text = I18n.T("update.check");
-                updateButton.Background = TokenBrush("UpdateSoftBg", Paint.Brush("#EBEFE2"));
-                updateButton.BorderBrush = Paint.Brush("#DDE3D3");
+                updateButton.Background = TokenBrush("UpdateSoftBg", Paint.Brush("#1A3B2D"));
+                updateButton.BorderBrush = TokenBrush("LineStrong", Paint.Brush("#386650"));
                 updateButton.ToolTip = I18n.F("update.current_tooltip", snap.CurrentVersion);
             }
         }
@@ -3761,7 +3826,7 @@ namespace OpenComputerUseDesktop
                 oauthBarCode.Text = "";
                 oauthBarCodeRow.Visibility = Visibility.Collapsed;
                 oauthBarApproveButton.Visibility = Visibility.Visible;
-                oauthBarDenyButton.Visibility = Visibility.Collapsed;
+                oauthBarDenyButton.Visibility = Visibility.Visible;
                 oauthBarCopyButton.Visibility = Visibility.Collapsed;
                 oauthBarFeedback.Visibility = Visibility.Collapsed;
                 oauthBarCard.Visibility = Visibility.Visible;
@@ -4932,7 +4997,7 @@ namespace OpenComputerUseDesktop
             bool on = sidekickSettings != null && sidekickSettings.Enabled;
             bool pending = textBar != null && textBar.StopPending;
             bool uncertain = textBar != null && textBar.StopUnconfirmed;
-            Find<TextBlock>("TextBarLabel").Text = I18n.T(on ? "sidekick.open_bar" : "sidekick.nav_tab");
+            Find<TextBlock>("TextBarLabel").Text = I18n.T("sidekick.open_bar");
             SyncMainSidekickToggle();
             Find<TextBlock>("MainSidekickFeedback").Text = uncertain ? I18n.T("capsule.stop_unconfirmed") : pending ? I18n.T("state.stopping") : "";
             ApplySemanticPill(
@@ -6098,13 +6163,16 @@ namespace OpenComputerUseDesktop
                 else
                 {
                     uvxPath = LocalAgentConnector.ResolveUvxAbsolutePath();
-                    if (string.IsNullOrEmpty(uvxPath))
+                    string resolvedCmd;
+                    string[] resolvedArgs;
+                    LocalAgentConnector.ResolveStdioLaunch(uvxPath, out resolvedCmd, out resolvedArgs);
+                    if (string.IsNullOrEmpty(resolvedCmd) || !System.IO.Path.IsPathRooted(resolvedCmd) || !System.IO.File.Exists(resolvedCmd))
                     {
                         ShowLocalAgentFeedback(I18n.T("agent.uvx_missing"), SemanticTone.Error);
                         RenderLocalAgentRows();
                         return;
                     }
-                    confirmMsg = I18n.F("agent.confirm_enable_body", agent.DisplayLabel, agent.TargetDescription, uvxPath);
+                    confirmMsg = I18n.F("agent.confirm_enable_body", agent.DisplayLabel, agent.TargetDescription, resolvedCmd);
                 }
             }
             else
@@ -6176,9 +6244,28 @@ namespace OpenComputerUseDesktop
                 : selectedAgentTransport;
             if (requestedTransport == LocalAgentTransport.Stdio && LocalAgentWarmup.State == LocalAgentWarmupState.Preparing)
             {
-                // Keep the button clickable, but do not spend the 15-second MCP budget on a cold uv download.
-                ShowLocalAgentFeedback(I18n.T("agent.warmup_wait"), SemanticTone.Progress);
-                return;
+                // Do not block a local .venv stdio test behind an unrelated uvx cache warmup.
+                bool configuredUsesUvx = true;
+                try
+                {
+                    if (!string.IsNullOrEmpty(agent.ConfigPath) && System.IO.File.Exists(agent.ConfigPath))
+                    {
+                        string cfgText = System.IO.File.ReadAllText(agent.ConfigPath, Encoding.UTF8);
+                        string cfgCmd;
+                        string[] cfgArgs;
+                        if (LocalAgentConnector.TryReadConfiguredStdio(agent, cfgText, out cfgCmd, out cfgArgs) &&
+                            !string.IsNullOrEmpty(cfgCmd) &&
+                            cfgCmd.IndexOf("uvx", StringComparison.OrdinalIgnoreCase) < 0)
+                            configuredUsesUvx = false;
+                    }
+                }
+                catch (Exception) { }
+                if (configuredUsesUvx)
+                {
+                    // Keep the button clickable, but do not spend the 15-second MCP budget on a cold uv download.
+                    ShowLocalAgentFeedback(I18n.T("agent.warmup_wait"), SemanticTone.Progress);
+                    return;
+                }
             }
             if (agentTestingIds.ContainsKey(agent.Id) && agentTestingIds[agent.Id])
                 return;
@@ -6249,7 +6336,7 @@ namespace OpenComputerUseDesktop
                     };
                 }
 
-                if (result.Ok)
+                if (result.Ok && !cts.IsCancellationRequested)
                 {
                     agent.VerifiedConnected = true;
                     agent.State = LocalAgentConfigState.Connected;

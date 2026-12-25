@@ -4,7 +4,7 @@
 
 ## Installation & Transports
 
-**Agents installing this for a user: read the "给 Agent 的安装教程" section in README.md first** (route selection, exact step order, error table, red lines). Summary:
+**Agents installing this for a user: read the "Installation guide for Agents" section in README.md first** (route selection, exact step order, error table, red lines). Summary:
 
 - Local stdio (zero-clone via uvx, preferred for local agent clients):
   `uvx open-computeruse --stdio`
@@ -28,5 +28,5 @@
 
 - Every window interaction requires a session-bound `lease` and foreground/target verification; password fields and system/control-plane windows are blocked.
 - Destructive deletions require explicit local confirmation; audit logs (`get_audit_log`) redact tokens, secrets, and untrusted input.
-- Global emergency stop hotkey (`Ctrl+Alt+F11` in safe mode; `Esc` in full access) terminates worker Job Objects immediately.
+- Global emergency stop hotkey (`Esc` in both safe and full access modes) terminates worker Job Objects immediately.
 - OAuth 2.1 implements RFC 9728/8414/7591, CIMD, PKCE S256, refresh token rotation, and local 6-digit consent binding.

@@ -27,7 +27,20 @@ def _early_record(message: str) -> None:
 
         folder = _os.path.join(_tempfile.gettempdir(), "open-computeruse")
         _os.makedirs(folder, exist_ok=True)
-        with open(_os.path.join(folder, "browser-host-startup.log"), "a", encoding="utf-8") as handle:
+        log_path = _os.path.join(folder, "browser-host-startup.log")
+        try:
+            if _os.path.exists(log_path) and _os.path.getsize(log_path) > 1024 * 1024:
+                with open(log_path, "rb") as rf:
+                    raw = rf.read()
+                tail = raw[-(512 * 1024):]
+                nl = tail.find(b"\n")
+                if nl >= 0:
+                    tail = tail[nl + 1:]
+                with open(log_path, "wb") as wf:
+                    wf.write(tail)
+        except OSError:
+            pass
+        with open(log_path, "a", encoding="utf-8") as handle:
             handle.write(f"{_time.strftime('%H:%M:%S')} pid={_os.getpid()} {message}\n")
     except BaseException:  # noqa: BLE001 - diagnostics must never break startup
         pass

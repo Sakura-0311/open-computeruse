@@ -110,17 +110,43 @@ class PrivateOutputTests(unittest.TestCase):
 
     def test_gemini_cli_error_display_is_sanitized_but_success_unchanged(self):
         run = SimpleNamespace(prompt="synthetic prompt", model="gemini-fixture")
+
+        class _FakeChild:
+            def __init__(self, args, stdout, stderr, returncode):
+                self.args = args
+                self._stdout = stdout
+                self._stderr = stderr
+                self.returncode = returncode
+                self.pid = 4242
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def poll(self):
+                return self.returncode
+
+            def communicate(self, timeout=None):
+                return self._stdout, self._stderr
+
         for stderr in ('password="synthetic private output" C:\\root-secret.txt',
                        'rate limit password="synthetic private output" C:\\root-secret.txt'):
-            fake = SimpleNamespace(stdout="", stderr=stderr, returncode=1)
-            with patch("open_computeruse.gemini_subagent.subprocess.run", return_value=fake):
+            def _make_err(argv, **kwargs):
+                return _FakeChild(argv, "", stderr, 1)
+            with patch("open_computeruse.gemini_subagent.shutil.which", return_value="gemini"), \
+                 patch("open_computeruse.gemini_subagent.subprocess.Popen", side_effect=_make_err):
                 with self.assertRaises(RuntimeError) as error:
                     GeminiSubagentManager._call_gemini_cli(None, run)
                 self.assertNotIn("synthetic private output", str(error.exception))
                 self.assertNotIn("root-secret.txt", str(error.exception))
-        fake = SimpleNamespace(stdout='{"type":"arbitrary typed synthetic text"}', stderr="", returncode=0)
-        with patch("open_computeruse.gemini_subagent.subprocess.run", return_value=fake) as launch:
-            self.assertEqual(GeminiSubagentManager._call_gemini_cli(None, run)["output"], fake.stdout)
+        expected_out = '{"type":"arbitrary typed synthetic text"}'
+        def _make_ok(argv, **kwargs):
+            return _FakeChild(argv, expected_out, "", 0)
+        with patch("open_computeruse.gemini_subagent.shutil.which", return_value="gemini"), \
+             patch("open_computeruse.gemini_subagent.subprocess.Popen", side_effect=_make_ok) as launch:
+            self.assertEqual(GeminiSubagentManager._call_gemini_cli(None, run)["output"], expected_out)
             self.assertEqual(launch.call_args.args[0], ["gemini", "--model", "gemini-fixture", "-p", "synthetic prompt"])
 
     def test_child_env_and_persisted_log(self):

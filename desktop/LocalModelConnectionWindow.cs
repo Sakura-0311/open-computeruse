@@ -65,7 +65,8 @@ namespace OpenComputerUseDesktop
                 ? new Func<CancellationToken, List<AcpDiscovery.Candidate>>(AcpDiscovery.FindAll)
                 : new Func<CancellationToken, List<AcpDiscovery.Candidate>>(token => { var rows = new List<AcpDiscovery.Candidate>(); foreach (string kind in acpKinds) if (kind != "custom") { token.ThrowIfCancellationRequested(); rows.AddRange(findAcp(kind, token)); } token.ThrowIfCancellationRequested(); return rows; }));
             Owner = owner; Title = T("title"); ShowInTaskbar = false; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Width = Math.Min(600, SystemParameters.WorkArea.Width - 24); MaxHeight = SystemParameters.WorkArea.Height - 24; SizeToContent = SizeToContent.Height;
+            var hostArea = MonitorPlacement.HostWorkArea(owner);
+            Width = Math.Min(600, hostArea.Width - 24); MaxHeight = hostArea.Height - 24; SizeToContent = SizeToContent.Height;
             Background = UiTokens.Get("Canvas", "#0B1D16"); Foreground = UiTokens.Get("DsInk", "#EBF4EE");
             var panel = new StackPanel { Margin = new Thickness(24, 16, 24, 16) };
             panel.Children.Add(new TextBlock { Text = T("intro"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });

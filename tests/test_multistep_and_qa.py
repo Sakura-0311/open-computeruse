@@ -103,7 +103,7 @@ class MultiStepHubTests(IsolatedAsyncioTestCase):
         self.assertEqual(res["state"], "peeked")
         self.assertEqual(res["view"]["title"], "测试窗口")
         self.assertEqual([c["name"] for c in res["view"]["controls"]], ["保存"])
-        self.desktop.inspect_state.assert_called_once_with("fixture-lease", maximum=40, depth=5, include_document_text=False)
+        self.desktop.inspect_state.assert_called_once_with("fixture-lease", maximum=40, depth=5, include_document_text=True)
         self.desktop.scopes.valid.assert_called_with(self.step.observation_grant)
         self.assertIs(self.controller.active[self.task], self.step)
         self.assertEqual(self.step.snapshot, "snap1")

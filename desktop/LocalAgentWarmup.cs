@@ -24,6 +24,7 @@ namespace OpenComputerUseDesktop
         public string CacheDirectory;
         public bool AlreadyWarm;
         public string IndexUrl;
+        public bool Cancelled;
     }
 
     /// <summary>
@@ -107,18 +108,19 @@ namespace OpenComputerUseDesktop
 
         internal static void Stop()
         {
-            Process process;
             lock (SyncRoot)
             {
                 if (runCancellation != null)
                 {
                     try { runCancellation.Cancel(); } catch { }
                 }
-                process = activeProcess;
+                if (activeProcess != null)
+                {
+                    try { LocalAgentConnector.KillProcessTree(activeProcess, "warmup-stop"); } catch { }
+                }
                 state = LocalAgentWarmupState.NotStarted;
                 detail = "";
             }
-            if (process != null) LocalAgentConnector.KillProcessTree(process, "warmup-stop");
         }
 
         /// <summary>
@@ -158,7 +160,7 @@ namespace OpenComputerUseDesktop
                 for (int i = 0; i < candidates.Count; i++)
                 {
                     if (cancellationToken.IsCancellationRequested)
-                        return Failed(I18n.T("agent.warmup_cancelled"), cacheDirectory, stopwatch.ElapsedMilliseconds);
+                        return CancelledResult(I18n.T("agent.warmup_cancelled"), cacheDirectory, stopwatch.ElapsedMilliseconds);
 
                     long remainingMs = timeoutMs - stopwatch.ElapsedMilliseconds;
                     if (remainingMs <= 0) break;
@@ -199,7 +201,7 @@ namespace OpenComputerUseDesktop
                     }
 
                     lastFailure = attempt;
-                    if ((attempt.Detail ?? "").IndexOf("agent.warmup_cancelled", StringComparison.Ordinal) >= 0)
+                    if (attempt.Cancelled)
                         return attempt;
                 }
 
@@ -333,7 +335,7 @@ namespace OpenComputerUseDesktop
                             pkgText = string.Join("; ", packageTimings.ToArray()) + (installedLine.Length > 0 ? " | " + installedLine : "");
                         }
                         if (cancelled || cancellationToken.IsCancellationRequested)
-                            return Failed(I18n.T("agent.warmup_cancelled"), cacheDirectory, totalWatch.ElapsedMilliseconds);
+                            return CancelledResult(I18n.T("agent.warmup_cancelled"), cacheDirectory, totalWatch.ElapsedMilliseconds);
                         if (timedOut)
                         {
                             WriteLog("warmup-timeout",
@@ -513,6 +515,13 @@ namespace OpenComputerUseDesktop
                 ElapsedMs = elapsedMs,
                 AlreadyWarm = alreadyWarm
             };
+        }
+
+        private static LocalAgentWarmupResult CancelledResult(string message, string cacheDirectory, long elapsedMs)
+        {
+            var res = Failed(message, cacheDirectory, elapsedMs);
+            res.Cancelled = true;
+            return res;
         }
 
         private static LocalAgentWarmupResult Failed(string message, string cacheDirectory, long elapsedMs)

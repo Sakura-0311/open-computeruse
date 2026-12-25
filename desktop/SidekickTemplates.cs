@@ -44,105 +44,23 @@ namespace OpenComputerUseDesktop
 
         internal static List<TaskTemplate> CreateBuiltIns(string locale)
         {
-            bool zh = string.IsNullOrEmpty(locale) || locale.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-            bool tw = !string.IsNullOrEmpty(locale) && locale.StartsWith("zh-TW", StringComparison.OrdinalIgnoreCase);
             string now = DateTime.UtcNow.ToString("o");
-            if (tw)
+            string[] ids = new[] { "builtin_tidy_desktop", "builtin_open_app_screenshot", "builtin_batch_rename" };
+            var list = new List<TaskTemplate>();
+            for (int i = 0; i < ids.Length; i++)
             {
-                return new List<TaskTemplate>
+                string id = ids[i];
+                list.Add(new TaskTemplate
                 {
-                    new TaskTemplate
-                    {
-                        Id = "builtin_tidy_desktop",
-                        Name = "整理桌面檔案",
-                        Description = "按類型掃描桌面檔案並建議分類資料夾，移動前逐項確認。",
-                        Prompt = "請先觀察目前桌面或檔案總管視窗裡的檔案，按文件/圖片/壓縮檔等類型提出分類移動計畫。建立資料夾和移動檔案前先展示目標並等待確認，完成後列出移動結果。",
-                        BuiltIn = true,
-                        UpdatedAt = now
-                    },
-                    new TaskTemplate
-                    {
-                        Id = "builtin_open_app_screenshot",
-                        Name = "開啟某應用並截圖",
-                        Description = "切換或開啟指定應用程式並截取目前視窗狀態回報。",
-                        Prompt = "請詢問我想要開啟哪個應用程式；確認目標視窗後觀察畫面內容，並用字幕簡短回報目前視窗標題與主要可見按鈕。",
-                        BuiltIn = true,
-                        UpdatedAt = now
-                    },
-                    new TaskTemplate
-                    {
-                        Id = "builtin_batch_rename",
-                        Name = "批次重新命名",
-                        Description = "依命名規則整理目前目錄檔案，執行前逐次確認。",
-                        Prompt = "請先觀察目前檔案總管選中的檔案清單，詢問命名規則（前綴、序號或日期），先用字幕列出預覽結果，等我確認後再逐步重新命名。",
-                        BuiltIn = true,
-                        UpdatedAt = now
-                    }
-                };
+                    Id = id,
+                    Name = I18n.T("sidekick.tpl." + id + ".name"),
+                    Description = I18n.T("sidekick.tpl." + id + ".desc"),
+                    Prompt = I18n.T("sidekick.tpl." + id + ".prompt"),
+                    BuiltIn = true,
+                    UpdatedAt = now
+                });
             }
-            if (zh)
-            {
-                return new List<TaskTemplate>
-                {
-                    new TaskTemplate
-                    {
-                        Id = "builtin_tidy_desktop",
-                        Name = "整理桌面文件",
-                        Description = "按类型扫描桌面文件并提出分类移动计划，执行前走正常确认门。",
-                        Prompt = "请先观察当前桌面或文件资源管理器里的文件，按文档/图片/压缩包/其他分类提出整理计划。创建文件夹和移动文件前先说明目标与步骤，按授权规则确认执行，完成后给出整理依据。",
-                        BuiltIn = true,
-                        UpdatedAt = now
-                    },
-                    new TaskTemplate
-                    {
-                        Id = "builtin_open_app_screenshot",
-                        Name = "打开某应用并截图",
-                        Description = "打开或切到指定应用并记录当前画面信息。",
-                        Prompt = "请先向我确认要打开哪个应用；切到目标窗口后观察画面内容，用字幕简要汇报窗口标题、主要控件与当前状态。",
-                        BuiltIn = true,
-                        UpdatedAt = now
-                    },
-                    new TaskTemplate
-                    {
-                        Id = "builtin_batch_rename",
-                        Name = "批量重命名",
-                        Description = "按规则整理当前目录文件名，修改前预览并确认。",
-                        Prompt = "请先观察当前文件管理器中的文件列表，向我确认命名规则（如前缀、日期或编号），先给出预览清单，确认后再逐步执行重命名并记录结果。",
-                        BuiltIn = true,
-                        UpdatedAt = now
-                    }
-                };
-            }
-            return new List<TaskTemplate>
-            {
-                new TaskTemplate
-                {
-                    Id = "builtin_tidy_desktop",
-                    Name = "Organize Desktop Files",
-                    Description = "Group desktop files by type into folders with normal approval gates.",
-                    Prompt = "Observe the files in the current desktop or Explorer window and propose grouping them by documents, images, and archives. Show the target before moving files and follow normal approval gates, then report completion evidence.",
-                    BuiltIn = true,
-                    UpdatedAt = now
-                },
-                new TaskTemplate
-                {
-                    Id = "builtin_open_app_screenshot",
-                    Name = "Open App & Capture State",
-                    Description = "Switch to or launch an app and summarize its visible window.",
-                    Prompt = "Clarify which application I want to open, then inspect the target window and summarize its title, key controls, and current state in the subtitle.",
-                    BuiltIn = true,
-                    UpdatedAt = now
-                },
-                new TaskTemplate
-                {
-                    Id = "builtin_batch_rename",
-                    Name = "Batch Rename",
-                    Description = "Rename files using a consistent rule after preview and approval.",
-                    Prompt = "Inspect the files in the current folder, ask for the naming rule (prefix, date, or numbering), preview the changes in the subtitle/details, and rename step by step with normal confirmations.",
-                    BuiltIn = true,
-                    UpdatedAt = now
-                }
-            };
+            return list;
         }
 
         internal static bool ValidateTemplate(TaskTemplate tpl, out string errorKey)
@@ -179,9 +97,20 @@ namespace OpenComputerUseDesktop
                 var clean = new List<TaskTemplate>();
                 for (int i = 0; i < list.Count; i++)
                 {
+                    var item = list[i];
+                    if (item != null && item.BuiltIn &&
+                        (item.Id == "builtin_tidy_desktop" || item.Id == "builtin_open_app_screenshot" || item.Id == "builtin_batch_rename"))
+                    {
+                        string n = I18n.T("sidekick.tpl." + item.Id + ".name");
+                        string d = I18n.T("sidekick.tpl." + item.Id + ".desc");
+                        string p = I18n.T("sidekick.tpl." + item.Id + ".prompt");
+                        if (!n.StartsWith("sidekick.tpl.", StringComparison.Ordinal)) item.Name = n;
+                        if (!d.StartsWith("sidekick.tpl.", StringComparison.Ordinal)) item.Description = d;
+                        if (!p.StartsWith("sidekick.tpl.", StringComparison.Ordinal)) item.Prompt = p;
+                    }
                     string err;
-                    if (ValidateTemplate(list[i], out err))
-                        clean.Add(list[i]);
+                    if (ValidateTemplate(item, out err))
+                        clean.Add(item);
                 }
                 return clean.Count > 0 ? clean : CreateBuiltIns(locale);
             }

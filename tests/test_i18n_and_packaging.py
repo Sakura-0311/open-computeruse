@@ -98,6 +98,7 @@ class I18nAndPackagingTests(unittest.TestCase):
             "navigation.shortcut_hint",
             "cd.mode_tailscale",
             "model_connection.endpoint",
+            "provider.bailian",
             "update.title",
         }
         untranslated: list[str] = []

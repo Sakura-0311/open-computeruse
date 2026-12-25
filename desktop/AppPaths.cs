@@ -17,6 +17,7 @@ namespace OpenComputerUseDesktop
         internal const string LegacyAppDirName = "GeminiComputerUseMCP";
         internal const string MigrationMarkerFile = ".migrated-from-legacy.json";
         internal const string CanonicalExeName = "opencomputeruse.exe";
+        internal const string HyphenExeName = "open-computer-use.exe";
         internal const string PreviousExeName = "Open Computer Use.exe";
         internal const string LegacyExeName = "Gemini MCP.exe";
 
@@ -165,11 +166,6 @@ namespace OpenComputerUseDesktop
             var folder = new DirectoryInfo(baseDirectory);
             for (int depth = 0; folder != null && depth < 5; depth++, folder = folder.Parent)
                 if (IsProject(folder.FullName)) return folder.FullName;
-            if (!string.IsNullOrEmpty(documents))
-            {
-                var fallback = Path.Combine(documents, "ChatGPT", projectName);
-                if (IsProject(fallback)) return fallback;
-            }
             return null;
         }
 
@@ -187,6 +183,9 @@ namespace OpenComputerUseDesktop
             string canonical = Path.Combine(rootDir, CanonicalExeName);
             if (File.Exists(canonical))
                 return Path.GetFullPath(canonical);
+            string hyphen = Path.Combine(rootDir, HyphenExeName);
+            if (File.Exists(hyphen))
+                return Path.GetFullPath(hyphen);
             string previous = Path.Combine(rootDir, PreviousExeName);
             if (File.Exists(previous))
                 return Path.GetFullPath(previous);

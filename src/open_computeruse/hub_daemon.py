@@ -174,6 +174,8 @@ def ensure_hub_daemon(
         if probe_hub_daemon(current) is not None:
             assert current is not None
             return current
+        if current is not None:
+            clear_hub_runtime(resolved_runtime)
 
         cmd = list(daemon_cmd) if daemon_cmd is not None else _default_daemon_command(port=port)
         env = os.environ.copy()

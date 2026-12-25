@@ -1,6 +1,6 @@
 using System;using System.IO;using System.Net;using System.Net.Sockets;using System.Text;using System.Threading;using System.Threading.Tasks;using System.Collections.Generic;using System.Security.Principal;using System.Security.AccessControl;using System.Diagnostics;using System.Web.Script.Serialization;using OpenComputerUseDesktop;
 using Json=System.Collections.Generic.Dictionary<string,object>;
-namespace OpenComputerUseDesktop { internal static class DesktopView { internal static bool TryReadHubEndpoint(out int port,out string bearer){port=0;bearer=null;return false;} } }
+namespace OpenComputerUseDesktop { internal static class I18n { internal static string T(string k) { return k; } internal static string F(string k, params object[] a) { return k; } } internal static class DesktopView { internal static bool TryReadHubEndpoint(out int port,out string bearer){port=0;bearer=null;return false;} } }
 class DshFixture {
  static string gen=Guid.NewGuid().ToString("D"), token=new string('a',64); static TcpListener listener; static int port,plans,asrs,cancels; static bool ready=true,invalid=false,delayed=false; static string model="fixture-model",provider="fixture-provider",effort="medium"; static JavaScriptSerializer ser=new JavaScriptSerializer{MaxJsonLength=6000000};
  static void Check(bool x,string name){if(!x)throw new Exception(name);Console.WriteLine("PASS "+name);}

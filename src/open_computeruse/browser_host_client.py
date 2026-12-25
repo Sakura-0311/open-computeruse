@@ -355,17 +355,29 @@ class HostedBrowser:
             self._dispose()
             raise
 
-    def _launch_note(self, message: str) -> None:
-        """Record the launch attempt itself; a child that never starts leaves no trace."""
+    @staticmethod
+    def _append_launch_log(text: str) -> None:
         try:
             import tempfile
 
             folder = Path(tempfile.gettempdir()) / "open-computeruse"
             folder.mkdir(parents=True, exist_ok=True)
-            with (folder / "browser-host-launch.log").open("a", encoding="utf-8") as handle:
-                handle.write(f"{time.strftime('%H:%M:%S')} parent={os.getpid()} {message}\n")
+            log_path = folder / "browser-host-launch.log"
+            if log_path.exists() and log_path.stat().st_size > 1024 * 1024:
+                raw = log_path.read_bytes()
+                tail = raw[-(512 * 1024):]
+                nl = tail.find(b"\n")
+                if nl >= 0:
+                    tail = tail[nl + 1:]
+                log_path.write_bytes(tail)
+            with log_path.open("a", encoding="utf-8") as handle:
+                handle.write(text)
         except OSError:
             pass
+
+    def _launch_note(self, message: str) -> None:
+        """Record the launch attempt itself; a child that never starts leaves no trace."""
+        self._append_launch_log(f"{time.strftime('%H:%M:%S')} parent={os.getpid()} {message}\n")
 
     def _launch(self, extra: list[str]) -> subprocess.Popen:
         """Start the child the same way every other worker in this project starts.
@@ -451,19 +463,11 @@ class HostedBrowser:
 
     def _write_diagnosis(self, process: subprocess.Popen, note: str) -> None:
         """Persist the full launch context; the error string is deliberately short."""
-        try:
-            import tempfile
-
-            folder = Path(tempfile.gettempdir()) / "open-computeruse"
-            folder.mkdir(parents=True, exist_ok=True)
-            with (folder / "browser-host-launch.log").open("a", encoding="utf-8") as handle:
-                handle.write(
-                    f"--- {time.strftime('%H:%M:%S')} parent_pid={os.getpid()} child_pid={process.pid}\n"
-                    f"note={note}\n"
-                    f"stderr_tail={self._stderr_tail}\n"
-                )
-        except OSError:
-            pass
+        self._append_launch_log(
+            f"--- {time.strftime('%H:%M:%S')} parent_pid={os.getpid()} child_pid={process.pid}\n"
+            f"note={note}\n"
+            f"stderr_tail={self._stderr_tail}\n"
+        )
 
     def _handshake(self, spec: dict[str, Any]) -> None:
         process = self._process

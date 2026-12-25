@@ -4,7 +4,7 @@
   "description": "Open Computer Use v1.0 冻结版安全策略配置（已完成两轮交叉审计修复，零策略回归）",
   "policy_precedence": "most_restrictive_wins",
   "global_guardrails": {
-    "emergency_stop_hotkey": "Ctrl+Alt+F11",
+    "emergency_stop_hotkey": "Esc",
     "kill_child_processes_on_stop": true,
     "disallow_default_shared_session": true,
     "require_session_bound_approval": true,

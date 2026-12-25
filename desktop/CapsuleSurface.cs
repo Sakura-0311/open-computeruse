@@ -112,6 +112,24 @@ namespace OpenComputerUseDesktop
             Wave.Reset();
         }
 
+        internal void ApplyLanguage()
+        {
+            if(!CanRender()){ClearSensitive();return;}
+            UpdateExpandButton(expanded);
+            foreach (var pair in new[] { Tuple.Create(Mic,"mic"), Tuple.Create(Pause,"pause"), Tuple.Create(Stop,"stop"), Tuple.Create(Close,"close") })
+            {
+                string lbl=I18n.T("capsule."+pair.Item2);
+                pair.Item1.ToolTip=lbl;
+                System.Windows.Automation.AutomationProperties.SetName(pair.Item1,lbl);
+            }
+            if(!String.IsNullOrEmpty(visualPhase))
+            {
+                Phase.Text=I18n.T("capsule."+visualPhase);
+                Phase.ToolTip=Phase.Text;
+                System.Windows.Automation.AutomationProperties.SetName(Phase,Phase.Text);
+            }
+        }
+
         internal void SetExpanded(bool value)
         {
             if(!CanRender()){ClearSensitive();return;}
@@ -150,7 +168,7 @@ namespace OpenComputerUseDesktop
             {
                 visualPhase=key;dot.Fill=B(color);edge.Color=((SolidColorBrush)B(color)).Color;
                 edge.BeginAnimation(Brush.OpacityProperty,null);edge.Opacity=0.7;
-                if(key=="waiting"||key=="executing"||key=="listening"||key=="transcribing")edge.BeginAnimation(Brush.OpacityProperty,new DoubleAnimation(.42,1.0,TimeSpan.FromSeconds(1.15)){AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever});
+                if(SystemParameters.ClientAreaAnimation&&(key=="waiting"||key=="executing"||key=="listening"||key=="transcribing"))edge.BeginAnimation(Brush.OpacityProperty,new DoubleAnimation(.42,1.0,TimeSpan.FromSeconds(1.15)){AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever});
                 if(key!="listening")Wave.Reset();
             }
             Steps.Text=CapsuleText.Safe(step,20);
@@ -226,7 +244,15 @@ namespace OpenComputerUseDesktop
         internal void ApplySettings(SubtitleSettings next)
         {
             if(next==null)return;settings=next;settings.Clamp();
-            Run(delegate{surface.Caption.FontSize=Math.Max(12,Math.Min(18,settings.FontSize*0.60));surface.Caption.Opacity=settings.Opacity;if(!settings.Enabled)surface.ClearCaption();});
+            Run(delegate{
+                double scaled=Math.Max(14,Math.Min(26,settings.FontSize));
+                surface.Caption.FontSize=scaled;
+                surface.Caption.Opacity=settings.Opacity;
+                var row=surface.Caption.Parent as Grid;
+                if(row!=null)row.Height=Math.Max(30,Math.Min(46,scaled+16));
+                surface.Caption.MinWidth=220;
+                if(!settings.Enabled)surface.ClearCaption();
+            });
         }
         internal bool IsCaptureExcluded(){return excluded();}
         internal void AttachTargetWindow(IntPtr hwnd) { }

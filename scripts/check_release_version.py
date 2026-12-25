@@ -123,6 +123,7 @@ class VersionCheck:
         self.fields(doc, r"dsh-sidekick-(" + VERSION + r")\.tgz", count=2)
         self.fields(doc, r"dsh-sidekick@(" + VERSION + r")")
         self.fields(doc, r"OCU Windows (" + VERSION + r")")
+        self.fields(doc, r"未公开 (" + VERSION + r")")
         self.fields("dsh_host/README.md", r"pinned v(" + VERSION + r")")
         self.fields("dsh_host/README.md", r"releases/tag/v(" + VERSION + r")")
         self.fields("dsh_host/README.md", r"dsh-sidekick@(" + VERSION + r")", count=2)

@@ -50,7 +50,7 @@ def test_parse_target_route_fixture():
     harness = r'''
 using System;
 using OpenComputerUseDesktop;
-namespace OpenComputerUseDesktop { internal static class DesktopView { internal static bool TryReadHubEndpoint(out int port, out string bearer) { port=0; bearer=""; return false; } } }
+namespace OpenComputerUseDesktop { internal static class I18n { internal static string T(string key) { return key; } internal static string F(string key, params object[] args) { return key; } } internal static class DesktopView { internal static bool TryReadHubEndpoint(out int port, out string bearer) { port=0; bearer=""; return false; } } }
 
 class Fixture
 {
@@ -129,7 +129,7 @@ using OpenComputerUseDesktop;
 
 namespace OpenComputerUseDesktop
 {
-    internal static class I18n { internal static string T(string key) { return key; } }
+    internal static class I18n { internal static string T(string key) { return key; } internal static string F(string key, params object[] args) { return key; } }
     internal static class CapsuleText
     {
         internal static string Safe(string value, int max = 2000, bool trustedApproval = false)

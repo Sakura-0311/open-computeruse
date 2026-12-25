@@ -38,36 +38,15 @@ namespace OpenComputerUseDesktop
 
             try
             {
-                var request = (HttpWebRequest)WebRequest.Create(endpoint);
-                request.Method = "GET";
-                request.Timeout = 3000;
-                request.ReadWriteTimeout = 3000;
-                request.KeepAlive = false;
-                request.AllowAutoRedirect = false;
-                request.Proxy = null;
-                request.UserAgent = "Gemini-MCP-Shared-Entry-Check";
-
-                HttpWebResponse response = null;
-                try
+                var direct = ProbeOnce(endpoint, null);
+                if (direct.State == FullAccessTunnelState.Connected)
+                    return direct;
+                var proxy = UpdateManager.ResolveWebProxy(endpoint);
+                if (proxy != null)
                 {
-                    response = (HttpWebResponse)request.GetResponse();
-                }
-                catch (WebException error)
-                {
-                    response = error.Response as HttpWebResponse;
-                }
-
-                if (response == null)
-                    return new FullAccessTunnelProbeResult(FullAccessTunnelState.Disconnected, null);
-
-                using (response)
-                {
-                    var challenge = response.Headers["WWW-Authenticate"];
-                    if (response.StatusCode == HttpStatusCode.Unauthorized &&
-                        !String.IsNullOrEmpty(challenge) &&
-                        challenge.IndexOf("Bearer", StringComparison.OrdinalIgnoreCase) >= 0)
-                        return new FullAccessTunnelProbeResult(FullAccessTunnelState.Connected,
-                            endpoint.AbsoluteUri);
+                    var viaProxy = ProbeOnce(endpoint, proxy);
+                    if (viaProxy.State == FullAccessTunnelState.Connected)
+                        return viaProxy;
                 }
             }
             catch (Exception)
@@ -75,6 +54,42 @@ namespace OpenComputerUseDesktop
                 // Network/configuration failures are represented as a disconnected entry.
             }
 
+            return new FullAccessTunnelProbeResult(FullAccessTunnelState.Disconnected, null);
+        }
+
+        private static FullAccessTunnelProbeResult ProbeOnce(Uri endpoint, IWebProxy proxy)
+        {
+            var request = (HttpWebRequest)WebRequest.Create(endpoint);
+            request.Method = "GET";
+            request.Timeout = 3000;
+            request.ReadWriteTimeout = 3000;
+            request.KeepAlive = false;
+            request.AllowAutoRedirect = false;
+            request.Proxy = proxy;
+            request.UserAgent = "OpenComputerUse-Shared-Entry-Check";
+
+            HttpWebResponse response = null;
+            try
+            {
+                response = (HttpWebResponse)request.GetResponse();
+            }
+            catch (WebException error)
+            {
+                response = error.Response as HttpWebResponse;
+            }
+
+            if (response == null)
+                return new FullAccessTunnelProbeResult(FullAccessTunnelState.Disconnected, null);
+
+            using (response)
+            {
+                var challenge = response.Headers["WWW-Authenticate"];
+                if (response.StatusCode == HttpStatusCode.Unauthorized &&
+                    !String.IsNullOrEmpty(challenge) &&
+                    challenge.IndexOf("Bearer", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return new FullAccessTunnelProbeResult(FullAccessTunnelState.Connected,
+                        endpoint.AbsoluteUri);
+            }
             return new FullAccessTunnelProbeResult(FullAccessTunnelState.Disconnected, null);
         }
 

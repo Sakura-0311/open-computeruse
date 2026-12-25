@@ -608,11 +608,21 @@ def main() -> int:
     bind_port = ENDPOINT.bind_port if requested_port is None else int(requested_port)
     try:
         listener = listen((ENDPOINT.bind_host, bind_port))
-    except OSError:
+    except OSError as exc:
         if args.hub_daemon and requested_port is None:
             listener = listen((ENDPOINT.bind_host, 0))
         else:
-            raise
+            diag = {
+                "ok": False,
+                "error_code": "PORT_IN_USE",
+                "host": ENDPOINT.bind_host,
+                "port": bind_port,
+                "errno": exc.errno,
+                "detail": str(exc),
+                "hint": f"Stop the existing listener on {ENDPOINT.bind_host}:{bind_port} or choose a different --hub-port.",
+            }
+            print(json.dumps(diag, ensure_ascii=False), file=sys.stderr)
+            return 24
 
     hub_local_token = secrets.token_urlsafe(32)
     runtime_path = default_hub_runtime_path()

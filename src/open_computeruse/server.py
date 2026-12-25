@@ -3833,6 +3833,9 @@ def _build_mcp_server(
                                 need_vision=True,
                                 max_steps=1,
                                 record_trace=False,
+                                mode=record.get("mode", "isolated"),
+                                cdp_url=record.get("cdp_url", "http://127.0.0.1:9222"),
+                                tab_hint=record.get("tab_hint"),
                             ),
                             browser_res.get("desktop_session"), [{"action": "extract"}],
                         )

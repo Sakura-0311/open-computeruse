@@ -276,6 +276,16 @@ class ScopeStore:
         # this record is only an attempted decision, not a successful commit.
         if grant["duration"] in DAYS:
             record["persistence"] = "attempted"
+        try:
+            if hasattr(self.audit, "exists") and hasattr(self.audit, "stat") and self.audit.exists() and self.audit.stat().st_size > 1024 * 1024:
+                raw = self.audit.read_bytes()
+                tail = raw[-(512 * 1024):]
+                nl = tail.find(b"\n")
+                if nl >= 0:
+                    tail = tail[nl + 1:]
+                self.audit.write_bytes(tail)
+        except OSError:
+            pass
         with self.audit.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(record, ensure_ascii=False) + "\n")
             if grant["duration"] in DAYS:

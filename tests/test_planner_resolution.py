@@ -19,7 +19,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using OpenComputerUseDesktop;
 using Json = System.Collections.Generic.Dictionary<string, object>;
-namespace OpenComputerUseDesktop { internal enum LocalAgentConfigState { NotConfigured, ConfiguredUnverified, Connected, ConfigError } internal enum LocalAgentKind { Codex } internal sealed class LocalAgentDescriptor { internal LocalAgentKind Kind = LocalAgentKind.Codex; internal string DisplayName; internal LocalAgentConfigState State; } internal static class DesktopView { internal static bool TryReadHubEndpoint(out int port, out string bearer) { port=0; bearer=""; return false; } } }
+namespace OpenComputerUseDesktop { internal static class I18n { internal static string T(string k) { return k; } internal static string F(string k, params object[] a) { return k; } } internal enum LocalAgentConfigState { NotConfigured, ConfiguredUnverified, Connected, ConfigError } internal enum LocalAgentKind { Codex } internal sealed class LocalAgentDescriptor { internal LocalAgentKind Kind = LocalAgentKind.Codex; internal string DisplayName; internal LocalAgentConfigState State; } internal static class DesktopView { internal static bool TryReadHubEndpoint(out int port, out string bearer) { port=0; bearer=""; return false; } } }
 class Program
 {
     static void Check(bool value, string where) { if (!value) throw new Exception(where); }

@@ -82,7 +82,15 @@ namespace OpenComputerUseDesktop
 
                 if (http)
                 {
-                    if (!desc.IsToml && !MatchesEntry(desc, content, null, url, localHttpToken))
+                    if (desc.IsToml)
+                    {
+                        string cfgUrl, cfgToken;
+                        if (!TryReadTomlHttpEntry(content, out cfgUrl, out cfgToken) ||
+                            !string.Equals(cfgUrl, url, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(cfgToken, localHttpToken, StringComparison.Ordinal))
+                            return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_config_entry", desc.ConfigPath), outerSw);
+                    }
+                    else if (!MatchesEntry(desc, content, null, url, localHttpToken))
                         return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_config_entry", desc.ConfigPath), outerSw);
                     if (string.IsNullOrEmpty(localHttpToken))
                         return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.T("agent.http_token_missing"), outerSw);
@@ -105,14 +113,10 @@ namespace OpenComputerUseDesktop
                             return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_config_entry", desc.ConfigPath), outerSw);
                     }
 
-                    // A local checkout takes precedence over a packaged uvx launch: probe the bundled
-                    // build directly instead of a possibly stale remote wheel. Fall back to the
-                    // configured command when no local .venv is present (packaged installs).
-                    string localPython = ResolveLocalStdioPython();
-                    bool usingLocalLaunch = !string.IsNullOrEmpty(localPython);
-                    string probeCommand = usingLocalLaunch ? localPython : configuredCommand;
-                    string[] probeArgs = usingLocalLaunch ? LocalStdioArgs
-                        : ((configuredArgs != null && configuredArgs.Length > 0) ? configuredArgs : StdioArgs);
+                    // Strictly read-only probe: always test the actual configured command/args
+                    // from disk and never silently rewrite external IDE configuration files.
+                    string probeCommand = configuredCommand;
+                    string[] probeArgs = (configuredArgs != null && configuredArgs.Length > 0) ? configuredArgs : StdioArgs;
 
                     string exePath = ResolveConfiguredExecutablePath(probeCommand, Path.GetDirectoryName(desc.ConfigPath));
                     if (string.IsNullOrWhiteSpace(probeCommand))
@@ -120,7 +124,7 @@ namespace OpenComputerUseDesktop
                         if (string.IsNullOrEmpty(exePath)) exePath = ResolveUvxAbsolutePath();
                         if (string.IsNullOrEmpty(exePath))
                             return MakeFailure(LocalAgentTestCategory.UvxMissing, I18n.T("agent.fail_uvx_not_found"), outerSw);
-                        if (!usingLocalLaunch) probeArgs = StdioArgs;
+                        probeArgs = StdioArgs;
                     }
                     if (string.IsNullOrEmpty(exePath))
                     {
@@ -131,28 +135,17 @@ namespace OpenComputerUseDesktop
                     LogAgentTest(agentId, "stdio-precheck-ok", "resolved_command=" + exePath);
                     long budget = Math.Max(1500, ProbeBudgetMs - outerSw.ElapsedMilliseconds);
                     result = ProbeStdio(exePath, probeArgs, desc.Id, budget, cancellationToken);
-
-                    // Self-heal existing entries still pointing at uvx: once the local checkout
-                    // answers the handshake, rewrite the on-disk entry to the local module launch.
-                    // Claude Code is managed by its own CLI and is left untouched.
-                    if (result.Ok && usingLocalLaunch && !desc.UsesClaudeCli &&
-                        !SameLaunch(configuredCommand, configuredArgs, probeCommand, probeArgs))
-                    {
-                        var rewrite = EnableAgent(desc, LocalAgentTransport.Stdio, ResolveUvxAbsolutePath(),
-                            null, null, DefaultBackupDir());
-                        if (rewrite.Ok)
-                        {
-                            LogAgentTest(agentId, "stdio-migrated-local", "command=" + probeCommand);
-                            try { content = File.ReadAllText(desc.ConfigPath, Encoding.UTF8); } catch (Exception) { }
-                        }
-                        else
-                        {
-                            LogAgentTest(agentId, "stdio-migrate-failed", SanitizeLogText(rewrite.Message));
-                        }
-                    }
                 }
 
                 result.ElapsedMs = outerSw.ElapsedMilliseconds;
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    result.Ok = false;
+                    result.Category = LocalAgentTestCategory.HandshakeTimeout;
+                    result.Message = I18n.F("agent.fail_tools_timeout", DefaultTestTimeoutSeconds);
+                    LogAgentTest(agentId, "cancelled-before-persist", "discarded result");
+                    return result;
+                }
                 string afterContent = null;
                 try { afterContent = File.ReadAllText(desc.ConfigPath, Encoding.UTF8); } catch (Exception) { }
                 if (!string.Equals(afterContent, content, StringComparison.Ordinal))
@@ -670,7 +663,7 @@ namespace OpenComputerUseDesktop
 
         // ---------------- Config entry command/args readers ----------------
 
-        private static bool TryReadConfiguredStdio(LocalAgentDescriptor desc, string content, out string command, out string[] args)
+        internal static bool TryReadConfiguredStdio(LocalAgentDescriptor desc, string content, out string command, out string[] args)
         {
             command = null;
             args = null;
@@ -945,12 +938,95 @@ namespace OpenComputerUseDesktop
             return Path.Combine(AppPaths.GetUserDataDir(), VerificationStoreFileName);
         }
 
+        private static bool TryReadTomlHttpEntry(string toml, out string url, out string token)
+        {
+            url = null;
+            token = null;
+            string section;
+            if (!TryExtractTomlSection(toml, ServerKey, out section)) return false;
+            string rawUrl;
+            if (TryGetTomlValue(section, "url", out rawUrl))
+                url = ParseTomlScalarString(rawUrl);
+            string rawHeaders;
+            if (TryGetTomlValue(section, "http_headers", out rawHeaders) && !string.IsNullOrEmpty(rawHeaders))
+            {
+                var m = Regex.Match(rawHeaders, "(?i)[\"']?Authorization[\"']?\\s*=\\s*[\"']Bearer\\s+([^\"']+)[\"']");
+                if (m.Success) token = m.Groups[1].Value;
+            }
+            if (string.IsNullOrEmpty(token))
+            {
+                string rawAuth;
+                if (TryGetTomlValue(section, "bearer_token", out rawAuth))
+                    token = ParseTomlScalarString(rawAuth);
+            }
+            return !string.IsNullOrEmpty(url);
+        }
+
+        private static string Sha256Hex(string input)
+        {
+            using (var sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(input ?? ""));
+                var sb = new StringBuilder(hash.Length * 2);
+                for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        private static bool TryReadConfiguredHttpEntry(LocalAgentDescriptor desc, string content, out string actualUrl, out string actualToken)
+        {
+            actualUrl = null;
+            actualToken = null;
+            if (desc != null && desc.IsToml)
+                return TryReadTomlHttpEntry(content, out actualUrl, out actualToken);
+            try
+            {
+                var entry = ReadServer(desc, content);
+                if (entry == null) return false;
+                foreach (string k in new[] { "url", "serverUrl", "httpUrl" })
+                {
+                    object v;
+                    if (entry.TryGetValue(k, out v) && v is string && !string.IsNullOrWhiteSpace((string)v))
+                    {
+                        actualUrl = ((string)v).Trim();
+                        break;
+                    }
+                }
+                object headersObj;
+                if (entry.TryGetValue("headers", out headersObj))
+                {
+                    var headers = headersObj as Dictionary<string, object>;
+                    if (headers != null)
+                    {
+                        foreach (var kv in headers)
+                        {
+                            if (string.Equals(kv.Key, "Authorization", StringComparison.OrdinalIgnoreCase) && kv.Value is string)
+                            {
+                                string auth = ((string)kv.Value).Trim();
+                                if (auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                                    actualToken = auth.Substring(7).Trim();
+                                else
+                                    actualToken = auth;
+                                break;
+                            }
+                        }
+                    }
+                }
+                return !string.IsNullOrEmpty(actualUrl);
+            }
+            catch (Exception) { return false; }
+        }
+
         private static string ComputeConfigFingerprintForTransport(LocalAgentDescriptor desc, string content, LocalAgentTransport transport, string url)
         {
             string raw;
             if (transport == LocalAgentTransport.LocalHttp)
             {
-                raw = "http\n" + (url ?? "");
+                string actualUrl, actualToken;
+                if (TryReadConfiguredHttpEntry(desc, content, out actualUrl, out actualToken))
+                    raw = "http\n" + (actualUrl ?? "") + "\n" + Sha256Hex(actualToken ?? "");
+                else
+                    raw = "http\n" + (url ?? "") + "\n" + Sha256Hex(content ?? "");
             }
             else
             {
@@ -961,13 +1037,7 @@ namespace OpenComputerUseDesktop
                 else
                     raw = "stdio\n" + content;
             }
-            using (var sha = SHA256.Create())
-            {
-                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(raw));
-                var sb = new StringBuilder(hash.Length * 2);
-                for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
-                return sb.ToString();
-            }
+            return Sha256Hex(raw);
         }
 
         private static Dictionary<string, Dictionary<string, object>> LoadVerificationRecords()

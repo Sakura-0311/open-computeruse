@@ -549,7 +549,7 @@ namespace OpenComputerUseDesktop
             if (settings == null || !settings.Valid())
             {
                 result.MessageKey = "model_connection.invalid";
-                result.Message = "请先填写有效的服务地址、模型名称和 API Key（或配对码）。";
+                result.Message = I18n.T("model_connection.err_invalid_fields");
                 return result;
             }
             if (settings.IsAcp)
@@ -581,7 +581,7 @@ namespace OpenComputerUseDesktop
                 string bearer;
                 if (!DesktopView.TryReadHubEndpoint(out port, out bearer))
                 {
-                    result.Message = "本地服务未运行，请先启动安全日常模式。";
+                    result.Message = I18n.T("model_connection.err_service_not_running");
                     return result;
                 }
                 var swAgent = System.Diagnostics.Stopwatch.StartNew();
@@ -595,15 +595,15 @@ namespace OpenComputerUseDesktop
                     result.StatusCode = result.Ok ? 200 : 400;
                     result.MessageKey = result.Ok ? "model_connection.pair_test_ok" : "model_connection.pair_required";
                     result.Message = result.Ok
-                        ? ("本地 Agent 已配对（" + result.LatencyMs + " ms）")
-                        : "配对码未生效，请让本地 Agent 调用 connect_bar。";
+                        ? I18n.F("model_connection.err_agent_paired_ms", result.LatencyMs)
+                        : I18n.T("model_connection.err_agent_pair_required");
                     return result;
                 }
                 catch (Exception ex)
                 {
                     swAgent.Stop();
                     result.LatencyMs = swAgent.ElapsedMilliseconds;
-                    result.Message = "本地 Agent 检查失败：" + ex.GetType().Name;
+                    result.Message = I18n.F("model_connection.err_agent_check_failed", ex.GetType().Name);
                     return result;
                 }
             }
@@ -643,14 +643,14 @@ namespace OpenComputerUseDesktop
                                 result.Ok = hasChoices;
                                 result.MessageKey = hasChoices ? "model_connection.test_ok" : "model_connection.invalid_response";
                                 result.Message = hasChoices
-                                    ? ("连接成功（HTTP " + result.StatusCode + "，" + result.LatencyMs + " ms）")
-                                    : ("响应格式异常（HTTP " + result.StatusCode + "）");
+                                    ? I18n.F("model_connection.err_http_ok_ms", result.StatusCode, result.LatencyMs)
+                                    : I18n.F("model_connection.err_http_bad_response", result.StatusCode);
                             }
                             else
                             {
                                 result.Ok = false;
                                 result.MessageKey = HttpFailureKey(result.StatusCode);
-                                result.Message = "连接失败（HTTP " + result.StatusCode + "，" + result.LatencyMs + " ms）";
+                                result.Message = I18n.F("model_connection.err_http_failed_ms", result.StatusCode, result.LatencyMs);
                             }
                             return result;
                         }
@@ -662,14 +662,14 @@ namespace OpenComputerUseDesktop
                 result.MessageKey = "model_connection.timeout";
                 sw.Stop();
                 result.LatencyMs = sw.ElapsedMilliseconds;
-                result.Message = "连接超时（15 秒）。";
+                result.Message = I18n.T("model_connection.err_timeout_15s");
                 return result;
             }
             catch (Exception ex)
             {
                 sw.Stop();
                 result.LatencyMs = sw.ElapsedMilliseconds;
-                result.Message = "请求失败：" + ex.GetType().Name;
+                result.Message = I18n.F("model_connection.err_request_failed", ex.GetType().Name);
                 return result;
             }
         }
@@ -1155,7 +1155,8 @@ namespace OpenComputerUseDesktop
             object windowData = view == null ? (object)new { available = false } : new
             {
                 title = view.ContainsKey("title") ? view["title"] : "",
-                controls = view.ContainsKey("controls") ? view["controls"] : new object[0]
+                controls = view.ContainsKey("controls") ? view["controls"] : new object[0],
+                visible_text = view.ContainsKey("visible_text") ? view["visible_text"] : ""
             };
             string prompt = serializer.Serialize(new
             {
@@ -1922,7 +1923,7 @@ namespace OpenComputerUseDesktop
                     {
                         Action guard = () => Check(settings,life.Token,probe);
                         var rpc = new Rpc(child, guard);
-                        await rpc.Call("initialize", new { clientInfo = new { name = "open-computeruse", title = "OCU experimental planner", version = "4.1.0" }, capabilities = new { experimentalApi = true } }).ConfigureAwait(false);
+                        await rpc.Call("initialize", new { clientInfo = new { name = "open-computeruse", title = "OCU experimental planner", version = "4.1.1" }, capabilities = new { experimentalApi = true } }).ConfigureAwait(false);
                         await rpc.Send(new Json { {"jsonrpc","2.0"},{"method","initialized"} }).ConfigureAwait(false);
                         // Issue account/read and thread/start concurrently: Codex handles them independently,
                         // so a slow first-time backend account query never delays thread/start. Probe never

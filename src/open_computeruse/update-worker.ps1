@@ -163,7 +163,7 @@ function Resolve-DesktopEntry([string]$Path) {
     if (!$desktop -or !$Path -or ![IO.Path]::IsPathRooted($Path)) { throw 'Invalid desktop update entry' }
     $full=[IO.Path]::GetFullPath($Path)
     $leaf=[IO.Path]::GetFileName($full)
-    if ($leaf -notin @('opencomputeruse.exe','Open Computer Use.exe','Gemini MCP.exe') -or
+    if ($leaf -notin @('opencomputeruse.exe','open-computer-use.exe','Open Computer Use.exe','Gemini MCP.exe') -or
         ![string]::Equals([IO.Path]::GetDirectoryName($full),[IO.Path]::GetFullPath($desktop).TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)) {
         throw 'Refusing unsupported desktop update entry'
     }
@@ -185,9 +185,9 @@ function Row-Backup($Row) {
     return Safe-Child $RecoveryDir ('files\'+[string]$Row.rel)
 }
 function Get-InstallExeProcs() {
-    $targetExes = @((Join-Path $InstallDir 'opencomputeruse.exe'),(Join-Path $InstallDir 'Open Computer Use.exe'),(Join-Path $InstallDir 'Gemini MCP.exe'))
+    $targetExes = @((Join-Path $InstallDir 'opencomputeruse.exe'),(Join-Path $InstallDir 'open-computer-use.exe'),(Join-Path $InstallDir 'Open Computer Use.exe'),(Join-Path $InstallDir 'Gemini MCP.exe'))
     if ($DesktopEntry) { $targetExes += $DesktopEntry }
-    try { return @(Get-CimInstance Win32_Process -Filter "Name = 'opencomputeruse.exe' OR Name = 'Open Computer Use.exe' OR Name = 'Gemini MCP.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and ($targetExes -contains [IO.Path]::GetFullPath($_.ExecutablePath)) }) } catch { return @() }
+    try { return @(Get-CimInstance Win32_Process -Filter "Name = 'opencomputeruse.exe' OR Name = 'open-computer-use.exe' OR Name = 'Open Computer Use.exe' OR Name = 'Gemini MCP.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and ($targetExes -contains [IO.Path]::GetFullPath($_.ExecutablePath)) }) } catch { return @() }
 }
 # BEGIN UPDATE RUNTIME PROBE
 function Get-UpdateTcpListeners() {
@@ -234,7 +234,7 @@ function Get-UpdateRuntimeStatus([string]$Root, [int]$CallerPid = 0) {
         foreach ($listener in @(Get-UpdateTcpListeners)) {
             if ($port -eq $listener.Port) { return 'running' }
         }
-        $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'python.exe' OR Name = 'pythonw.exe' OR Name = 'opencomputeruse.exe' OR Name = 'Open Computer Use.exe' OR Name = 'Gemini MCP.exe'" -Property ProcessId,ParentProcessId,ExecutablePath -ErrorAction Stop)
+        $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'python.exe' OR Name = 'pythonw.exe' OR Name = 'opencomputeruse.exe' OR Name = 'open-computer-use.exe' OR Name = 'Open Computer Use.exe' OR Name = 'Gemini MCP.exe'" -Property ProcessId,ParentProcessId,ExecutablePath -ErrorAction Stop)
         # The CLI's Windows venv redirector can be its Python parent. Ignore
         # only the calling process and its Python ancestry, not other Python
         # processes from this install. The detached worker exempts nobody.

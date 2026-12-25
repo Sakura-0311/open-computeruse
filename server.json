@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Sakura-0311/open-computeruse",
   "title": "Open Computer Use MCP",
-  "description": "Windows Computer Use MCP (macOS Beta): lean UIA DSL, local OCR, Playbooks, OAuth 2.1.",
-  "version": "4.1.0",
+  "description": "Windows Computer Use MCP (macOS Beta): Sidekick companion, lean UIA DSL, OCR, Playbooks, OAuth 2.1.",
+  "version": "4.1.1",
   "repository": {
     "url": "https://github.com/Sakura-0311/open-computeruse",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "pypi",
       "identifier": "open-computeruse",
-      "version": "4.1.0",
+      "version": "4.1.1",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

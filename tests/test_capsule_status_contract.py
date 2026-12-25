@@ -59,15 +59,15 @@ def test_stop_control_uses_live_state_and_pinned_session_only():
 def test_dsh_exact_version_scope_is_consistent():
     manifest = json.loads((ROOT / "dsh_host/package.json").read_bytes())
     versions = manifest["engines"]["dsh"].split(" || ")
-    assert versions == ["0.1.7-alpha.1", "0.3.0-rc.3"]
+    assert versions == ["0.1.7-alpha.1", "0.3.0-rc.3", "0.3.1", "0.3.2"]
     docs = (ROOT / "docs/dsh-host-companion.md").read_text(encoding="utf-8")
     release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
     for version in versions:
         assert f"`{version}`" in docs
         assert version in release
-    assert "actual alpha.1 Host loading and full Sidekick task integration and voice on either version remain unverified" in docs
+    assert "actual alpha.1 Host loading and full Sidekick task integration and voice on any version remain unverified" in docs
     assert "a real authenticated arithmetic reply (42) was verified on 0.3.0-rc.3 only" in docs
-    assert "one live authenticated arithmetic reply (42); full task integration and voice remain unverified for both" in release
+    assert "one live authenticated arithmetic reply (42)" in release
     assert "full Sidekick task integration, voice, and actual alpha.1 Host loading remain unverified" in release
 
 

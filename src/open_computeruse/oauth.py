@@ -1132,7 +1132,10 @@ class OAuthServer:
             if (self._is_stopped() or pending.resource != self.endpoints.resource or pending.issuer != self.endpoints.issuer
                     or not self._guard_allowed(pending.remote_guard)):
                 return self._consent_error(scope, "request_changed", 403)
-            if (len(self._pending) >= MAX_PENDING_AUTHORIZATIONS or not self._guess_allowed_locked()
+            if len(self._pending) >= MAX_PENDING_AUTHORIZATIONS:
+                self._record_auth_progress("authorize_rejected", client_name=client.client_name, detail="pending_authorization_exists")
+                return self._consent_error(scope, "pending_authorization_exists", 429)
+            if (not self._guess_allowed_locked()
                     or not self._rate_allowed_locked("authorize_client", client.client_id)):
                 return self._consent_error(scope, "rate_limited", 429)
             self._pending[pending.req_id] = pending

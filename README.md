@@ -30,9 +30,9 @@ Browser input is origin-bound: fixed node clicks and supported text fields, and 
 
 Windows v3.4.0 adds [local agent connections](docs/local-agents-v3.4.0.md) for 15 more clients and editions. Qoder CN now uses `~/.qoder-cn/settings.json` directly.
 
-Windows v4.1.0 brings a full dark UI redesign across the console, dialogs, and tray, moves the 6-digit OAuth code exclusively into the capture-protected consent popup (the Home screen only prompts and opens the popup), fixes update checks when GitHub API rate-limits requests (automatic web fallback, proxy env support, clearer error types and release link), unblocks close/restart, hardens the Esc emergency stop so it refuses silent fallback when occupied by another app, fixes fresh-machine `install.ps1` preheat and failure cleanup, and tightens CDP/plugin/token security boundaries.
+Windows v4.1.1 polishes everyday stability, UI details, and multi-language completeness: neutral "Setup needed" onboarding with a direct Remote Access button, cleaner Advanced/About dark styling, unified custom-domain status probes and OAuth pending-request guidance, strictly read-only local Agent probes with real cancellation, safer Gemini subagent lock renewal and child cleanup, Sidekick voice silence gating and live language refresh, automatic browser-extension reconnect status, widened `dsh-Sidekick` LLM contract compatibility for DSH `0.3.1`/`0.3.2`, legacy `open-computer-use.exe` compatibility, expanded uninstall options, wake-from-sleep probing, log rotation, and structured port-conflict diagnostics.
 
-**v4.1.0 is released.** Windows is the primary platform; macOS remains Beta. Physical desktop, mixed-DPI, human takeover, and real provider integration still have unverified scenarios; see the release notes for the exact acceptance scope.
+**v4.1.1 is released.** Windows is the primary platform; macOS remains Beta. Physical desktop, mixed-DPI, human takeover, and real provider integration still have unverified scenarios; see the release notes for the exact acceptance scope.
 
 Windows v4.0.0 improved background console responsiveness, remote generation and emergency-stop safeguards, and bounded image processing. Pillow remains the default; the native PNG and large-frame experiments are default off. macOS remains Beta; synthetic tests are not real desktop or provider acceptance.
 
@@ -49,17 +49,17 @@ Each release ships 9 separate Windows x64 language packages, each containing a l
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| English | `en-US` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.0/Open-Computer-Use-v4.1.0-win64-en-US.zip) | [Guide](docs/locales/README.en-US.md) |
-| 简体中文 | `zh-CN` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.0/Open-Computer-Use-v4.1.0-win64-zh-CN.zip) | [Guide](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.0/Open-Computer-Use-v4.1.0-win64-zh-TW.zip) | [Guide](docs/locales/README.zh-TW.md) |
-| 日本語 | `ja-JP` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.0/Open-Computer-Use-v4.1.0-win64-ja-JP.zip) | [Guide](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.0/Open-Computer-Use-v4.1.0-win64-ko-KR.zip) | [Guide](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.0/Open-Computer-Use-v4.1.0-win64-fr-FR.zip) | [Guide](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.0/Open-Computer-Use-v4.1.0-win64-de-DE.zip) | [Guide](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.0/Open-Computer-Use-v4.1.0-win64-it-IT.zip) | [Guide](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.0/Open-Computer-Use-v4.1.0-win64-ru-RU.zip) | [Guide](docs/locales/README.ru-RU.md) |
-| Default (Simplified Chinese content, no locale suffix; for older updaters) | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.0/Open-Computer-Use-v4.1.0-win64.zip) | — |
-| macOS Beta | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.0/Open-Computer-Use-v4.1.0-macOS-Beta.zip) | — |
+| English | `en-US` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.1/Open-Computer-Use-v4.1.1-win64-en-US.zip) | [Guide](docs/locales/README.en-US.md) |
+| 简体中文 | `zh-CN` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.1/Open-Computer-Use-v4.1.1-win64-zh-CN.zip) | [Guide](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.1/Open-Computer-Use-v4.1.1-win64-zh-TW.zip) | [Guide](docs/locales/README.zh-TW.md) |
+| 日本語 | `ja-JP` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.1/Open-Computer-Use-v4.1.1-win64-ja-JP.zip) | [Guide](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.1/Open-Computer-Use-v4.1.1-win64-ko-KR.zip) | [Guide](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.1/Open-Computer-Use-v4.1.1-win64-fr-FR.zip) | [Guide](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.1/Open-Computer-Use-v4.1.1-win64-de-DE.zip) | [Guide](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.1/Open-Computer-Use-v4.1.1-win64-it-IT.zip) | [Guide](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.1/Open-Computer-Use-v4.1.1-win64-ru-RU.zip) | [Guide](docs/locales/README.ru-RU.md) |
+| Default (Simplified Chinese content, no locale suffix; for older updaters) | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.1/Open-Computer-Use-v4.1.1-win64.zip) | — |
+| macOS Beta | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.1.1/Open-Computer-Use-v4.1.1-macOS-Beta.zip) | — |
 
 **macOS Beta architecture:** the macOS ZIP is gated on a universal Swift launcher containing both Apple Silicon (arm64) and Intel (x86_64) Mach-O slices. It targets macOS 13.0+; if either SDK cross-build fails, release packaging stops rather than publishing a thin binary under the generic name. The Python backend is installed for the local architecture via uv. Architecture/build verification is not physical-Mac testing or a guarantee of feature parity on both architectures.
 

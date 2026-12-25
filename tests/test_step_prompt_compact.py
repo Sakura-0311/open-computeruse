@@ -14,7 +14,7 @@ CSC = Path(os.environ.get("SystemRoot", "C:/Windows")) / "Microsoft.NET/Framewor
 HARNESS = r'''
 using System;
 using OpenComputerUseDesktop;
-namespace OpenComputerUseDesktop { internal static class DesktopView { internal static bool TryReadHubEndpoint(out int port, out string bearer) { port=0; bearer=""; return false; } } }
+namespace OpenComputerUseDesktop { internal static class I18n { internal static string T(string k) { return k; } internal static string F(string k, params object[] a) { return k; } } internal static class DesktopView { internal static bool TryReadHubEndpoint(out int port, out string bearer) { port=0; bearer=""; return false; } } }
 class Fixture {
     static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
     static int Main() {

@@ -35,6 +35,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import shutil
 import stat
 import secrets
 import subprocess
@@ -57,6 +58,7 @@ DEFAULT_MIN_INTERVAL_S = 5.0
 MIN_PROD_INTERVAL_S = 1.0
 DEFAULT_API_MODEL = "gemini-2.5-flash"
 LOCK_TTL_SECONDS = 120
+LOCK_RENEW_INTERVAL_SECONDS = 40.0
 
 _RATE_LIMIT_OR_CHALLENGE_MARKERS = (
     "resource_exhausted",
@@ -192,6 +194,8 @@ class GeminiSubagentManager:
         self._global_serial_lock = threading.Lock()
         self._global_last_finished_at: float = 0.0
         self._active_run: _SubagentRun | None = None
+        self._active_child_lock = threading.Lock()
+        self._active_child: subprocess.Popen | None = None
         self._stopping = False
         self._global_worker: threading.Thread | None = None
         self._emergency_stopped = False
@@ -472,6 +476,32 @@ class GeminiSubagentManager:
             if rem > 0.0:
                 time.sleep(rem)
 
+        renew_stop = threading.Event()
+
+        def _renew_loop() -> None:
+            while not renew_stop.wait(LOCK_RENEW_INTERVAL_SECONDS):
+                if self._stopping or self._emergency_stopped or aq.halted:
+                    return
+                try:
+                    res = self._hub.renew_lock(
+                        resource=GLOBAL_LOCK_RESOURCE,
+                        agent_id=aq.agent_id,
+                        ttl_s=LOCK_TTL_SECONDS,
+                    )
+                    if not res.get("ok"):
+                        logger.warning("Gemini subagent lock renew failed: %s", res.get("error_code"))
+                        return
+                except Exception:
+                    logger.debug("Gemini subagent lock renew exception", exc_info=True)
+                    return
+
+        renew_thread = threading.Thread(
+            target=_renew_loop,
+            name=f"gemini-lock-renew-{run.run_id}",
+            daemon=True,
+        )
+        renew_thread.start()
+
         try:
             with self._global_cond:
                 if aq.halted or self._emergency_stopped:
@@ -540,6 +570,8 @@ class GeminiSubagentManager:
                 if marker:
                     self._halt_account_locked(aq, f"{marker} | {msg[:240]}")
         finally:
+            renew_stop.set()
+            renew_thread.join(timeout=1.0)
             run.finished_at = time.time()
             self._global_last_finished_at = run.finished_at
             aq.last_finished_at = run.finished_at
@@ -610,31 +642,105 @@ class GeminiSubagentManager:
                     parts.append(str(p["text"]))
         return {"output": "\n".join(parts)}
 
+    @staticmethod
+    def _resolve_gemini_cli_argv(model: str, prompt: str) -> list[str]:
+        exe = shutil.which("gemini")
+        if not exe:
+            raise FileNotFoundError("gemini")
+        exe_path = Path(exe)
+        if os.name == "nt" and exe_path.suffix.lower() in {".cmd", ".bat"}:
+            # Resolve npm global wrapper to [node.exe, entrypoint.js] without shell=True.
+            node_exe = shutil.which("node")
+            if not node_exe:
+                sibling_node = exe_path.parent / "node.exe"
+                if sibling_node.is_file():
+                    node_exe = str(sibling_node)
+            if not node_exe:
+                raise RuntimeError("Found gemini.cmd but node.exe is unavailable on PATH.")
+            try:
+                shim = exe_path.read_text(encoding="utf-8", errors="replace")
+            except OSError as exc:
+                raise RuntimeError(f"Unable to inspect gemini CLI wrapper: {exc}") from exc
+            # Standard npm .cmd shim references "%dp0%\node_modules\...\gemini.js" or "%_prog%" "%dp0%\..."
+            match = re.search(r'"%(?:dp0|~dp0)%\\([^"]+\.(?:c?m?js))"', shim, re.IGNORECASE)
+            if not match:
+                raise RuntimeError("Unsupported gemini.cmd wrapper format; install official gemini CLI or use backend='api'.")
+            rel_entry = match.group(1).replace("/", "\\")
+            entry = (exe_path.parent / rel_entry).resolve()
+            try:
+                entry.relative_to(exe_path.parent.resolve())
+            except ValueError as exc:
+                raise RuntimeError("Refused gemini CLI wrapper pointing outside its install directory.") from exc
+            if not entry.is_file():
+                raise RuntimeError(f"Resolved gemini CLI entrypoint does not exist: {entry}")
+            return [node_exe, str(entry), "--model", model, "-p", prompt]
+        return [str(exe_path), "--model", model, "-p", prompt]
+
+    @staticmethod
+    def _terminate_child_tree(child: subprocess.Popen | None) -> None:
+        if child is None or child.poll() is not None:
+            return
+        try:
+            if os.name == "nt":
+                taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
+                if taskkill.is_file():
+                    subprocess.run(
+                        [str(taskkill), "/PID", str(child.pid), "/T", "/F"],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=5,
+                        check=False,
+                    )
+        except Exception:
+            logger.debug("taskkill failed for gemini child pid=%s", getattr(child, "pid", "?"), exc_info=True)
+        try:
+            if child.poll() is None:
+                child.kill()
+        except Exception:
+            pass
+        try:
+            child.wait(timeout=3.0)
+        except Exception:
+            pass
+
     def _call_gemini_cli(self, run: _SubagentRun) -> dict[str, Any]:
         from .private_files import filtered_child_env
         from .subtitle_filter import sanitize_subtitle
         try:
-            argv = ["gemini", "--model", run.model, "-p", run.prompt]
-            if commit_capability.get() is None:
-                proc = subprocess.run(
-                    argv, env=filtered_child_env(), capture_output=True,
-                    text=True, encoding="utf-8", errors="replace", timeout=120,
-                )
-            else:
+            argv = GeminiSubagentManager._resolve_gemini_cli_argv(run.model, run.prompt)
+            if commit_capability.get() is not None:
                 verify_remote_mutation()
                 with remote_commit_guard():
                     child = subprocess.Popen(
                         argv, env=filtered_child_env(), stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                     )
+            else:
+                child = subprocess.Popen(
+                    argv, env=filtered_child_env(), stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                )
+            if self is not None:
+                with self._active_child_lock:
+                    self._active_child = child
+            try:
+                if self is not None and (self._emergency_stopped or self._stopping):
+                    GeminiSubagentManager._terminate_child_tree(child)
+                    raise ActionRejected("Gemini CLI interrupted by emergency stop or shutdown.", code="EMERGENCY_STOP")
                 with child:
                     try:
                         stdout, stderr = child.communicate(timeout=120)
                     except BaseException:
-                        child.kill()
+                        GeminiSubagentManager._terminate_child_tree(child)
                         child.communicate()
                         raise
                     proc = subprocess.CompletedProcess(child.args, child.returncode, stdout, stderr)
+            finally:
+                if self is not None:
+                    with self._active_child_lock:
+                        if self._active_child is child:
+                            self._active_child = None
         except FileNotFoundError as exc:
             raise RuntimeError("Official 'gemini' CLI not found on PATH. Install it or set GEMINI_API_KEY and use backend='api'.") from exc
         combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
@@ -912,6 +1018,14 @@ class GeminiSubagentManager:
                 run.done_event.set()
                 cancelled_total += 1
             self._global_cond.notify_all()
+        with self._active_child_lock:
+            active_child = self._active_child
+        if active_child is not None:
+            self._terminate_child_tree(active_child)
+        with self._lock:
+            worker = self._global_worker
+        if worker is not None and worker.is_alive() and worker is not threading.current_thread():
+            worker.join(timeout=3.0)
         for aq in accounts:
             try:
                 self._hub.release_lock(resource=GLOBAL_LOCK_RESOURCE, agent_id=aq.agent_id)
@@ -924,10 +1038,14 @@ class GeminiSubagentManager:
         with self._global_cond:
             self._stopping = True
             self._global_cond.notify_all()
+        with self._active_child_lock:
+            active_child = self._active_child
+        if active_child is not None:
+            self._terminate_child_tree(active_child)
         with self._lock:
             worker = self._global_worker
-        if worker is not None and worker.is_alive():
-            worker.join(timeout=2.0)
+        if worker is not None and worker.is_alive() and worker is not threading.current_thread():
+            worker.join(timeout=3.0)
 
     def get_run(self, run_id: str, *, owner=None) -> dict[str, Any]:
         with self._lock:

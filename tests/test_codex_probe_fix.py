@@ -26,7 +26,7 @@ using System.Web.Script.Serialization;
 using OpenComputerUseDesktop;
 using Json = System.Collections.Generic.Dictionary<string, object>;
 
-namespace OpenComputerUseDesktop { internal static class DesktopView { internal static bool TryReadHubEndpoint(out int port, out string token) { port = 0; token = ""; return false; } } }
+namespace OpenComputerUseDesktop { internal static class I18n { internal static string T(string k) { return k; } internal static string F(string k, params object[] a) { return k; } } internal static class DesktopView { internal static bool TryReadHubEndpoint(out int port, out string token) { port = 0; token = ""; return false; } } }
 
 class ProbeFixture {
     static JavaScriptSerializer js = new JavaScriptSerializer();

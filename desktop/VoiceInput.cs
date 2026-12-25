@@ -717,6 +717,28 @@ namespace OpenComputerUseDesktop
             if(device==IntPtr.Zero&&dataReady!=null){dataReady.Dispose();dataReady=null;}
         }
 
+        internal const int MinAudioDurationMs = 250;
+        internal const double MinAudioRms = 0.008;
+
+        internal static bool HasSufficientSpeech(byte[] wav, out string reason)
+        {
+            reason = "";
+            if (wav == null || wav.Length <= 44) { reason = "too_short"; return false; }
+            int pcmBytes = wav.Length - 44;
+            int minBytes = (SampleRate * Channels * (BitsPerSample / 8) * MinAudioDurationMs) / 1000;
+            if (pcmBytes < minBytes) { reason = "too_short"; return false; }
+            int samples = pcmBytes / 2;
+            double sum = 0.0;
+            for (int i = 44; i + 1 < wav.Length; i += 2)
+            {
+                double sample = BitConverter.ToInt16(wav, i) / 32768.0;
+                sum += sample * sample;
+            }
+            double rms = Math.Sqrt(sum / Math.Max(1, samples));
+            if (rms < MinAudioRms) { reason = "too_quiet"; return false; }
+            return true;
+        }
+
         internal byte[] StopAndBuildWav()
         {
             byte[] payload;

@@ -95,7 +95,8 @@ namespace OpenComputerUseDesktop
 
         internal bool IsCheckDisabled()
         {
-            string envFlag = Environment.GetEnvironmentVariable("GEMINI_MCP_DISABLE_UPDATE_CHECK");
+            string envFlag = Environment.GetEnvironmentVariable("OCU_DISABLE_UPDATE_CHECK")
+                ?? Environment.GetEnvironmentVariable("GEMINI_MCP_DISABLE_UPDATE_CHECK");
             if (!string.IsNullOrEmpty(envFlag))
             {
                 string trimmed = envFlag.Trim().ToLowerInvariant();
@@ -276,16 +277,18 @@ namespace OpenComputerUseDesktop
 
         private static UpdateCheckException ClassifyWebException(WebException ex)
         {
-            var httpResp = ex.Response as HttpWebResponse;
-            if (httpResp != null)
+            using (var httpResp = ex.Response as HttpWebResponse)
             {
-                int status = (int)httpResp.StatusCode;
-                if (status == 407)
-                    return new UpdateCheckException(UpdateCheckErrorKind.ProxyError, "HTTP 407 Proxy Authentication Required", ex);
-                string hint;
-                if (IsRateLimitResponse(httpResp, out hint))
-                    return new UpdateCheckException(UpdateCheckErrorKind.RateLimited, "HTTP " + status + " GitHub API rate limit exceeded", ex);
-                return new UpdateCheckException(UpdateCheckErrorKind.Unknown, "HTTP " + status + " " + httpResp.StatusDescription, ex);
+                if (httpResp != null)
+                {
+                    int status = (int)httpResp.StatusCode;
+                    if (status == 407)
+                        return new UpdateCheckException(UpdateCheckErrorKind.ProxyError, "HTTP 407 Proxy Authentication Required", ex);
+                    string hint;
+                    if (IsRateLimitResponse(httpResp, out hint))
+                        return new UpdateCheckException(UpdateCheckErrorKind.RateLimited, "HTTP " + status + " GitHub API rate limit exceeded", ex);
+                    return new UpdateCheckException(UpdateCheckErrorKind.Unknown, "HTTP " + status + " " + httpResp.StatusDescription, ex);
+                }
             }
             if (ex.Status == WebExceptionStatus.Timeout || ex.Status == WebExceptionStatus.RequestCanceled)
                 return new UpdateCheckException(UpdateCheckErrorKind.Timeout, ex.Message, ex);
@@ -879,7 +882,8 @@ namespace OpenComputerUseDesktop
 
         private static string TrustedRepo()
         {
-            string repo = Environment.GetEnvironmentVariable("GEMINI_MCP_GITHUB_REPO");
+            string repo = Environment.GetEnvironmentVariable("OCU_GITHUB_REPO")
+                ?? Environment.GetEnvironmentVariable("GEMINI_MCP_GITHUB_REPO");
             if (String.IsNullOrWhiteSpace(repo)) return DefaultRepo;
             // A local, explicitly configured GitHub repository is the only alternative trust root.
             repo = repo.Trim();

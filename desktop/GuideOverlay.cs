@@ -169,13 +169,15 @@ namespace OpenComputerUseDesktop
                 string safe = SubtitleSanitizer.Sanitize(labelText, 40);
                 var typeface = new Typeface(new FontFamily("Segoe UI, Microsoft YaHei UI"),
                     FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+                double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
                 var formatted = new FormattedText(
                     safe,
                     System.Globalization.CultureInfo.CurrentUICulture,
                     FlowDirection.LeftToRight,
                     typeface,
                     14.0,
-                    Brushes.White);
+                    Brushes.White,
+                    pixelsPerDip);
                 double padX = 10.0, padY = 5.0;
                 double bw = formatted.Width + padX * 2.0;
                 double bh = formatted.Height + padY * 2.0;

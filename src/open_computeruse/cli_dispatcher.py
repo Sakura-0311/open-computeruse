@@ -149,6 +149,24 @@ class CliDispatcher:
         self._lock = threading.RLock()
         self._active_runs: dict[str, _ActiveRun] = {}
 
+    def _prune_run_logs(self, max_files: int = 100, max_total_bytes: int = 20 * 1024 * 1024) -> None:
+        files = []
+        for entry in self.logs_dir.glob("run-*.log"):
+            try:
+                st = entry.stat()
+                files.append((st.st_mtime, st.st_size, entry))
+            except OSError:
+                continue
+        files.sort(key=lambda item: item[0], reverse=True)
+        total = 0
+        for idx, (_, size, path) in enumerate(files):
+            total += size
+            if idx >= max_files or total > max_total_bytes:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    continue
+
     def set_test_adapter_overrides(self, overrides: dict[str, dict[str, Any]] | None) -> None:
         """Internal test hook for routing whitelisted adapters to local Python test scripts."""
         with self._lock:
@@ -347,6 +365,10 @@ class CliDispatcher:
 
         run_id = f"run-{secrets.token_hex(6)}"
         assigned_worker_id = (worker_agent_id or f"{clean_adapter}-{run_id}").strip()
+        try:
+            self._prune_run_logs()
+        except OSError:
+            pass
         log_path = (self.logs_dir / f"{run_id}.log").resolve()
 
         if approve_request is not None:

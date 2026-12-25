@@ -1,24 +1,136 @@
-param([switch]$RemoveState)
+param(
+    [switch]$RemoveState,
+    [switch]$RemoveUserData,
+    [switch]$RemoveShortcuts,
+    [switch]$RemoveNativeHost,
+    [switch]$RemoveAll,
+    [switch]$Force
+)
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path -LiteralPath $PSScriptRoot).ProviderPath
-if (Get-NetTCPConnection -State Listen -LocalPort 8001 -ErrorAction SilentlyContinue) {
-    throw 'Stop the V2 listener on 8001 before removal.'
+if ($RemoveAll) {
+    $RemoveState = $true
+    $RemoveUserData = $true
+    $RemoveShortcuts = $true
+    $RemoveNativeHost = $true
 }
+
+$localAppData = [Environment]::GetFolderPath('LocalApplicationData')
+$userDataDir = Join-Path $localAppData 'OpenComputerUse'
+$listenPort = 8001
+$endpointFile = Join-Path $userDataDir 'mcp-endpoint.json'
+if (Test-Path -LiteralPath $endpointFile -PathType Leaf) {
+    try {
+        $ep = Get-Content -LiteralPath $endpointFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($ep.port -and ([int]$ep.port -gt 0)) { $listenPort = [int]$ep.port }
+    } catch { }
+}
+if (Get-NetTCPConnection -State Listen -LocalPort $listenPort -ErrorAction SilentlyContinue) {
+    throw "Stop the listener on port $listenPort before removal."
+}
+
 $relativeTargets = @('.venv', '.state/playwright')
 if ($RemoveState) { $relativeTargets = @('.venv', '.state') }
+
 $stateParent = Get-Item -LiteralPath (Join-Path $project '.state') -Force -ErrorAction SilentlyContinue
 if ($stateParent -and $stateParent.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
-    throw 'The V2 state directory is redirected.'
+    throw 'The state directory is redirected.'
 }
+
+$plan = New-Object System.Collections.Generic.List[string]
+$prefix = $project.TrimEnd('\') + '\'
+$safeRelPaths = New-Object System.Collections.Generic.List[string]
 foreach ($relative in $relativeTargets) {
     $expected = [IO.Path]::GetFullPath((Join-Path $project $relative))
     if (-not (Test-Path -LiteralPath $expected)) { continue }
     $item = Get-Item -LiteralPath $expected -Force
-    $prefix = $project.TrimEnd('\') + '\'
     if (-not $item.FullName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
         $item.FullName -ne $expected -or $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
         (Get-ChildItem -LiteralPath $item.FullName -Force -Recurse -Attributes ReparsePoint | Select-Object -First 1)) {
-        throw "Unexpected V2 removal target $relative"
+        throw "Unexpected removal target $relative"
     }
-    Remove-Item -LiteralPath $item.FullName -Recurse -Force
+    $safeRelPaths.Add($item.FullName)
+    $plan.Add("Directory: $($item.FullName)")
 }
+
+$userDataTargets = New-Object System.Collections.Generic.List[string]
+if ($RemoveUserData) {
+    foreach ($candidate in @($userDataDir, (Join-Path $localAppData 'OpenComputerUse-FullAccess'))) {
+        if (-not (Test-Path -LiteralPath $candidate)) { continue }
+        $item = Get-Item -LiteralPath $candidate -Force
+        if ($item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+            throw "Refusing redirected user data directory: $candidate"
+        }
+        $userDataTargets.Add($item.FullName)
+        $plan.Add("User data: $($item.FullName)")
+    }
+    $cacheWarmMarker = Join-Path $localAppData 'uv\cache\.ocu-open-computeruse-warmup-v1'
+    if (Test-Path -LiteralPath $cacheWarmMarker -PathType Leaf) {
+        $userDataTargets.Add($cacheWarmMarker)
+        $plan.Add("Warmup marker: $cacheWarmMarker")
+    }
+}
+
+$shortcutTargets = New-Object System.Collections.Generic.List[string]
+if ($RemoveShortcuts) {
+    $folders = @(
+        [Environment]::GetFolderPath('DesktopDirectory'),
+        [Environment]::GetFolderPath('Programs')
+    )
+    $names = @('opencomputeruse.lnk', 'open-computer-use.lnk', 'Open Computer Use.lnk', 'Gemini MCP.lnk')
+    foreach ($folder in $folders) {
+        if ([string]::IsNullOrWhiteSpace($folder)) { continue }
+        foreach ($name in $names) {
+            $lnk = Join-Path $folder $name
+            if (Test-Path -LiteralPath $lnk -PathType Leaf) {
+                $shortcutTargets.Add($lnk)
+                $plan.Add("Shortcut: $lnk")
+            }
+        }
+    }
+}
+
+$nativeHostKeys = New-Object System.Collections.Generic.List[string]
+if ($RemoveNativeHost) {
+    $prefixes = @(
+        'HKCU:\Software\Google\Chrome\NativeMessagingHosts',
+        'HKCU:\Software\Microsoft\Edge\NativeMessagingHosts'
+    )
+    $hostNames = @('com.open_computeruse.tab_bridge', 'com.open_computeruse.tab_bridge_full')
+    foreach ($p in $prefixes) {
+        foreach ($h in $hostNames) {
+            $k = "$p\$h"
+            if (Test-Path -LiteralPath $k) {
+                $nativeHostKeys.Add($k)
+                $plan.Add("Registry key: $k")
+            }
+        }
+    }
+}
+
+if ($plan.Count -eq 0) {
+    Write-Host 'Nothing to remove.'
+    exit 0
+}
+
+Write-Host 'The following items will be removed:' -ForegroundColor Yellow
+foreach ($entry in $plan) { Write-Host "  - $entry" }
+if (-not $Force) {
+    $answer = Read-Host 'Type YES to confirm removal'
+    if ($answer -cne 'YES') {
+        Write-Host 'Cancelled; nothing was deleted.'
+        exit 0
+    }
+}
+
+foreach ($dir in $safeRelPaths) { Remove-Item -LiteralPath $dir -Recurse -Force }
+foreach ($p in $userDataTargets) {
+    if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+}
+foreach ($lnk in $shortcutTargets) {
+    if (Test-Path -LiteralPath $lnk -PathType Leaf) { Remove-Item -LiteralPath $lnk -Force }
+}
+foreach ($k in $nativeHostKeys) {
+    if (Test-Path -LiteralPath $k) { Remove-Item -LiteralPath $k -Recurse -Force }
+}
+Write-Host 'Cleanup complete.'

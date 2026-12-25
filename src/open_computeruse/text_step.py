@@ -18,6 +18,7 @@ from .desktop import ActionRejected, focus_identity, window_identity
 from .foreground_guard import ForegroundGuard, current_step
 from .phase_timing import current_timing
 from .sidekick_replay import TaskReplayStore, is_valid_task_id
+from .subtitle_filter import sanitize_subtitle
 from .target_identity import parse_pinned_observe
 from .windows import WindowsObservationError
 
@@ -1201,7 +1202,7 @@ class TextSteps:
             step.validate()
             if step.window.get("password"):
                 raise ActionRejected("Sensitive window.", code="sensitive_window")
-            state = desktop.inspect_state(step.lease, maximum=40, depth=5, include_document_text=False)
+            state = desktop.inspect_state(step.lease, maximum=40, depth=5, include_document_text=True)
             step.validate()
             controls = []
             for index, element in enumerate((state.get("elements") or [])[:40]):
@@ -1215,8 +1216,16 @@ class TextSteps:
             window = state["window"]
             if window_identity(window) != window_identity(step.window) or window.get("password"):
                 raise ActionRejected("The authorized window changed.", code="window_changed")
+            raw_doc = state.get("document_text")
+            if isinstance(raw_doc, str) and raw_doc.strip():
+                visible_text = sanitize_subtitle(raw_doc, max_chars=2000)
+            else:
+                visible_text = ""
             step.validate()
-            return {"state": "peeked", "view": {"title": str(window.get("title") or ""), "controls": controls}}
+            view = {"title": sanitize_subtitle(str(window.get("title") or ""), max_chars=256), "controls": controls}
+            if visible_text:
+                view["visible_text"] = visible_text
+            return {"state": "peeked", "view": view}
 
         try:
             reply = await self.controls.run("text_bar_peek", "L0", step.run, read_once, None,

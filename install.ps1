@@ -320,7 +320,12 @@ try {
     # A missing/broken uvx or a network error is logged and deliberately ignored.
     $uvWarmupTimeoutMs = 180000
     $uvWarmupAttemptIndex = 0
-    $uvWarmupIndexCandidates = @('https://mirrors.ustc.edu.cn/pypi/simple', 'https://pypi.tuna.tsinghua.edu.cn/simple', 'https://pypi.org/simple')
+    $isZhCnLocale = [System.Globalization.CultureInfo]::CurrentUICulture.Name -like 'zh-CN*'
+    $uvWarmupIndexCandidates = if ($isZhCnLocale) {
+        @('https://mirrors.ustc.edu.cn/pypi/simple', 'https://pypi.tuna.tsinghua.edu.cn/simple', 'https://pypi.org/simple')
+    } else {
+        @('https://pypi.org/simple', 'https://mirrors.ustc.edu.cn/pypi/simple', 'https://pypi.tuna.tsinghua.edu.cn/simple')
+    }
     $uvUserIndexPref = if ($env:UV_DEFAULT_INDEX) { $env:UV_DEFAULT_INDEX } elseif ($env:UV_INDEX_URL) { $env:UV_INDEX_URL } else { $null }
     if ($uvUserIndexPref -and ($uvWarmupIndexCandidates -notcontains $uvUserIndexPref)) {
         $uvWarmupIndexCandidates = @($uvUserIndexPref) + $uvWarmupIndexCandidates

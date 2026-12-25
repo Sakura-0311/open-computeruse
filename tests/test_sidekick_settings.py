@@ -33,6 +33,7 @@ namespace OpenComputerUseDesktop
     internal static class I18n
     {
         internal static string T(string k) {return k;}
+        internal static string F(string k, params object[] args) {return k;}
     }
     internal static class DesktopView
     {

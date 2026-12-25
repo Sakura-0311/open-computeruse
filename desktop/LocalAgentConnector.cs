@@ -271,7 +271,7 @@ namespace OpenComputerUseDesktop
 
         // Choose the stdio launcher: local .venv module launch when the checkout is present,
         // otherwise the uvx absolute path recorded for packaged installs.
-        private static void ResolveStdioLaunch(string uvxAbsolutePath, out string command, out string[] args)
+        internal static void ResolveStdioLaunch(string uvxAbsolutePath, out string command, out string[] args)
         {
             string localPython = ResolveLocalStdioPython();
             if (!string.IsNullOrEmpty(localPython))
@@ -312,7 +312,7 @@ namespace OpenComputerUseDesktop
             string uvxAbsolutePath, string localHttpToken, string httpUrl, string backupDir)
         {
             if (desc == null || desc.Kind == LocalAgentKind.Dsh)
-                return new LocalAgentOpResult { Ok = false, Message = "无效的 Agent 配置项。" };
+                return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.err_invalid_entry") };
 
             if (transport == LocalAgentTransport.LocalHttp)
                 return EnableAgentHttp(desc, localHttpToken, string.IsNullOrEmpty(httpUrl) ? DefaultHttpUrl : httpUrl.Trim(), backupDir);
@@ -325,7 +325,7 @@ namespace OpenComputerUseDesktop
                 return new LocalAgentOpResult
                 {
                     Ok = false,
-                    Message = "未在本机找到 uvx，请先安装 uv / uvx（例如运行 winget install astral-sh.uv）后再开启连接；本次未修改任何配置文件。"
+                    Message = I18n.T("agent.err_uvx_missing_no_change")
                 };
             }
 
@@ -351,7 +351,7 @@ namespace OpenComputerUseDesktop
                 return new LocalAgentOpResult
                 {
                     Ok = false,
-                    Message = "本地作用域长期令牌不存在或已被撤销，请先在「完全访问令牌」卡片中轮换生成后再开启 HTTP 连接。"
+                    Message = I18n.T("agent.err_http_token_missing")
                 };
             }
             if (desc.UsesClaudeCli)
@@ -369,13 +369,13 @@ namespace OpenComputerUseDesktop
         internal static LocalAgentOpResult DisableAgent(LocalAgentDescriptor desc, string backupDir)
         {
             if (desc == null || desc.Kind == LocalAgentKind.Dsh)
-                return new LocalAgentOpResult { Ok = false, Message = "无效的 Agent 配置项。" };
+                return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.err_invalid_entry") };
 
             if (desc.UsesClaudeCli)
                 return RunClaudeCliRemove(desc);
 
             if (string.IsNullOrEmpty(desc.ConfigPath) || !File.Exists(desc.ConfigPath))
-                return new LocalAgentOpResult { Ok = true, Message = "配置文件不存在，已视为未连接。" };
+                return new LocalAgentOpResult { Ok = true, Message = I18n.T("agent.err_config_missing_disconnected") };
 
             return UpdateConfigFileAtomic(desc, backupDir, false, delegate(string original)
             {
@@ -400,7 +400,7 @@ namespace OpenComputerUseDesktop
                     var r = EnableAgent(ag, LocalAgentTransport.LocalHttp, null, newLocalToken, httpUrl, backupDir);
                     ag.VerifiedConnected = false;
                     RefreshAgentConfigState(ag);
-                    results.Add(r.Ok ? (ag.DisplayName + ": 已同步") : (ag.DisplayName + ": 失败 (" + r.Message + ")"));
+                    results.Add(r.Ok ? I18n.F("agent.sync_ok", ag.DisplayName) : I18n.F("agent.sync_fail", ag.DisplayName, r.Message));
                 }
             }
             return results;
@@ -421,7 +421,7 @@ namespace OpenComputerUseDesktop
                     var r = DisableAgent(ag, backupDir);
                     ag.VerifiedConnected = false;
                     RefreshAgentConfigState(ag);
-                    results.Add(r.Ok ? (ag.DisplayName + ": 已移除失效 HTTP 配置") : (ag.DisplayName + ": 移除失败 (" + r.Message + ")"));
+                    results.Add(r.Ok ? I18n.F("agent.cleanup_ok", ag.DisplayName) : I18n.F("agent.cleanup_fail", ag.DisplayName, r.Message));
                 }
             }
             return results;
@@ -448,7 +448,7 @@ namespace OpenComputerUseDesktop
         private static LocalAgentOpResult RunClaudeCliAddStdio(LocalAgentDescriptor desc, string stdioCommand, string[] stdioArgs)
         {
             if (string.IsNullOrEmpty(desc.CliPath) || !File.Exists(desc.CliPath))
-                return new LocalAgentOpResult { Ok = false, Message = "未找到 Claude Code CLI（claude）；不会直接修改 ~/.claude.json。" };
+                return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.err_claude_cli_missing") };
             var args = new List<string> { "mcp", "add", "--scope", "user", ServerKey, "--", stdioCommand };
             args.AddRange(stdioArgs ?? StdioArgs);
             return InvokeCliCommand(desc.CliPath, args.ToArray(), "claude mcp add");
@@ -463,7 +463,7 @@ namespace OpenComputerUseDesktop
         private static LocalAgentOpResult RunClaudeCliRemove(LocalAgentDescriptor desc)
         {
             if (string.IsNullOrEmpty(desc.CliPath) || !File.Exists(desc.CliPath))
-                return new LocalAgentOpResult { Ok = false, Message = "未找到 Claude Code CLI（claude）；不会直接修改 ~/.claude.json。" };
+                return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.err_claude_cli_missing") };
             return InvokeCliCommand(desc.CliPath, new string[] { "mcp", "remove", "--scope", "user", ServerKey }, "claude mcp remove");
         }
 
@@ -522,7 +522,7 @@ namespace OpenComputerUseDesktop
                     psi.EnvironmentVariables["APPDATA"] = Path.Combine(staging, "Roaming");
                     psi.EnvironmentVariables["LOCALAPPDATA"] = Path.Combine(staging, "Local");
                     psi.EnvironmentVariables["XDG_CONFIG_HOME"] = Path.Combine(staging, ".config");
-                    psi.EnvironmentVariables["QODER_HOME"] = Path.Combine(staging, ".qoder");
+                    psi.EnvironmentVariables["QODER_HOME"] = Path.Combine(staging, (label != null && label.IndexOf("CN", StringComparison.OrdinalIgnoreCase) >= 0) ? ".qoder-cn" : ".qoder");
                     psi.EnvironmentVariables["CODEBUDDY_CONFIG_DIR"] = Path.Combine(staging, ".codebuddy");
                     foreach (string key in new[] { "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR" })
                         psi.EnvironmentVariables.Remove(key);
@@ -531,13 +531,13 @@ namespace OpenComputerUseDesktop
                 using (var proc = Process.Start(psi))
                 {
                     if (proc == null)
-                        return new LocalAgentOpResult { Ok = false, Message = "无法启动 " + label + "。" };
+                        return new LocalAgentOpResult { Ok = false, Message = I18n.F("agent.err_cli_start", label) };
                     var stdout = proc.StandardOutput.ReadToEndAsync();
                     proc.BeginErrorReadLine();
                     if (!proc.WaitForExit(20000))
                     {
                         try { proc.Kill(); } catch (Exception) { }
-                        return new LocalAgentOpResult { Ok = false, Message = label + " 执行超时（20 秒）。" };
+                        return new LocalAgentOpResult { Ok = false, Message = I18n.F("agent.err_cli_timeout", label) };
                     }
                     if (proc.ExitCode != 0)
                     {
@@ -549,7 +549,7 @@ namespace OpenComputerUseDesktop
             }
             catch (Exception ex)
             {
-                return new LocalAgentOpResult { Ok = false, Message = label + " 调用失败：" + ex.Message };
+                return new LocalAgentOpResult { Ok = false, Message = I18n.F("agent.err_cli_failed", label, ex.Message) };
             }
         }
 
@@ -605,7 +605,7 @@ namespace OpenComputerUseDesktop
                 LocalAgentTransport actual;
                 if (InspectConfig(desc, updated, out actual) != expectPresentAfter ||
                     (expectPresentAfter && (actual == LocalAgentTransport.LocalHttp) != tightenAcl))
-                    throw new InvalidOperationException("配置校验失败，原文件未修改。");
+                    throw new InvalidOperationException(I18n.T("agent.err_config_verify_failed"));
                 if (originalText == updated && !tightenAcl)
                     return new LocalAgentOpResult { Ok = true, Message = "", BackupPath = backupPath };
 
@@ -729,10 +729,10 @@ namespace OpenComputerUseDesktop
                 if (string.IsNullOrEmpty(bearerToken))
                     return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.T("agent.http_token_missing"), sw);
 
-                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.1.0\"}}}";
+                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.1.1\"}}}";
                 int code;
                 string sessionId;
-                string initResp = PostJsonRpc(url, initBody, bearerToken, null, out code, out sessionId, RemainingBudgetMs(sw, budgetMs, cancellationToken));
+                string initResp = PostJsonRpc(url, initBody, bearerToken, null, out code, out sessionId, RemainingBudgetMs(sw, budgetMs, cancellationToken), cancellationToken);
                 string serverName = "open-computeruse", serverVersion = "", protocolVersion = "", rpcError = null, sample = "";
                 if (code == 401 || code == 403)
                     return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_http_auth", code), sw);
@@ -750,15 +750,15 @@ namespace OpenComputerUseDesktop
 
                 try
                 {
-                    PostJsonRpc(url, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", bearerToken, sessionId, out code, out sessionId, RemainingBudgetMs(sw, budgetMs, cancellationToken));
+                    PostJsonRpc(url, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", bearerToken, sessionId, out code, out sessionId, RemainingBudgetMs(sw, budgetMs, cancellationToken), cancellationToken);
                 }
                 catch (Exception) { /* notifications are fire-and-forget; 202/4xx on notification must not abort */ }
 
-                string listResp = PostJsonRpc(url, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}", bearerToken, sessionId, out code, out sessionId, RemainingBudgetMs(sw, budgetMs, cancellationToken));
+                string listResp = PostJsonRpc(url, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}", bearerToken, sessionId, out code, out sessionId, RemainingBudgetMs(sw, budgetMs, cancellationToken), cancellationToken);
                 if (code < 200 || code >= 300 || !IsToolsListWithGetStatus(listResp))
                     return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_tools_check", I18n.T("agent.no_status").TrimEnd('\u3002', '.', ' ')), sw);
 
-                string callResp = PostJsonRpc(url, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_status\",\"arguments\":{}}}", bearerToken, sessionId, out code, out sessionId, RemainingBudgetMs(sw, budgetMs, cancellationToken));
+                string callResp = PostJsonRpc(url, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_status\",\"arguments\":{}}}", bearerToken, sessionId, out code, out sessionId, RemainingBudgetMs(sw, budgetMs, cancellationToken), cancellationToken);
                 if (code == 200 && ValidStatusReply(callResp))
                 {
                     result.Ok = true;
@@ -807,6 +807,12 @@ namespace OpenComputerUseDesktop
 
         private static string PostJsonRpc(string url, string body, string bearerToken, string sessionId, out int statusCode, out string outSessionId, int timeoutMs)
         {
+            return PostJsonRpc(url, body, bearerToken, sessionId, out statusCode, out outSessionId, timeoutMs, CancellationToken.None);
+        }
+
+        private static string PostJsonRpc(string url, string body, string bearerToken, string sessionId, out int statusCode, out string outSessionId, int timeoutMs, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = "POST";
             req.AllowAutoRedirect = false;
@@ -819,13 +825,25 @@ namespace OpenComputerUseDesktop
                 req.Headers["Mcp-Session-Id"] = sessionId;
             byte[] data = Utf8NoBom.GetBytes(body);
             req.ContentLength = data.Length;
-            using (var s = req.GetRequestStream()) s.Write(data, 0, data.Length);
-            using (var resp = (HttpWebResponse)req.GetResponse())
-            using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+            using (cancellationToken.Register(delegate { try { req.Abort(); } catch (Exception) { } }))
             {
-                statusCode = (int)resp.StatusCode;
-                outSessionId = resp.Headers["Mcp-Session-Id"] ?? sessionId;
-                return r.ReadToEnd();
+                try
+                {
+                    using (var s = req.GetRequestStream()) s.Write(data, 0, data.Length);
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        statusCode = (int)resp.StatusCode;
+                        outSessionId = resp.Headers["Mcp-Session-Id"] ?? sessionId;
+                        return r.ReadToEnd();
+                    }
+                }
+                catch (WebException)
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                        throw new OperationCanceledException(cancellationToken);
+                    throw;
+                }
             }
         }
 
@@ -925,7 +943,7 @@ namespace OpenComputerUseDesktop
                 proc.BeginErrorReadLine();
                 LogAgentTest(agentId, "stdio-started", "pid=" + proc.Id + " command=" + command + " args=" + SanitizeLogText(psi.Arguments));
 
-                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.1.0\"}}}";
+                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.1.1\"}}}";
                 try { proc.StandardInput.WriteLine(initBody); proc.StandardInput.Flush(); }
                 catch (Exception writeEx)
                 {
@@ -1034,8 +1052,19 @@ namespace OpenComputerUseDesktop
                     }
                     string t = line.Trim();
                     if (t.Length == 0) continue;
-                    if (t.IndexOf("\"id\":2", StringComparison.Ordinal) >= 0 || t.IndexOf("\"id\": 2", StringComparison.Ordinal) >= 0 ||
-                        t.IndexOf("\"id\":\"2\"", StringComparison.Ordinal) >= 0)
+                    bool isId2 = false;
+                    if (t.StartsWith("{", StringComparison.Ordinal))
+                    {
+                        try
+                        {
+                            var rpcObj = ParseJsonObject(t);
+                            object idVal;
+                            if (rpcObj != null && rpcObj.TryGetValue("id", out idVal) && idVal != null)
+                                isId2 = string.Equals(idVal.ToString(), "2", StringComparison.Ordinal);
+                        }
+                        catch (Exception) { }
+                    }
+                    if (isId2)
                     {
                         if (IsToolsListWithGetStatus(t)) toolsOk = true;
                         else
@@ -1129,7 +1158,7 @@ namespace OpenComputerUseDesktop
         private static Dictionary<string, object> ParseJsonObject(string json)
         {
             var obj = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
-            if (obj == null) throw new InvalidDataException("配置文件不是有效的 JSON 对象。");
+            if (obj == null) throw new InvalidDataException(I18n.T("agent.err_invalid_json_object"));
             return obj;
         }
 
@@ -1153,7 +1182,7 @@ namespace OpenComputerUseDesktop
                 if (me < objEnd && json[me] == ',') me++;
                 if (string.Equals(k, targetKey, StringComparison.Ordinal))
                 {
-                    if (keyStart >= 0) throw new InvalidDataException("配置中有重复的键：" + targetKey);
+                    if (keyStart >= 0) throw new InvalidDataException(I18n.F("agent.err_duplicate_json_key", targetKey));
                     keyStart = ks; valStart = vs; valEnd = ve; memberEnd = me;
                 }
                 i = me;
@@ -1183,7 +1212,7 @@ namespace OpenComputerUseDesktop
                 else if (c == '"') { nextIndex = i; return sb.ToString(); }
                 else sb.Append(c);
             }
-            throw new InvalidDataException("JSON 字符串未闭合。");
+            throw new InvalidDataException(I18n.T("agent.err_unclosed_json_string"));
         }
 
         private static int FindMatchingBrace(string s, int openPos)
@@ -1204,7 +1233,7 @@ namespace OpenComputerUseDesktop
         {
             if (start >= end) return start;
             char c = s[start];
-            if (c == '{' || c == '[') { int close = FindMatchingBrace(s, start); if (close < 0) throw new InvalidDataException("JSON 括号不匹配。"); return close + 1; }
+            if (c == '{' || c == '[') { int close = FindMatchingBrace(s, start); if (close < 0) throw new InvalidDataException(I18n.T("agent.err_unmatched_json_brace")); return close + 1; }
             if (c == '"') { int next; ReadJsonString(s, start, end, out next); return next; }
             int i = start;
             while (i < end && s[i] != ',' && s[i] != '}' && s[i] != ']' && !char.IsWhiteSpace(s[i])) i++;
