@@ -306,29 +306,27 @@ jobs:
         shell: bash
         env:
           RELEASE_BODY: |
-            ## Open Computer Use（伴行）· 本版更新（v4.1.1）
+            ## Open Computer Use（伴行）· 本版更新（v4.2.0）
 
-            这一版我主要把日常体验、界面细节、多语言和稳定性再打磨了一轮：
+            本次 `v4.2.0` 我把多 Agent 协同正式做成了可批准、可旁观、可随时中断的桌面能力，并修掉了一个长期影响部分 Windows 用户的启动卡死问题。
 
-            - **首开引导与深色界面细节**：还没配置公网入口时，首页改成中性的「待配置」提示并附上直达「远程访问」按钮，不再误报大红「启动失败」；高级设置页去掉了顶部空白卡，展开箭头也换成了深色样式；关于页的检查更新按钮边框已统一到深色主题。
-            - **连接状态与授权排队提示更一致**：自有域名的首页卡片、三节点和顶部胶囊改由同一探活结果驱动，未通过验证前不允许复制地址；如果前面有一条待审授权请求挡住了新请求，429 页面和控制台会直接提示先拒绝或清除旧请求。
-            - **本地 Agent 与子代理更可靠**：测试连接现在严格只读并探测真实已配命令（含 Codex TOML 与真实 URL/令牌指纹），超时会真正中断请求；Gemini 子代理在长任务期间会续租全局锁，急停时会先结束子进程树再释放锁，并修复了 Windows 下 `gemini.cmd` 的安全解析。
-            - **伴行语音、高分屏与问答改进**：新增过短/静音录音拦截，避免误触上传；暂停态会在录音前直接提醒，不再录完不能发；实时问答补充了脱敏后的可见正文；切换语言后会立即刷新已打开的悬浮胶囊，原先漏出的硬编码中文错误文案也已迁入 9 语言包。
-            - **扩展、DSH、安装卸载与稳定性**：浏览器插件握手后控制台会自动变绿，无需手动重检；`dsh-Sidekick` 已核对并放宽至 DSH `0.3.1` / `0.3.2` 的规划接口（同时说明这两个 Desktop 运行包暂不含本地 SenseVoice）；补充了旧名 `open-computer-use.exe` 兼容、按系统语言排序预热镜像、带清单确认的完整卸载选项、休眠唤醒探活、日志体积轮转、死端口运行文件清理与端口占用诊断。
+            - **协同模式（默认全关、逐对开启、授权不传递）**：控制台新增一级入口「协同模式」，包含节点×节点批准矩阵（本版开放「关 / 消息直达」，「可委派操作」档暂未开放且不可选）、实时 **Agent 交流区**（支持旁观、暂停/恢复整条链、取消未送达、查看全文、以用户身份插话并标注来源）、时间线审计，以及下放为子功能的蜂群模式（默认关闭，成员与权限只读同步批准矩阵）。身份严格绑定已批准凭据指纹，不认自报 `client_id`；服务端强制单链与每小时上限、循环检测、敏感凭据形态拦截与急停断链。
+            - **贴边协同侧边栏与消息可视化**：新增可贴左/右边缘、可收起、可拖动跨屏吸附换边且不抢焦点的窄条侧边栏（避开上方伴行胶囊与字幕，适配混合 DPI）。一对一消息以光路脉冲呈现五态（滑行 / `Limited` 门前呼吸 / 送达点亮 / 返航回传 / 被拒红叉断裂），蜂群广播以信标接力呈现并隔离单支拒绝；关闭系统动画时自动降级为静态光路与色点闪烁。
+            - **修复主状态永久卡在「检查中」**：我定位到在 Windows 上探测未监听的回环端口时会等待约 2 秒才返回拒绝连接，导致原有的 350ms 探测反复超时并锁死启动按钮。现在回环端口先查系统监听表（毫秒级判定空闲），单独识别「半死监听」并显示占用进程与 PID，同时加入总超时兜底与「重试探测 / 直接启动 / 查看占用进程」操作条，不再永久卡死。
+            - **9 种语言同步更新**：全部 9 个语言包已同步补齐协同模式、侧边栏、可视化与端口诊断文案。
 
             **建议更新**。覆盖升级会保留已有配置和授权。
 
-            ## Open Computer Use (Sidekick / Banxing) · What's new in v4.1.1
+            ## Open Computer Use (Sidekick / Banxing) · What's new in v4.2.0
 
-            In this update, I focused on stability, interface polish, multi-language completeness, and everyday usability:
+            In `v4.2.0`, I brought multi-Agent collaboration into Open Computer Use as an auditable, opt-in workflow you can watch and interrupt at any time, and I fixed a startup hang that could leave the console stuck on "Checking".
 
-            - **Cleaner first-run & dark UI polish**: When no public entry is configured yet, the home screen now shows a neutral "Setup needed" badge with a direct button to Remote Access instead of a red startup error. I also removed an empty card on the Advanced settings page, replaced the white expander arrow circle with a dark chevron, and aligned the About update button border with the dark theme.
-            - **More consistent connection status & OAuth recovery**: Custom-domain probes now drive the hero card, three status nodes, and top capsules from the same result, and copying an address stays gated until verification succeeds. If a pending OAuth request blocks a new request, the 429 page and console now guide you to deny or clear the existing request first.
-            - **Stronger local Agent & Gemini subagent reliability**: Testing a local Agent connection is now strictly read-only against the actual configured command (including Codex TOML entries and real URL/token fingerprints) and properly aborts on timeout. Gemini subagent tasks renew their cross-process lock during long runs, terminate child process trees before releasing the lock on emergency stop, and resolve Windows `gemini.cmd` wrappers safely.
-            - **Sidekick voice, DPI & Q&A improvements**: Short or silent taps on the mic button are filtered out before uploading, paused tasks warn before recording instead of failing afterward, Q&A peeks include redacted visible document text, and overlay/dialog DPI handling is updated. Switching languages now updates open Sidekick capsules immediately, and remaining hardcoded prompts/messages are translated across all 9 languages.
-            - **Browser extension, DSH, installer & stability updates**: Console auto-refresh picks up newly connected browser extensions without manual re-checks. `dsh-Sidekick` widens its declared host range to cover DSH `0.3.1` and `0.3.2` LLM contracts (while noting local SenseVoice is absent in those Desktop runtimes). I also added legacy `open-computer-use.exe` compatibility, locale-aware warmup mirror ordering, expanded uninstall options with confirmation, wake-from-sleep probing, bounded log rotation, stale hub runtime cleanup, and clear port-in-use diagnostics.
+            - **Collaboration Mode (all off by default, enabled pairwise, non-transitive authorization)**: I added a top-level Collaboration entry with a pairwise approval matrix (this release opens Off / Direct Message; the Delegate tier stays closed and unselectable), a live **Agent Chat** viewer (observe, pause/resume chains, cancel queued items, view full text, and interject labeled as User), an audit timeline, and Swarm Mode moved underneath as a read-only projection of the approval matrix (default off). Identity binds strictly to verified credential fingerprints rather than self-reported `client_id`; the server enforces per-chain and hourly caps, cycle detection, secret-pattern redaction, and emergency-stop chain breaks.
+            - **Edge Collaboration Sidebar & Message Visualization**: A non-focus-stealing, collapsible floating rail docks to the left or right monitor edge (staying clear of the top Sidekick capsule/subtitles and following mixed-DPI scaling). One-to-one messages animate as light-path pulses across five states (sliding, queued/Limited breathing at the gate, delivered flash, reply return, and red broken rejection). Swarm broadcasts relay as hopping beacons that isolate single rejected branches. When system animations are disabled, visuals degrade cleanly to static lines and status-dot blinking.
+            - **Fixed "Checking" startup lock**: I found that connecting to a closed loopback port on Windows waits ~2 seconds before returning connection-refused, causing the previous 350ms probe to time out repeatedly and lock the Start button. I now check the OS TCP listener table first for loopback ports (<1ms for free ports), detect half-dead listeners separately with occupying process/PID info, enforce a total-timeout fallback, and expose Retry Probe, Start Directly, and Inspect Process actions so the console never locks permanently.
+            - **9-locale parity**: All 9 language packs are updated with matching keys and placeholders.
 
-            Should you update? **Recommended** for smoother setup, clearer status reporting, and more reliable local Agent and Sidekick behavior. Updating in place keeps your existing settings and authorizations.
+            Should you update? **Recommended**. Updating in place keeps your existing settings and authorizations.
 
             ---
 

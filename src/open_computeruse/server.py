@@ -66,6 +66,7 @@ from .endpoint import (
 )
 from .image_encoding import DEFAULT_IMAGE_QUALITY, ScreenshotFormat
 from .input_devices import ActionRejected
+from .interop import InteropError, fingerprint_from_credential_material
 from .local_tools import PS_READ_OPERATIONS, powershell
 from .pending_approval import PendingApprovals
 from .oauth import OAuthEndpoints, OAuthServer, resolve_public_mcp_url
@@ -272,9 +273,12 @@ _REMOTE_EPOCH_VERIFY_KEY = "_ocu_remote_epoch_verify"
 _OAUTH_CLIENT_ID_KEY = "_gemini_oauth_client_id"
 _COORD_OWNER_KEY = "_gemini_coordination_owner"
 _COORD_VERIFY_KEY = "_gemini_coordination_verify"
+_INTEROP_CRED_KEY = "_ocu_interop_cred_material"
+_INTEROP_INGRESS_KEY = "_ocu_interop_ingress_scope"
 _DIRECT_CONNECTOR_TOOLS = frozenset({
     "get_status", "get_audit_log", "emergency_stop",
     "agent_register", "hub_lock", "hub_mail", "hub_task", "hub_dispatch", "gemini_subagent",
+    "agent_list", "agent_send", "agent_reply",
 })
 
 
@@ -283,6 +287,8 @@ _CLIENT_SCOPE: ContextVar[ClientScope | None] = ContextVar("client_scope", defau
 _OAUTH_CLIENT_ID: ContextVar[str | None] = ContextVar("oauth_client_id", default=None)
 _COORD_OWNER: ContextVar[str | None] = ContextVar("coord_owner", default=None)
 _COORD_VERIFY: ContextVar = ContextVar("coord_verify", default=None)
+_INTEROP_CRED: ContextVar[str | None] = ContextVar("interop_cred", default=None)
+_INTEROP_INGRESS: ContextVar[str] = ContextVar("interop_ingress", default="local")
 _REMOTE_STOP_RECEIPT: ContextVar[dict | None] = ContextVar("remote_stop_receipt", default=None)
 
 
@@ -299,6 +305,10 @@ async def _bind_authenticated_client(ctx: ServerRequestContext, call_next: CallN
     saved_oauth = _OAUTH_CLIENT_ID.set(
         oauth_client_id if isinstance(oauth_client_id, str) and oauth_client_id else None
     )
+    interop_cred = state_map.get(_INTEROP_CRED_KEY)
+    saved_interop_cred = _INTEROP_CRED.set(interop_cred if isinstance(interop_cred, str) and interop_cred else None)
+    interop_ing = state_map.get(_INTEROP_INGRESS_KEY)
+    saved_interop_ing = _INTEROP_INGRESS.set("remote" if interop_ing == "remote" else "local")
     stop_marker = {"authorized": False}
     saved_stop = _REMOTE_STOP_RECEIPT.set(stop_marker)
     try:
@@ -313,6 +323,8 @@ async def _bind_authenticated_client(ctx: ServerRequestContext, call_next: CallN
         return result
     finally:
         _REMOTE_STOP_RECEIPT.reset(saved_stop)
+        _INTEROP_INGRESS.reset(saved_interop_ing)
+        _INTEROP_CRED.reset(saved_interop_cred)
         _OAUTH_CLIENT_ID.reset(saved_oauth)
         _COORD_VERIFY.reset(saved_verify)
         _COORD_OWNER.reset(saved_owner)
@@ -367,6 +379,7 @@ class BearerGate:
                  admin_custom_domain_handler=None,
                  admin_emergency_stop_handler=None, admin_emergency_latch_handler=None,
                  admin_swarm_pause_handler=None,
+                 admin_interop_handler=None,
                  admin_tokens_handler=None, text_steps=None,
                  full_access_tokens=None,
                  transport_security: TransportSecuritySettings | None = None,
@@ -405,6 +418,7 @@ class BearerGate:
         self.admin_emergency_stop_handler = admin_emergency_stop_handler
         self.admin_emergency_latch_handler = admin_emergency_latch_handler
         self.admin_swarm_pause_handler = admin_swarm_pause_handler
+        self.admin_interop_handler = admin_interop_handler
         self.admin_tokens_handler = admin_tokens_handler
         self.text_steps = text_steps
         self.voice_engine = None
@@ -859,6 +873,39 @@ class BearerGate:
                 )
                 await JSONResponse(payload)(scope, receive, send)
                 return
+            if scope["path"].startswith("/_hub/admin/interop/"):
+                if self.admin_interop_handler is None:
+                    await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404)(scope, receive, send)
+                    return
+                if method != "POST":
+                    await Response(status_code=405)(scope, receive, send)
+                    return
+                chunks_io: list[bytes] = []
+                total_io = 0
+                while True:
+                    event = await receive()
+                    if event["type"] != "http.request":
+                        return
+                    b = event.get("body", b"")
+                    total_io += len(b)
+                    if total_io > 32768:
+                        await JSONResponse({"ok": False, "error": "payload_too_large"}, status_code=413)(scope, receive, send)
+                        return
+                    chunks_io.append(b)
+                    if not event.get("more_body", False):
+                        break
+                try:
+                    raw_io = b"".join(chunks_io).decode("utf-8").strip()
+                    body_io = json.loads(raw_io) if raw_io else {}
+                    if not isinstance(body_io, dict):
+                        raise ValueError("Expected JSON object")
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                    await JSONResponse({"ok": False, "error": str(exc)}, status_code=400)(scope, receive, send)
+                    return
+                subpath = scope["path"][len("/_hub/admin/interop/"):]
+                status_code, payload = self.admin_interop_handler(subpath, body_io)
+                await JSONResponse(payload, status_code=status_code)(scope, receive, send)
+                return
             if scope["path"] in {"/_hub/admin/custom-domain/configure", "/_hub/admin/custom-domain/disable",
                                   "/_hub/admin/custom-domain/probe"}:
                 action = scope["path"].rsplit("/", 1)[-1]
@@ -1049,6 +1096,20 @@ class BearerGate:
         response, rejection = self._gate(scope["path"], headers, bearer_valid)
         if response is None and scope["path"] != "/mcp" and scope["path"] in self.mcp_paths:
             scope = {**scope, "path": "/mcp"}
+        if response is None and bearer_valid:
+            _ing_scope = "remote" if self._classify_request_scope(scope, headers) == "public_tunnel" else "local"
+            if client is not None:
+                _cred_mat = f"client:{client.label}:{client.generation}:{sha256(presented).hexdigest()}"
+            elif coord_owner is not None:
+                _cred_mat = f"oauth:{coord_owner}"
+            elif presented:
+                _cred_mat = f"bearer:{sha256(presented).hexdigest()}"
+            else:
+                _cred_mat = ""
+            if _cred_mat:
+                scope = {**scope, "state": {**scope.get("state", {}),
+                                            _INTEROP_CRED_KEY: _cred_mat,
+                                            _INTEROP_INGRESS_KEY: _ing_scope}}
         if response is None and oauth_client_id is not None:
             scope = {**scope, "state": {**scope.get("state", {}), _OAUTH_CLIENT_ID_KEY: oauth_client_id,
                                         _COORD_OWNER_KEY: coord_owner, _COORD_VERIFY_KEY: coord_verify}}
@@ -1477,6 +1538,7 @@ def _build_mcp_server(
             elif entry["group"] not in profile.groups and name not in {
                 "get_audit_log", "emergency_stop", "agent_register", "hub_lock", "hub_mail",
                 "hub_task", "hub_dispatch", "gemini_subagent",
+                "agent_list", "agent_send", "agent_reply",
             }:
                 return False
         if folded:
@@ -3158,6 +3220,139 @@ def _build_mcp_server(
         )
         return result
 
+    def _interop_identity(ctx: Context) -> tuple[str, str, str, str]:
+        """Return (fingerprint, display_hint, ingress_scope, auth_scope_summary) from server-bound credential."""
+        cred_mat = _INTEROP_CRED.get()
+        ingress = _INTEROP_INGRESS.get()
+        client = _CLIENT_SCOPE.get()
+        if not cred_mat:
+            # Fallback for stdio or authenticated hub session without HTTP bearer header
+            skey = coordination_key_for(ctx)
+            cred_mat = f"session:{skey}"
+        fp = fingerprint_from_credential_material(cred_mat)
+        if isinstance(client, ClientScope):
+            scope_summary = f"{client.label} (gen={client.generation})"
+            hint = client.label
+        elif _OAUTH_CLIENT_ID.get():
+            oauth_id = _OAUTH_CLIENT_ID.get() or "oauth"
+            scope_summary = f"oauth:{oauth_id}"
+            hint = oauth_id
+        else:
+            scope_summary = "local_bearer" if ingress == "local" else "remote_bearer"
+            hint = f"node-{fp[-6:]}"
+        return fp, hint, ingress, scope_summary
+
+    @register()
+    @guarded_remote_mutation
+    async def agent_list(
+        ctx: Context,
+        display_name: Annotated[str, Field(max_length=64)] | None = None,
+        client_type: Literal["codex", "claude", "antigravity", "gemini", "gemini_web", "cursor", "other"] = "other",
+        status: Literal["idle", "busy", "waiting_approval"] = "idle",
+        include_inbox: bool = True,
+        client_id: Annotated[str, Field(max_length=64)] | None = None,
+    ) -> dict[str, Any]:
+        fp, hint, ingress, scope_summary = _interop_identity(ctx)
+        try:
+            result = await asyncio.to_thread(
+                controls.interop.list_peers,
+                fp,
+                claimed_client_id=client_id,
+                display_name=display_name or hint,
+                client_type=client_type,
+                status=status,
+                auth_scope_summary=scope_summary,
+                ingress_scope=ingress,
+                include_inbox=include_inbox,
+            )
+        except InteropError as err:
+            raise ToolError(json.dumps(err.to_dict(), ensure_ascii=False)) from None
+        return result
+
+    @register()
+    @guarded_remote_mutation
+    async def agent_send(
+        ctx: Context,
+        to_fp: Annotated[str, Field(min_length=1, max_length=64)],
+        text: Annotated[str, Field(min_length=1, max_length=16384)],
+        kind: Literal["message", "delegate"] = "message",
+        display_name: Annotated[str, Field(max_length=64)] | None = None,
+        client_type: Literal["codex", "claude", "antigravity", "gemini", "gemini_web", "cursor", "other"] = "other",
+        attachments: list[Annotated[str, Field(max_length=512)]] | None = None,
+        parent_message_id: Annotated[str, Field(max_length=64)] | None = None,
+        expected_artifact: Annotated[str, Field(max_length=512)] | None = None,
+        deadline_s: Annotated[int, Field(ge=5, le=3600)] | None = None,
+        allow_desktop_ops: bool = False,
+        from_agent: Annotated[str, Field(max_length=64)] | None = None,
+        client_id: Annotated[str, Field(max_length=64)] | None = None,
+    ) -> dict[str, Any]:
+        fp, hint, ingress, scope_summary = _interop_identity(ctx)
+        claimed = from_agent or client_id
+        try:
+            if to_fp.strip() == "*":
+                result = await asyncio.to_thread(
+                    controls.interop.send_swarm_broadcast,
+                    fp,
+                    None,
+                    text,
+                    kind=kind,
+                    claimed_client_id=claimed,
+                    display_name=display_name or hint,
+                    client_type=client_type,
+                    auth_scope_summary=scope_summary,
+                    ingress_scope=ingress,
+                    attachments=attachments,
+                    expected_artifact=expected_artifact,
+                    deadline_s=deadline_s,
+                    allow_desktop_ops=allow_desktop_ops,
+                )
+                return result
+            result = await asyncio.to_thread(
+                controls.interop.send_message,
+                fp,
+                to_fp,
+                text,
+                kind=kind,
+                claimed_client_id=claimed,
+                display_name=display_name or hint,
+                client_type=client_type,
+                auth_scope_summary=scope_summary,
+                ingress_scope=ingress,
+                attachments=attachments,
+                parent_message_id=parent_message_id,
+                expected_artifact=expected_artifact,
+                deadline_s=deadline_s,
+                allow_desktop_ops=allow_desktop_ops,
+            )
+        except InteropError as err:
+            raise ToolError(json.dumps(err.to_dict(), ensure_ascii=False)) from None
+        return result
+
+    @register()
+    @guarded_remote_mutation
+    async def agent_reply(
+        ctx: Context,
+        message_id: Annotated[str, Field(min_length=4, max_length=64)],
+        result_summary: Annotated[str, Field(min_length=1, max_length=512)],
+        result_full: Annotated[str, Field(max_length=16384)] | None = None,
+        status: Literal["in_progress", "replied"] = "replied",
+        client_id: Annotated[str, Field(max_length=64)] | None = None,
+    ) -> dict[str, Any]:
+        fp, _hint, _ingress, _scope_summary = _interop_identity(ctx)
+        try:
+            if status == "in_progress":
+                return await asyncio.to_thread(controls.interop.mark_in_progress, fp, message_id)
+            return await asyncio.to_thread(
+                controls.interop.reply_message,
+                fp,
+                message_id,
+                result_summary,
+                result_full=result_full,
+                claimed_client_id=client_id,
+            )
+        except InteropError as err:
+            raise ToolError(json.dumps(err.to_dict(), ensure_ascii=False)) from None
+
     @register()
     @guarded_remote_mutation
     async def hub_task(
@@ -4286,6 +4481,7 @@ def create_app(
             "access_mode": "full" if full_access is not None else "safe",
             "control_activity": controls.activity(),
             "coordination": controls.hub.summary(),
+            "interop": controls.interop.admin_snapshot(),
             "tunnel_extension": controls.tunnel_extension_status(),
             "custom_domain": load_custom_domain_config(),
             "oauth_authorization": oauth.authorization_progress(),
@@ -4319,6 +4515,54 @@ def create_app(
         coord = controls.hub.set_swarm_paused(paused)
         state.audit("hub_swarm_pause" if paused else "hub_swarm_resume", "L0", "success", 0, detail=f"paused {paused}")
         return {"ok": True, "swarm_paused": paused, "coordination": coord}
+
+    def admin_interop(subpath: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        try:
+            if subpath == "matrix":
+                snap = controls.interop.set_matrix_entry(
+                    str(body.get("commander_fp") or ""),
+                    str(body.get("target_fp") or ""),
+                    str(body.get("level") or "off"),
+                    risk_acknowledged=body.get("risk_acknowledged") is True,
+                    approved_by="local_user",
+                )
+                return 200, {"ok": True, "interop": snap}
+            if subpath == "matrix/disable-all":
+                return 200, controls.interop.disable_all_matrix(approved_by="local_user")
+            if subpath == "limits":
+                snap = controls.interop.update_limits(
+                    max_delegation_depth=body.get("max_delegation_depth"),
+                    max_chain_messages=body.get("max_chain_messages"),
+                    max_delegations_per_hour=body.get("max_delegations_per_hour"),
+                    default_timeout_s=body.get("default_timeout_s"),
+                    allow_remote_interop=body.get("allow_remote_interop") if "allow_remote_interop" in body else None,
+                )
+                return 200, {"ok": True, "interop": snap}
+            if subpath == "swarm-toggle":
+                snap = controls.interop.set_swarm_enabled(body.get("enabled") is True)
+                return 200, {"ok": True, "interop": snap}
+            if subpath == "chain/pause":
+                cid = str(body.get("chain_id") or "").strip() or None
+                return 200, controls.interop.pause_chain(chain_id=cid, paused=True, actor="local_user")
+            if subpath == "chain/resume":
+                cid = str(body.get("chain_id") or "").strip() or None
+                return 200, controls.interop.pause_chain(chain_id=cid, paused=False, actor="local_user")
+            if subpath == "message/cancel":
+                msg_id = str(body.get("message_id") or "").strip()
+                res = controls.interop.cancel_message("local_user", msg_id, is_local_admin=True)
+                return 200, {**res, "interop": controls.interop.admin_snapshot()}
+            if subpath == "interject":
+                return 200, controls.interop.user_interject(
+                    str(body.get("text") or ""),
+                    chain_id=str(body.get("chain_id") or "").strip() or None,
+                    to_fp=str(body.get("to_fp") or "").strip() or None,
+                )
+            if subpath == "mark-read":
+                snap = controls.interop.mark_node_read(str(body.get("fingerprint") or ""))
+                return 200, {"ok": True, "interop": snap}
+            return 404, {"ok": False, "error": "unknown_interop_action"}
+        except InteropError as err:
+            return 400, err.to_dict()
 
     def admin_emergency_stop() -> dict[str, Any]:
         return _admin_emergency_stop_receipt(controls, state)
@@ -4534,6 +4778,7 @@ def create_app(
         admin_custom_domain_handler=admin_custom_domain,
         admin_emergency_stop_handler=admin_emergency_stop, admin_emergency_latch_handler=controls.latch_stop,
         admin_swarm_pause_handler=admin_swarm_pause,
+        admin_interop_handler=admin_interop,
         admin_tokens_handler=admin_tokens,
         full_access_tokens=full_access_tokens,
         transport_security=security,

@@ -17,6 +17,35 @@ namespace OpenComputerUseDesktop
         Idle, Launching, Running, Stopping, Faulted
     }
 
+    public enum PortProbeKind
+    {
+        Pending,
+        Free,
+        OcuHealthy,
+        PortOccupied,
+        HalfDeadListener,
+        TimedOut
+    }
+
+    internal sealed class PortProbeResult
+    {
+        internal PortProbeKind Kind;
+        internal bool? Listening;
+        internal bool OsListenerPresent;
+        internal int OwnerPid;
+        internal string OwnerProcessName;
+        internal string OwnerPath;
+        internal int ElapsedMs;
+
+        internal string FormatOwnerSummary()
+        {
+            if (OwnerPid <= 0) return "";
+            if (!string.IsNullOrEmpty(OwnerProcessName))
+                return string.Format("{0} (PID {1})", OwnerProcessName, OwnerPid);
+            return string.Format("PID {0}", OwnerPid);
+        }
+    }
+
     /// <summary>
     /// Starts the backend's own full-access entry point in a visible Windows Console Host
     /// window so every gate the backend enforces stays in force: interactive TTY, unelevated
@@ -29,6 +58,8 @@ namespace OpenComputerUseDesktop
     {
         private const int StopTimeoutMilliseconds = 12000;
         private const int ProbeTimeoutMilliseconds = 350;
+        private const int HttpLivenessTimeoutMilliseconds = 500;
+        private const int ProbeTotalTimeoutMilliseconds = 1800;
 
         private readonly Dispatcher dispatcher;
         private readonly string root;
@@ -55,8 +86,12 @@ namespace OpenComputerUseDesktop
         private bool? portListeningCached;
         private long lastPortProbeTicks;
         private long portObservationTicks;
+        private long probePendingStartedTicks;
+        private PortProbeResult lastPortProbeResult;
+        private bool portProbeTimedOut;
         private readonly LatestReadRefresh<bool?> portProbe;
         private readonly DispatcherTimer idlePortPoll;
+        internal Func<string, int, PortProbeResult> ProbeOverrideForTest;
 
         internal FullAccessController(Dispatcher dispatcher, string root)
         {
@@ -200,6 +235,32 @@ namespace OpenComputerUseDesktop
                 Stopwatch.GetTimestamp() - portObservationTicks <= 2 * Stopwatch.Frequency; }
         }
 
+        internal PortProbeKind PortProbeState
+        {
+            get
+            {
+                if (portProbeTimedOut) return PortProbeKind.TimedOut;
+                if (lastPortProbeResult != null && Stopwatch.GetTimestamp() - portObservationTicks <= 3 * Stopwatch.Frequency)
+                    return lastPortProbeResult.Kind;
+                if (portListeningCached == false && PortStatusKnown) return PortProbeKind.Free;
+                if (portListeningCached == true && PortStatusKnown) return PortProbeKind.PortOccupied;
+                return PortProbeKind.Pending;
+            }
+        }
+
+        internal bool PortProbeTimedOut { get { return portProbeTimedOut; } }
+
+        internal bool PortHalfDead
+        {
+            get { return PortProbeState == PortProbeKind.HalfDeadListener; }
+        }
+
+        internal int PortOwnerPid { get { return lastPortProbeResult != null ? lastPortProbeResult.OwnerPid : 0; } }
+        internal string PortOwnerName { get { return lastPortProbeResult != null ? (lastPortProbeResult.OwnerProcessName ?? "") : ""; } }
+        internal string PortOwnerPath { get { return lastPortProbeResult != null ? (lastPortProbeResult.OwnerPath ?? "") : ""; } }
+        internal string PortOwnerSummary { get { return lastPortProbeResult != null ? lastPortProbeResult.FormatOwnerSummary() : ""; } }
+        internal bool PortOsListenerPresent { get { return lastPortProbeResult != null && lastPortProbeResult.OsListenerPresent; } }
+
         internal void InvalidatePortObservation()
         {
             dispatcher.VerifyAccess();
@@ -207,6 +268,18 @@ namespace OpenComputerUseDesktop
             lastPortProbeTicks = 0;
             portObservationTicks = 0;
             portListeningCached = null;
+            lastPortProbeResult = null;
+            portProbeTimedOut = false;
+            probePendingStartedTicks = 0;
+        }
+
+        internal void RetryPortProbe()
+        {
+            dispatcher.VerifyAccess();
+            InvalidatePortObservation();
+            probePendingStartedTicks = Stopwatch.GetTimestamp();
+            RefreshPortListeningAsync();
+            NotifyChanged();
         }
 
         private void RefreshPortListeningAsync()
@@ -214,17 +287,51 @@ namespace OpenComputerUseDesktop
             dispatcher.VerifyAccess();
             if (disposed || endpoint == null || (stopRequested && current != null) || Mode == FullAccessMode.Stopping)
                 return;
+            long now = Stopwatch.GetTimestamp();
+            if (probePendingStartedTicks == 0)
+                probePendingStartedTicks = now;
             bool stale = portListeningCached.HasValue && !PortStatusKnown;
             if (stale) portListeningCached = null;
-            long now = Stopwatch.GetTimestamp();
+            if (!portListeningCached.HasValue && !portProbeTimedOut &&
+                (now - probePendingStartedTicks) >= (long)(ProbeTotalTimeoutMilliseconds * (Stopwatch.Frequency / 1000.0)))
+            {
+                portProbeTimedOut = true;
+                if (lastPortProbeResult == null || lastPortProbeResult.Kind == PortProbeKind.Pending)
+                {
+                    lastPortProbeResult = new PortProbeResult
+                    {
+                        Kind = PortProbeKind.TimedOut,
+                        Listening = null,
+                        ElapsedMs = ProbeTotalTimeoutMilliseconds
+                    };
+                }
+                NotifyChanged();
+            }
             if (now - lastPortProbeTicks < Stopwatch.Frequency * 8 / 10)
             { if (stale) NotifyChanged(); return; }
             lastPortProbeTicks = now;
             var owner = current;
             var expectedMode = Mode;
-            portProbe.Refresh(ProbePortListening,
-                result => ApplyPortObservation(owner, expectedMode, result),
-                () => ApplyPortObservation(owner, expectedMode, null));
+            PortProbeResult capturedDetail = null;
+            portProbe.Refresh(
+                delegate
+                {
+                    var detail = ProbePortDetailed(endpoint.BindHost, endpoint.BindPort);
+                    capturedDetail = detail;
+                    return detail.Listening;
+                },
+                result =>
+                {
+                    if (capturedDetail != null)
+                        lastPortProbeResult = capturedDetail;
+                    ApplyPortObservation(owner, expectedMode, result);
+                },
+                () =>
+                {
+                    if (capturedDetail != null)
+                        lastPortProbeResult = capturedDetail;
+                    ApplyPortObservation(owner, expectedMode, null);
+                });
             if (stale) NotifyChanged();
         }
 
@@ -240,8 +347,23 @@ namespace OpenComputerUseDesktop
                 if (exited) { Sample(); return; }
             }
             bool? previous = portListeningCached;
+            bool prevTimedOut = portProbeTimedOut;
             portListeningCached = listening;
             portObservationTicks = portProbe.LastObservation;
+            if (listening.HasValue)
+            {
+                portProbeTimedOut = false;
+                probePendingStartedTicks = 0;
+            }
+            else if (lastPortProbeResult != null && lastPortProbeResult.Kind == PortProbeKind.TimedOut)
+            {
+                portProbeTimedOut = true;
+            }
+            else if (probePendingStartedTicks > 0 &&
+                (Stopwatch.GetTimestamp() - probePendingStartedTicks) >= (long)(ProbeTotalTimeoutMilliseconds * (Stopwatch.Frequency / 1000.0)))
+            {
+                portProbeTimedOut = true;
+            }
             // This is the original local-listener launch signal, not proof of
             // authentication, ownership of the listener, or public readiness.
             // Existing backend/auth and supervisor gates remain unchanged.
@@ -253,7 +375,7 @@ namespace OpenComputerUseDesktop
                 if (Mode != FullAccessMode.Running && !stopRequested)
                     SetState(FullAccessMode.Running, "");
             }
-            if (previous != listening) NotifyChanged();
+            if (previous != listening || prevTimedOut != portProbeTimedOut) NotifyChanged();
         }
 
         internal static bool AcceptPortObservation(object currentOwner, object observedOwner,
@@ -289,16 +411,32 @@ namespace OpenComputerUseDesktop
         private void PublishRejectedLaunchProbe(bool? listening, long observation)
         {
             dispatcher.VerifyAccess();
+            var prevDetail = lastPortProbeResult;
             InvalidatePortObservation();
             portListeningCached = listening;
             portObservationTicks = observation;
             lastPortProbeTicks = listening.HasValue ? Stopwatch.GetTimestamp() : 0;
-            var reason = listening == true ? "port-busy" : "port-unknown";
+            lastPortProbeResult = prevDetail;
+            string reason;
+            if (prevDetail != null && prevDetail.Kind == PortProbeKind.HalfDeadListener)
+                reason = "port-half-dead";
+            else if (listening == true)
+                reason = "port-busy";
+            else
+            {
+                portProbeTimedOut = true;
+                reason = "port-unknown";
+            }
             if (Mode == FullAccessMode.Faulted && Reason == reason) NotifyChanged();
             else SetState(FullAccessMode.Faulted, reason);
         }
 
         internal void Start()
+        {
+            Start(false);
+        }
+
+        internal void Start(bool bypassTimedOutProbe)
         {
             dispatcher.VerifyAccess();
             if (disposed || current != null)
@@ -319,11 +457,17 @@ namespace OpenComputerUseDesktop
                 return;
             }
             var launchObservation = Stopwatch.GetTimestamp();
-            var launchPort = ProbePortListening();
+            var launchDetail = ProbePortDetailed(endpoint.BindHost, endpoint.BindPort);
+            lastPortProbeResult = launchDetail;
+            var launchPort = launchDetail.Listening;
             if (launchPort != false)
             {
-                PublishRejectedLaunchProbe(launchPort, launchObservation);
-                return;
+                bool allowBypass = bypassTimedOutProbe && launchDetail.Kind == PortProbeKind.TimedOut;
+                if (!allowBypass)
+                {
+                    PublishRejectedLaunchProbe(launchPort, launchObservation);
+                    return;
+                }
             }
 
             var start = new ProcessStartInfo
@@ -464,24 +608,224 @@ namespace OpenComputerUseDesktop
         {
             if (endpoint == null)
                 return null;
+            return ProbePortDetailed(endpoint.BindHost, endpoint.BindPort).Listening;
+        }
+
+        internal PortProbeResult ProbePortDetailed(string host, int port)
+        {
+            var overrideFn = ProbeOverrideForTest;
+            if (overrideFn != null)
+                return overrideFn(host, port);
+
+            var sw = Stopwatch.StartNew();
+            var result = new PortProbeResult { Kind = PortProbeKind.TimedOut, Listening = null };
+            // On Windows, TCP connect to a closed loopback port takes ~2000ms to return RST (10061),
+            // which previously caused the 350ms probe to time out forever and lock the UI on "Checking".
+            // Checking the OS TCP listener table first resolves truly free loopback ports in <1ms.
+            if (IsLoopbackHost(host))
+            {
+                FillTcpListenerOwner(port, result);
+                if (!result.OsListenerPresent && !HasActiveTcpListener(port))
+                {
+                    result.Kind = PortProbeKind.Free;
+                    result.Listening = false;
+                    result.ElapsedMs = (int)sw.ElapsedMilliseconds;
+                    return result;
+                }
+            }
             try
             {
                 using (var client = new TcpClient())
                 {
-                    var connect = client.ConnectAsync(endpoint.BindHost, endpoint.BindPort);
+                    var connect = client.ConnectAsync(host, port);
                     if (!connect.Wait(ProbeTimeoutMilliseconds))
-                        return null;
-                    return client.Connected;
+                    {
+                        FillTcpListenerOwner(port, result);
+                        result.Kind = PortProbeKind.TimedOut;
+                        result.Listening = null;
+                        result.ElapsedMs = (int)sw.ElapsedMilliseconds;
+                        return result;
+                    }
+                    if (!client.Connected)
+                    {
+                        result.Kind = PortProbeKind.Free;
+                        result.Listening = false;
+                        result.ElapsedMs = (int)sw.ElapsedMilliseconds;
+                        return result;
+                    }
+
+                    // Connected! Check HTTP liveness to detect half-dead listeners separately.
+                    result.Listening = true;
+                    result.OsListenerPresent = true;
+                    FillTcpListenerOwner(port, result);
+                    try
+                    {
+                        var stream = client.GetStream();
+                        stream.ReadTimeout = HttpLivenessTimeoutMilliseconds;
+                        stream.WriteTimeout = ProbeTimeoutMilliseconds;
+                        var reqBytes = Encoding.ASCII.GetBytes(
+                            string.Format("HEAD /_hub/admin/status HTTP/1.1\r\nHost: {0}:{1}\r\nConnection: close\r\n\r\n", host, port));
+                        stream.Write(reqBytes, 0, reqBytes.Length);
+                        stream.Flush();
+                        var buf = new byte[256];
+                        int read = stream.Read(buf, 0, buf.Length);
+                        if (read <= 0)
+                        {
+                            result.Kind = PortProbeKind.HalfDeadListener;
+                        }
+                        else
+                        {
+                            string head = Encoding.ASCII.GetString(buf, 0, read);
+                            if (head.StartsWith("HTTP/", StringComparison.OrdinalIgnoreCase) &&
+                                (head.IndexOf("uvicorn", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 head.IndexOf("401", StringComparison.Ordinal) >= 0 ||
+                                 head.IndexOf("405", StringComparison.Ordinal) >= 0))
+                            {
+                                result.Kind = PortProbeKind.OcuHealthy;
+                            }
+                            else
+                            {
+                                result.Kind = PortProbeKind.PortOccupied;
+                            }
+                        }
+                    }
+                    catch (IOException)
+                    {
+                        result.Kind = PortProbeKind.HalfDeadListener;
+                    }
+                    catch (SocketException)
+                    {
+                        result.Kind = PortProbeKind.HalfDeadListener;
+                    }
+                    result.ElapsedMs = (int)sw.ElapsedMilliseconds;
+                    return result;
                 }
             }
             catch (AggregateException error)
             {
                 var socket = error.GetBaseException() as SocketException;
-                return socket != null && socket.SocketErrorCode == SocketError.ConnectionRefused ? (bool?)false : null;
+                if (socket != null && socket.SocketErrorCode == SocketError.ConnectionRefused)
+                {
+                    result.Kind = PortProbeKind.Free;
+                    result.Listening = false;
+                }
+                else
+                {
+                    FillTcpListenerOwner(port, result);
+                    result.Kind = PortProbeKind.TimedOut;
+                    result.Listening = null;
+                }
+                result.ElapsedMs = (int)sw.ElapsedMilliseconds;
+                return result;
             }
-            catch (SocketException error) { return error.SocketErrorCode == SocketError.ConnectionRefused ? (bool?)false : null; }
-            catch (ObjectDisposedException) { return null; }
+            catch (SocketException error)
+            {
+                if (error.SocketErrorCode == SocketError.ConnectionRefused)
+                {
+                    result.Kind = PortProbeKind.Free;
+                    result.Listening = false;
+                }
+                else
+                {
+                    FillTcpListenerOwner(port, result);
+                    result.Kind = PortProbeKind.TimedOut;
+                    result.Listening = null;
+                }
+                result.ElapsedMs = (int)sw.ElapsedMilliseconds;
+                return result;
+            }
+            catch (ObjectDisposedException)
+            {
+                result.Kind = PortProbeKind.TimedOut;
+                result.Listening = null;
+                result.ElapsedMs = (int)sw.ElapsedMilliseconds;
+                return result;
+            }
         }
+
+        private static bool IsLoopbackHost(string host)
+        {
+            if (string.IsNullOrEmpty(host)) return false;
+            string h = host.Trim();
+            return h == "127.0.0.1" || string.Equals(h, "localhost", StringComparison.OrdinalIgnoreCase) || h == "::1";
+        }
+
+        private static bool HasActiveTcpListener(int port)
+        {
+            try
+            {
+                foreach (var listener in IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners())
+                    if (listener.Port == port) return true;
+                return false;
+            }
+            catch { return true; }
+        }
+
+        private static void FillTcpListenerOwner(int port, PortProbeResult result)
+        {
+            int pid;
+            if (!TryFindListeningPid(port, out pid) || pid <= 0)
+                return;
+            result.OsListenerPresent = true;
+            result.OwnerPid = pid;
+            try
+            {
+                using (var proc = Process.GetProcessById(pid))
+                {
+                    result.OwnerProcessName = proc.ProcessName;
+                    try { result.OwnerPath = proc.MainModule != null ? proc.MainModule.FileName : ""; }
+                    catch { result.OwnerPath = ""; }
+                }
+            }
+            catch { }
+        }
+
+        internal static bool TryFindListeningPid(int port, out int pid)
+        {
+            pid = 0;
+            const int AF_INET = 2;
+            const int TCP_TABLE_OWNER_PID_LISTENER = 3;
+            int size = 0;
+            GetExtendedTcpTable(IntPtr.Zero, ref size, true, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+            if (size <= 0) return false;
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                int ret = GetExtendedTcpTable(buffer, ref size, true, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+                if (ret != 0) return false;
+                int count = Marshal.ReadInt32(buffer);
+                IntPtr rowPtr = new IntPtr(buffer.ToInt64() + 4);
+                int rowSize = Marshal.SizeOf(typeof(MIB_TCPROW_OWNER_PID));
+                for (int i = 0; i < count; i++)
+                {
+                    var row = (MIB_TCPROW_OWNER_PID)Marshal.PtrToStructure(rowPtr, typeof(MIB_TCPROW_OWNER_PID));
+                    int localPort = ((row.localPort & 0xFF) << 8) | ((row.localPort >> 8) & 0xFF);
+                    if (localPort == port)
+                    {
+                        pid = (int)row.owningPid;
+                        return pid > 0;
+                    }
+                    rowPtr = new IntPtr(rowPtr.ToInt64() + rowSize);
+                }
+                return false;
+            }
+            catch { return false; }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MIB_TCPROW_OWNER_PID
+        {
+            public uint state;
+            public uint localAddr;
+            public int localPort;
+            public uint remoteAddr;
+            public int remotePort;
+            public uint owningPid;
+        }
+
+        [DllImport("iphlpapi.dll", SetLastError = true)]
+        private static extern int GetExtendedTcpTable(IntPtr pTcpTable, ref int pdwSize, bool bOrder, int ulAf, int tableClass, uint reserved);
 
         private void StartTunnelSupervisor()
         {

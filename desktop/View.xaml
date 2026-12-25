@@ -782,8 +782,8 @@
                         <Button x:Name="NavLocalAgentTab" Style="{StaticResource DsTab}" TabIndex="12" AutomationProperties.Name="本地智能体">
                             <TextBlock x:Name="NavLocalAgentTabLabel" Text="本地智能体" VerticalAlignment="Center"/>
                         </Button>
-                        <Button x:Name="NavSwarmTab" Style="{StaticResource DsTab}" TabIndex="13" AutomationProperties.Name="蜂群模式">
-                            <TextBlock x:Name="NavSwarmTabLabel" Text="蜂群模式" VerticalAlignment="Center"/>
+                        <Button x:Name="NavCollabTab" Style="{StaticResource DsTab}" TabIndex="13" AutomationProperties.Name="协同模式">
+                            <TextBlock x:Name="NavCollabTabLabel" Text="协同模式" VerticalAlignment="Center"/>
                         </Button>
                         <Button x:Name="NavPluginTab" Style="{StaticResource DsTab}" TabIndex="14" AutomationProperties.Name="浏览器插件">
                             <TextBlock x:Name="NavPluginTabLabel" Text="浏览器插件" VerticalAlignment="Center"/>
@@ -986,6 +986,17 @@
                                     <TextBlock x:Name="OpenRemoteConfigLabel" Text="前往远程访问配置" FontSize="13"/>
                                 </Button>
 
+                            </WrapPanel>
+                            <WrapPanel x:Name="PortDiagnosticBar" Margin="0,10,0,0" Visibility="Collapsed">
+                                <Button x:Name="PortRetryProbeButton" Style="{StaticResource SmallActionButton}" MinHeight="30" Padding="12,3,12,3" Margin="0,0,8,4">
+                                    <TextBlock x:Name="PortRetryProbeLabel" Text="重试探测" FontSize="12"/>
+                                </Button>
+                                <Button x:Name="PortForceStartButton" Style="{StaticResource SmallActionButton}" MinHeight="30" Padding="12,3,12,3" Margin="0,0,8,4" Visibility="Collapsed">
+                                    <TextBlock x:Name="PortForceStartLabel" Text="直接启动" FontSize="12"/>
+                                </Button>
+                                <Button x:Name="PortInspectProcessButton" Style="{StaticResource SmallActionButton}" MinHeight="30" Padding="12,3,12,3" Margin="0,0,0,4">
+                                    <TextBlock x:Name="PortInspectProcessLabel" Text="查看占用进程" FontSize="12"/>
+                                </Button>
                             </WrapPanel>
 
                         </StackPanel>
@@ -1221,6 +1232,7 @@
                     <Button x:Name="LegacyAuthorization" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
                     <Button x:Name="LegacyRemote" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
                     <Button x:Name="LegacyLocalAgent" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
+                    <Button x:Name="LegacyCollaboration" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
                     <Button x:Name="LegacySwarm" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
                     <Button x:Name="LegacyAdvanced" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
                     <Button x:Name="LegacyAbout" Style="{StaticResource SmallActionButton}" Margin="0,0,6,5"/>
@@ -1711,7 +1723,210 @@
                             </StackPanel>
                         </Border>
                     </StackPanel>
-                    <StackPanel x:Name="SettingsSwarmPage" Visibility="Collapsed">
+                    <StackPanel x:Name="SettingsCollaborationPage" Visibility="Collapsed">
+                        <!-- Collaboration header + sub-tabs -->
+                        <Border Style="{StaticResource SectionCard}" Margin="0,12,0,0" Padding="18,14">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock x:Name="CollabPageTitle" Text="协同模式" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+                                        <TextBlock x:Name="CollabPageSubtitle" Text="批准矩阵默认全关；授权不传递；所有消息与委派在交流区与时间线全程可见。"
+                                                   FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                        <Border x:Name="CollabStatusBadge" Style="{StaticResource InsetBlock}" Padding="10,4" Margin="0,0,8,0">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Ellipse x:Name="CollabStatusDot" Width="6" Height="6" Margin="0,0,6,0" Fill="{StaticResource Faint}"/>
+                                                <TextBlock x:Name="CollabStatusText" Text="全部关闭" FontSize="12" Foreground="{StaticResource Muted}"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Button x:Name="CollabSidebarToggleButton" Style="{StaticResource SecondaryButton}" MinHeight="30" Padding="10,4" Margin="0,0,6,0">
+                                            <TextBlock x:Name="CollabSidebarToggleLabel" Text="显示侧边栏" FontSize="12"/>
+                                        </Button>
+                                        <Button x:Name="CollabSidebarEdgeButton" Style="{StaticResource SecondaryButton}" MinHeight="30" Padding="10,4" Margin="0,0,8,0">
+                                            <TextBlock x:Name="CollabSidebarEdgeLabel" Text="停靠右侧" FontSize="12"/>
+                                        </Button>
+                                        <Button x:Name="CollabKillAllButton" Style="{StaticResource SecondaryButton}" MinHeight="30" Padding="12,4">
+                                            <TextBlock x:Name="CollabKillAllLabel" Text="一键关闭全部互通" FontSize="12"/>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                                <WrapPanel Margin="0,12,0,0">
+                                    <Button x:Name="CollabSubTabMatrix" Style="{StaticResource DsTabActive}" Margin="0,0,6,4" MinHeight="30" Padding="12,4">
+                                        <TextBlock x:Name="CollabSubTabMatrixLabel" Text="批准矩阵" FontSize="12"/>
+                                    </Button>
+                                    <Button x:Name="CollabSubTabChat" Style="{StaticResource DsTab}" Margin="0,0,6,4" MinHeight="30" Padding="12,4">
+                                        <TextBlock x:Name="CollabSubTabChatLabel" Text="Agent 交流区" FontSize="12"/>
+                                    </Button>
+                                    <Button x:Name="CollabSubTabTimeline" Style="{StaticResource DsTab}" Margin="0,0,6,4" MinHeight="30" Padding="12,4">
+                                        <TextBlock x:Name="CollabSubTabTimelineLabel" Text="时间线" FontSize="12"/>
+                                    </Button>
+                                    <Button x:Name="CollabSubTabSwarm" Style="{StaticResource DsTab}" Margin="0,0,0,4" MinHeight="30" Padding="12,4">
+                                        <TextBlock x:Name="CollabSubTabSwarmLabel" Text="蜂群模式" FontSize="12"/>
+                                    </Button>
+                                </WrapPanel>
+                                <TextBlock x:Name="CollabFeedbackText" FontSize="12" Margin="0,6,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Visibility="Collapsed"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Sub-panel 1: Approval Matrix + Limits -->
+                        <StackPanel x:Name="CollabMatrixPanel" Visibility="Visible">
+                            <Border Style="{StaticResource SectionCard}" Margin="0,10,0,0" Padding="18,14">
+                                <StackPanel>
+                                    <TextBlock x:Name="CollabMatrixTitle" Text="节点指挥批准矩阵（行 = 指挥方 · 列 = 被指挥方）" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+                                    <TextBlock x:Name="CollabMatrixHint" Text="默认全关，逐对开启。三档：关 / 消息直达 / 可委派操作（仍受被委派方自身授权与高风险确认约束）。"
+                                               FontSize="12" Margin="0,4,0,10" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                        <Grid x:Name="CollabMatrixGrid" Margin="0,2,0,4"/>
+                                    </ScrollViewer>
+                                    <Border x:Name="CollabMatrixEmpty" Style="{StaticResource InsetBlock}" Padding="16,14" Visibility="Collapsed">
+                                        <TextBlock x:Name="CollabMatrixEmptyText" Text="暂无已接入节点。通过授权连接 Agent 后，这里会按凭据指纹列出可配置矩阵。"
+                                                   FontSize="12" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" TextWrapping="Wrap"/>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SectionCard}" Margin="0,10,0,0" Padding="18,14">
+                                <StackPanel>
+                                    <TextBlock x:Name="CollabLimitsTitle" Text="服务端限额与远程门禁" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+                                    <WrapPanel Margin="0,10,0,0" VerticalAlignment="Center">
+                                        <StackPanel Margin="0,0,14,8">
+                                            <TextBlock x:Name="CollabLimitDepthLabel" Text="委派深度上限" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,0,3"/>
+                                            <TextBox x:Name="CollabLimitDepthBox" Text="1" Width="80" MinHeight="30"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,14,8">
+                                            <TextBlock x:Name="CollabLimitChainLabel" Text="单链消息上限" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,0,3"/>
+                                            <TextBox x:Name="CollabLimitChainBox" Text="10" Width="80" MinHeight="30"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,14,8">
+                                            <TextBlock x:Name="CollabLimitHourlyLabel" Text="每小时委派上限" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,0,3"/>
+                                            <TextBox x:Name="CollabLimitHourlyBox" Text="20" Width="80" MinHeight="30"/>
+                                        </StackPanel>
+                                        <CheckBox x:Name="CollabRemoteToggle" IsChecked="False" VerticalAlignment="Bottom" Margin="0,0,14,12">
+                                            <TextBlock x:Name="CollabRemoteToggleLabel" Text="允许远程节点参与互通（默认关闭）" FontSize="12" Foreground="{StaticResource Ink}" TextWrapping="Wrap"/>
+                                        </CheckBox>
+                                        <Button x:Name="CollabSaveLimitsButton" Style="{StaticResource SecondaryButton}" MinHeight="30" Padding="14,4" VerticalAlignment="Bottom" Margin="0,0,0,8">
+                                            <TextBlock x:Name="CollabSaveLimitsLabel" Text="保存限额" FontSize="12"/>
+                                        </Button>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Sub-panel 2: Live Agent Chat -->
+                        <StackPanel x:Name="CollabChatPanel" Visibility="Collapsed">
+                            <Border Style="{StaticResource SectionCard}" Margin="0,10,0,0" Padding="18,14">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock x:Name="CollabChatTitle" Text="Agent 交流区（实时旁观）" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+                                            <TextBlock x:Name="CollabChatHint" Text="消息标注「另一 Agent 的话」，密钥形态会被自动拦截。你可暂停/恢复整条链、取消未送达、点开看全文或以用户身份插话。"
+                                                       FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                            <Border x:Name="CollabChatObserverBadge" Style="{StaticResource InsetBlock}" Padding="8,4" Margin="0,0,8,0">
+                                                <TextBlock x:Name="CollabChatObserverText" Text="旁观中" FontSize="11" Foreground="{StaticResource Ink}"/>
+                                            </Border>
+                                            <ComboBox x:Name="CollabChatChainFilter" Width="130" MinHeight="28" Margin="0,0,8,0"/>
+                                            <Button x:Name="CollabChatPauseButton" Style="{StaticResource SecondaryButton}" MinHeight="28" Padding="12,3">
+                                                <TextBlock x:Name="CollabChatPauseLabel" Text="暂停整条链" FontSize="12"/>
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+                                    <Border x:Name="CollabChatAgentFilterBanner" Style="{StaticResource InsetBlock}" Margin="0,8,0,0" Padding="10,6" Visibility="Collapsed">
+                                        <DockPanel LastChildFill="False">
+                                            <TextBlock x:Name="CollabChatAgentFilterText" FontSize="12" Foreground="{StaticResource Ink}" VerticalAlignment="Center" DockPanel.Dock="Left"/>
+                                            <Button x:Name="CollabChatClearAgentFilterButton" Style="{StaticResource SmallActionButton}" MinHeight="24" Padding="8,1" DockPanel.Dock="Right">
+                                                <TextBlock x:Name="CollabChatClearAgentFilterLabel" Text="显示全部" FontSize="11"/>
+                                            </Button>
+                                        </DockPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource InsetBlock}" Margin="0,10,0,0" Padding="10,8">
+                                        <ScrollViewer x:Name="CollabChatScroll" MaxHeight="380" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                            <StackPanel x:Name="CollabChatMessages"/>
+                                        </ScrollViewer>
+                                    </Border>
+                                    <Border x:Name="CollabChatEmpty" Style="{StaticResource InsetBlock}" Margin="0,8,0,0" Padding="16,12" Visibility="Collapsed">
+                                        <TextBlock x:Name="CollabChatEmptyText" Text="暂无协同消息。矩阵开启后，双端互发消息与委派会在此实时滚动。"
+                                                   FontSize="12" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" TextWrapping="Wrap"/>
+                                    </Border>
+                                    <!-- User interjection bar -->
+                                    <Grid Margin="0,10,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="150"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox x:Name="CollabInterjectTarget" Grid.Column="0" MinHeight="32" Margin="0,0,8,0"/>
+                                        <TextBox x:Name="CollabInterjectInput" Grid.Column="1" MinHeight="32" Margin="0,0,8,0" MaxLength="4096"/>
+                                        <Button x:Name="CollabInterjectButton" Grid.Column="2" Style="{StaticResource PrimaryButton}" MinHeight="32" Padding="14,4">
+                                            <TextBlock x:Name="CollabInterjectLabel" Text="以用户身份插话" FontSize="12"/>
+                                        </Button>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Sub-panel 3: Timeline -->
+                        <StackPanel x:Name="CollabTimelinePanel" Visibility="Collapsed">
+                            <Border Style="{StaticResource SectionCard}" Margin="0,10,0,0" Padding="18,14">
+                                <StackPanel>
+                                    <TextBlock x:Name="CollabTimelineTitle" Text="协同时间线与审计分支" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+                                    <TextBlock x:Name="CollabTimelineHint" Text="记录每条消息、委派分支、批准记录、拦截原因与急停断链事件（全文仅存本机，不外发）。"
+                                               FontSize="12" Margin="0,3,0,10" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                    <ScrollViewer MaxHeight="430" VerticalScrollBarVisibility="Auto">
+                                        <StackPanel x:Name="CollabTimelineRows"/>
+                                    </ScrollViewer>
+                                    <Border x:Name="CollabTimelineEmpty" Style="{StaticResource InsetBlock}" Padding="16,12" Visibility="Collapsed">
+                                        <TextBlock x:Name="CollabTimelineEmptyText" Text="暂无时间线事件。" FontSize="12" Foreground="{StaticResource Muted}" HorizontalAlignment="Center"/>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Sub-panel 4: Swarm (moved under Collaboration Mode, default OFF, read-only matrix mirror) -->
+                        <StackPanel x:Name="SettingsSwarmPage" Visibility="Collapsed">
+                            <Border x:Name="SwarmSubFeatureCard" Style="{StaticResource SectionCard}" Margin="0,10,0,0" Padding="18,14">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock x:Name="SwarmSubFeatureTitle" Text="蜂群模式（协同子功能）" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+                                            <TextBlock x:Name="SwarmSubFeatureHint" Text="蜂群已下放为协同模式子功能，默认关闭且不另存名单；成员与权限只读同步批准矩阵。"
+                                                       FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <CheckBox x:Name="SwarmMasterToggle" Grid.Column="1" IsChecked="False" VerticalAlignment="Top">
+                                            <TextBlock x:Name="SwarmMasterToggleLabel" Text="开启蜂群子功能" FontSize="12" Foreground="{StaticResource Ink}"/>
+                                        </CheckBox>
+                                    </Grid>
+                                    <Border Style="{StaticResource InsetBlock}" Margin="0,10,0,0" Padding="12,10">
+                                        <StackPanel>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="SwarmReadonlyTitle" Text="只读成员与权限（源自协同批准矩阵）" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+                                                <Button x:Name="SwarmGoToMatrixButton" Grid.Column="1" Style="{StaticResource SmallActionButton}" Padding="10,2">
+                                                    <TextBlock x:Name="SwarmGoToMatrixLabel" Text="去批准矩阵调整" FontSize="11"/>
+                                                </Button>
+                                            </Grid>
+                                            <StackPanel x:Name="SwarmMatrixReadonlyRows" Margin="0,6,0,0"/>
+                                            <TextBlock x:Name="SwarmMatrixReadonlyEmpty" Text="当前矩阵无已开启关系（蜂群无可用成员）。" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
                     <Border x:Name="CoordinationCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
                             <StackPanel>
                                 <Grid>
@@ -1820,6 +2035,7 @@
                                 </Border>
                             </StackPanel>
                         </Border>
+                    </StackPanel>
                     </StackPanel>
                     <StackPanel x:Name="SettingsAdvancedPage" Visibility="Collapsed">
                     <Border x:Name="AdvancedControlCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0" Visibility="Collapsed">

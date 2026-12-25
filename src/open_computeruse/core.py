@@ -29,6 +29,7 @@ from .browser_executor import BrowserExecutors, IsolatedLease
 from .browser_routing import BrowserRoutes
 from .cli_dispatcher import CliDispatcher
 from .coordination import CoordinationHub
+from .interop import AgentInteropBus
 from .gemini_subagent import GeminiSubagentManager
 from .endpoint import load_tunnel_extension_config
 from .oauth import default_user_data_dir
@@ -120,6 +121,10 @@ class Controls:
                 else:
                     coordination_db_path = state.folder / "coordination.db"
         self.hub = CoordinationHub(db_path=coordination_db_path)
+        self.interop = AgentInteropBus(
+            db_path=self.hub.db_path.with_name("interop.db"),
+            audit_fn=state.audit,
+        )
         self.dispatcher = CliDispatcher(self.hub)
         self.gemini_subagents = GeminiSubagentManager(controls=self, state=state, hub=self.hub)
         self.tailscale_funnel = TailscaleFunnelManager()
@@ -478,6 +483,8 @@ class Controls:
                 cleanup(clear_grants)
                 def release_coordination():
                     self._emergency_released = self.hub.set_emergency_stopped(True)
+                    with suppress(Exception):
+                        self.interop.on_emergency_stop()
                 cleanup(release_coordination)
                 cleanup(self._confirm_worker_job_cleanup)
                 for listener in list(self._emergency_stop_listeners):
@@ -669,8 +676,12 @@ class Controls:
                                 finally:
                                     try:
                                         self.hub.set_emergency_stopped(True)
+                                        with suppress(Exception):
+                                            self.interop.on_emergency_stop()
                                     finally:
                                         self.hub.close()
+                                        with suppress(Exception):
+                                            self.interop.close()
 
     async def run(self, name: str, risk: str, function, *args, transport: DesktopTransport = None,
                   connector_tool: ExecutionReceipt | None = None, background: bool = False,

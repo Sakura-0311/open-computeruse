@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v4.1.1) — Краткое руководство
+# Open Computer Use MCP (v4.2.0) — Краткое руководство
 
 > Язык интерфейса по умолчанию для этого архива: **Русский (`ru-RU`)** (файл `package-locale.json`). Вы можете в любой момент переключить язык в верхнем меню `opencomputeruse.exe`; выбор сохраняется в `%LOCALAPPDATA%\OpenComputerUse\`.
 

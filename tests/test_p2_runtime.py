@@ -87,7 +87,7 @@ class ProfileTests(unittest.TestCase):
                         client.tool("browser_real_tab_snapshot", denied=True, lease="missing-tab-lease-token")
                     client.request("DELETE")
                 self.assertFalse((root / "tab-native" / "instance.json").exists())
-        self.assertEqual(len(names[0]), 68)
+        self.assertEqual(len(names[0]), 71)
         self.assertEqual(names[1] - names[0], {
             "browser_real_tab_bind", "browser_real_tab_snapshot", "browser_real_tab_click", "browser_real_tab_release",
         })
@@ -178,7 +178,7 @@ class ProfileTests(unittest.TestCase):
                     if name != "gemini_v1_full":
                         client.tool("read_clipboard", denied=True, lease="unauthorized-window-lease")
                     else:
-                        self.assertEqual(len(actual), 68)
+                        self.assertEqual(len(actual), 71)
                         self.assertEqual(set(Counter(item["group"] for item in profile.catalog.values())),
                                          {"desktop_core", "background_uia", "browser_isolated", "system_power"})
                         client.tool("read_clipboard", denied=True, lease="unauthorized-window-lease")
@@ -280,7 +280,7 @@ class RollbackTests(unittest.TestCase):
                 client = Client(port, state.token())
                 self.assertEqual(client.tool("get_status")["version"], version)
                 names = {tool["name"] for tool in client.result("tools/list", {})["tools"]}
-                self.assertEqual(len(names), 52 if version == "0.8.0" else 68)
+                self.assertEqual(len(names), 52 if version == "0.8.0" else 71)
                 return names
 
             with stage(root, listener, runtime=p1) as (state, port):
@@ -295,6 +295,7 @@ class RollbackTests(unittest.TestCase):
                                                        "browser_isolated_request_handoff",
                                                        "agent_register", "hub_lock", "hub_mail",
                                                        "hub_task", "hub_dispatch", "gemini_subagent",
+                                                       "agent_list", "agent_send", "agent_reply",
                                                        "click_text", "wait_text", "browser_batch", "playbook", "call_extended_tool",
                                                        "capture_icon_anchor"})
                 self.assertEqual(state.token_path.read_bytes(), credential)

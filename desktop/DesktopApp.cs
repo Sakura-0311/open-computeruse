@@ -678,6 +678,16 @@ namespace OpenComputerUseDesktop
             Find<ContentControl>("SidekickPageHost").Content = sidekickPage;
             DesignSystem.NormalizeForm(sidekickPage);
             InitializeSettingsNavigation();
+            InitializeCollaborationView();
+            var portRetryBtn = Find<Button>("PortRetryProbeButton");
+            if (portRetryBtn != null)
+                portRetryBtn.Click += delegate { fullAccess.RetryPortProbe(); UpdateView(); };
+            var portForceBtn = Find<Button>("PortForceStartButton");
+            if (portForceBtn != null)
+                portForceBtn.Click += delegate { if (!updateInProgress && fullAccess.CanStartEnvironment) fullAccess.Start(true); };
+            var portInspectBtn = Find<Button>("PortInspectProcessButton");
+            if (portInspectBtn != null)
+                portInspectBtn.Click += delegate { ShowPortProcessDialog(); };
             Find<Border>("BarSidekickPill").MouseLeftButtonUp += delegate {
                 SwitchPage(true);
                 if(textBar != null && textBar.StopPending) StopAllSidekickComponents();
@@ -963,6 +973,13 @@ namespace OpenComputerUseDesktop
             UpdateSidekickStatusPill();
             if (sidekickPage != null) sidekickPage.ApplyLanguage();
             TranslateSettingsNavigation();
+            TranslateCollaborationView();
+            var portRetryLbl = Find<TextBlock>("PortRetryProbeLabel");
+            if (portRetryLbl != null) portRetryLbl.Text = I18n.T("port.btn_retry");
+            var portForceLbl = Find<TextBlock>("PortForceStartLabel");
+            if (portForceLbl != null) portForceLbl.Text = I18n.T("port.btn_start_direct");
+            var portInspectLbl = Find<TextBlock>("PortInspectProcessLabel");
+            if (portInspectLbl != null) portInspectLbl.Text = I18n.T("port.btn_inspect_process");
             Find<TextBlock>("LocalAgentTitle").Text = I18n.T("agent.title");
             Find<TextBlock>("LocalAgentHint").Text = I18n.T("agent.hint");
             Find<TextBlock>("LocalAgentRefreshLabel").Text = I18n.T("agent.refresh");
@@ -1101,7 +1118,7 @@ namespace OpenComputerUseDesktop
             get
             {
                 return runtime.Mode != LauncherMode.Idle && runtime.Mode != LauncherMode.Faulted ||
-                    fullAccess.IsRunning || (FullAccess && fullAccess.IsPortListening);
+                    fullAccess.IsRunning || (FullAccess && fullAccess.IsPortListening && !fullAccess.PortHalfDead);
             }
         }
 
@@ -1172,7 +1189,8 @@ namespace OpenComputerUseDesktop
                 Find<TextBlock>("ModeStatus").Foreground = AmberInk;
                 return;
             }
-            if (FullAccess && fullAccess.PortStatusApplicable && !fullAccess.PortStatusKnown && !fullAccess.IsRunning)
+            if (FullAccess && fullAccess.PortStatusApplicable && !fullAccess.PortStatusKnown &&
+                !fullAccess.PortProbeTimedOut && !fullAccess.PortHalfDead && !fullAccess.IsRunning)
             {
                 Find<TextBlock>("ModeStatus").Text = I18n.T("state.checking");
                 Find<TextBlock>("ModeStatus").Foreground = AmberInk;
@@ -1347,7 +1365,7 @@ namespace OpenComputerUseDesktop
             {
                 if (fullAccess.Mode == FullAccessMode.Idle || fullAccess.Mode == FullAccessMode.Faulted)
                 {
-                    if (!updateInProgress) fullAccess.Start();
+                    if (!updateInProgress) fullAccess.Start(fullAccess.PortProbeTimedOut);
                 }
                 else if (fullAccess.Mode != FullAccessMode.Stopping)
                     await fullAccess.StopAsync();
@@ -1882,6 +1900,8 @@ namespace OpenComputerUseDesktop
             installLogLabel.Text = I18n.T("action.view_install_log");
             AutomationProperties.SetName(installLogButton, installLogLabel.Text);
 
+            var diagBar = Find<WrapPanel>("PortDiagnosticBar");
+            if (diagBar != null) diagBar.Visibility = Visibility.Collapsed;
             UpdateControlActivity();
 
             if (lastMode != state)
@@ -1916,9 +1936,11 @@ namespace OpenComputerUseDesktop
             installButton.Visibility = Visibility.Collapsed;
             installLogButton.Visibility = Visibility.Collapsed;
             var state = fullAccess.Mode;
-            var externalListener = (state == FullAccessMode.Idle || state == FullAccessMode.Faulted) && fullAccess.IsPortListening;
-            var portUnknown = fullAccess.PortStatusApplicable && (state == FullAccessMode.Idle || state == FullAccessMode.Faulted || state == FullAccessMode.Running) && !fullAccess.PortStatusKnown;
-            bool localReady = (state == FullAccessMode.Running || externalListener) && fullAccess.PortStatusKnown && fullAccess.IsPortListening;
+            var portTimedOut = fullAccess.PortStatusApplicable && fullAccess.PortProbeTimedOut && !fullAccess.IsRunning;
+            var portHalfDead = fullAccess.PortStatusApplicable && fullAccess.PortHalfDead && (state == FullAccessMode.Idle || state == FullAccessMode.Faulted);
+            var externalListener = (state == FullAccessMode.Idle || state == FullAccessMode.Faulted) && !portHalfDead && fullAccess.IsPortListening;
+            var portUnknown = fullAccess.PortStatusApplicable && (state == FullAccessMode.Idle || state == FullAccessMode.Faulted || state == FullAccessMode.Running) && !fullAccess.PortStatusKnown && !portTimedOut && !portHalfDead;
+            bool localReady = (state == FullAccessMode.Running || externalListener) && fullAccess.PortStatusKnown && fullAccess.IsPortListening && !portHalfDead;
             if (state == FullAccessMode.Running)
             {
                 if (!fullAccessTunnelTimer.IsEnabled)
@@ -1983,11 +2005,29 @@ namespace OpenComputerUseDesktop
                     stateText = I18n.T("state.start_failed"); detail = ExplainFull(fullAccess.Reason);
                     badgeColor = "#6B2E1E"; dotColor = "#F1BBAB"; break;
                 default:
-                    if (externalListener)
+                    if (portHalfDead)
+                    {
+                        stateText = I18n.T("state.port_half_dead");
+                        string ownerInfo = fullAccess.PortOwnerSummary;
+                        detail = string.IsNullOrEmpty(ownerInfo)
+                            ? I18n.F("detail.full_port_half_dead_unknown", fullAccess.LocalAddress)
+                            : I18n.F("detail.full_port_half_dead", fullAccess.LocalAddress, ownerInfo);
+                        badgeColor = "#6B2E1E"; dotColor = "#FF8C91";
+                    }
+                    else if (externalListener)
                     {
                         stateText = I18n.T("state.port_occupied");
-                        detail = I18n.F("detail.full_port_occupied", fullAccess.LocalAddress);
+                        string ownerInfo = fullAccess.PortOwnerSummary;
+                        detail = string.IsNullOrEmpty(ownerInfo)
+                            ? I18n.F("detail.full_port_occupied", fullAccess.LocalAddress)
+                            : I18n.F("detail.full_port_occupied_owner", fullAccess.LocalAddress, ownerInfo);
                         badgeColor = "#7A4A16"; dotColor = "#FFE1B0";
+                    }
+                    else if (portTimedOut)
+                    {
+                        stateText = I18n.T("state.not_running");
+                        detail = I18n.F("detail.full_port_timeout", fullAccess.LocalAddress);
+                        badgeColor = "#6E441A"; dotColor = "#FFC46B";
                     }
                     else
                     {
@@ -2001,8 +2041,10 @@ namespace OpenComputerUseDesktop
             }
 
             var local = Find<TextBlock>("LocalState");
-            var faLocalTone = localReady ? SemanticTone.Ok : (state == FullAccessMode.Launching ? SemanticTone.Progress : SemanticTone.Neutral);
-            var faHeroPhase = FullPhase(state, localReady, portUnknown);
+            local.Text = localReady ? I18n.T("state.running") : state == FullAccessMode.Launching ? I18n.T("state.starting_short") : portHalfDead ? I18n.T("state.port_half_dead") : I18n.T("state.not_running");
+            local.Foreground = localReady ? OnlineInk : state == FullAccessMode.Launching ? PendingInk : portHalfDead ? ErrorInk : Muted;
+            var faLocalTone = localReady ? SemanticTone.Ok : (state == FullAccessMode.Launching ? SemanticTone.Progress : portHalfDead ? SemanticTone.Error : SemanticTone.Neutral);
+            var faHeroPhase = portHalfDead ? ConnectionPhase.Failed : FullPhase(state, localReady, portUnknown);
             if (CustomDomainActive)
             {
                 bool faReady = localReady;
@@ -2074,7 +2116,20 @@ namespace OpenComputerUseDesktop
             ApplyHeroStatus(badgeColor, dotColor, animate: true, phase: faHeroPhase);
 
             bool fullRunning = state == FullAccessMode.Launching || state == FullAccessMode.Running;
-            SyncHeroActionButton(true, fullRunning, state == FullAccessMode.Stopping, externalListener, false, fullAccess.CanStartEnvironment && !portUnknown);
+            SyncHeroActionButton(true, fullRunning, state == FullAccessMode.Stopping, externalListener || portHalfDead, false, fullAccess.CanStartEnvironment && !portUnknown);
+
+            var diagBar = Find<WrapPanel>("PortDiagnosticBar");
+            if (diagBar != null)
+            {
+                bool showDiag = !fullRunning && (portTimedOut || portHalfDead || externalListener);
+                diagBar.Visibility = showDiag ? Visibility.Visible : Visibility.Collapsed;
+                var forceBtn = Find<Button>("PortForceStartButton");
+                if (forceBtn != null)
+                {
+                    forceBtn.Visibility = portTimedOut ? Visibility.Visible : Visibility.Collapsed;
+                    forceBtn.IsEnabled = !closing && !updateInProgress && fullAccess.CanStartEnvironment;
+                }
+            }
 
             control.Visibility = Visibility.Collapsed;
             controlStatus.Visibility = Visibility.Collapsed;
@@ -2094,7 +2149,7 @@ namespace OpenComputerUseDesktop
         private void UpdateModeControls()
         {
             var running = AnythingRunning;
-            var portChecking = FullAccess && fullAccess.PortStatusApplicable && !fullAccess.PortStatusKnown && !fullAccess.IsRunning;
+            var portChecking = FullAccess && fullAccess.PortStatusApplicable && !fullAccess.PortStatusKnown && !fullAccess.PortProbeTimedOut && !fullAccess.PortHalfDead && !fullAccess.IsRunning;
             var locked = running || closing || portChecking || egoMutationPending != 0 || egoDisableFailed || updateInProgress;
             safeModeButton.IsEnabled = !locked;
             fullModeButton.IsEnabled = !locked;
@@ -2453,7 +2508,11 @@ namespace OpenComputerUseDesktop
                 case "missing-config": return I18n.T("explain.full_missing_config");
                 case "elevated": return I18n.T("explain.full_elevated");
                 case "port-busy": return I18n.F("explain.full_port_busy", fullAccess.LocalAddress);
-                case "port-unknown": return I18n.T("state.checking");
+                case "port-half-dead":
+                    return string.IsNullOrEmpty(fullAccess.PortOwnerSummary)
+                        ? I18n.F("detail.full_port_half_dead_unknown", fullAccess.LocalAddress)
+                        : I18n.F("detail.full_port_half_dead", fullAccess.LocalAddress, fullAccess.PortOwnerSummary);
+                case "port-unknown": return I18n.F("detail.full_port_timeout", fullAccess.LocalAddress);
                 case "start-failed": return I18n.T("explain.full_start_failed");
                 case "gates": return I18n.T("explain.full_gates");
                 case "emergency-hotkey-unavailable": return I18n.T("explain.full_emergency_hotkey");
@@ -2844,6 +2903,61 @@ namespace OpenComputerUseDesktop
             }
         }
 
+        partial void CloseCollaborationSidebar();
+
+        private void ShowPortProcessDialog()
+        {
+            var dlg = new Window
+            {
+                Owner = window,
+                Title = I18n.T("port.dialog_title"),
+                Width = 520,
+                Height = 290,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                ResizeMode = ResizeMode.NoResize
+            };
+            DesignSystem.Apply(dlg);
+            var root = new StackPanel { Margin = new Thickness(20) };
+            string stateDesc;
+            if (fullAccess.PortHalfDead) stateDesc = I18n.T("state.port_half_dead");
+            else if (fullAccess.PortProbeTimedOut) stateDesc = I18n.T("port.state_timeout");
+            else if (fullAccess.IsPortListening) stateDesc = I18n.T("state.port_occupied");
+            else stateDesc = I18n.T("state.not_running");
+
+            root.Children.Add(new TextBlock
+            {
+                Text = I18n.F("port.dialog_header", fullAccess.LocalAddress, stateDesc),
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = window.TryFindResource("Ink") as Brush ?? Brushes.White,
+                TextWrapping = TextWrapping.Wrap
+            });
+            string ownerLine = fullAccess.PortOwnerPid > 0
+                ? I18n.F("port.dialog_owner", fullAccess.PortOwnerSummary, string.IsNullOrEmpty(fullAccess.PortOwnerPath) ? "—" : fullAccess.PortOwnerPath)
+                : I18n.T("port.dialog_no_owner");
+            root.Children.Add(new TextBlock
+            {
+                Text = ownerLine,
+                FontSize = 12,
+                Foreground = Muted,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 10, 0, 10)
+            });
+            string cmd = string.Format("netstat -ano | findstr :{0}", fullAccess.Port);
+            var cmdBox = new TextBox { Text = cmd, IsReadOnly = true, FontFamily = window.TryFindResource("MonoFamily") as FontFamily, MinHeight = 30 };
+            root.Children.Add(cmdBox);
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+            var copyBtn = new Button { Content = I18n.T("address.copy"), Style = window.TryFindResource("SecondaryButton") as Style, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(12, 4, 12, 4) };
+            copyBtn.Click += delegate { try { SetPrivateClipboardText(cmd); } catch { } };
+            var closeBtn = new Button { Content = I18n.T("common.close"), Style = window.TryFindResource("PrimaryButton") as Style, Padding = new Thickness(14, 4, 14, 4) };
+            closeBtn.Click += delegate { dlg.Close(); };
+            btns.Children.Add(copyBtn);
+            btns.Children.Add(closeBtn);
+            root.Children.Add(btns);
+            dlg.Content = root;
+            dlg.ShowDialog();
+        }
+
         private void DisposeTrayIcon()
         {
             if (trayIcon != null)
@@ -2952,6 +3066,8 @@ namespace OpenComputerUseDesktop
                 }
                 catch { }
             }
+            try { CloseCollaborationSidebar(); }
+            catch { }
             try { fullAccess.Dispose(); }
             catch { }
             try { runtime.Dispose(); }
@@ -3032,6 +3148,7 @@ namespace OpenComputerUseDesktop
             }
             if (closeApproved || (runtime.OwnedStopConfirmed && fullAccess.OwnedStopConfirmed && !tailscaleExtensionActive && !extensionStopUnconfirmed))
             {
+                CloseCollaborationSidebar();
                 DisposeTrayIcon();
                 return;
             }
@@ -3124,6 +3241,7 @@ namespace OpenComputerUseDesktop
             public string TunnelExtensionMcpUrl;
             public OAuthProgressSnapshot OAuthProgress;
             public OAuthPendingSnapshot OAuthPending;
+            public Dictionary<string, object> InteropRaw;
         }
 
         private sealed class OAuthProgressSnapshot
@@ -3390,6 +3508,9 @@ namespace OpenComputerUseDesktop
                 }
             }
             ParseOAuthProgressPayload(root, snap);
+            object interopObj;
+            if (root.TryGetValue("interop", out interopObj))
+                snap.InteropRaw = interopObj as Dictionary<string, object>;
             return snap;
         }
 
@@ -3490,6 +3611,7 @@ namespace OpenComputerUseDesktop
                 tailscaleToggleLabel.Text = I18n.T("ts.btn_start");
                 HideOAuthBar();
                 CloseOAuthConsentWindow();
+                ApplyInteropSnapshot(null);
                 return;
             }
             swarmKpiOnlineValue.Text = snapshot.OnlineCount.ToString(CultureInfo.InvariantCulture);
@@ -3560,6 +3682,7 @@ namespace OpenComputerUseDesktop
             coordinationDetails.Text = string.Join("\n", detailLines.ToArray());
             releaseAllLocksButton.IsEnabled = snapshot.LockCount > 0;
             cancelAllDispatchesButton.IsEnabled = snapshot.RunningDispatches > 0;
+            ApplyInteropSnapshot(snapshot.InteropRaw);
             if (snapshot.TunnelExtensionFallbackOwned &&
                 (FullAccess ? fullAccess.TunnelPhase != "fallback-online" : runtime.Reason != "fallback-online"))
             {

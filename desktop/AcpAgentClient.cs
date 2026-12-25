@@ -174,7 +174,7 @@ namespace OpenComputerUseDesktop
                         bool node=!String.IsNullOrEmpty(nodeExe);
                         using(var child=new NativeChild(node?nodeExe:exe,Arguments[kind],node?nodeSha:sha,work,token,allowed,node?exe:null,node?sha:null)){
                             using(var session=new Session(child,token,allowed)){
-                                var initialized=session.Call(1,"initialize",Obj("protocolVersion",1,"clientCapabilities",Obj(),"clientInfo",Obj("name","open-computeruse","version","4.1.1")),null,null);
+                                var initialized=session.Call(1,"initialize",Obj("protocolVersion",1,"clientCapabilities",Obj(),"clientInfo",Obj("name","open-computeruse","version","4.2.0")),null,null);
                                 if(!(Get(initialized,"protocolVersion") is int)||(int)initialized["protocolVersion"]!=1)throw Bad("unsupported protocol version");
                                 // Grok's official cached_token ACP authentication uses an
                                 // already logged-in native profile. No key, token, account

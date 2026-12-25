@@ -6,10 +6,10 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1] / "desktop"
 NAME = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"
-ROUTES = ("Connection", "Sidekick", "Plugin", "Isolated", "Authorization", "Remote", "LocalAgent", "Swarm", "Advanced", "About")
+ROUTES = ("Connection", "Sidekick", "Plugin", "Isolated", "Authorization", "Remote", "LocalAgent", "Collaboration", "Swarm", "Advanced", "About")
 # Primary destinations are first-level tabs; the settings dropdown keeps only secondary ones.
 MENU_ROUTES = ("Isolated", "Advanced", "About")
-TABS = ("NavConsoleTab", "NavSidekickTab", "NavLocalAgentTab", "NavSwarmTab", "NavPluginTab",
+TABS = ("NavConsoleTab", "NavSidekickTab", "NavLocalAgentTab", "NavCollabTab", "NavPluginTab",
         "NavAuthorizationTab", "NavRemoteTab")
 
 class SettingsNavigationTests(unittest.TestCase):
@@ -133,9 +133,12 @@ class SettingsNavigationTests(unittest.TestCase):
     def test_all_nine_locales(self):
         expected = {"navigation." + r for r in ROUTES + ("settings", "legacy", "legacy_install", "legacy_pause", "legacy_authorization", "legacy_update")}
         expected |= {"navigation.tab_console", "navigation.tab_sidekick", "navigation.tab_local_agent",
-                     "navigation.tab_swarm", "navigation.tab_plugin", "navigation.tab_authorization",
+                     "navigation.tab_collab", "navigation.tab_plugin", "navigation.tab_authorization",
                      "navigation.tab_remote", "navigation.shortcut_hint", "navigation.tab_active"}
         expected |= {"swarm.empty_title", "swarm.empty_hint"}
+        expected |= {"navigation.Collaboration", "collab.title", "collab.tab_matrix", "collab.tab_chat",
+                     "collab.tab_timeline", "collab.tab_swarm", "collab.badge_user_source",
+                     "collab.badge_other_agent", "collab.st_queued_limited"}
         locales=list((ROOT / "locales").glob("*.json"))
         self.assertEqual(len(locales), 9)
         for locale in locales:

@@ -252,7 +252,7 @@ def test_lean_profile_schema_reduction_and_env_switch() -> None:
     lean_bytes = len(json.dumps(lean_safe_tools, ensure_ascii=False).encode("utf-8"))
     reduction = 1.0 - (lean_bytes / full_bytes)
     assert reduction >= 0.70, f"Expected >=70% reduction, got {reduction:.2%}"
-    assert len(full_tools) == 68
+    assert len(full_tools) == 71
     assert "gemini_subagent" in {tool["name"] for tool in full_tools}
     assert len(lean_safe_tools) == 9
     assert "gemini_subagent" not in {tool["name"] for tool in lean_safe_tools}

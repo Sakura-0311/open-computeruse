@@ -461,7 +461,7 @@ class PrivateMcpPhaseTwoTests(TestCase):
             client = Client(runtime.port, runtime.credential)
             try:
                 names = {item["name"] for item in client.result("tools/list", {})["tools"]}
-                self.assertEqual(len(names), 68)
+                self.assertEqual(len(names), 71)
                 self.assertIn("gemini_subagent", names)
                 self.assertTrue({"shell_run", "filesystem"}.isdisjoint(names))
                 with self.assertRaisesRegex(ActionRejected, "full-access"):

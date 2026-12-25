@@ -15,6 +15,7 @@ REAL_TAB_GROUP = "browser_real_tab"
 _ESSENTIAL = frozenset({
     "get_status", "get_audit_log", "emergency_stop", "end_desktop_session",
     "agent_register", "hub_lock", "hub_mail", "hub_task", "hub_dispatch", "gemini_subagent",
+    "agent_list", "agent_send", "agent_reply",
 })
 _LEAN = frozenset({
     "select_and_observe", "batch_actions", "click_text", "wait_text", "end_desktop_session",

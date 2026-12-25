@@ -12,16 +12,19 @@ namespace OpenComputerUseDesktop
 {
     internal sealed partial class DesktopView
     {
-        private static readonly string[] SettingsRoutes = {"Connection", "Sidekick", "Plugin", "Isolated", "Authorization", "Remote", "LocalAgent", "Swarm", "Advanced", "About"};
+        private static readonly string[] SettingsRoutes = {"Connection", "Sidekick", "Plugin", "Isolated", "Authorization", "Remote", "LocalAgent", "Collaboration", "Swarm", "Advanced", "About"};
         // Primary destinations live on the nav strip; the dropdown keeps only secondary ones.
         private static readonly string[] MenuRoutes = {"Isolated", "Advanced", "About"};
-        private static readonly string[] TabRoutes = {"Home", "Sidekick", "LocalAgent", "Swarm", "Plugin", "Authorization", "Remote"};
-        private static readonly string[] TabNames = {"NavConsoleTab", "NavSidekickTab", "NavLocalAgentTab", "NavSwarmTab", "NavPluginTab", "NavAuthorizationTab", "NavRemoteTab"};
-        private static readonly string[] TabLabelKeys = {"navigation.tab_console", "navigation.tab_sidekick", "navigation.tab_local_agent", "navigation.tab_swarm", "navigation.tab_plugin", "navigation.tab_authorization", "navigation.tab_remote"};
+        private static readonly string[] TabRoutes = {"Home", "Sidekick", "LocalAgent", "Collaboration", "Plugin", "Authorization", "Remote"};
+        private static readonly string[] TabNames = {"NavConsoleTab", "NavSidekickTab", "NavLocalAgentTab", "NavCollabTab", "NavPluginTab", "NavAuthorizationTab", "NavRemoteTab"};
+        private static readonly string[] TabLabelKeys = {"navigation.tab_console", "navigation.tab_sidekick", "navigation.tab_local_agent", "navigation.tab_collab", "navigation.tab_plugin", "navigation.tab_authorization", "navigation.tab_remote"};
         private string settingsRoute = "Home";
         private bool updatingMainSidekick;
         private bool settingsNavigationReady;
         partial void OpenLocalModelConnectionSettings();
+        partial void InitializeCollaborationView();
+        partial void TranslateCollaborationView();
+        partial void OnCollabRouteEntered(string subTab);
 
         private void InitializeSettingsNavigation()
         {
@@ -169,6 +172,13 @@ namespace OpenComputerUseDesktop
         private void NavigateSettings(string route)
         {
             if (route != "Home" && Array.IndexOf(SettingsRoutes, route) < 0) throw new ArgumentException("Unknown settings page", "route");
+            if (route == "Swarm")
+            {
+                // Swarm has been demoted to a sub-feature of Collaboration Mode.
+                NavigateSettings("Collaboration");
+                OnCollabRouteEntered("Swarm");
+                return;
+            }
             settingsRoute = route;
             bool home = route == "Home";
             bool sidekick = route == "Sidekick";
@@ -178,7 +188,8 @@ namespace OpenComputerUseDesktop
             Find<Grid>("SettingsPages").Visibility = !home && !sidekick ? Visibility.Visible : Visibility.Collapsed;
             foreach (var item in SettingsRoutes)
             {
-                if (item != "Sidekick") Find<StackPanel>("Settings" + item + "Page").Visibility = item == route ? Visibility.Visible : Visibility.Collapsed;
+                if (item != "Sidekick" && item != "Swarm")
+                    Find<StackPanel>("Settings" + item + "Page").Visibility = item == route ? Visibility.Visible : Visibility.Collapsed;
             }
             foreach (var item in MenuRoutes)
                 Find<MenuItem>("Menu" + item).IsChecked = item == route;
@@ -197,6 +208,7 @@ namespace OpenComputerUseDesktop
             Find<Grid>("SettingsPageHeading").Visibility = home ? Visibility.Collapsed : Visibility.Visible;
             SyncSettingsModeBadge();
             if (sidekick && sidekickPage != null) sidekickPage.UpdateSuiteSummary();
+            if (route == "Collaboration") OnCollabRouteEntered(null);
             Find<ScrollViewer>("BodyScroll").ScrollToTop();
             FrameworkElement shownPage = home ? (FrameworkElement)Find<Grid>("ConsolePage") : sidekick ? (FrameworkElement)Find<ContentControl>("SidekickPageHost") : (FrameworkElement)Find<StackPanel>("Settings" + route + "Page");
             DesignSystem.PlayEntrance(shownPage);

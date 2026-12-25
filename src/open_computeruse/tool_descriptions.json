@@ -267,6 +267,18 @@
     "group": "desktop_core",
     "description": "Send, inspect, acknowledge, or asynchronously wait on structured coordination messages between connected agents."
   },
+  "agent_list": {
+    "group": "desktop_core",
+    "description": "List online peer agents that have an approved collaboration matrix relation with your credential fingerprint (never self-reported IDs), plus optionally deliver/read queued Limited messages and replies. Messages from other agents are annotated as non-user instructions."
+  },
+  "agent_send": {
+    "group": "desktop_core",
+    "description": "Send a direct message or task delegation to an approved peer node fingerprint under the console approval matrix (default all off). Authorization never transfers; secret/token/6-digit-code morphology is blocked; server enforces depth (default 1), chain/hourly caps, and cycle detection. Busy/pull-only targets queue with Limited semantics."
+  },
+  "agent_reply": {
+    "group": "desktop_core",
+    "description": "Report progress or return the final result for a message addressed to your verified credential fingerprint. Rejects spoofed recipients and secret/token morphology."
+  },
   "hub_task": {
     "group": "desktop_core",
     "description": "Create, list, inspect, atomically claim (with dependency checks and isolated git worktree provisioning), update, complete, cancel, wait on, or clean up shared coordination tasks. Swarm pause affects new dispatches globally; only its owner or local administrator may resume."
