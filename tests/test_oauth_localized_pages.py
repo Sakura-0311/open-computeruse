@@ -111,7 +111,7 @@ def test_all_nine_locales_render_actual_asgi_consent_and_errors():
                     busy = client.get("/authorize", params=params(), headers=headers)
                     assert busy.status_code == 429
                     assert_secure_page(busy, locale)
-                    assert words["rate_limited"] in html.unescape(busy.text)
+                    assert words["pending_authorization_exists"] in html.unescape(busy.text)
                     # Wrong pending ID never approves or writes credentials.
                     stale = client.post("/authorize", data={"req_id": "fixture-missing", "action": "approve", "local_code": "123456"},
                                         headers={**headers, "Origin": "https://ocu-fixture.invalid"})

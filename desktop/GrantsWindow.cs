@@ -134,8 +134,12 @@ namespace OpenComputerUseDesktop
             Title = I18n.T("bar.remember");
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = Surface("#F4F7F4");
-            Width = Math.Min(800, SystemParameters.WorkArea.Width - 32);
-            Height = Math.Min(720, SystemParameters.WorkArea.Height - 32);
+            var hostArea = MonitorPlacement.HostWorkArea(owner);
+            Width = Math.Min(800, Math.Max(320, hostArea.Width - 32));
+            Height = Math.Min(720, Math.Max(240, hostArea.Height - 32));
+            SourceInitialized += delegate {
+                MonitorPlacement.PlaceWindowInOwnerWorkArea(this, owner, Width, Height, false, 16, false);
+            };
             FontFamily = owner == null ? new FontFamily("Segoe UI, Microsoft YaHei UI") : owner.FontFamily;
 
             var heading = new StackPanel();

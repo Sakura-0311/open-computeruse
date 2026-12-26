@@ -34,6 +34,9 @@ MAX_TASK_WAIT_SECONDS = 30.0
 IMPLICIT_FOREGROUND_TTL_SECONDS = 15
 MESSAGE_RETENTION_SECONDS = 7 * 24 * 3600
 MAX_STORED_MESSAGES = 2000
+MAX_STORED_TERMINAL_TASKS = 500
+MAX_STORED_DISPATCH_RUNS = 500
+_WAL_CHECKPOINT_INTERVAL_WRITES = 100
 
 TASK_STATUSES = frozenset({"pending", "claimed", "in_progress", "in_review", "done", "failed", "canceled"})
 ACTIVE_TASK_STATUSES = frozenset({"pending", "claimed", "in_progress", "in_review"})
@@ -142,6 +145,7 @@ class CoordinationHub:
         # never expose the raw session/credential-generation key in summaries.
         self._swarm_pause_owner: tuple[str, str] | None = None
         self._reaped_agents: set[str] = set()
+        self._writes_since_checkpoint = 0
 
     def _init_schema(self) -> None:
         with self._lock:
@@ -299,6 +303,11 @@ class CoordinationHub:
         with self._lock:
             self._notify_all_lock_waiters_locked()
             self._notify_all_task_waiters_locked()
+            try:
+                if not self._conn.in_transaction:
+                    self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except Exception:
+                pass
             self._conn.close()
 
     @staticmethod
@@ -389,6 +398,60 @@ class CoordinationHub:
                 return chosen
             return f"anon:{session_key}"
 
+    def _prune_history_locked(self) -> None:
+        self._conn.execute(
+            """
+            DELETE FROM tasks
+            WHERE status IN ('done', 'failed', 'canceled')
+              AND id NOT IN (
+                  SELECT parent_task_id FROM tasks
+                  WHERE parent_task_id IS NOT NULL
+                    AND status NOT IN ('done', 'failed', 'canceled')
+              )
+              AND id NOT IN (
+                  SELECT id FROM tasks
+                  WHERE status IN ('done', 'failed', 'canceled')
+                  ORDER BY COALESCE(completed_at, updated_at) DESC
+                  LIMIT ?
+              )
+              AND id NOT IN (
+                  SELECT task_id FROM task_worktrees WHERE status IN ('active', 'cleaning')
+              )
+            """,
+            (MAX_STORED_TERMINAL_TASKS,),
+        )
+        self._conn.execute(
+            """
+            DELETE FROM task_worktrees
+            WHERE status NOT IN ('active', 'cleaning')
+              AND task_id NOT IN (SELECT id FROM tasks)
+            """
+        )
+        self._conn.execute(
+            """
+            DELETE FROM dispatch_runs
+            WHERE status != 'running'
+              AND run_id NOT IN (
+                  SELECT run_id FROM dispatch_runs
+                  WHERE status != 'running'
+                  ORDER BY COALESCE(finished_at, started_at) DESC
+                  LIMIT ?
+              )
+            """,
+            (MAX_STORED_DISPATCH_RUNS,),
+        )
+
+    def _checkpoint_wal_locked(self, *, force: bool = False) -> None:
+        if self._conn.in_transaction:
+            return
+        if not force and self._writes_since_checkpoint < _WAL_CHECKPOINT_INTERVAL_WRITES:
+            return
+        self._writes_since_checkpoint = 0
+        try:
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.OperationalError:
+            pass
+
     def _cleanup_expired_locked(self, now: float) -> bool:
         """Must be called with self._lock held. Returns True if any lock was removed."""
         expired = [row["agent_id"] for row in self._conn.execute(
@@ -446,6 +509,7 @@ class CoordinationHub:
             """,
             (MAX_STORED_MESSAGES,),
         )
+        self._prune_history_locked()
         return lock_removed
 
     def cleanup_expired(self) -> None:
@@ -1634,6 +1698,10 @@ class CoordinationHub:
                     ),
                 )
             self._conn.commit()
+            self._writes_since_checkpoint += 1
+            self._prune_history_locked()
+            self._conn.commit()
+            self._checkpoint_wal_locked()
             updated = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
             self._notify_task_waiters_locked(task_id)
         assert updated is not None
@@ -1803,6 +1871,10 @@ class CoordinationHub:
                 (clean_target, next_error, now, task_id),
             )
             self._conn.commit()
+            self._writes_since_checkpoint += 1
+            self._prune_history_locked()
+            self._conn.commit()
+            self._checkpoint_wal_locked()
             updated = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
             self._notify_task_waiters_locked(task_id)
             if released_locks:
@@ -1867,6 +1939,10 @@ class CoordinationHub:
                 (next_status, claimed_by, new_assigned, new_summary, new_artifacts, new_result, new_progress, new_error, now, started_at, completed_at, task_id),
             )
             self._conn.commit()
+            self._writes_since_checkpoint += 1
+            self._prune_history_locked()
+            self._conn.commit()
+            self._checkpoint_wal_locked()
             updated = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
             self._notify_task_waiters_locked(task_id)
         assert updated is not None
@@ -2222,6 +2298,10 @@ class CoordinationHub:
             params.append(run_id)
             self._conn.execute(f"UPDATE dispatch_runs SET {', '.join(fields)} WHERE run_id = ?", tuple(params))
             self._conn.commit()
+            self._writes_since_checkpoint += 1
+            self._prune_history_locked()
+            self._conn.commit()
+            self._checkpoint_wal_locked()
 
     @staticmethod
     def _serialize_dispatch(row: sqlite3.Row) -> dict[str, Any]:

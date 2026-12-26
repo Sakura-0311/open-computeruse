@@ -44,7 +44,16 @@ jobs:
             tests/test_multi_agent_coordination.py \
             tests/test_phase_b_tasks_dispatch.py \
             tests/test_tailscale_funnel_extension.py \
+            tests/test_agent_interop.py \
+            tests/test_collab_sessions.py \
+            tests/test_collab_sidebar.py \
+            tests/test_collaboration_view.py \
+            tests/test_port_probe_recovery.py \
+            tests/test_mixed_dpi_placement.py \
+            tests/test_identity_acl.py \
+            tests/test_p1_maintenance.py \
             tests/test_oauth.py \
+            tests/test_oauth_localized_pages.py \
             tests/test_macos_packaging.py \
             tests/test_macos_keychain_tokens.py \
             tests/test_remote_switch_cas.py \

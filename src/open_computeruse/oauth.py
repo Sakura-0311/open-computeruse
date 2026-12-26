@@ -67,6 +67,8 @@ CIMD_CACHE_TTL_SECONDS = 300
 MAX_CIMD_CACHE = 256
 _CIMD_LOOKUP_SLOTS = threading.BoundedSemaphore(4)
 MAX_REGISTERED_CLIENTS = 256
+UNAUTHORIZED_DCR_CLIENT_TTL_SECONDS = 3600
+UNAUTHORIZED_DCR_EVICT_AFTER_SECONDS = 300
 MAX_ACTIVE_TOKENS = 512
 # A client whose rotation response was lost to a network drop retries with the
 # just-consumed refresh token. Within this window that reads as a retry, not a
@@ -344,6 +346,8 @@ class OAuthClient:
     response_types: tuple[str, ...] = ("code",)
     client_id_issued_at: int = 0
     issuer: str | None = None
+    authorized_at: int = 0
+    last_used_at: int = 0
 
 
 @dataclass
@@ -418,10 +422,14 @@ class RefreshTokenRecord:
 
 @dataclass(frozen=True)
 class UsedRefreshToken:
-    """A consumed refresh token, kept for replay detection and retry grace."""
+    """A consumed refresh token, kept for replay detection and idempotent retry grace."""
 
     record: RefreshTokenRecord
     used_at: float
+    replacement_refresh_token: str | None = field(default=None, repr=False)
+    replacement_access_token: str | None = field(default=None, repr=False)
+    replacement_expires_at: float = 0.0
+    replacement_scope: str = ""
 
 
 def _s256_challenge(verifier: str) -> str:
@@ -822,8 +830,15 @@ class OAuthServer:
                 else:
                     with self._lock:
                         self._prune_pending_locked()
-                        blocked = bool(self._pending) or not self._guess_allowed_locked()
-                    resp = self._consent_error(scope, "rate_limited", 429) if blocked else await self._handle_authorize_get(scope)
+                        has_pending = bool(self._pending)
+                        guess_blocked = not has_pending and not self._guess_allowed_locked()
+                    if has_pending:
+                        self._record_auth_progress("authorize_rejected", detail="pending_authorization_exists")
+                        resp = self._consent_error(scope, "pending_authorization_exists", 429)
+                    elif guess_blocked:
+                        resp = self._consent_error(scope, "rate_limited", 429)
+                    else:
+                        resp = await self._handle_authorize_get(scope)
             elif method == "POST":
                 resp = (await self._post_response(self._handle_authorize_post, scope, receive)
                         if self._limiter("authorize_post", scope) else self._consent_error(scope, "rate_limited", 429))
@@ -953,6 +968,186 @@ class OAuthServer:
         except (TimeoutError, asyncio.TimeoutError):
             return None
 
+    def _client_has_active_artifacts_locked(self, client_id: str, now: float | None = None) -> bool:
+        ts = time.time() if now is None else now
+        if any(p.client.client_id == client_id and p.expires_at > ts for p in self._pending.values()):
+            return True
+        if any(c.client_id == client_id and c.expires_at > ts for c in self._codes.values()):
+            return True
+        if any(a.client_id == client_id and a.expires_at > ts for a in self._access_tokens.values()):
+            return True
+        if any(r.client_id == client_id and r.expires_at > ts for r in self._refresh_tokens.values()):
+            return True
+        return False
+
+    def _prune_locked(self, now: float | None = None) -> bool:
+        ts = time.time() if now is None else now
+        # Scrub plaintext replacement tokens once outside the retry grace window.
+        for rt_key, used in tuple(self._used_refresh_tokens.items()):
+            if used.record.expires_at <= ts:
+                self._used_refresh_tokens.pop(rt_key, None)
+            elif (
+                (ts - used.used_at) > REFRESH_RETRY_GRACE_SECONDS
+                or used.record.family_id in self._revoked_families
+                or (used.replacement_refresh_token and used.replacement_refresh_token not in self._refresh_tokens)
+            ) and (used.replacement_access_token is not None or used.replacement_refresh_token is not None):
+                self._used_refresh_tokens[rt_key] = UsedRefreshToken(record=used.record, used_at=used.used_at)
+
+        removed_clients = False
+        for cid, rec in tuple(self._clients.items()):
+            if rec.is_cimd or rec.authorized_at > 0 or rec.client_id_issued_at <= 0:
+                continue
+            if (ts - rec.client_id_issued_at) > UNAUTHORIZED_DCR_CLIENT_TTL_SECONDS and not self._client_has_active_artifacts_locked(cid, ts):
+                self._clients.pop(cid, None)
+                removed_clients = True
+        return removed_clients
+
+    def _evict_unauthorized_dcr_locked(self, now: float) -> bool:
+        candidates = [
+            rec for cid, rec in self._clients.items()
+            if (
+                not rec.is_cimd
+                and rec.authorized_at == 0
+                and rec.client_id_issued_at > 0
+                and (now - rec.client_id_issued_at) >= UNAUTHORIZED_DCR_EVICT_AFTER_SECONDS
+                and not self._client_has_active_artifacts_locked(cid, now)
+            )
+        ]
+        if not candidates:
+            return False
+        candidates.sort(key=lambda r: (r.last_used_at or r.client_id_issued_at, r.client_id_issued_at))
+        evicted = False
+        for rec in candidates:
+            if len(self._clients) < MAX_REGISTERED_CLIENTS:
+                break
+            self._clients.pop(rec.client_id, None)
+            evicted = True
+        return evicted
+
+    def _mark_client_authorized_locked(self, client_id: str, now: float) -> None:
+        client = self._clients.get(client_id)
+        if client is None or client.is_cimd:
+            return
+        ts = int(now)
+        new_auth = client.authorized_at if client.authorized_at > 0 else ts
+        if new_auth != client.authorized_at or ts != client.last_used_at:
+            self._clients[client_id] = OAuthClient(
+                client_id=client.client_id,
+                redirect_uris=client.redirect_uris,
+                client_name=client.client_name,
+                token_endpoint_auth_method=client.token_endpoint_auth_method,
+                client_secret_hash=client.client_secret_hash,
+                is_cimd=client.is_cimd,
+                grant_types=client.grant_types,
+                response_types=client.response_types,
+                client_id_issued_at=client.client_id_issued_at,
+                issuer=client.issuer,
+                authorized_at=new_auth,
+                last_used_at=ts,
+            )
+            self._save_persisted_clients_locked()
+
+    def list_clients(self) -> list[dict]:
+        """Return safe metadata for all registered DCR clients and active CIMD clients."""
+        now = time.time()
+        with self._lock:
+            self._prune_pending_locked()
+            if self._prune_locked(now):
+                self._save_persisted_clients_locked()
+            access_counts: dict[str, int] = {}
+            refresh_counts: dict[str, int] = {}
+            for rec in self._access_tokens.values():
+                if rec.expires_at > now and rec.family_id not in self._revoked_families:
+                    access_counts[rec.client_id] = access_counts.get(rec.client_id, 0) + 1
+            for rec in self._refresh_tokens.values():
+                if rec.expires_at > now and rec.family_id not in self._revoked_families:
+                    refresh_counts[rec.client_id] = refresh_counts.get(rec.client_id, 0) + 1
+            seen_ids: set[str] = set()
+            items: list[dict] = []
+            for rec in self._clients.values():
+                seen_ids.add(rec.client_id)
+                at_cnt = access_counts.get(rec.client_id, 0)
+                rt_cnt = refresh_counts.get(rec.client_id, 0)
+                items.append({
+                    "client_id": rec.client_id,
+                    "client_name": rec.client_name,
+                    "redirect_uris": list(rec.redirect_uris),
+                    "registered_at": rec.client_id_issued_at,
+                    "authorized_at": rec.authorized_at,
+                    "last_used_at": rec.last_used_at,
+                    "is_cimd": bool(rec.is_cimd),
+                    "token_endpoint_auth_method": rec.token_endpoint_auth_method,
+                    "active_access_tokens": at_cnt,
+                    "active_refresh_tokens": rt_cnt,
+                    "has_active_session": (at_cnt + rt_cnt) > 0,
+                    "issuer": rec.issuer or self.endpoints.issuer,
+                })
+            for cid in sorted((set(access_counts) | set(refresh_counts)) - seen_ids):
+                at_cnt = access_counts.get(cid, 0)
+                rt_cnt = refresh_counts.get(cid, 0)
+                items.append({
+                    "client_id": cid,
+                    "client_name": cid,
+                    "redirect_uris": [],
+                    "registered_at": 0,
+                    "authorized_at": 0,
+                    "last_used_at": 0,
+                    "is_cimd": is_cimd_client_id(cid),
+                    "token_endpoint_auth_method": "none",
+                    "active_access_tokens": at_cnt,
+                    "active_refresh_tokens": rt_cnt,
+                    "has_active_session": (at_cnt + rt_cnt) > 0,
+                    "issuer": self.endpoints.issuer,
+                })
+            items.sort(key=lambda r: (not r["has_active_session"], -(r["last_used_at"] or r["authorized_at"] or r["registered_at"])))
+            return items
+
+    def revoke_client(self, client_id: str) -> dict:
+        """Revoke all tokens, codes, pending consents, and DCR registration for one client."""
+        cid = client_id.strip() if isinstance(client_id, str) else ""
+        if not cid or len(cid) > 512:
+            return {"ok": False, "error": "invalid_client_id"}
+        with self._lock:
+            families = {
+                rec.family_id for rec in self._access_tokens.values() if rec.client_id == cid
+            } | {
+                rec.family_id for rec in self._refresh_tokens.values() if rec.client_id == cid
+            } | {
+                used.record.family_id for used in self._used_refresh_tokens.values() if used.record.client_id == cid
+            }
+            removed_pending = 0
+            for req_id in [k for k, v in self._pending.items() if v.client.client_id == cid]:
+                self._pending.pop(req_id, None)
+                removed_pending += 1
+            removed_codes = 0
+            for code_key in [k for k, v in self._codes.items() if v.client_id == cid]:
+                self._codes.pop(code_key, None)
+                removed_codes += 1
+            removed_at = sum(1 for v in self._access_tokens.values() if v.client_id == cid)
+            removed_rt = sum(1 for v in self._refresh_tokens.values() if v.client_id == cid)
+            for fam in families:
+                self._revoke_family_locked(fam)
+            removed_reg = self._clients.pop(cid, None) is not None
+            self._cimd_cache.pop(cid, None)
+            if not (removed_reg or families or removed_pending or removed_codes):
+                return {"ok": False, "error": "client_not_found"}
+            if removed_reg:
+                self._save_persisted_clients_locked()
+            if self.persist_access_tokens and (removed_at or families):
+                self._save_persisted_access_tokens_locked()
+            if self.persist_tokens and (removed_rt or families):
+                self._save_persisted_refresh_tokens_locked()
+            if self.state is not None:
+                self.state.audit("oauth_client_revoke", "L1", "success", 0, client_id="local_user", detail=f"revoked={removed_at + removed_rt} reg={int(removed_reg)}")
+            return {
+                "ok": True,
+                "client_id": cid,
+                "revoked_tokens": removed_at + removed_rt,
+                "revoked_codes": removed_codes,
+                "revoked_pending": removed_pending,
+                "removed_registration": removed_reg,
+            }
+
     async def _handle_register(self, scope, receive) -> Response:
         try:
             raw = await self._read_body(receive)
@@ -1000,6 +1195,10 @@ class OAuthServer:
                 if self._is_stopped():
                     return _oauth_error("access_denied", "OAuth service stopped. Restart locally.", 403)
                 self._load_persisted_clients()
+                self._prune_pending_locked()
+                pruned = self._prune_locked(float(issued_at))
+                if len(self._clients) >= MAX_REGISTERED_CLIENTS:
+                    pruned = self._evict_unauthorized_dcr_locked(float(issued_at)) or pruned
                 active_issuer = self.endpoints.issuer
                 client = OAuthClient(
                     client_id=client_id,
@@ -1013,6 +1212,8 @@ class OAuthServer:
                     issuer=active_issuer,
                 )
                 if len(self._clients) >= MAX_REGISTERED_CLIENTS:
+                    if pruned:
+                        self._save_persisted_clients_locked()
                     return _oauth_error("temporarily_unavailable", "Client registration capacity reached; existing clients are retained.", status_code=429)
                 self._clients[client_id] = client
                 if not self._save_persisted_clients_locked():
@@ -1385,6 +1586,7 @@ class OAuthServer:
             if not secrets.compare_digest(_s256_challenge(code_verifier), record.code_challenge):
                 return _oauth_error("invalid_grant", "PKCE code_verifier verification failed.")
             client = self._clients.get(client_id)
+            self._mark_client_authorized_locked(client_id, time.time())
             self._record_auth_progress("token_exchanged", client_name=client.client_name if client else "")
             return self._issue_token_pair(client_id, record.scope, record.resource, secrets.token_hex(16), binding=binding)
 
@@ -1397,9 +1599,11 @@ class OAuthServer:
         with self._lock:
             if self._is_stopped():
                 return _oauth_error("access_denied", "OAuth service stopped. Restart locally.", 403)
+            now = time.time()
+            self._prune_locked(now)
             used = self._used_refresh_tokens.get(refresh_value)
             record = self._refresh_tokens.get(refresh_value) or (used.record if used else None)
-            if record is None or record.expires_at <= time.time():
+            if record is None or record.expires_at <= now:
                 return _oauth_error("invalid_grant", "Refresh token is invalid or expired.")
             if record.access_mode != self.access_mode:
                 return _oauth_error("invalid_grant", "Refresh token was issued for a different access mode.")
@@ -1414,7 +1618,26 @@ class OAuthServer:
                 return _oauth_error("invalid_client", "Client authentication failed.", status_code=401)
             # Check the client secret before consuming/revoking a refresh token,
             # so an unauthenticated attempt cannot mutate the confidential family.
-            if used is not None and (record.family_id in self._revoked_families or time.time() - used.used_at > REFRESH_RETRY_GRACE_SECONDS):
+            if used is not None:
+                replacement_valid = (
+                    record.family_id not in self._revoked_families
+                    and (now - used.used_at) <= REFRESH_RETRY_GRACE_SECONDS
+                    and bool(used.replacement_refresh_token)
+                    and bool(used.replacement_access_token)
+                    and used.replacement_refresh_token in self._refresh_tokens
+                    and used.replacement_expires_at > now
+                    and _hash_token(used.replacement_access_token) in self._access_tokens
+                )
+                if replacement_valid:
+                    self._mark_client_authorized_locked(record.client_id, now)
+                    return _no_store_json({
+                        "access_token": used.replacement_access_token,
+                        "token_type": "Bearer",
+                        "expires_in": max(1, int(used.replacement_expires_at - now)),
+                        "refresh_token": used.replacement_refresh_token,
+                        "scope": used.replacement_scope or record.scope,
+                    })
+                self._used_refresh_tokens[refresh_value] = UsedRefreshToken(record=used.record, used_at=used.used_at)
                 self._revoke_family_locked(record.family_id)
                 if self.persist_access_tokens:
                     self._save_persisted_access_tokens_locked()
@@ -1423,11 +1646,25 @@ class OAuthServer:
                 return _oauth_error("invalid_grant", "Refresh token reuse detected; session revoked.")
             if record.family_id in self._revoked_families:
                 return _oauth_error("invalid_grant", "Refresh token family revoked.")
-            if self._refresh_tokens.pop(refresh_value, None) is not None:
-                self._used_refresh_tokens[refresh_value] = UsedRefreshToken(record=record, used_at=time.time())
+            resp, minted = self._issue_token_pair_with_meta(
+                record.client_id, record.scope, record.audience, record.family_id, binding=binding
+            )
+            if minted is not None and self._refresh_tokens.pop(refresh_value, None) is not None:
+                new_access, new_refresh, new_expires_at = minted
+                self._used_refresh_tokens[refresh_value] = UsedRefreshToken(
+                    record=record,
+                    used_at=now,
+                    replacement_refresh_token=new_refresh,
+                    replacement_access_token=new_access,
+                    replacement_expires_at=new_expires_at,
+                    replacement_scope=record.scope,
+                )
                 if len(self._used_refresh_tokens) > MAX_ACTIVE_TOKENS:
                     self._used_refresh_tokens.popitem(last=False)
-            return self._issue_token_pair(record.client_id, record.scope, record.audience, record.family_id, binding=binding)
+                self._mark_client_authorized_locked(record.client_id, now)
+                if self.persist_tokens:
+                    self._save_persisted_refresh_tokens_locked()
+            return resp
 
     def _revoke_family_locked(self, family_id: str) -> None:
         self._revoked_families.add(family_id)
@@ -1436,22 +1673,34 @@ class OAuthServer:
             self._revoked_token_hashes.add(tok_hash)
         for tok in [k for k, v in self._refresh_tokens.items() if v.family_id == family_id]:
             self._refresh_tokens.pop(tok, None)
+        for rt_key, used in tuple(self._used_refresh_tokens.items()):
+            if used.record.family_id == family_id and (
+                used.replacement_access_token is not None or used.replacement_refresh_token is not None
+            ):
+                self._used_refresh_tokens[rt_key] = UsedRefreshToken(record=used.record, used_at=used.used_at)
 
     def _issue_token_pair(self, client_id: str, scope: str, audience: str, family_id: str, *, binding=None) -> Response:
+        resp, _ = self._issue_token_pair_with_meta(client_id, scope, audience, family_id, binding=binding)
+        return resp
+
+    def _issue_token_pair_with_meta(
+        self, client_id: str, scope: str, audience: str, family_id: str, *, binding=None
+    ) -> tuple[Response, tuple[str, str, float] | None]:
         now = time.time()
         access_token = f"gcu-oa.{secrets.token_urlsafe(32)}"
         access_token_hash = _hash_token(access_token)
         refresh_token = f"gcu-rt.{secrets.token_urlsafe(32)}"
+        access_expires_at = now + ACCESS_TOKEN_TTL_SECONDS
         with self._lock:
             if self._is_stopped():
-                return _oauth_error("access_denied", "OAuth service stopped. Restart locally.", 403)
+                return _oauth_error("access_denied", "OAuth service stopped. Restart locally.", 403), None
             issuer = self.endpoints.issuer
             if binding is None:
                 binding = self._registered_binding_locked(client_id, issuer)
             if binding is None or (binding[2] is False and binding != self._registered_binding_locked(client_id, issuer)):
-                return _oauth_error("invalid_client", "Client authentication failed.", status_code=401)
+                return _oauth_error("invalid_client", "Client authentication failed.", status_code=401), None
             if binding[2] is True and (binding != ("none", None, True) or not is_cimd_client_id(client_id)):
-                return _oauth_error("invalid_client", "Client authentication failed.", status_code=401)
+                return _oauth_error("invalid_client", "Client authentication failed.", status_code=401), None
             method, secret_hash, is_cimd = binding
             access_rec = AccessTokenRecord(
                 token_hash=access_token_hash,
@@ -1460,7 +1709,7 @@ class OAuthServer:
                 issuer=issuer,
                 audience=audience,
                 family_id=family_id,
-                expires_at=now + ACCESS_TOKEN_TTL_SECONDS,
+                expires_at=access_expires_at,
                 access_mode=self.access_mode,
                 token_endpoint_auth_method=method,
                 client_secret_hash=secret_hash,
@@ -1506,7 +1755,7 @@ class OAuthServer:
             "expires_in": ACCESS_TOKEN_TTL_SECONDS,
             "refresh_token": refresh_token,
             "scope": scope,
-        })
+        }), (access_token, refresh_token, access_expires_at)
 
     def _save_persisted_clients_locked(self) -> bool:
         try:
@@ -1520,6 +1769,8 @@ class OAuthServer:
                     "grant_types": list(rec.grant_types),
                     "response_types": list(rec.response_types),
                     "client_id_issued_at": rec.client_id_issued_at,
+                    **({"authorized_at": rec.authorized_at} if rec.authorized_at else {}),
+                    **({"last_used_at": rec.last_used_at} if rec.last_used_at else {}),
                     **({"issuer": rec.issuer} if rec.issuer else {}),
                 }
                 for rec in self._clients.values()
@@ -1588,6 +1839,8 @@ class OAuthServer:
                             response_types=tuple(response_types) if isinstance(response_types, list) else ("code",),
                             client_id_issued_at=int(item.get("client_id_issued_at", 0) or 0),
                             issuer=item.get("issuer") if isinstance(item.get("issuer"), str) and item.get("issuer") else None,
+                            authorized_at=int(item.get("authorized_at", 0) or 0),
+                            last_used_at=int(item.get("last_used_at", 0) or 0),
                         )
                         if self._client_binding(rec) is None:
                             continue

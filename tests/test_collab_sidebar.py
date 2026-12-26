@@ -138,6 +138,45 @@ class SidebarFixture {
             var animTimer = (System.Windows.Threading.DispatcherTimer)sidebarType.GetField("animTimer", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(sb);
             Check(!animTimer.IsEnabled, "animTimer must stop after finite delivered_flash expires");
 
+            // ReducedMotion: stops reducedBlinkTimer and resets dot opacity after finite signal expiry
+            forceReduced.SetValue(sb, true, null);
+            applySnap.Invoke(sb, new object[] { doneSnap });
+            firstSeen["msg_fin"] = firstSeen["msg_fin"] - 3.0;
+            blinkTick.Invoke(sb, new object[] { sb, EventArgs.Empty });
+            var blinkTimer = (System.Windows.Threading.DispatcherTimer)sidebarType.GetField("reducedBlinkTimer", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(sb);
+            Check(!blinkTimer.IsEnabled, "reducedBlinkTimer must stop after finite signal expires");
+            Check(dots["fp_b"].Opacity > 0.99, "Status dot opacity must reset to 1.0 after ReducedMotion expires");
+
+            // Swarm beacon clears from canvas after 2.4s when no branch is queued/in_progress
+            forceReduced.SetValue(sb, false, null);
+            var doneSwarm = new System.Collections.Generic.Dictionary<string, object> {
+                { "nodes", swarmSnap["nodes"] },
+                { "visual_signals", new object[] {
+                    new System.Collections.Generic.Dictionary<string, object> {
+                        { "type", "swarm_beacon" }, { "id", "swb_done" }, { "from_fp", "fp_a" }, { "ts", 3.0 },
+                        { "branches", new object[] {
+                            new System.Collections.Generic.Dictionary<string, object> { { "to_fp", "fp_b" }, { "delivery_status", "delivered" }, { "limited", false }, { "rejected", false } }
+                        }}
+                    }
+                }}
+            };
+            applySnap.Invoke(sb, new object[] { doneSwarm });
+            firstSeen["swb_done"] = firstSeen["swb_done"] - 3.0;
+            sidebarType.GetMethod("OnAnimationTick", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(sb, new object[] { sb, EventArgs.Empty });
+            Check(canvas.Children.Count == 0, "Expired non-active swarm beacon must clear from canvas");
+
+            // WM_DPICHANGED deferred while isDragging == true
+            var isDragField = sidebarType.GetField("isDragging", BindingFlags.Instance | BindingFlags.NonPublic);
+            var pendDpiField = sidebarType.GetField("pendingDpiReposition", BindingFlags.Instance | BindingFlags.NonPublic);
+            isDragField.SetValue(sb, true);
+            pendDpiField.SetValue(sb, false);
+            var wpDrag = sidebarType.GetMethod("WndProc", BindingFlags.Instance | BindingFlags.NonPublic);
+            object[] wpDragArgs = new object[] { IntPtr.Zero, 0x02E0, IntPtr.Zero, IntPtr.Zero, false };
+            wpDrag.Invoke(sb, wpDragArgs);
+            Check((bool)wpDragArgs[4] == true && (bool)pendDpiField.GetValue(sb) == true, "WM_DPICHANGED must defer reposition while dragging");
+            isDragField.SetValue(sb, false);
+            pendDpiField.SetValue(sb, false);
+
             // M-2: WndProc handles WM_DPICHANGED (0x02E0)
             var wp = sidebarType.GetMethod("WndProc", BindingFlags.Instance | BindingFlags.NonPublic);
             object[] wpArgs = new object[] { IntPtr.Zero, 0x02E0, IntPtr.Zero, IntPtr.Zero, false };

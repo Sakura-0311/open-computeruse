@@ -3,6 +3,7 @@ param(
     [switch]$RemoveUserData,
     [switch]$RemoveShortcuts,
     [switch]$RemoveNativeHost,
+    [switch]$RemoveDshConsent,
     [switch]$RemoveAll,
     [switch]$Force
 )
@@ -13,20 +14,30 @@ if ($RemoveAll) {
     $RemoveUserData = $true
     $RemoveShortcuts = $true
     $RemoveNativeHost = $true
+    $RemoveDshConsent = $true
 }
 
 $localAppData = [Environment]::GetFolderPath('LocalApplicationData')
 $userDataDir = Join-Path $localAppData 'OpenComputerUse'
 $listenPort = 8001
-$endpointFile = Join-Path $userDataDir 'mcp-endpoint.json'
-if (Test-Path -LiteralPath $endpointFile -PathType Leaf) {
+$endpointPath = '/mcp'
+$endpointCandidates = @(
+    (Join-Path $project 'mcp-endpoint.json'),
+    (Join-Path $project 'src\open_computeruse\mcp-endpoint.json'),
+    (Join-Path $userDataDir 'mcp-endpoint.json')
+)
+foreach ($endpointFile in $endpointCandidates) {
+    if (-not (Test-Path -LiteralPath $endpointFile -PathType Leaf)) { continue }
     try {
         $ep = Get-Content -LiteralPath $endpointFile -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($ep.port -and ([int]$ep.port -gt 0)) { $listenPort = [int]$ep.port }
+        if ($ep.bind_port -and ([int]$ep.bind_port -gt 0)) { $listenPort = [int]$ep.bind_port }
+        elseif ($ep.port -and ([int]$ep.port -gt 0)) { $listenPort = [int]$ep.port }
+        if ($ep.path -is [string] -and $ep.path.Trim().Length -gt 0) { $endpointPath = $ep.path.Trim() }
+        break
     } catch { }
 }
 if (Get-NetTCPConnection -State Listen -LocalPort $listenPort -ErrorAction SilentlyContinue) {
-    throw "Stop the listener on port $listenPort before removal."
+    throw "Stop the listener on port $listenPort ($endpointPath) before removal."
 }
 
 $relativeTargets = @('.venv', '.state/playwright')
@@ -94,9 +105,15 @@ $nativeHostKeys = New-Object System.Collections.Generic.List[string]
 if ($RemoveNativeHost) {
     $prefixes = @(
         'HKCU:\Software\Google\Chrome\NativeMessagingHosts',
-        'HKCU:\Software\Microsoft\Edge\NativeMessagingHosts'
+        'HKCU:\Software\Microsoft\Edge\NativeMessagingHosts',
+        'HKCU:\Software\WOW6432Node\Google\Chrome\NativeMessagingHosts',
+        'HKCU:\Software\WOW6432Node\Microsoft\Edge\NativeMessagingHosts'
     )
-    $hostNames = @('com.open_computeruse.tab_bridge', 'com.open_computeruse.tab_bridge_full')
+    $hostNames = @(
+        'com.gemini_mcp.tab_fixture',
+        'com.open_computeruse.tab_bridge',
+        'com.open_computeruse.tab_bridge_full'
+    )
     foreach ($p in $prefixes) {
         foreach ($h in $hostNames) {
             $k = "$p\$h"
@@ -104,6 +121,24 @@ if ($RemoveNativeHost) {
                 $nativeHostKeys.Add($k)
                 $plan.Add("Registry key: $k")
             }
+        }
+    }
+}
+
+$dshConsentKeys = New-Object System.Collections.Generic.List[string]
+$dshConsentDirs = New-Object System.Collections.Generic.List[string]
+if ($RemoveDshConsent) {
+    $dshKey = 'HKCU:\Software\OpenComputerUse\DshHostConsent'
+    if (Test-Path -LiteralPath $dshKey) {
+        $dshConsentKeys.Add($dshKey)
+        $plan.Add("Registry key: $dshKey")
+    }
+    $dshDir = Join-Path $userDataDir 'dsh-ocu-consent'
+    if (Test-Path -LiteralPath $dshDir) {
+        $dshDirItem = Get-Item -LiteralPath $dshDir -Force
+        if (-not $dshDirItem.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+            $dshConsentDirs.Add($dshDirItem.FullName)
+            $plan.Add("DSH consent dir: $($dshDirItem.FullName)")
         }
     }
 }
@@ -132,5 +167,11 @@ foreach ($lnk in $shortcutTargets) {
 }
 foreach ($k in $nativeHostKeys) {
     if (Test-Path -LiteralPath $k) { Remove-Item -LiteralPath $k -Recurse -Force }
+}
+foreach ($k in $dshConsentKeys) {
+    if (Test-Path -LiteralPath $k) { Remove-Item -LiteralPath $k -Recurse -Force }
+}
+foreach ($d in $dshConsentDirs) {
+    if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force }
 }
 Write-Host 'Cleanup complete.'

@@ -1517,6 +1517,30 @@
                                     </CheckBox>
                     </StackPanel>
                         </Border>
+                    <Border x:Name="OAuthClientsCard" Style="{StaticResource SectionCard}" Margin="0,12,0,0">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock x:Name="OAuthClientsTitle" Text="已注册 OAuth 客户端" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="OAuthClientsHint" Text="查看已注册或正在连接的 OAuth 客户端；撤销单个客户端会立即失效其令牌并移除注册。"
+                                               FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <Button x:Name="OAuthClientsRefreshButton" Grid.Column="1" Style="{StaticResource SmallActionButton}"
+                                        MinHeight="32" Padding="11,4,11,4" VerticalAlignment="Top">
+                                    <TextBlock x:Name="OAuthClientsRefreshLabel" Text="刷新" FontSize="12"/>
+                                </Button>
+                            </Grid>
+                            <TextBlock x:Name="OAuthClientsEmpty" Text="暂无已注册的 OAuth 客户端。"
+                                       FontSize="12" Foreground="{StaticResource Muted}" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                            <StackPanel x:Name="OAuthClientsRows" Margin="0,8,0,0"/>
+                            <TextBlock x:Name="OAuthClientsFeedback" Margin="0,8,0,0" FontSize="12" Foreground="{StaticResource Muted}"
+                                       Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        </StackPanel>
+                    </Border>
                     </StackPanel>
                     <StackPanel x:Name="SettingsRemotePage" Visibility="Collapsed">
                     <Border Style="{StaticResource SectionCard}" Margin="0,12,0,0">
@@ -1809,6 +1833,13 @@
                                             <TextBlock x:Name="CollabLimitHourlyLabel" Text="每小时委派上限" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,0,3"/>
                                             <TextBox x:Name="CollabLimitHourlyBox" Text="20" Width="80" MinHeight="30"/>
                                         </StackPanel>
+                                        <StackPanel Margin="0,0,14,8">
+                                            <TextBlock x:Name="CollabContextRoundsLabel" Text="默认上下文轮数 (0-50)" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,0,3"/>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBox x:Name="CollabContextRoundsBox" Text="10" Width="72" MinHeight="30"/>
+                                                <TextBlock x:Name="CollabContextRoundsEstimate" Text="" FontSize="11" Foreground="{StaticResource Muted}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </StackPanel>
                                         <CheckBox x:Name="CollabRemoteToggle" IsChecked="False" VerticalAlignment="Bottom" Margin="0,0,14,12">
                                             <TextBlock x:Name="CollabRemoteToggleLabel" Text="允许远程节点参与互通（默认关闭）" FontSize="12" Foreground="{StaticResource Ink}" TextWrapping="Wrap"/>
                                         </CheckBox>
@@ -1816,6 +1847,7 @@
                                             <TextBlock x:Name="CollabSaveLimitsLabel" Text="保存限额" FontSize="12"/>
                                         </Button>
                                     </WrapPanel>
+                                    <TextBlock x:Name="CollabContextRoundsWarn" Text="" FontSize="12" Foreground="{StaticResource WarnInk}" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -1838,9 +1870,15 @@
                                             <Border x:Name="CollabChatObserverBadge" Style="{StaticResource InsetBlock}" Padding="8,4" Margin="0,0,8,0">
                                                 <TextBlock x:Name="CollabChatObserverText" Text="旁观中" FontSize="11" Foreground="{StaticResource Ink}"/>
                                             </Border>
-                                            <ComboBox x:Name="CollabChatChainFilter" Width="130" MinHeight="28" Margin="0,0,8,0"/>
-                                            <Button x:Name="CollabChatPauseButton" Style="{StaticResource SecondaryButton}" MinHeight="28" Padding="12,3">
-                                                <TextBlock x:Name="CollabChatPauseLabel" Text="暂停整条链" FontSize="12"/>
+                                            <ComboBox x:Name="CollabChatChainFilter" Width="130" MinHeight="28" Margin="0,0,8,0" Visibility="Collapsed"/>
+                                            <CheckBox x:Name="CollabChatShowArchivedToggle" IsChecked="False" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                <TextBlock x:Name="CollabChatShowArchivedLabel" Text="显示已归档" FontSize="11" Foreground="{StaticResource Muted}"/>
+                                            </CheckBox>
+                                            <Button x:Name="CollabChatGlobalPauseButton" Style="{StaticResource SecondaryButton}" MinHeight="28" Padding="10,3" Margin="0,0,6,0">
+                                                <TextBlock x:Name="CollabChatGlobalPauseLabel" Text="全局暂停" FontSize="12"/>
+                                            </Button>
+                                            <Button x:Name="CollabChatNewSessionButton" Style="{StaticResource PrimaryButton}" MinHeight="28" Padding="12,3">
+                                                <TextBlock x:Name="CollabChatNewSessionLabel" Text="新建会话" FontSize="12"/>
                                             </Button>
                                         </StackPanel>
                                     </Grid>
@@ -1852,27 +1890,77 @@
                                             </Button>
                                         </DockPanel>
                                     </Border>
-                                    <Border Style="{StaticResource InsetBlock}" Margin="0,10,0,0" Padding="10,8">
-                                        <ScrollViewer x:Name="CollabChatScroll" MaxHeight="380" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                            <StackPanel x:Name="CollabChatMessages"/>
-                                        </ScrollViewer>
-                                    </Border>
-                                    <Border x:Name="CollabChatEmpty" Style="{StaticResource InsetBlock}" Margin="0,8,0,0" Padding="16,12" Visibility="Collapsed">
-                                        <TextBlock x:Name="CollabChatEmptyText" Text="暂无协同消息。矩阵开启后，双端互发消息与委派会在此实时滚动。"
-                                                   FontSize="12" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" TextWrapping="Wrap"/>
-                                    </Border>
-                                    <!-- User interjection bar -->
                                     <Grid Margin="0,10,0,0">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="150"/>
+                                            <ColumnDefinition Width="230"/>
                                             <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <ComboBox x:Name="CollabInterjectTarget" Grid.Column="0" MinHeight="32" Margin="0,0,8,0"/>
-                                        <TextBox x:Name="CollabInterjectInput" Grid.Column="1" MinHeight="32" Margin="0,0,8,0" MaxLength="4096"/>
-                                        <Button x:Name="CollabInterjectButton" Grid.Column="2" Style="{StaticResource PrimaryButton}" MinHeight="32" Padding="14,4">
-                                            <TextBlock x:Name="CollabInterjectLabel" Text="以用户身份插话" FontSize="12"/>
-                                        </Button>
+                                        <!-- Session list sidebar -->
+                                        <Border Grid.Column="0" Style="{StaticResource InsetBlock}" Padding="8" Margin="0,0,10,0" VerticalAlignment="Stretch">
+                                            <Grid>
+                                                <ScrollViewer MaxHeight="440" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                                    <StackPanel x:Name="CollabSessionList"/>
+                                                </ScrollViewer>
+                                                <TextBlock x:Name="CollabSessionsEmpty" Text="暂无会话" FontSize="12" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Visibility="Collapsed"/>
+                                            </Grid>
+                                        </Border>
+                                        <!-- Active session content -->
+                                        <StackPanel Grid.Column="1">
+                                            <Border x:Name="CollabActiveSessionBar" Style="{StaticResource InsetBlock}" Padding="10,8" Margin="0,0,0,8">
+                                                <StackPanel>
+                                                    <DockPanel LastChildFill="False">
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" DockPanel.Dock="Left">
+                                                            <TextBlock x:Name="CollabActiveSessionTitle" Text="—" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Ink}" VerticalAlignment="Center"/>
+                                                            <Border x:Name="CollabActiveSessionStatus" CornerRadius="10" Padding="8,2" Margin="8,0,0,0" BorderThickness="1" VerticalAlignment="Center">
+                                                                <TextBlock x:Name="CollabActiveSessionStatusText" Text="" FontSize="10"/>
+                                                            </Border>
+                                                        </StackPanel>
+                                                        <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                                                            <Button x:Name="CollabChatPauseButton" Style="{StaticResource SecondaryButton}" MinHeight="26" Padding="10,2" Margin="0,0,6,0">
+                                                                <TextBlock x:Name="CollabChatPauseLabel" Text="暂停会话" FontSize="11"/>
+                                                            </Button>
+                                                            <Button x:Name="CollabSessionCancelQueuedButton" Style="{StaticResource SmallActionButton}" MinHeight="26" Padding="10,2" Margin="0,0,6,0">
+                                                                <TextBlock x:Name="CollabSessionCancelQueuedLabel" Text="取消未送达" FontSize="11"/>
+                                                            </Button>
+                                                            <Button x:Name="CollabSessionArchiveButton" Style="{StaticResource SmallActionButton}" MinHeight="26" Padding="10,2">
+                                                                <TextBlock x:Name="CollabSessionArchiveLabel" Text="归档" FontSize="11"/>
+                                                            </Button>
+                                                        </WrapPanel>
+                                                    </DockPanel>
+                                                    <WrapPanel Margin="0,6,0,0" VerticalAlignment="Center">
+                                                        <TextBlock x:Name="CollabActiveSessionParticipants" Text="" FontSize="11" Foreground="{StaticResource Muted}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                                        <TextBlock x:Name="CollabSessionRoundsLabel" Text="上下文轮数" FontSize="11" Foreground="{StaticResource Muted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                                        <TextBox x:Name="CollabSessionRoundsBox" Width="54" MinHeight="24" FontSize="11" Padding="4,2" Margin="0,0,6,0" VerticalContentAlignment="Center"/>
+                                                        <Button x:Name="CollabSessionRoundsApplyButton" Style="{StaticResource SmallActionButton}" MinHeight="24" Padding="8,1" Margin="0,0,8,0">
+                                                            <TextBlock x:Name="CollabSessionRoundsApplyLabel" Text="应用" FontSize="11"/>
+                                                        </Button>
+                                                        <TextBlock x:Name="CollabSessionRoundsHint" Text="" FontSize="11" Foreground="{StaticResource Muted}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                                    </WrapPanel>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Style="{StaticResource InsetBlock}" Padding="10,8">
+                                                <ScrollViewer x:Name="CollabChatScroll" MaxHeight="330" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                                    <StackPanel x:Name="CollabChatMessages"/>
+                                                </ScrollViewer>
+                                            </Border>
+                                            <Border x:Name="CollabChatEmpty" Style="{StaticResource InsetBlock}" Margin="0,8,0,0" Padding="16,12" Visibility="Collapsed">
+                                                <TextBlock x:Name="CollabChatEmptyText" Text="暂无协同消息。矩阵开启后，双端互发消息与委派会在此实时滚动。"
+                                                           FontSize="12" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" TextWrapping="Wrap"/>
+                                            </Border>
+                                            <!-- User interjection bar -->
+                                            <Grid Margin="0,10,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="150"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <ComboBox x:Name="CollabInterjectTarget" Grid.Column="0" MinHeight="32" Margin="0,0,8,0"/>
+                                                <TextBox x:Name="CollabInterjectInput" Grid.Column="1" MinHeight="32" Margin="0,0,8,0" MaxLength="4096"/>
+                                                <Button x:Name="CollabInterjectButton" Grid.Column="2" Style="{StaticResource PrimaryButton}" MinHeight="32" Padding="14,4">
+                                                    <TextBlock x:Name="CollabInterjectLabel" Text="以用户身份插话" FontSize="12"/>
+                                                </Button>
+                                            </Grid>
+                                        </StackPanel>
                                     </Grid>
                                 </StackPanel>
                             </Border>

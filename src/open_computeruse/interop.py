@@ -57,8 +57,14 @@ DEFAULT_MAX_CHAIN_MESSAGES = 10
 DEFAULT_MAX_DELEGATIONS_PER_HOUR = 20
 DEFAULT_TIMEOUT_SECONDS = 300
 DEFAULT_STALE_NODE_SECONDS = 600.0
+DEFAULT_CONTEXT_ROUNDS = 10
+MIN_CONTEXT_ROUNDS = 0
+MAX_CONTEXT_ROUNDS = 50
+LEGACY_HISTORY_CHAIN_ID = "ch_legacy_history"
 MAX_STORED_INTEROP_MESSAGES = 1000
+MAX_STORED_INTEROP_CHAINS = 500
 MAX_STORED_TIMELINE_EVENTS = 2000
+_WAL_CHECKPOINT_INTERVAL_WRITES = 100
 
 _ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u2060\ufeff]")
 _BASE64_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{8,}={0,2}(?![A-Za-z0-9+/=_-])")
@@ -369,6 +375,7 @@ class AgentInteropBus:
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
         self._emergency_stopped = False
+        self._writes_since_checkpoint = 0
 
     def latch_emergency_stop(self) -> None:
         """Immediate in-memory stop latch without touching SQLite storage."""
@@ -393,11 +400,28 @@ class AgentInteropBus:
             self._init_schema()
         return self._conn
 
+    def _checkpoint_wal_locked(self, *, force: bool = False) -> None:
+        conn = self._conn
+        if conn is None or conn.in_transaction:
+            return
+        if not force and self._writes_since_checkpoint < _WAL_CHECKPOINT_INTERVAL_WRITES:
+            return
+        self._writes_since_checkpoint = 0
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.OperationalError:
+            pass
+
     def close(self) -> None:
         with self._lock:
             conn = self._conn
             self._conn = None
             if conn is not None:
+                try:
+                    if not conn.in_transaction:
+                        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                except Exception:
+                    pass
                 try:
                     conn.close()
                 except Exception:
@@ -529,17 +553,113 @@ class AgentInteropBus:
                 );
                 """
             )
-            # Safe additive migrations for existing Stage 1 / v4.2.0 SQLite databases.
+            # Safe additive migrations for existing Stage 1 / v4.2.x SQLite databases.
             cfg_cols = {r[1] for r in self._conn.execute("PRAGMA table_info(interop_config)").fetchall()}
             if "global_paused" not in cfg_cols:
                 self._conn.execute("ALTER TABLE interop_config ADD COLUMN global_paused INTEGER NOT NULL DEFAULT 0")
+            if "default_context_rounds" not in cfg_cols:
+                self._conn.execute(
+                    f"ALTER TABLE interop_config ADD COLUMN default_context_rounds INTEGER NOT NULL DEFAULT {DEFAULT_CONTEXT_ROUNDS}"
+                )
             node_cols = {r[1] for r in self._conn.execute("PRAGMA table_info(interop_nodes)").fetchall()}
             if "last_read_ts" not in node_cols:
                 self._conn.execute("ALTER TABLE interop_nodes ADD COLUMN last_read_ts REAL NOT NULL DEFAULT 0")
             msg_cols = {r[1] for r in self._conn.execute("PRAGMA table_info(interop_messages)").fetchall()}
             if "broadcast_id" not in msg_cols:
                 self._conn.execute("ALTER TABLE interop_messages ADD COLUMN broadcast_id TEXT")
+            chain_cols = {r[1] for r in self._conn.execute("PRAGMA table_info(interop_chains)").fetchall()}
+            had_session_schema = "is_legacy_history" in chain_cols
+            for col_name, col_ddl in (
+                ("title", "TEXT NOT NULL DEFAULT ''"),
+                ("participants_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("archived", "INTEGER NOT NULL DEFAULT 0"),
+                ("archived_at", "REAL"),
+                ("last_read_ts", "REAL NOT NULL DEFAULT 0"),
+                ("context_rounds", "INTEGER"),
+                ("is_legacy_history", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if col_name not in chain_cols:
+                    self._conn.execute(f"ALTER TABLE interop_chains ADD COLUMN {col_name} {col_ddl}")
+            if not had_session_schema:
+                self._migrate_legacy_single_stream_locked()
             self._conn.commit()
+
+    def _migrate_legacy_single_stream_locked(self) -> None:
+        row = self._conn.execute(
+            "SELECT COUNT(*) AS cnt, MIN(created_at) AS min_ts, MAX(created_at) AS max_ts FROM interop_messages"
+        ).fetchone()
+        if row is None or int(row["cnt"] or 0) == 0:
+            return
+        now = time.time()
+        min_ts = float(row["min_ts"] or now)
+        max_ts = float(row["max_ts"] or now)
+        fps: list[str] = []
+        seen: set[str] = set()
+        for pr in self._conn.execute(
+            "SELECT from_fp, to_fp, sender_kind FROM interop_messages ORDER BY created_at ASC"
+        ).fetchall():
+            if pr["sender_kind"] != "user":
+                for fp in (pr["from_fp"], pr["to_fp"]):
+                    if fp and fp not in {"*", "local_user"} and fp not in seen:
+                        seen.add(fp)
+                        fps.append(fp)
+            else:
+                to_fp = pr["to_fp"]
+                if to_fp and to_fp not in {"*", "local_user"} and to_fp not in seen:
+                    seen.add(to_fp)
+                    fps.append(to_fp)
+        self._conn.execute(
+            """
+            INSERT OR IGNORE INTO interop_chains (
+                chain_id, root_message_id, paused, broken_by_emergency,
+                created_at, updated_at, title, participants_json, archived,
+                archived_at, last_read_ts, context_rounds, is_legacy_history
+            ) VALUES (?, NULL, 0, 0, ?, ?, '', ?, 0, NULL, 0, NULL, 1)
+            """,
+            (LEGACY_HISTORY_CHAIN_ID, min_ts, max_ts, json.dumps(fps, ensure_ascii=False)),
+        )
+        self._conn.execute(
+            "UPDATE interop_messages SET chain_id = ?",
+            (LEGACY_HISTORY_CHAIN_ID,),
+        )
+        self._conn.execute(
+            """
+            DELETE FROM interop_chains
+            WHERE chain_id != ?
+              AND chain_id NOT IN (SELECT DISTINCT chain_id FROM interop_messages)
+            """,
+            (LEGACY_HISTORY_CHAIN_ID,),
+        )
+
+    @staticmethod
+    def _parse_participants(raw_json: str | None) -> list[str]:
+        if not raw_json:
+            return []
+        try:
+            data = json.loads(raw_json)
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(data, list):
+            return []
+        out: list[str] = []
+        seen: set[str] = set()
+        for item in data:
+            fp = str(item or "").strip()
+            if fp and fp not in {"*", "local_user"} and fp not in seen:
+                seen.add(fp)
+                out.append(fp)
+        return out
+
+    @classmethod
+    def _merge_participants(cls, existing_json: str | None, *fps: str | None) -> str:
+        items = cls._parse_participants(existing_json)
+        seen = set(items)
+        for raw in fps:
+            fp = (raw or "").strip()
+            if fp and fp not in {"*", "local_user"} and fp not in seen:
+                seen.add(fp)
+                items.append(fp)
+        return json.dumps(items[:32], ensure_ascii=False)
 
     @contextmanager
     def _tx(self):
@@ -550,10 +670,12 @@ class AgentInteropBus:
                 yield
                 if conn.in_transaction:
                     conn.commit()
+                    self._writes_since_checkpoint += 1
             except Exception:
                 if conn.in_transaction:
                     conn.rollback()
                 raise
+            self._checkpoint_wal_locked()
 
     def _get_config_locked(self) -> dict[str, Any]:
         row = self._conn.execute("SELECT * FROM interop_config WHERE id = 1").fetchone()
@@ -566,6 +688,12 @@ class AgentInteropBus:
             "allow_remote_interop": bool(row["allow_remote_interop"]),
             "swarm_enabled": bool(row["swarm_enabled"]),
             "global_paused": bool(row["global_paused"]) if "global_paused" in keys else False,
+            "default_context_rounds": _clamp_int(
+                row["default_context_rounds"] if "default_context_rounds" in keys else DEFAULT_CONTEXT_ROUNDS,
+                DEFAULT_CONTEXT_ROUNDS,
+                MIN_CONTEXT_ROUNDS,
+                MAX_CONTEXT_ROUNDS,
+            ),
         }
 
     def _prune_messages_locked(self) -> None:
@@ -583,6 +711,18 @@ class AgentInteropBus:
                 SELECT id FROM interop_messages
             )
             """
+        )
+        self._conn.execute(
+            """
+            DELETE FROM interop_chains
+            WHERE chain_id != ?
+              AND COALESCE(is_legacy_history, 0) = 0
+              AND chain_id NOT IN (SELECT DISTINCT chain_id FROM interop_messages)
+              AND chain_id NOT IN (
+                  SELECT chain_id FROM interop_chains ORDER BY updated_at DESC LIMIT ?
+              )
+            """,
+            (LEGACY_HISTORY_CHAIN_ID, MAX_STORED_INTEROP_CHAINS),
         )
 
     def bind_hub_agent(self, agent_id: str, fingerprint: str) -> None:
@@ -994,35 +1134,208 @@ class AgentInteropBus:
         max_delegations_per_hour: int | None = None,
         default_timeout_s: int | None = None,
         allow_remote_interop: bool | None = None,
+        default_context_rounds: int | None = None,
     ) -> dict[str, Any]:
         with self._tx():
             cfg = self._get_config_locked()
             depth = _clamp_int(max_delegation_depth, cfg["max_delegation_depth"], 1, 5) if max_delegation_depth is not None else cfg["max_delegation_depth"]
-            chain_cap = _clamp_int(max_chain_messages, cfg["max_chain_messages"], 1, 100) if max_chain_messages is not None else cfg["max_chain_messages"]
+            chain_cap = _clamp_int(max_chain_messages, cfg["max_chain_messages"], 1, 200) if max_chain_messages is not None else cfg["max_chain_messages"]
             hourly_cap = _clamp_int(max_delegations_per_hour, cfg["max_delegations_per_hour"], 1, 500) if max_delegations_per_hour is not None else cfg["max_delegations_per_hour"]
             timeout_s = _clamp_int(default_timeout_s, cfg["default_timeout_s"], 10, 3600) if default_timeout_s is not None else cfg["default_timeout_s"]
             remote = cfg["allow_remote_interop"] if allow_remote_interop is None else bool(allow_remote_interop)
+            ctx_rounds = (
+                _clamp_int(default_context_rounds, cfg["default_context_rounds"], MIN_CONTEXT_ROUNDS, MAX_CONTEXT_ROUNDS)
+                if default_context_rounds is not None
+                else cfg["default_context_rounds"]
+            )
             self._conn.execute(
                 """
                 UPDATE interop_config
                 SET max_delegation_depth = ?, max_chain_messages = ?, max_delegations_per_hour = ?,
-                    default_timeout_s = ?, allow_remote_interop = ?
+                    default_timeout_s = ?, allow_remote_interop = ?, default_context_rounds = ?
                 WHERE id = 1
                 """,
-                (depth, chain_cap, hourly_cap, timeout_s, 1 if remote else 0),
+                (depth, chain_cap, hourly_cap, timeout_s, 1 if remote else 0, ctx_rounds),
             )
             self._timeline_locked(
                 "limits_updated",
-                f"限额更新：深度={depth}，单链={chain_cap}，每小时={hourly_cap}，远程互通={'开' if remote else '关'}",
+                f"限额更新：深度={depth}，单链={chain_cap}，每小时={hourly_cap}，上下文轮数={ctx_rounds}，远程互通={'开' if remote else '关'}",
                 approval_record="local_user:limits",
             )
         self._emit_audit(
             "interop_limits_update",
             "success",
-            f"depth={depth} chain={chain_cap} hourly={hourly_cap} remote={remote}",
+            f"depth={depth} chain={chain_cap} hourly={hourly_cap} ctx={ctx_rounds} remote={remote}",
             client_id="local_user",
         )
         return self.admin_snapshot()
+
+    def create_session(
+        self,
+        *,
+        title: str = "",
+        participants: list[str] | None = None,
+        context_rounds: int | None = None,
+        actor: str = "local_user",
+    ) -> dict[str, Any]:
+        """Create a new collaboration session/topic without altering approval matrix edges."""
+        clean_title = (title or "").strip()[:80]
+        clean_parts = self._parse_participants(json.dumps(participants or []))[:32]
+        ctx_val: int | None = None
+        if context_rounds is not None and str(context_rounds).strip() != "":
+            ctx_val = _clamp_int(context_rounds, DEFAULT_CONTEXT_ROUNDS, MIN_CONTEXT_ROUNDS, MAX_CONTEXT_ROUNDS)
+        now = time.time()
+        cid = "ch_" + secrets.token_hex(4)
+        with self._tx():
+            self._conn.execute(
+                """
+                INSERT INTO interop_chains (
+                    chain_id, root_message_id, paused, broken_by_emergency,
+                    created_at, updated_at, title, participants_json, archived,
+                    archived_at, last_read_ts, context_rounds, is_legacy_history
+                ) VALUES (?, NULL, 0, 0, ?, ?, ?, ?, 0, NULL, ?, ?, 0)
+                """,
+                (cid, now, now, clean_title, json.dumps(clean_parts, ensure_ascii=False), now, ctx_val),
+            )
+            self._timeline_locked(
+                "session_created",
+                f"新建会话 {clean_title or cid}（参与者 {len(clean_parts)} 个，轮数={ctx_val if ctx_val is not None else '默认'}）",
+                chain_id=cid,
+                approval_record=f"{actor}:create_session",
+                ts=now,
+            )
+        self._emit_audit(
+            "interop_session_create",
+            "success",
+            f"chain={cid} participants={len(clean_parts)} ctx={ctx_val if ctx_val is not None else 'default'}",
+            client_id=actor,
+        )
+        snap = self.admin_snapshot()
+        sess = next((c for c in snap["chains"] if c["chain_id"] == cid), None)
+        return {"ok": True, "chain_id": cid, "session": sess, "interop": snap}
+
+    def archive_session(self, chain_id: str, *, archived: bool = True, actor: str = "local_user") -> dict[str, Any]:
+        """Archive or unarchive a session without deleting messages, timeline, or audit logs."""
+        cid = (chain_id or "").strip()
+        if not cid:
+            raise InteropError("SESSION_NOT_FOUND", "缺少会话 ID。")
+        now = time.time()
+        with self._tx():
+            row = self._conn.execute(
+                "SELECT chain_id, title FROM interop_chains WHERE chain_id = ?", (cid,)
+            ).fetchone()
+            if row is None:
+                raise InteropError("SESSION_NOT_FOUND", f"未找到会话 {cid}。")
+            self._conn.execute(
+                "UPDATE interop_chains SET archived = ?, archived_at = ?, updated_at = ? WHERE chain_id = ?",
+                (1 if archived else 0, now if archived else None, now, cid),
+            )
+            self._timeline_locked(
+                "session_archived" if archived else "session_unarchived",
+                f"会话 {row['title'] or cid} {'已归档（审计保留）' if archived else '已取消归档'}",
+                chain_id=cid,
+                approval_record=f"{actor}:{'archive' if archived else 'unarchive'}",
+                ts=now,
+            )
+        self._emit_audit(
+            "interop_session_archive" if archived else "interop_session_unarchive",
+            "success",
+            f"chain={cid} archived={bool(archived)}",
+            client_id=actor,
+        )
+        return {"ok": True, "chain_id": cid, "archived": bool(archived), "interop": self.admin_snapshot()}
+
+    def mark_session_read(self, chain_id: str) -> dict[str, Any]:
+        cid = (chain_id or "").strip()
+        if not cid:
+            raise InteropError("SESSION_NOT_FOUND", "缺少会话 ID。")
+        now = time.time()
+        with self._tx():
+            row = self._conn.execute("SELECT chain_id FROM interop_chains WHERE chain_id = ?", (cid,)).fetchone()
+            if row is None:
+                raise InteropError("SESSION_NOT_FOUND", f"未找到会话 {cid}。")
+            self._conn.execute(
+                "UPDATE interop_chains SET last_read_ts = ? WHERE chain_id = ?", (now, cid)
+            )
+        return {"ok": True, "chain_id": cid, "interop": self.admin_snapshot()}
+
+    def update_session_settings(
+        self,
+        chain_id: str,
+        *,
+        title: str | None = None,
+        context_rounds: int | None = None,
+        clear_context_rounds: bool = False,
+        actor: str = "local_user",
+    ) -> dict[str, Any]:
+        cid = (chain_id or "").strip()
+        if not cid:
+            raise InteropError("SESSION_NOT_FOUND", "缺少会话 ID。")
+        now = time.time()
+        with self._tx():
+            row = self._conn.execute("SELECT * FROM interop_chains WHERE chain_id = ?", (cid,)).fetchone()
+            if row is None:
+                raise InteropError("SESSION_NOT_FOUND", f"未找到会话 {cid}。")
+            new_title = row["title"] if title is None else str(title).strip()[:80]
+            if clear_context_rounds:
+                new_ctx: int | None = None
+            elif context_rounds is not None:
+                new_ctx = _clamp_int(context_rounds, DEFAULT_CONTEXT_ROUNDS, MIN_CONTEXT_ROUNDS, MAX_CONTEXT_ROUNDS)
+            else:
+                new_ctx = row["context_rounds"]
+            self._conn.execute(
+                "UPDATE interop_chains SET title = ?, context_rounds = ?, updated_at = ? WHERE chain_id = ?",
+                (new_title, new_ctx, now, cid),
+            )
+            self._timeline_locked(
+                "session_updated",
+                f"更新会话设置 {new_title or cid}：上下文轮数={new_ctx if new_ctx is not None else '继承默认'}",
+                chain_id=cid,
+                approval_record=f"{actor}:session_settings",
+                ts=now,
+            )
+        self._emit_audit(
+            "interop_session_settings",
+            "success",
+            f"chain={cid} ctx={new_ctx if new_ctx is not None else 'default'}",
+            client_id=actor,
+        )
+        return {"ok": True, "chain_id": cid, "context_rounds": new_ctx, "interop": self.admin_snapshot()}
+
+    def cancel_session_queued(self, chain_id: str, *, actor: str = "local_user") -> dict[str, Any]:
+        cid = (chain_id or "").strip()
+        if not cid:
+            raise InteropError("SESSION_NOT_FOUND", "缺少会话 ID。")
+        now = time.time()
+        with self._tx():
+            row = self._conn.execute("SELECT chain_id, title FROM interop_chains WHERE chain_id = ?", (cid,)).fetchone()
+            if row is None:
+                raise InteropError("SESSION_NOT_FOUND", f"未找到会话 {cid}。")
+            cur = self._conn.execute(
+                """
+                UPDATE interop_messages
+                SET delivery_status = ?, status_note = ?, completed_at = ?
+                WHERE chain_id = ? AND delivery_status = ?
+                """,
+                (STATUS_CANCELED, f"已在会话内由 {'用户' if actor == 'local_user' else actor[-8:]} 取消。", now, cid, STATUS_QUEUED),
+            )
+            canceled = cur.rowcount or 0
+            if canceled > 0:
+                self._conn.execute("UPDATE interop_chains SET updated_at = ? WHERE chain_id = ?", (now, cid))
+            self._timeline_locked(
+                "session_canceled_queued",
+                f"会话 {row['title'] or cid} 取消未送达消息 {canceled} 条",
+                chain_id=cid,
+                approval_record=f"{actor}:cancel_queued",
+                ts=now,
+            )
+        self._emit_audit(
+            "interop_session_cancel_queued",
+            "success",
+            f"chain={cid} canceled={canceled}",
+            client_id=actor,
+        )
+        return {"ok": True, "chain_id": cid, "canceled": canceled, "interop": self.admin_snapshot()}
 
     def mark_node_read(self, fingerprint: str) -> dict[str, Any]:
         """Advance last_read_ts for a node strictly inside interop_nodes."""
@@ -1108,18 +1421,35 @@ class AgentInteropBus:
         cid = (chain_id or "").strip()
         target_fp = (to_fp or "*").strip() or "*"
         with self._tx():
+            chain_row = None
             if not cid:
                 latest = self._conn.execute(
-                    "SELECT chain_id FROM interop_chains ORDER BY updated_at DESC LIMIT 1"
+                    "SELECT chain_id FROM interop_chains WHERE COALESCE(archived, 0) = 0 ORDER BY updated_at DESC LIMIT 1"
                 ).fetchone()
                 cid = latest["chain_id"] if latest else "ch_" + secrets.token_hex(4)
                 self._conn.execute(
                     """
-                    INSERT OR IGNORE INTO interop_chains (chain_id, root_message_id, paused, broken_by_emergency, created_at, updated_at)
-                    VALUES (?, ?, 0, 0, ?, ?)
+                    INSERT OR IGNORE INTO interop_chains (chain_id, root_message_id, paused, broken_by_emergency, created_at, updated_at, participants_json)
+                    VALUES (?, ?, 0, 0, ?, ?, ?)
                     """,
-                    (cid, msg_id, now, now),
+                    (cid, msg_id, now, now, self._merge_participants("[]", target_fp if target_fp != "*" else None)),
                 )
+            else:
+                chain_row = self._conn.execute(
+                    "SELECT * FROM interop_chains WHERE chain_id = ?", (cid,)
+                ).fetchone()
+                if chain_row is None:
+                    raise InteropError("SESSION_NOT_FOUND", f"未找到会话 {cid}。")
+                if bool(chain_row["broken_by_emergency"]):
+                    raise InteropError("EMERGENCY_STOPPED", "该会话已被急停断开，不能继续发送。")
+                if bool(chain_row["archived"]):
+                    raise InteropError("SESSION_ARCHIVED", "该会话已归档，请先取消归档再发送。")
+                if target_fp != "*":
+                    merged_parts = self._merge_participants(chain_row["participants_json"], target_fp)
+                    self._conn.execute(
+                        "UPDATE interop_chains SET participants_json = ? WHERE chain_id = ?",
+                        (merged_parts, cid),
+                    )
             to_label = "全体节点"
             if target_fp != "*":
                 node = self._conn.execute(
@@ -1294,8 +1624,107 @@ class AgentInteropBus:
             "replies": replies,
         }
 
+    def _build_session_context_locked(
+        self,
+        chain_id: str,
+        current_rowid: int,
+        effective_rounds: int,
+        now: float,
+    ) -> tuple[list[dict[str, Any]], int, str]:
+        if effective_rounds <= 0:
+            return [], 0, ""
+        prior_rows = self._conn.execute(
+            """
+            SELECT * FROM interop_messages
+            WHERE chain_id = ?
+              AND rowid < ?
+              AND kind != 'blocked_secret'
+              AND delivery_status NOT IN (?, ?)
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ?
+            """,
+            (chain_id, current_rowid, STATUS_BLOCKED, STATUS_CANCELED, effective_rounds),
+        ).fetchall()
+        if not prior_rows:
+            return [], 0, ""
+        prior_rows = list(reversed(prior_rows))
+        context: list[dict[str, Any]] = []
+        blocked_count = 0
+        for round_idx, pr in enumerate(prior_rows, start=1):
+            raw_text = str(pr["text"] or "")
+            raw_summary = str(pr["result_summary"] or "")
+            raw_full = str(pr["result_full"] or "")
+            hits = scan_secret_morphology("\n".join((raw_text, raw_summary, raw_full)))
+            source_kind = "user" if pr["sender_kind"] == "user" else "agent"
+            source_label = "用户插话" if source_kind == "user" else f"Agent ({pr['from_label']})"
+            if hits:
+                blocked_count += 1
+                self._timeline_locked(
+                    "blocked_context_secret",
+                    f"上下文密钥拦截：会话 {chain_id} 第 {round_idx} 轮命中 {', '.join(hits)}",
+                    chain_id=chain_id,
+                    message_id=pr["id"],
+                    from_fp=pr["from_fp"],
+                    to_fp=pr["to_fp"],
+                    approval_record=f"blocked_context_secret:{','.join(hits)}",
+                    ts=now,
+                )
+                self._emit_audit(
+                    "interop_context_secret_blocked",
+                    "denied",
+                    f"reason=SECRET_PATTERN_BLOCKED rules={','.join(hits)} chain={chain_id} msg={pr['id']} round={round_idx}",
+                    client_id=pr["from_fp"] if pr["from_fp"] != "local_user" else "local_user",
+                )
+                context.append({
+                    "round": round_idx,
+                    "message_id": pr["id"],
+                    "source": source_kind,
+                    "source_label": source_label,
+                    "from_fp": pr["from_fp"],
+                    "from_label": pr["from_label"],
+                    "to_fp": pr["to_fp"],
+                    "to_label": pr["to_label"],
+                    "text": f"[已拦截：上下文第 {round_idx} 轮命中敏感凭据形态 ({', '.join(hits)})，原文未附带]",
+                    "result_summary": "",
+                    "created_at": pr["created_at"],
+                    "context_blocked": True,
+                    "blocked_rules": hits,
+                })
+            else:
+                context.append({
+                    "round": round_idx,
+                    "message_id": pr["id"],
+                    "source": source_kind,
+                    "source_label": source_label,
+                    "from_fp": pr["from_fp"],
+                    "from_label": pr["from_label"],
+                    "to_fp": pr["to_fp"],
+                    "to_label": pr["to_label"],
+                    "text": raw_text[:1024],
+                    "result_summary": raw_summary[:512] if raw_summary else "",
+                    "created_at": pr["created_at"],
+                    "context_blocked": False,
+                })
+        notice = (
+            f"附带上下文中有 {blocked_count} 轮命中敏感凭据形态，已拦截并隐去原文。"
+            if blocked_count > 0
+            else ""
+        )
+        return context, blocked_count, notice
+
+    def _effective_rounds_for_chain_locked(self, chain_id: str, global_default: int) -> int:
+        row = self._conn.execute(
+            "SELECT context_rounds FROM interop_chains WHERE chain_id = ?", (chain_id,)
+        ).fetchone()
+        if row is not None and row["context_rounds"] is not None:
+            return _clamp_int(row["context_rounds"], global_default, MIN_CONTEXT_ROUNDS, MAX_CONTEXT_ROUNDS)
+        return _clamp_int(global_default, DEFAULT_CONTEXT_ROUNDS, MIN_CONTEXT_ROUNDS, MAX_CONTEXT_ROUNDS)
+
     def _deliver_and_fetch_inbox_locked(self, caller_fp: str, now: float) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        if not self._emergency_stopped:
+        cfg = self._get_config_locked()
+        global_paused = bool(cfg.get("global_paused"))
+        global_ctx_rounds = int(cfg.get("default_context_rounds", DEFAULT_CONTEXT_ROUNDS))
+        if not self._emergency_stopped and not global_paused:
             queued = self._conn.execute(
                 """
                 SELECT m.id, m.chain_id, m.from_fp, m.approval_level_used
@@ -1304,6 +1733,7 @@ class AgentInteropBus:
                 WHERE m.to_fp = ? AND m.delivery_status = ?
                   AND m.chain_broken = 0
                   AND COALESCE(c.paused, 0) = 0
+                  AND COALESCE(c.archived, 0) = 0
                   AND COALESCE(c.broken_by_emergency, 0) = 0
                 ORDER BY m.created_at ASC
                 """,
@@ -1331,15 +1761,18 @@ class AgentInteropBus:
 
         inbox_rows = self._conn.execute(
             """
-            SELECT * FROM interop_messages
+            SELECT rowid AS _rowid, * FROM interop_messages
             WHERE sender_kind != 'user' AND to_fp = ? AND delivery_status IN (?, ?)
-            ORDER BY created_at ASC LIMIT 50
+            ORDER BY created_at ASC, rowid ASC LIMIT 50
             """,
             (caller_fp, STATUS_DELIVERED, STATUS_IN_PROGRESS),
         ).fetchall()
-        user_rows = self._conn.execute(
+        raw_user_rows = self._conn.execute(
             """
-            SELECT m.* FROM interop_messages m
+            SELECT m.rowid AS _rowid, m.*, c.participants_json AS _c_parts,
+                   c.paused AS _c_paused, c.archived AS _c_archived, c.broken_by_emergency AS _c_broken
+            FROM interop_messages m
+            LEFT JOIN interop_chains c ON c.chain_id = m.chain_id
             WHERE m.sender_kind = 'user'
               AND (m.to_fp = ? OR m.to_fp = '*')
               AND m.delivery_status = ?
@@ -1347,11 +1780,29 @@ class AgentInteropBus:
                   SELECT 1 FROM interop_user_acks a
                   WHERE a.message_id = m.id AND a.node_fp = ?
               )
-            ORDER BY m.created_at ASC LIMIT 50
+            ORDER BY m.created_at ASC, m.rowid ASC LIMIT 50
             """,
             (caller_fp, STATUS_DELIVERED, caller_fp),
         ).fetchall()
-        for ur in user_rows:
+        user_rows: list[sqlite3.Row] = []
+        for ur in raw_user_rows:
+            if ur["to_fp"] == "*":
+                if global_paused or bool(ur["_c_paused"]) or bool(ur["_c_archived"]) or bool(ur["_c_broken"]):
+                    continue
+                session_parts = set(self._parse_participants(ur["_c_parts"]))
+                if not session_parts:
+                    msg_parts = self._conn.execute(
+                        "SELECT DISTINCT from_fp, to_fp FROM interop_messages WHERE chain_id = ? AND sender_kind != 'user'",
+                        (ur["chain_id"],),
+                    ).fetchall()
+                    for mp in msg_parts:
+                        if mp["from_fp"] and mp["from_fp"] not in {"*", "local_user"}:
+                            session_parts.add(mp["from_fp"])
+                        if mp["to_fp"] and mp["to_fp"] not in {"*", "local_user"}:
+                            session_parts.add(mp["to_fp"])
+                if session_parts and caller_fp not in session_parts:
+                    continue
+            user_rows.append(ur)
             self._conn.execute(
                 "INSERT OR IGNORE INTO interop_user_acks (message_id, node_fp, acked_at) VALUES (?, ?, ?)",
                 (ur["id"], caller_fp, now),
@@ -1364,8 +1815,31 @@ class AgentInteropBus:
             """,
             (caller_fp, STATUS_REPLIED),
         ).fetchall()
-        combined_inbox = [self._serialize_message(r, include_origin_notice=True) for r in inbox_rows]
-        combined_inbox.extend(self._serialize_message(r, include_origin_notice=False) for r in user_rows)
+        combined_inbox: list[dict[str, Any]] = []
+        for r in inbox_rows:
+            item = self._serialize_message(r, include_origin_notice=True)
+            eff_rounds = self._effective_rounds_for_chain_locked(r["chain_id"], global_ctx_rounds)
+            ctx_hist, blk_cnt, blk_notice = self._build_session_context_locked(
+                r["chain_id"], int(r["_rowid"]), eff_rounds, now
+            )
+            item["context_rounds_limit"] = eff_rounds
+            item["context_rounds_attached"] = len(ctx_hist)
+            item["context_history"] = ctx_hist
+            item["context_blocked_count"] = blk_cnt
+            item["context_blocked_notice"] = blk_notice
+            combined_inbox.append(item)
+        for ur in user_rows:
+            item = self._serialize_message(ur, include_origin_notice=False)
+            eff_rounds = self._effective_rounds_for_chain_locked(ur["chain_id"], global_ctx_rounds)
+            ctx_hist, blk_cnt, blk_notice = self._build_session_context_locked(
+                ur["chain_id"], int(ur["_rowid"]), eff_rounds, now
+            )
+            item["context_rounds_limit"] = eff_rounds
+            item["context_rounds_attached"] = len(ctx_hist)
+            item["context_history"] = ctx_hist
+            item["context_blocked_count"] = blk_cnt
+            item["context_blocked_notice"] = blk_notice
+            combined_inbox.append(item)
         combined_inbox.sort(key=lambda item: float(item.get("created_at") or 0.0))
         return (
             combined_inbox,
@@ -1395,6 +1869,7 @@ class AgentInteropBus:
         ingress_scope: str = "local",
         attachments: list[str] | None = None,
         parent_message_id: str | None = None,
+        chain_id: str | None = None,
         expected_artifact: str | None = None,
         deadline_s: int | None = None,
         allow_desktop_ops: bool = False,
@@ -1403,7 +1878,7 @@ class AgentInteropBus:
         if kind not in {"message", "delegate"}:
             raise InteropError("INVALID_KIND", f"不支持的消息类型：{kind}")
         if kind == "delegate" and not self._allow_delegate_tier:
-            raise InteropError("DELEGATE_TIER_DISABLED", "v4.2.2 暂未开放「可委派操作」档，仅允许「消息直达」。")
+            raise InteropError("DELEGATE_TIER_DISABLED", "v4.3.0 暂未开放「可委派操作」档，仅允许「消息直达」。")
         body = (text or "").strip()
         if not body:
             raise InteropError("EMPTY_MESSAGE", "消息正文不能为空。")
@@ -1561,7 +2036,9 @@ class AgentInteropBus:
             if cfg["global_paused"]:
                 raise InteropError("CHAIN_PAUSED", "协同链已全局暂停，请先恢复。")
 
-            # Resolve chain, cycle detection, depth, and rate limits
+            # Resolve chain/session, cycle detection, depth, and rate limits
+            existing_chain_row = None
+            explicit_chain_id = (chain_id or "").strip()
             if parent_message_id:
                 parent = self._conn.execute(
                     "SELECT * FROM interop_messages WHERE id = ?", (parent_message_id,)
@@ -1573,13 +2050,33 @@ class AgentInteropBus:
                 chain_id = parent["chain_id"]
                 depth = int(parent["depth"]) + 1
                 parent_path = json.loads(parent["chain_path_json"] or "[]")
-                chain_row = self._conn.execute(
+                existing_chain_row = self._conn.execute(
                     "SELECT * FROM interop_chains WHERE chain_id = ?", (chain_id,)
                 ).fetchone()
-                if chain_row is not None and bool(chain_row["broken_by_emergency"]):
+                if existing_chain_row is not None and bool(existing_chain_row["broken_by_emergency"]):
                     raise InteropError("EMERGENCY_STOPPED", "该协同链已被急停断开，无法继续委派。")
-                if chain_row is not None and bool(chain_row["paused"]):
+                if existing_chain_row is not None and bool(existing_chain_row["archived"]):
+                    raise InteropError("SESSION_ARCHIVED", "该会话已归档，请先取消归档再发送。")
+                if existing_chain_row is not None and bool(existing_chain_row["paused"]):
                     raise InteropError("CHAIN_PAUSED", "该协同链已被用户暂停。")
+            elif explicit_chain_id:
+                existing_chain_row = self._conn.execute(
+                    "SELECT * FROM interop_chains WHERE chain_id = ?", (explicit_chain_id,)
+                ).fetchone()
+                if existing_chain_row is None:
+                    raise InteropError("SESSION_NOT_FOUND", f"未找到会话 {explicit_chain_id}。")
+                if bool(existing_chain_row["broken_by_emergency"]):
+                    raise InteropError("EMERGENCY_STOPPED", "该会话已被急停断开，无法继续发送。")
+                if bool(existing_chain_row["archived"]):
+                    raise InteropError("SESSION_ARCHIVED", "该会话已归档，请先取消归档再发送。")
+                if bool(existing_chain_row["paused"]):
+                    raise InteropError("CHAIN_PAUSED", "该会话已被用户暂停。")
+                sess_parts = self._parse_participants(existing_chain_row["participants_json"])
+                if sess_parts and (caller_fp not in sess_parts or target_fp not in sess_parts):
+                    raise InteropError("SESSION_PARTICIPANT_MISMATCH", "发送方或目标方不在该会话参与列表中。")
+                chain_id = explicit_chain_id
+                depth = 1
+                parent_path = [caller_fp]
             else:
                 chain_id = "ch_" + secrets.token_hex(4)
                 depth = 1
@@ -1720,15 +2217,21 @@ class AgentInteropBus:
                     "authorization_notice": AUTH_NON_TRANSFER_NOTICE,
                 }
 
-            self._conn.execute(
-                """
-                INSERT OR IGNORE INTO interop_chains (chain_id, root_message_id, paused, broken_by_emergency, created_at, updated_at)
-                VALUES (?, ?, 0, 0, ?, ?)
-                """,
-                (chain_id, msg_id, now, now),
+            merged_parts = self._merge_participants(
+                existing_chain_row["participants_json"] if existing_chain_row is not None else "[]",
+                caller_fp,
+                target_fp,
             )
             self._conn.execute(
-                "UPDATE interop_chains SET updated_at = ? WHERE chain_id = ?", (now, chain_id)
+                """
+                INSERT OR IGNORE INTO interop_chains (chain_id, root_message_id, paused, broken_by_emergency, created_at, updated_at, participants_json)
+                VALUES (?, ?, 0, 0, ?, ?, ?)
+                """,
+                (chain_id, msg_id, now, now, merged_parts),
+            )
+            self._conn.execute(
+                "UPDATE interop_chains SET updated_at = ?, participants_json = ?, root_message_id = COALESCE(root_message_id, ?) WHERE chain_id = ?",
+                (now, merged_parts, msg_id, chain_id),
             )
             self._conn.execute(
                 """
@@ -1801,6 +2304,7 @@ class AgentInteropBus:
         auth_scope_summary: str = "local_default",
         ingress_scope: str = "local",
         attachments: list[str] | None = None,
+        chain_id: str | None = None,
         expected_artifact: str | None = None,
         deadline_s: int | None = None,
         allow_desktop_ops: bool = False,
@@ -1814,7 +2318,7 @@ class AgentInteropBus:
         if kind not in {"message", "delegate"}:
             raise InteropError("INVALID_KIND", f"不支持的消息类型：{kind}")
         if kind == "delegate" and not self._allow_delegate_tier:
-            raise InteropError("DELEGATE_TIER_DISABLED", "v4.2.2 暂未开放「可委派操作」档，仅允许「消息直达」。")
+            raise InteropError("DELEGATE_TIER_DISABLED", "v4.3.0 暂未开放「可委派操作」档，仅允许「消息直达」。")
         body = (text or "").strip()
         if not body:
             raise InteropError("EMPTY_MESSAGE", "广播正文不能为空。")
@@ -1889,12 +2393,27 @@ class AgentInteropBus:
 
         now = time.time()
         broadcast_id = "swb_" + secrets.token_hex(4)
-        chain_id = "ch_" + secrets.token_hex(4)
+        explicit_bcast_cid = (chain_id or "").strip()
+        target_chain_id = explicit_bcast_cid or ("ch_" + secrets.token_hex(4))
         branches: list[dict[str, Any]] = []
 
         with self._tx():
             self._expire_timeouts_locked(now)
             cfg = self._get_config_locked()
+            existing_bcast_chain = None
+            if explicit_bcast_cid:
+                existing_bcast_chain = self._conn.execute(
+                    "SELECT * FROM interop_chains WHERE chain_id = ?", (explicit_bcast_cid,)
+                ).fetchone()
+                if existing_bcast_chain is None:
+                    raise InteropError("SESSION_NOT_FOUND", f"未找到会话 {explicit_bcast_cid}。")
+                if bool(existing_bcast_chain["broken_by_emergency"]):
+                    raise InteropError("EMERGENCY_STOPPED", "该会话已被急停断开，无法继续广播。")
+                if bool(existing_bcast_chain["archived"]):
+                    raise InteropError("SESSION_ARCHIVED", "该会话已归档，请先取消归档再发送。")
+                if bool(existing_bcast_chain["paused"]):
+                    raise InteropError("CHAIN_PAUSED", "该会话已被用户暂停。")
+            chain_id = target_chain_id
             if target_fps:
                 candidates = [fp.strip() for fp in target_fps if fp and fp.strip() and fp.strip() != caller_fp]
                 # Deduplicate while preserving order
@@ -1914,12 +2433,21 @@ class AgentInteropBus:
             if not ordered_targets:
                 raise InteropError("MISSING_TARGET", "当前没有可供蜂群广播的其他节点。")
 
+            bcast_parts = self._merge_participants(
+                existing_bcast_chain["participants_json"] if existing_bcast_chain is not None else "[]",
+                caller_fp,
+                *ordered_targets,
+            )
             self._conn.execute(
                 """
-                INSERT OR IGNORE INTO interop_chains (chain_id, root_message_id, paused, broken_by_emergency, created_at, updated_at)
-                VALUES (?, ?, 0, 0, ?, ?)
+                INSERT OR IGNORE INTO interop_chains (chain_id, root_message_id, paused, broken_by_emergency, created_at, updated_at, participants_json)
+                VALUES (?, ?, 0, 0, ?, ?, ?)
                 """,
-                (chain_id, broadcast_id, now, now),
+                (chain_id, broadcast_id, now, now, bcast_parts),
+            )
+            self._conn.execute(
+                "UPDATE interop_chains SET updated_at = ?, participants_json = ?, root_message_id = COALESCE(root_message_id, ?) WHERE chain_id = ?",
+                (now, bcast_parts, broadcast_id, chain_id),
             )
             timeout_s = _clamp_int(deadline_s, cfg["default_timeout_s"], 5, 3600) if deadline_s is not None else cfg["default_timeout_s"]
             expires_at = now + timeout_s
@@ -2311,6 +2839,7 @@ class AgentInteropBus:
                     "allow_remote_interop": False,
                     "swarm_enabled": False,
                     "global_paused": False,
+                    "default_context_rounds": DEFAULT_CONTEXT_ROUNDS,
                 }
             self._ensure_conn_locked()
             return self._get_config_locked()
@@ -2343,7 +2872,7 @@ class AgentInteropBus:
                 "SELECT * FROM interop_matrix"
             ).fetchall()
             chain_rows = self._conn.execute(
-                "SELECT * FROM interop_chains ORDER BY updated_at DESC LIMIT 50"
+                "SELECT * FROM interop_chains ORDER BY updated_at DESC LIMIT 100"
             ).fetchall()
             msg_rows = self._conn.execute(
                 "SELECT * FROM (SELECT * FROM interop_messages ORDER BY created_at DESC LIMIT 200) ORDER BY created_at ASC"
@@ -2354,6 +2883,92 @@ class AgentInteropBus:
 
         serialized_msgs = [self._serialize_message(r) for r in msg_rows]
         serialized_tl = [self._serialize_timeline(r) for r in tl_rows]
+
+        # Build enriched sessions list first so nodes can link directly to their latest active session.
+        raw_node_names = {r["fingerprint"]: r["display_name"] for r in node_rows}
+        global_ctx_rounds = int(cfg.get("default_context_rounds", DEFAULT_CONTEXT_ROUNDS))
+        global_paused = bool(cfg.get("global_paused"))
+        msgs_by_chain: dict[str, list[dict[str, Any]]] = {}
+        for m in serialized_msgs:
+            msgs_by_chain.setdefault(m["chain_id"], []).append(m)
+
+        chains: list[dict[str, Any]] = []
+        for r in chain_rows:
+            cid = r["chain_id"]
+            r_keys = r.keys()
+            c_msgs = msgs_by_chain.get(cid, [])
+            is_legacy = bool(r["is_legacy_history"]) if "is_legacy_history" in r_keys else False
+            archived = bool(r["archived"]) if "archived" in r_keys else False
+            archived_at = r["archived_at"] if "archived_at" in r_keys else None
+            c_last_read = float(r["last_read_ts"] or 0.0) if "last_read_ts" in r_keys else 0.0
+            c_ctx_raw = r["context_rounds"] if "context_rounds" in r_keys else None
+            c_ctx = (
+                _clamp_int(c_ctx_raw, global_ctx_rounds, MIN_CONTEXT_ROUNDS, MAX_CONTEXT_ROUNDS)
+                if c_ctx_raw is not None
+                else None
+            )
+            eff_ctx = c_ctx if c_ctx is not None else global_ctx_rounds
+            paused = bool(r["paused"])
+            broken = bool(r["broken_by_emergency"])
+            part_fps = self._parse_participants(r["participants_json"] if "participants_json" in r_keys else "[]")
+            seen_pfps = set(part_fps)
+            for m in c_msgs:
+                if m["sender_kind"] != "user":
+                    for fp in (m["from_fp"], m["to_fp"]):
+                        if fp and fp not in {"*", "local_user"} and fp not in seen_pfps:
+                            seen_pfps.add(fp)
+                            part_fps.append(fp)
+            participants = [
+                {"fingerprint": fp, "display_name": raw_node_names.get(fp, fp[-8:])}
+                for fp in part_fps
+            ]
+            last_msg = c_msgs[-1] if c_msgs else None
+            last_summary = ""
+            last_msg_at = float(r["updated_at"] or 0.0)
+            if last_msg is not None:
+                last_summary = (last_msg["result_summary"] or last_msg["text"] or "").strip()[:80]
+                last_msg_at = float(last_msg["completed_at"] or last_msg["delivered_at"] or last_msg["created_at"] or last_msg_at)
+            queued_count = sum(1 for m in c_msgs if m["delivery_status"] == STATUS_QUEUED)
+            active_msg_count = sum(
+                1 for m in c_msgs
+                if m["delivery_status"] in {STATUS_QUEUED, STATUS_DELIVERED, STATUS_IN_PROGRESS}
+            )
+            unread_count = sum(
+                1 for m in c_msgs
+                if float(m["completed_at"] or m["delivered_at"] or m["created_at"] or 0.0) > c_last_read
+                and m["delivery_status"] != STATUS_CANCELED
+            )
+            if archived or broken:
+                sess_status = "ended"
+            elif paused or global_paused:
+                sess_status = "paused"
+            elif len(c_msgs) > 0 and active_msg_count == 0:
+                sess_status = "ended"
+            else:
+                sess_status = "active"
+            chains.append({
+                "chain_id": cid,
+                "root_message_id": r["root_message_id"],
+                "title": str(r["title"] or "") if "title" in r_keys else "",
+                "is_legacy_history": is_legacy,
+                "participant_fps": part_fps,
+                "participants": participants,
+                "last_message_summary": last_summary,
+                "last_message_at": last_msg_at,
+                "message_count": len(c_msgs),
+                "queued_count": queued_count,
+                "unread_count": unread_count,
+                "last_read_ts": c_last_read,
+                "paused": paused,
+                "broken_by_emergency": broken,
+                "archived": archived,
+                "archived_at": archived_at,
+                "context_rounds": c_ctx,
+                "effective_context_rounds": eff_ctx,
+                "status": sess_status,
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            })
 
         # Enrich every node strictly from interop_nodes + interop_messages (single source of truth).
         nodes: list[dict[str, Any]] = []
@@ -2392,6 +3007,7 @@ class AgentInteropBus:
             recent_items = [
                 {
                     "id": m["id"],
+                    "chain_id": m["chain_id"],
                     "from_label": m["from_label"],
                     "to_label": m["to_label"],
                     "delivery_status": m["delivery_status"],
@@ -2402,11 +3018,25 @@ class AgentInteropBus:
                 }
                 for m in involving[-3:]
             ]
+            latest_active_chain = next(
+                (c for c in chains if not c["archived"] and fp in c["participant_fps"]),
+                next((c for c in chains if fp in c["participant_fps"]), None),
+            )
+            latest_msg_id = ""
+            if latest_active_chain is not None:
+                c_involving = [
+                    m for m in msgs_by_chain.get(latest_active_chain["chain_id"], [])
+                    if m["to_fp"] == fp or m["from_fp"] == fp or m["to_fp"] == "*"
+                ]
+                if c_involving:
+                    latest_msg_id = c_involving[-1]["id"]
             n["last_read_ts"] = last_read
             n["unread_count"] = unread
             n["effective_status"] = eff_status
             n["current_task"] = current_task
             n["recent_messages"] = recent_items
+            n["latest_active_chain_id"] = latest_active_chain["chain_id"] if latest_active_chain else ""
+            n["latest_message_id"] = latest_msg_id
             nodes.append(n)
 
         node_names = {n["fingerprint"]: n["display_name"] for n in nodes}
@@ -2432,17 +3062,6 @@ class AgentInteropBus:
             }
             for m in matrix
             if m["level"] != LEVEL_OFF
-        ]
-        chains = [
-            {
-                "chain_id": r["chain_id"],
-                "root_message_id": r["root_message_id"],
-                "paused": bool(r["paused"]),
-                "broken_by_emergency": bool(r["broken_by_emergency"]),
-                "created_at": r["created_at"],
-                "updated_at": r["updated_at"],
-            }
-            for r in chain_rows
         ]
 
         # Derive 1:1 state-machine visual signals strictly from messages + rejection timeline rows.
@@ -2481,7 +3100,9 @@ class AgentInteropBus:
                 viz_state = "rejected_break"
             elif status == STATUS_REPLIED:
                 viz_state = "replied_return"
-            elif status in {STATUS_DELIVERED, STATUS_IN_PROGRESS}:
+            elif status == STATUS_IN_PROGRESS:
+                viz_state = "in_progress"
+            elif status == STATUS_DELIVERED:
                 viz_state = "delivered_flash"
             else:
                 viz_state = "queued_breathe"

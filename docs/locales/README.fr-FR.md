@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v4.2.2) — Guide de démarrage rapide
+# Open Computer Use MCP (v4.3.0) — Guide de démarrage rapide
 
 > Langue par défaut de cette archive : **Français (`fr-FR`)** via `package-locale.json`. Vous pouvez changer de langue à tout moment depuis le menu déroulant en haut à droite de `opencomputeruse.exe` ; la préférence est conservée dans `%LOCALAPPDATA%\OpenComputerUse\`.
 

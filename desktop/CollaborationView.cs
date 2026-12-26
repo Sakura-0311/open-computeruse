@@ -22,8 +22,20 @@ namespace OpenComputerUseDesktop
         private bool collabSuppressEvents;
         private Dictionary<string, object> lastInteropSnapshot;
         private string collabSelectedChainFilter = "";
+        private string collabSelectedSessionId = "";
+        private string collabHighlightedMessageId = "";
         private string collabSelectedAgentFilter = "";
+        private bool collabShowArchived;
         private int lastChatMessageCount = -1;
+        private string lastCollabMatrixSig;
+        private string lastCollabSessionsSig;
+        private string lastCollabChatSig;
+        private string lastCollabTimelineSig;
+        private string lastCollabInterjectTargetSig;
+        private readonly List<ComboBox> collabMatrixCombos = new List<ComboBox>();
+        private bool collabMatrixDeferred;
+        private Dictionary<string, object> deferredMatrixInterop;
+        internal bool MatrixDropDownOpenForTest;
         private CollaborationSidebar collabSidebar;
         private bool collabSidebarVisible;
 
@@ -36,7 +48,22 @@ namespace OpenComputerUseDesktop
             Find<Button>("SwarmGoToMatrixButton").Click += delegate { SelectCollabSubTab("Matrix"); };
             Find<Button>("CollabKillAllButton").Click += delegate { HandleCollabKillAll(); };
             Find<Button>("CollabSaveLimitsButton").Click += delegate { HandleCollabSaveLimits(); };
-            Find<Button>("CollabChatPauseButton").Click += delegate { HandleCollabToggleChainPause(); };
+            Find<Button>("CollabChatPauseButton").Click += delegate { HandleCollabToggleSessionPause(); };
+            Find<Button>("CollabChatGlobalPauseButton").Click += delegate { HandleCollabToggleGlobalPause(); };
+            Find<Button>("CollabChatNewSessionButton").Click += delegate { ShowCreateSessionDialog(); };
+            Find<Button>("CollabSessionCancelQueuedButton").Click += delegate { HandleCollabCancelSessionQueued(); };
+            Find<Button>("CollabSessionArchiveButton").Click += delegate { HandleCollabToggleSessionArchive(); };
+            Find<Button>("CollabSessionRoundsApplyButton").Click += delegate { HandleCollabApplySessionRounds(); };
+            Find<CheckBox>("CollabChatShowArchivedToggle").Click += delegate
+            {
+                collabShowArchived = Find<CheckBox>("CollabChatShowArchivedToggle").IsChecked == true;
+                lastCollabSessionsSig = null;
+                lastCollabChatSig = null;
+                RenderCollabSessions(lastInteropSnapshot);
+                RenderCollabChat(lastInteropSnapshot);
+            };
+            Find<TextBox>("CollabContextRoundsBox").TextChanged += delegate { UpdateContextRoundsHintUi(); };
+            Find<TextBox>("CollabSessionRoundsBox").TextChanged += delegate { UpdateSessionRoundsHintUi(); };
             Find<Button>("CollabInterjectButton").Click += delegate { HandleCollabUserInterject(); };
             Find<CheckBox>("SwarmMasterToggle").Click += delegate { HandleSwarmMasterToggle(); };
             Find<Button>("CollabSidebarToggleButton").Click += delegate { ToggleCollaborationSidebar(); };
@@ -45,6 +72,7 @@ namespace OpenComputerUseDesktop
             {
                 collabSelectedAgentFilter = "";
                 UpdateCollabAgentFilterBanner();
+                lastCollabChatSig = null;
                 RenderCollabChat(lastInteropSnapshot);
             };
             Find<ComboBox>("CollabChatChainFilter").SelectionChanged += delegate
@@ -53,6 +81,9 @@ namespace OpenComputerUseDesktop
                 var box = Find<ComboBox>("CollabChatChainFilter");
                 var item = box.SelectedItem as ComboBoxItem;
                 collabSelectedChainFilter = item != null && item.Tag != null ? item.Tag.ToString() : "";
+                if (!string.IsNullOrEmpty(collabSelectedChainFilter))
+                    collabSelectedSessionId = collabSelectedChainFilter;
+                lastCollabChatSig = null;
                 RenderCollabChat(lastInteropSnapshot);
             };
             collabViewReady = true;
@@ -148,11 +179,41 @@ namespace OpenComputerUseDesktop
             }
             catch { }
             collabSelectedAgentFilter = fingerprint;
+            string jumpChain = "";
+            string jumpMsg = "";
+            if (lastInteropSnapshot != null)
+            {
+                var nodes = JsonArray(lastInteropSnapshot, "nodes");
+                if (nodes != null)
+                {
+                    foreach (var obj in nodes)
+                    {
+                        var n = obj as Dictionary<string, object>;
+                        if (n != null && JsonString(n, "fingerprint") == fingerprint)
+                        {
+                            jumpChain = JsonString(n, "latest_active_chain_id") ?? "";
+                            jumpMsg = JsonString(n, "latest_message_id") ?? "";
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!string.IsNullOrEmpty(jumpChain))
+            {
+                collabSelectedSessionId = jumpChain;
+                collabSelectedChainFilter = jumpChain;
+            }
+            collabHighlightedMessageId = jumpMsg;
             NavigateSettings("Collaboration");
             SelectCollabSubTab("Chat");
             UpdateCollabAgentFilterBanner();
+            lastCollabSessionsSig = null;
+            lastCollabChatSig = null;
+            RenderCollabSessions(lastInteropSnapshot);
             RenderCollabChat(lastInteropSnapshot);
             SendInteropAdminPost("/_hub/admin/interop/mark-read", new Dictionary<string, object> { { "fingerprint", fingerprint } }, "");
+            if (!string.IsNullOrEmpty(jumpChain))
+                SendInteropAdminPost("/_hub/admin/interop/session/read", new Dictionary<string, object> { { "chain_id", jumpChain } }, "");
         }
 
         partial void CloseCollaborationSidebar()
@@ -216,11 +277,18 @@ namespace OpenComputerUseDesktop
             Find<TextBlock>("CollabLimitDepthLabel").Text = I18n.T("collab.limit_depth");
             Find<TextBlock>("CollabLimitChainLabel").Text = I18n.T("collab.limit_chain");
             Find<TextBlock>("CollabLimitHourlyLabel").Text = I18n.T("collab.limit_hourly");
+            Find<TextBlock>("CollabContextRoundsLabel").Text = I18n.T("collab.ctx_default_label");
             Find<TextBlock>("CollabRemoteToggleLabel").Text = I18n.T("collab.remote_toggle");
             Find<TextBlock>("CollabSaveLimitsLabel").Text = I18n.T("collab.save_limits");
             Find<TextBlock>("CollabChatTitle").Text = I18n.T("collab.chat_title");
             Find<TextBlock>("CollabChatHint").Text = I18n.T("collab.chat_hint");
             Find<TextBlock>("CollabChatObserverText").Text = I18n.T("collab.chat_observer");
+            Find<TextBlock>("CollabChatShowArchivedLabel").Text = I18n.T("collab.session_show_archived");
+            Find<TextBlock>("CollabChatNewSessionLabel").Text = I18n.T("collab.session_new");
+            Find<TextBlock>("CollabSessionCancelQueuedLabel").Text = I18n.T("collab.session_cancel_queued");
+            Find<TextBlock>("CollabSessionRoundsLabel").Text = I18n.T("collab.ctx_session_label");
+            Find<TextBlock>("CollabSessionRoundsApplyLabel").Text = I18n.T("collab.ctx_apply");
+            Find<TextBlock>("CollabSessionsEmpty").Text = I18n.T("collab.session_empty");
             Find<TextBlock>("CollabChatEmptyText").Text = I18n.T("collab.chat_empty");
             Find<TextBlock>("CollabInterjectLabel").Text = I18n.T("collab.interject_send");
             Find<TextBlock>("CollabTimelineTitle").Text = I18n.T("collab.timeline_title");
@@ -232,10 +300,17 @@ namespace OpenComputerUseDesktop
             Find<TextBlock>("SwarmReadonlyTitle").Text = I18n.T("collab.swarm_readonly_title");
             Find<TextBlock>("SwarmGoToMatrixLabel").Text = I18n.T("collab.swarm_go_matrix");
             Find<TextBlock>("SwarmMatrixReadonlyEmpty").Text = I18n.T("collab.swarm_readonly_empty");
+            UpdateContextRoundsHintUi();
+            UpdateSessionRoundsHintUi();
             UpdateCollabSidebarControls();
             UpdateCollabAgentFilterBanner();
             if (collabSidebar != null)
                 collabSidebar.UpdateTranslations();
+            lastCollabMatrixSig = null;
+            lastCollabSessionsSig = null;
+            lastCollabChatSig = null;
+            lastCollabTimelineSig = null;
+            lastCollabInterjectTargetSig = null;
             ApplyInteropSnapshot(lastInteropSnapshot);
         }
 
@@ -269,9 +344,15 @@ namespace OpenComputerUseDesktop
                 Find<Button>("CollabSaveLimitsButton").IsEnabled = false;
                 Find<Button>("CollabInterjectButton").IsEnabled = false;
                 Find<Button>("CollabChatPauseButton").IsEnabled = false;
+                Find<Button>("CollabChatGlobalPauseButton").IsEnabled = false;
+                Find<Button>("CollabChatNewSessionButton").IsEnabled = false;
+                Find<Button>("CollabSessionCancelQueuedButton").IsEnabled = false;
+                Find<Button>("CollabSessionArchiveButton").IsEnabled = false;
+                Find<Button>("CollabSessionRoundsApplyButton").IsEnabled = false;
                 Find<CheckBox>("SwarmMasterToggle").IsEnabled = false;
                 Find<Border>("CollabSharedBearerBanner").Visibility = Visibility.Collapsed;
                 RenderCollabMatrix(null);
+                RenderCollabSessions(null);
                 RenderCollabChat(null);
                 RenderCollabTimeline(null);
                 RenderSwarmReadonlyMatrix(null);
@@ -287,6 +368,11 @@ namespace OpenComputerUseDesktop
             Find<Button>("CollabSaveLimitsButton").IsEnabled = true;
             Find<Button>("CollabInterjectButton").IsEnabled = true;
             Find<Button>("CollabChatPauseButton").IsEnabled = true;
+            Find<Button>("CollabChatGlobalPauseButton").IsEnabled = true;
+            Find<Button>("CollabChatNewSessionButton").IsEnabled = true;
+            Find<Button>("CollabSessionCancelQueuedButton").IsEnabled = true;
+            Find<Button>("CollabSessionArchiveButton").IsEnabled = true;
+            Find<Button>("CollabSessionRoundsApplyButton").IsEnabled = true;
             Find<CheckBox>("SwarmMasterToggle").IsEnabled = true;
 
             bool emergency = JsonBool(interop, "emergency_stopped");
@@ -341,11 +427,15 @@ namespace OpenComputerUseDesktop
                         Find<TextBox>("CollabLimitChainBox").Text = JsonLong(limits, "max_chain_messages").ToString(CultureInfo.InvariantCulture);
                     if (!Find<TextBox>("CollabLimitHourlyBox").IsKeyboardFocused)
                         Find<TextBox>("CollabLimitHourlyBox").Text = JsonLong(limits, "max_delegations_per_hour").ToString(CultureInfo.InvariantCulture);
+                    if (!Find<TextBox>("CollabContextRoundsBox").IsKeyboardFocused)
+                        Find<TextBox>("CollabContextRoundsBox").Text = JsonLong(limits, "default_context_rounds").ToString(CultureInfo.InvariantCulture);
                     Find<CheckBox>("CollabRemoteToggle").IsChecked = JsonBool(limits, "allow_remote_interop");
+                    bool globalPaused = JsonBool(limits, "global_paused");
+                    Find<TextBlock>("CollabChatGlobalPauseLabel").Text = I18n.T(globalPaused ? "collab.session_global_resume" : "collab.session_global_pause");
                 }
+                UpdateContextRoundsHintUi();
                 Find<CheckBox>("SwarmMasterToggle").IsChecked = JsonBool(interop, "swarm_enabled");
                 RefreshChainFilterOptions(interop);
-                RefreshInterjectTargetOptions(interop);
             }
             finally
             {
@@ -353,7 +443,9 @@ namespace OpenComputerUseDesktop
             }
 
             RenderCollabMatrix(interop);
+            RenderCollabSessions(interop);
             RenderCollabChat(interop);
+            RefreshInterjectTargetOptions(interop);
             RenderCollabTimeline(interop);
             RenderSwarmReadonlyMatrix(interop);
             if (collabSidebar != null)
@@ -387,35 +479,431 @@ namespace OpenComputerUseDesktop
             box.SelectedIndex = selectedIdx;
         }
 
+        private static string FormatContextRoundsEstimate(int rounds)
+        {
+            if (rounds <= 0)
+                return I18n.T("collab.ctx_zero_note");
+            int approxChars = rounds * 150;
+            return I18n.F("collab.ctx_est_fmt", approxChars.ToString(CultureInfo.InvariantCulture));
+        }
+
+        private void UpdateContextRoundsHintUi()
+        {
+            var box = Find<TextBox>("CollabContextRoundsBox");
+            var est = Find<TextBlock>("CollabContextRoundsEstimate");
+            var warn = Find<TextBlock>("CollabContextRoundsWarn");
+            if (box == null || est == null || warn == null) return;
+            int rounds;
+            if (!int.TryParse((box.Text ?? "").Trim(), out rounds)) rounds = 10;
+            rounds = Math.Max(0, Math.Min(50, rounds));
+            est.Text = FormatContextRoundsEstimate(rounds);
+            if (rounds >= 50)
+            {
+                warn.Text = I18n.T("collab.ctx_max_warn");
+                warn.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                warn.Text = "";
+                warn.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void UpdateSessionRoundsHintUi()
+        {
+            var box = Find<TextBox>("CollabSessionRoundsBox");
+            var hint = Find<TextBlock>("CollabSessionRoundsHint");
+            if (box == null || hint == null) return;
+            string raw = (box.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(raw))
+            {
+                int defRounds = 10;
+                if (lastInteropSnapshot != null)
+                {
+                    var lim = JsonDict(lastInteropSnapshot, "limits");
+                    if (lim != null) defRounds = (int)JsonLong(lim, "default_context_rounds");
+                }
+                hint.Text = I18n.F("collab.ctx_inherit_fmt", defRounds.ToString(CultureInfo.InvariantCulture)) + " · " + FormatContextRoundsEstimate(defRounds);
+                hint.Foreground = Muted;
+                return;
+            }
+            int rounds;
+            if (!int.TryParse(raw, out rounds)) rounds = 10;
+            rounds = Math.Max(0, Math.Min(50, rounds));
+            hint.Text = FormatContextRoundsEstimate(rounds) + (rounds >= 50 ? (" · " + I18n.T("collab.ctx_max_warn")) : "");
+            hint.Foreground = rounds >= 50 ? AmberInk : Muted;
+        }
+
+        private string SessionDisplayTitle(Dictionary<string, object> chain)
+        {
+            if (chain == null) return "—";
+            if (JsonBool(chain, "is_legacy_history"))
+                return I18n.T("collab.session_legacy_title");
+            string title = (JsonString(chain, "title") ?? "").Trim();
+            if (!string.IsNullOrEmpty(title)) return title;
+            string cid = JsonString(chain, "chain_id") ?? "—";
+            return cid;
+        }
+
+        private List<Dictionary<string, object>> GetVisibleSessions(Dictionary<string, object> interop)
+        {
+            var result = new List<Dictionary<string, object>>();
+            var chains = interop != null ? JsonArray(interop, "chains") : null;
+            if (chains == null) return result;
+            foreach (var obj in chains)
+            {
+                var c = obj as Dictionary<string, object>;
+                if (c == null) continue;
+                if (!collabShowArchived && JsonBool(c, "archived")) continue;
+                result.Add(c);
+            }
+            return result;
+        }
+
+        private Dictionary<string, object> FindSelectedSession(Dictionary<string, object> interop)
+        {
+            var visible = GetVisibleSessions(interop);
+            if (visible.Count == 0)
+            {
+                collabSelectedSessionId = "";
+                return null;
+            }
+            if (!string.IsNullOrEmpty(collabSelectedSessionId))
+            {
+                foreach (var c in visible)
+                {
+                    if (JsonString(c, "chain_id") == collabSelectedSessionId)
+                        return c;
+                }
+            }
+            collabSelectedSessionId = JsonString(visible[0], "chain_id") ?? "";
+            return visible[0];
+        }
+
+        private void RenderCollabSessions(Dictionary<string, object> interop)
+        {
+            var listPanel = Find<StackPanel>("CollabSessionList");
+            var empty = Find<TextBlock>("CollabSessionsEmpty");
+            if (listPanel == null || empty == null) return;
+            var visible = GetVisibleSessions(interop);
+            var active = FindSelectedSession(interop);
+            string activeId = active != null ? (JsonString(active, "chain_id") ?? "") : "";
+
+            var sb = new StringBuilder();
+            sb.Append(I18n.CurrentLocale).Append('|').Append(collabShowArchived ? '1' : '0').Append('|').Append(activeId).Append('|');
+            foreach (var c in visible)
+            {
+                sb.Append(JsonString(c, "chain_id")).Append(':')
+                  .Append(JsonString(c, "title")).Append(':')
+                  .Append(JsonString(c, "status")).Append(':')
+                  .Append(JsonBool(c, "archived") ? '1' : '0').Append(':')
+                  .Append(JsonLong(c, "unread_count")).Append(':')
+                  .Append(JsonLong(c, "message_count")).Append(':')
+                  .Append(JsonString(c, "last_message_summary")).Append(';');
+            }
+            string sig = sb.ToString();
+            if (string.Equals(sig, lastCollabSessionsSig, StringComparison.Ordinal))
+                return;
+            lastCollabSessionsSig = sig;
+
+            listPanel.Children.Clear();
+            if (visible.Count == 0)
+            {
+                empty.Visibility = Visibility.Visible;
+                return;
+            }
+            empty.Visibility = Visibility.Collapsed;
+
+            foreach (var c in visible)
+            {
+                string cid = JsonString(c, "chain_id") ?? "";
+                bool isSelected = cid == activeId;
+                string status = JsonString(c, "status") ?? "active";
+                bool isArchived = JsonBool(c, "archived");
+                long unread = JsonLong(c, "unread_count");
+                string lastSum = JsonString(c, "last_message_summary") ?? "";
+                var partNames = new List<string>();
+                var partsArr = JsonArray(c, "participants");
+                if (partsArr != null)
+                {
+                    foreach (var pObj in partsArr)
+                    {
+                        var pd = pObj as Dictionary<string, object>;
+                        if (pd != null)
+                            partNames.Add(JsonString(pd, "display_name") ?? ShortFp(JsonString(pd, "fingerprint")));
+                    }
+                }
+                string statusLabel = isArchived
+                    ? I18n.T("collab.session_st_archived")
+                    : status == "paused"
+                        ? I18n.T("collab.session_st_paused")
+                        : status == "ended"
+                            ? I18n.T("collab.session_st_ended")
+                            : I18n.T("collab.session_st_active");
+                SemanticTone tone = isArchived ? SemanticTone.Neutral
+                    : status == "paused" ? SemanticTone.Warn
+                    : status == "ended" ? SemanticTone.Neutral
+                    : SemanticTone.Ok;
+
+                var btn = new Button
+                {
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Padding = new Thickness(8, 7, 8, 7),
+                    Margin = new Thickness(0, 0, 0, 6),
+                    Background = isSelected ? new SolidColorBrush(Color.FromArgb(65, 99, 231, 158)) : (window.TryFindResource("Surface") as Brush ?? Brushes.Transparent),
+                    BorderBrush = isSelected ? SemanticBorder(SemanticTone.Ok) : (window.TryFindResource("Line") as Brush ?? Brushes.Gray),
+                    BorderThickness = new Thickness(1)
+                };
+                var sp = new StackPanel();
+                var topRow = new DockPanel { LastChildFill = false };
+                var titleTb = new TextBlock
+                {
+                    Text = SessionDisplayTitle(c),
+                    FontSize = 12,
+                    FontWeight = isSelected ? FontWeights.Bold : FontWeights.SemiBold,
+                    Foreground = CollabInk,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxWidth = 135
+                };
+                DockPanel.SetDock(titleTb, Dock.Left);
+                topRow.Children.Add(titleTb);
+                if (unread > 0)
+                {
+                    var badge = new Border
+                    {
+                        Background = new SolidColorBrush(Color.FromRgb(220, 68, 68)),
+                        CornerRadius = new CornerRadius(8),
+                        Padding = new Thickness(5, 0, 5, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = new TextBlock { Text = unread.ToString(CultureInfo.InvariantCulture), FontSize = 10, Foreground = Brushes.White }
+                    };
+                    DockPanel.SetDock(badge, Dock.Right);
+                    topRow.Children.Add(badge);
+                }
+                sp.Children.Add(topRow);
+                sp.Children.Add(new TextBlock
+                {
+                    Text = statusLabel + (partNames.Count > 0 ? (" · " + string.Join(", ", partNames.ToArray())) : ""),
+                    FontSize = 10,
+                    Foreground = SemanticFg(tone),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+                if (!string.IsNullOrEmpty(lastSum))
+                {
+                    sp.Children.Add(new TextBlock
+                    {
+                        Text = lastSum,
+                        FontSize = 10,
+                        Foreground = Muted,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        Margin = new Thickness(0, 2, 0, 0)
+                    });
+                }
+                btn.Content = sp;
+                string capCid = cid;
+                long capUnread = unread;
+                btn.Click += delegate
+                {
+                    collabSelectedSessionId = capCid;
+                    collabSelectedChainFilter = capCid;
+                    collabHighlightedMessageId = "";
+                    lastCollabSessionsSig = null;
+                    lastCollabChatSig = null;
+                    lastCollabInterjectTargetSig = null;
+                    RenderCollabSessions(lastInteropSnapshot);
+                    RenderCollabChat(lastInteropSnapshot);
+                    RefreshInterjectTargetOptions(lastInteropSnapshot);
+                    if (capUnread > 0)
+                        SendInteropAdminPost("/_hub/admin/interop/session/read", new Dictionary<string, object> { { "chain_id", capCid } }, "");
+                };
+                listPanel.Children.Add(btn);
+            }
+        }
+
         private void RefreshInterjectTargetOptions(Dictionary<string, object> interop)
         {
             var box = Find<ComboBox>("CollabInterjectTarget");
-            var prevTag = "";
-            var prevItem = box.SelectedItem as ComboBoxItem;
-            if (prevItem != null && prevItem.Tag != null) prevTag = prevItem.Tag.ToString();
-            box.Items.Clear();
-            box.Items.Add(new ComboBoxItem { Content = I18n.T("collab.interject_all"), Tag = "*" });
-            var nodes = JsonArray(interop, "nodes");
-            int selectedIdx = 0;
-            if (nodes != null)
+            if (box == null || box.IsDropDownOpen) return;
+            var active = FindSelectedSession(interop);
+            var activeParts = active != null ? JsonArray(active, "participants") : null;
+            var items = new List<KeyValuePair<string, string>>();
+            items.Add(new KeyValuePair<string, string>("*", I18n.T("collab.session_interject_all")));
+            if (activeParts != null && activeParts.Length > 0)
             {
-                int idx = 1;
-                foreach (var obj in nodes)
+                foreach (var obj in activeParts)
                 {
                     var d = obj as Dictionary<string, object>;
                     if (d == null) continue;
                     var fp = JsonString(d, "fingerprint");
                     var name = JsonString(d, "display_name");
-                    box.Items.Add(new ComboBoxItem { Content = name + " (" + ShortFp(fp) + ")", Tag = fp });
-                    if (fp == prevTag) selectedIdx = idx;
-                    idx++;
+                    items.Add(new KeyValuePair<string, string>(fp, name + " (" + ShortFp(fp) + ")"));
                 }
+            }
+            else if (interop != null)
+            {
+                var nodes = JsonArray(interop, "nodes");
+                if (nodes != null)
+                {
+                    foreach (var obj in nodes)
+                    {
+                        var d = obj as Dictionary<string, object>;
+                        if (d == null) continue;
+                        var fp = JsonString(d, "fingerprint");
+                        var name = JsonString(d, "display_name");
+                        items.Add(new KeyValuePair<string, string>(fp, name + " (" + ShortFp(fp) + ")"));
+                    }
+                }
+            }
+            var sb = new StringBuilder();
+            sb.Append(I18n.CurrentLocale).Append('|').Append(collabSelectedSessionId).Append('|');
+            foreach (var kv in items) sb.Append(kv.Key).Append('=').Append(kv.Value).Append(';');
+            string sig = sb.ToString();
+            if (string.Equals(sig, lastCollabInterjectTargetSig, StringComparison.Ordinal))
+                return;
+            lastCollabInterjectTargetSig = sig;
+
+            var prevTag = "";
+            var prevItem = box.SelectedItem as ComboBoxItem;
+            if (prevItem != null && prevItem.Tag != null) prevTag = prevItem.Tag.ToString();
+            box.Items.Clear();
+            int selectedIdx = 0;
+            for (int i = 0; i < items.Count; i++)
+            {
+                box.Items.Add(new ComboBoxItem { Content = items[i].Value, Tag = items[i].Key });
+                if (items[i].Key == prevTag) selectedIdx = i;
             }
             box.SelectedIndex = selectedIdx;
         }
 
+        private bool IsAnyCollabMatrixDropDownOpen()
+        {
+            if (MatrixDropDownOpenForTest) return true;
+            for (int i = 0; i < collabMatrixCombos.Count; i++)
+            {
+                if (collabMatrixCombos[i] != null && collabMatrixCombos[i].IsDropDownOpen)
+                    return true;
+            }
+            return false;
+        }
+
+        private void FlushDeferredCollabMatrix()
+        {
+            if (!collabMatrixDeferred || IsAnyCollabMatrixDropDownOpen())
+                return;
+            var pending = deferredMatrixInterop;
+            deferredMatrixInterop = null;
+            collabMatrixDeferred = false;
+            RenderCollabMatrix(pending);
+        }
+
+        private string ComputeCollabMatrixSignature(Dictionary<string, object> interop)
+        {
+            var sb = new StringBuilder();
+            sb.Append(I18n.CurrentLocale).Append('|');
+            if (interop == null) return sb.Append("null").ToString();
+            sb.Append(JsonBool(interop, "delegate_tier_enabled") ? '1' : '0').Append('|');
+            var nodes = JsonArray(interop, "nodes");
+            if (nodes != null)
+            {
+                foreach (var obj in nodes)
+                {
+                    var d = obj as Dictionary<string, object>;
+                    if (d == null) continue;
+                    sb.Append(JsonString(d, "fingerprint")).Append(':').Append(JsonString(d, "display_name")).Append(':').Append(JsonString(d, "client_type")).Append(';');
+                }
+            }
+            sb.Append('|');
+            var matrixArr = JsonArray(interop, "matrix");
+            if (matrixArr != null)
+            {
+                foreach (var obj in matrixArr)
+                {
+                    var d = obj as Dictionary<string, object>;
+                    if (d == null) continue;
+                    sb.Append(JsonString(d, "commander_fp")).Append('>').Append(JsonString(d, "target_fp")).Append('=').Append(JsonString(d, "level")).Append(';');
+                }
+            }
+            return sb.ToString();
+        }
+
+        private string ComputeCollabChatSignature(Dictionary<string, object> interop)
+        {
+            var active = FindSelectedSession(interop);
+            string activeId = active != null ? (JsonString(active, "chain_id") ?? "") : "";
+            var sb = new StringBuilder();
+            sb.Append(I18n.CurrentLocale).Append('|')
+              .Append(activeId).Append('|')
+              .Append(collabSelectedAgentFilter ?? "").Append('|')
+              .Append(collabHighlightedMessageId ?? "").Append('|');
+            if (interop == null) return sb.Append("null").ToString();
+            sb.Append(JsonBool(JsonDict(interop, "limits"), "global_paused") ? '1' : '0').Append('|');
+            if (active != null)
+            {
+                sb.Append(JsonString(active, "status")).Append(':')
+                  .Append(JsonBool(active, "paused") ? '1' : '0').Append(':')
+                  .Append(JsonBool(active, "archived") ? '1' : '0').Append(':')
+                  .Append(JsonLong(active, "queued_count")).Append(':')
+                  .Append(JsonLong(active, "context_rounds")).Append(':')
+                  .Append(JsonLong(active, "effective_context_rounds")).Append(':')
+                  .Append(JsonString(active, "title")).Append('|');
+            }
+            var msgs = JsonArray(interop, "messages");
+            if (msgs != null)
+            {
+                foreach (var obj in msgs)
+                {
+                    var m = obj as Dictionary<string, object>;
+                    if (m == null) continue;
+                    if (!string.IsNullOrEmpty(activeId) && JsonString(m, "chain_id") != activeId)
+                        continue;
+                    sb.Append(JsonString(m, "id")).Append(':')
+                      .Append(JsonString(m, "delivery_status")).Append(':')
+                      .Append(JsonBool(m, "chain_broken") ? '1' : '0').Append(':')
+                      .Append(JsonBool(m, "limited") ? '1' : '0').Append(':')
+                      .Append((JsonString(m, "result_summary") ?? "").Length).Append(':')
+                      .Append((JsonString(m, "status_note") ?? "").Length).Append(';');
+                }
+            }
+            return sb.ToString();
+        }
+
+        private string ComputeCollabTimelineSignature(Dictionary<string, object> interop)
+        {
+            var sb = new StringBuilder();
+            sb.Append(I18n.CurrentLocale).Append('|');
+            if (interop == null) return sb.Append("null").ToString();
+            var rows = JsonArray(interop, "timeline");
+            if (rows != null)
+            {
+                foreach (var obj in rows)
+                {
+                    var ev = obj as Dictionary<string, object>;
+                    if (ev == null) continue;
+                    sb.Append(JsonDouble(ev, "ts").ToString("R", CultureInfo.InvariantCulture)).Append(':')
+                      .Append(JsonString(ev, "event_type")).Append(':')
+                      .Append(JsonString(ev, "summary")).Append(':')
+                      .Append(JsonString(ev, "chain_id")).Append(':')
+                      .Append(JsonString(ev, "approval_record")).Append(';');
+                }
+            }
+            return sb.ToString();
+        }
+
         private void RenderCollabMatrix(Dictionary<string, object> interop)
         {
+            if (IsAnyCollabMatrixDropDownOpen())
+            {
+                deferredMatrixInterop = interop;
+                collabMatrixDeferred = true;
+                return;
+            }
+            string sig = ComputeCollabMatrixSignature(interop);
+            if (string.Equals(sig, lastCollabMatrixSig, StringComparison.Ordinal))
+                return;
+            lastCollabMatrixSig = sig;
+            collabMatrixCombos.Clear();
+
             var grid = Find<Grid>("CollabMatrixGrid");
             var empty = Find<Border>("CollabMatrixEmpty");
             grid.Children.Clear();
@@ -538,6 +1026,7 @@ namespace OpenComputerUseDesktop
                     var prevLvl = currentLevel;
                     var cmdName = JsonString(rowNode, "display_name");
                     var tgtName = JsonString(nodeList[c], "display_name");
+                    combo.DropDownClosed += delegate { FlushDeferredCollabMatrix(); };
                     combo.SelectionChanged += delegate
                     {
                         var sel = combo.SelectedItem as ComboBoxItem;
@@ -545,6 +1034,7 @@ namespace OpenComputerUseDesktop
                         if (nextLvl == prevLvl) return;
                         HandleCollabMatrixChange(cmdFp, tgtFp, cmdName, tgtName, prevLvl, nextLvl);
                     };
+                    collabMatrixCombos.Add(combo);
 
                     Grid.SetRow(combo, r + 1);
                     Grid.SetColumn(combo, c + 1);
@@ -555,43 +1045,79 @@ namespace OpenComputerUseDesktop
 
         private void RenderCollabChat(Dictionary<string, object> interop)
         {
+            string sig = ComputeCollabChatSignature(interop);
+            if (string.Equals(sig, lastCollabChatSig, StringComparison.Ordinal))
+                return;
+            lastCollabChatSig = sig;
+
             var container = Find<StackPanel>("CollabChatMessages");
             var empty = Find<Border>("CollabChatEmpty");
             var pauseLabel = Find<TextBlock>("CollabChatPauseLabel");
+            var archiveLabel = Find<TextBlock>("CollabSessionArchiveLabel");
+            var titleTb = Find<TextBlock>("CollabActiveSessionTitle");
+            var statusBorder = Find<Border>("CollabActiveSessionStatus");
+            var statusTb = Find<TextBlock>("CollabActiveSessionStatusText");
+            var partsTb = Find<TextBlock>("CollabActiveSessionParticipants");
+            var sessRoundsBox = Find<TextBox>("CollabSessionRoundsBox");
+            var active = FindSelectedSession(interop);
+            string activeId = active != null ? (JsonString(active, "chain_id") ?? "") : "";
+
             container.Children.Clear();
+            if (active != null)
+            {
+                titleTb.Text = SessionDisplayTitle(active);
+                bool sessPaused = JsonBool(active, "paused");
+                bool sessArchived = JsonBool(active, "archived");
+                string sessStatus = JsonString(active, "status") ?? "active";
+                pauseLabel.Text = I18n.T(sessPaused ? "collab.session_resume" : "collab.session_pause");
+                archiveLabel.Text = I18n.T(sessArchived ? "collab.session_unarchive" : "collab.session_archive");
+                SemanticTone stTone = sessArchived ? SemanticTone.Neutral : sessPaused ? SemanticTone.Warn : sessStatus == "ended" ? SemanticTone.Neutral : SemanticTone.Ok;
+                statusBorder.Background = SemanticBg(stTone);
+                statusBorder.BorderBrush = SemanticBorder(stTone);
+                statusTb.Foreground = SemanticFg(stTone);
+                statusTb.Text = sessArchived ? I18n.T("collab.session_st_archived") : sessPaused ? I18n.T("collab.session_st_paused") : sessStatus == "ended" ? I18n.T("collab.session_st_ended") : I18n.T("collab.session_st_active");
+                var pNames = new List<string>();
+                var pArr = JsonArray(active, "participants");
+                if (pArr != null)
+                    foreach (var pObj in pArr)
+                    {
+                        var pd = pObj as Dictionary<string, object>;
+                        if (pd != null) pNames.Add(JsonString(pd, "display_name") ?? ShortFp(JsonString(pd, "fingerprint")));
+                    }
+                partsTb.Text = pNames.Count > 0 ? I18n.F("collab.session_participants_fmt", string.Join(", ", pNames.ToArray())) : "";
+                if (!sessRoundsBox.IsKeyboardFocused)
+                {
+                    object rawCtx;
+                    if (active.TryGetValue("context_rounds", out rawCtx) && rawCtx != null)
+                        sessRoundsBox.Text = Convert.ToInt64(rawCtx, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
+                    else
+                        sessRoundsBox.Text = "";
+                }
+                UpdateSessionRoundsHintUi();
+            }
+            else
+            {
+                titleTb.Text = "—";
+                statusTb.Text = "";
+                partsTb.Text = "";
+                pauseLabel.Text = I18n.T("collab.session_pause");
+                archiveLabel.Text = I18n.T("collab.session_archive");
+            }
 
             var msgs = interop != null ? JsonArray(interop, "messages") : null;
-            if (msgs == null || msgs.Length == 0)
+            if (msgs == null || msgs.Length == 0 || string.IsNullOrEmpty(activeId))
             {
                 empty.Visibility = Visibility.Visible;
-                pauseLabel.Text = I18n.T("collab.pause_chain");
                 return;
             }
 
-            bool anyPaused = JsonBool(JsonDict(interop, "limits"), "global_paused");
-            var chains = JsonArray(interop, "chains");
-            if (chains != null)
-            {
-                foreach (var chObj in chains)
-                {
-                    var ch = chObj as Dictionary<string, object>;
-                    if (ch == null) continue;
-                    var cid = JsonString(ch, "chain_id");
-                    if (string.IsNullOrEmpty(collabSelectedChainFilter) || cid == collabSelectedChainFilter)
-                    {
-                        if (JsonBool(ch, "paused")) anyPaused = true;
-                    }
-                }
-            }
-            pauseLabel.Text = I18n.T(anyPaused ? "collab.resume_chain" : "collab.pause_chain");
-
             int shown = 0;
+            FrameworkElement highlightedEl = null;
             foreach (var obj in msgs)
             {
                 var m = obj as Dictionary<string, object>;
                 if (m == null) continue;
-                var cid = JsonString(m, "chain_id");
-                if (!string.IsNullOrEmpty(collabSelectedChainFilter) && cid != collabSelectedChainFilter)
+                if (JsonString(m, "chain_id") != activeId)
                     continue;
                 if (!string.IsNullOrEmpty(collabSelectedAgentFilter))
                 {
@@ -600,11 +1126,26 @@ namespace OpenComputerUseDesktop
                     if (fromFp != collabSelectedAgentFilter && toFp != collabSelectedAgentFilter && toFp != "*")
                         continue;
                 }
-                container.Children.Add(BuildChatBubble(m));
+                var bubble = BuildChatBubble(m);
+                if (!string.IsNullOrEmpty(collabHighlightedMessageId) && JsonString(m, "id") == collabHighlightedMessageId)
+                {
+                    var bd = bubble as Border;
+                    if (bd != null)
+                    {
+                        bd.BorderBrush = new SolidColorBrush(Color.FromRgb(114, 196, 255));
+                        bd.BorderThickness = new Thickness(2);
+                    }
+                    highlightedEl = bubble as FrameworkElement;
+                }
+                container.Children.Add(bubble);
                 shown++;
             }
             empty.Visibility = shown == 0 ? Visibility.Visible : Visibility.Collapsed;
-            if (shown != lastChatMessageCount)
+            if (highlightedEl != null)
+            {
+                try { highlightedEl.BringIntoView(); } catch { }
+            }
+            else if (shown != lastChatMessageCount)
             {
                 lastChatMessageCount = shown;
                 Find<ScrollViewer>("CollabChatScroll").ScrollToBottom();
@@ -780,6 +1321,11 @@ namespace OpenComputerUseDesktop
 
         private void RenderCollabTimeline(Dictionary<string, object> interop)
         {
+            string sig = ComputeCollabTimelineSignature(interop);
+            if (string.Equals(sig, lastCollabTimelineSig, StringComparison.Ordinal))
+                return;
+            lastCollabTimelineSig = sig;
+
             var container = Find<StackPanel>("CollabTimelineRows");
             var empty = Find<Border>("CollabTimelineEmpty");
             container.Children.Clear();
@@ -902,19 +1448,22 @@ namespace OpenComputerUseDesktop
 
         private void HandleCollabSaveLimits()
         {
-            int depth, chainCap, hourlyCap;
+            int depth, chainCap, hourlyCap, ctxRounds;
             if (!int.TryParse(Find<TextBox>("CollabLimitDepthBox").Text, out depth) ||
                 !int.TryParse(Find<TextBox>("CollabLimitChainBox").Text, out chainCap) ||
-                !int.TryParse(Find<TextBox>("CollabLimitHourlyBox").Text, out hourlyCap))
+                !int.TryParse(Find<TextBox>("CollabLimitHourlyBox").Text, out hourlyCap) ||
+                !int.TryParse(Find<TextBox>("CollabContextRoundsBox").Text, out ctxRounds))
             {
                 ShowCollabFeedback(I18n.T("collab.invalid_limits"), SemanticTone.Error);
                 return;
             }
+            ctxRounds = Math.Max(0, Math.Min(50, ctxRounds));
             var body = new Dictionary<string, object>
             {
                 { "max_delegation_depth", depth },
                 { "max_chain_messages", chainCap },
                 { "max_delegations_per_hour", hourlyCap },
+                { "default_context_rounds", ctxRounds },
                 { "allow_remote_interop", Find<CheckBox>("CollabRemoteToggle").IsChecked == true }
             };
             SendInteropAdminPost("/_hub/admin/interop/limits", body, I18n.T("collab.saved_ok"));
@@ -927,14 +1476,185 @@ namespace OpenComputerUseDesktop
             SendInteropAdminPost("/_hub/admin/interop/swarm-toggle", new Dictionary<string, object> { { "enabled", enabled } }, I18n.T("collab.saved_ok"));
         }
 
-        private void HandleCollabToggleChainPause()
+        private void HandleCollabToggleGlobalPause()
         {
-            bool currentlyPaused = Find<TextBlock>("CollabChatPauseLabel").Text == I18n.T("collab.resume_chain");
+            bool globalPaused = lastInteropSnapshot != null && JsonBool(JsonDict(lastInteropSnapshot, "limits"), "global_paused");
+            var path = globalPaused ? "/_hub/admin/interop/chain/resume" : "/_hub/admin/interop/chain/pause";
+            SendInteropAdminPost(path, new Dictionary<string, object>(), I18n.T(globalPaused ? "collab.chain_resumed_ok" : "collab.chain_paused_ok"));
+        }
+
+        private void HandleCollabToggleSessionPause()
+        {
+            var active = FindSelectedSession(lastInteropSnapshot);
+            if (active == null) return;
+            string cid = JsonString(active, "chain_id") ?? "";
+            bool currentlyPaused = JsonBool(active, "paused");
             var path = currentlyPaused ? "/_hub/admin/interop/chain/resume" : "/_hub/admin/interop/chain/pause";
-            var body = new Dictionary<string, object>();
-            if (!string.IsNullOrEmpty(collabSelectedChainFilter))
-                body["chain_id"] = collabSelectedChainFilter;
-            SendInteropAdminPost(path, body, I18n.T(currentlyPaused ? "collab.chain_resumed_ok" : "collab.chain_paused_ok"));
+            SendInteropAdminPost(path, new Dictionary<string, object> { { "chain_id", cid } },
+                I18n.T(currentlyPaused ? "collab.chain_resumed_ok" : "collab.chain_paused_ok"));
+        }
+
+        private void HandleCollabCancelSessionQueued()
+        {
+            var active = FindSelectedSession(lastInteropSnapshot);
+            if (active == null) return;
+            string cid = JsonString(active, "chain_id") ?? "";
+            SendInteropAdminPost("/_hub/admin/interop/session/cancel-queued",
+                new Dictionary<string, object> { { "chain_id", cid } },
+                I18n.T("collab.canceled_ok"));
+        }
+
+        private void HandleCollabToggleSessionArchive()
+        {
+            var active = FindSelectedSession(lastInteropSnapshot);
+            if (active == null) return;
+            string cid = JsonString(active, "chain_id") ?? "";
+            bool nextArch = !JsonBool(active, "archived");
+            SendInteropAdminPost("/_hub/admin/interop/session/archive",
+                new Dictionary<string, object> { { "chain_id", cid }, { "archived", nextArch } },
+                I18n.T(nextArch ? "collab.session_archived_ok" : "collab.session_unarchived_ok"));
+        }
+
+        private void HandleCollabApplySessionRounds()
+        {
+            var active = FindSelectedSession(lastInteropSnapshot);
+            if (active == null) return;
+            string cid = JsonString(active, "chain_id") ?? "";
+            string raw = (Find<TextBox>("CollabSessionRoundsBox").Text ?? "").Trim();
+            var body = new Dictionary<string, object> { { "chain_id", cid } };
+            if (string.IsNullOrEmpty(raw))
+                body["clear_context_rounds"] = true;
+            else
+            {
+                int val;
+                if (!int.TryParse(raw, out val) || val < 0 || val > 50)
+                {
+                    ShowCollabFeedback(I18n.T("collab.ctx_invalid"), SemanticTone.Error);
+                    return;
+                }
+                body["context_rounds"] = val;
+            }
+            SendInteropAdminPost("/_hub/admin/interop/session/settings", body, I18n.T("collab.saved_ok"));
+        }
+
+        private void ShowCreateSessionDialog()
+        {
+            var area = MonitorPlacement.HostWorkArea(window);
+            var dlg = new Window
+            {
+                Owner = window,
+                Title = I18n.T("collab.session_new_title"),
+                Width = Math.Min(460, Math.Max(320, area.Width - 40)),
+                MaxHeight = Math.Max(260, area.Height - 40),
+                SizeToContent = SizeToContent.Height,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                ResizeMode = ResizeMode.NoResize
+            };
+            DesignSystem.Apply(dlg);
+            var root = new StackPanel { Margin = new Thickness(18) };
+            root.Children.Add(new TextBlock { Text = I18n.T("collab.session_new_hint"), FontSize = 12, Foreground = Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+            root.Children.Add(new TextBlock { Text = I18n.T("collab.session_name_label"), FontSize = 12, Foreground = CollabInk, Margin = new Thickness(0, 0, 0, 4) });
+            var titleBox = new TextBox { MinHeight = 30, MaxLength = 80, Margin = new Thickness(0, 0, 0, 10) };
+            root.Children.Add(titleBox);
+            root.Children.Add(new TextBlock { Text = I18n.T("collab.session_pick_agents"), FontSize = 12, Foreground = CollabInk, Margin = new Thickness(0, 0, 0, 4) });
+            var partChecks = new List<KeyValuePair<string, CheckBox>>();
+            var partPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var nodes = lastInteropSnapshot != null ? JsonArray(lastInteropSnapshot, "nodes") : null;
+            if (nodes != null)
+            {
+                foreach (var obj in nodes)
+                {
+                    var n = obj as Dictionary<string, object>;
+                    if (n == null) continue;
+                    string fp = JsonString(n, "fingerprint") ?? "";
+                    string name = JsonString(n, "display_name") ?? ShortFp(fp);
+                    var cb = new CheckBox { Content = name + " (" + ShortFp(fp) + ")", Margin = new Thickness(0, 2, 0, 2), Foreground = CollabInk };
+                    partChecks.Add(new KeyValuePair<string, CheckBox>(fp, cb));
+                    partPanel.Children.Add(cb);
+                }
+            }
+            root.Children.Add(partPanel);
+            root.Children.Add(new TextBlock { Text = I18n.T("collab.ctx_session_label"), FontSize = 12, Foreground = CollabInk, Margin = new Thickness(0, 0, 0, 4) });
+            var roundsRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+            var roundsBox = new TextBox { Width = 72, MinHeight = 28 };
+            var estTb = new TextBlock { FontSize = 11, Foreground = Muted, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            Action updateEst = delegate
+            {
+                string raw = (roundsBox.Text ?? "").Trim();
+                int r;
+                if (string.IsNullOrEmpty(raw)) { estTb.Text = I18n.T("collab.ctx_inherit_short"); estTb.Foreground = Muted; }
+                else if (int.TryParse(raw, out r) && r >= 0 && r <= 50)
+                {
+                    estTb.Text = FormatContextRoundsEstimate(r) + (r >= 50 ? (" · " + I18n.T("collab.ctx_max_warn")) : "");
+                    estTb.Foreground = r >= 50 ? AmberInk : Muted;
+                }
+                else { estTb.Text = I18n.T("collab.ctx_invalid"); estTb.Foreground = ErrorInk; }
+            };
+            roundsBox.TextChanged += delegate { updateEst(); };
+            updateEst();
+            roundsRow.Children.Add(roundsBox);
+            roundsRow.Children.Add(estTb);
+            root.Children.Add(roundsRow);
+
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+            var cancelBtn = new Button { Content = I18n.T("collab.session_cancel"), Style = window.TryFindResource("SecondaryButton") as Style, MinHeight = 30, Padding = new Thickness(14, 4, 14, 4), Margin = new Thickness(0, 0, 8, 0) };
+            var okBtn = new Button { Content = I18n.T("collab.session_create"), Style = window.TryFindResource("PrimaryButton") as Style, MinHeight = 30, Padding = new Thickness(14, 4, 14, 4) };
+            cancelBtn.Click += delegate { dlg.Close(); };
+            okBtn.Click += delegate
+            {
+                var selected = new List<string>();
+                foreach (var kv in partChecks)
+                    if (kv.Value.IsChecked == true) selected.Add(kv.Key);
+                var body = new Dictionary<string, object>
+                {
+                    { "title", (titleBox.Text ?? "").Trim() },
+                    { "participants", selected.ToArray() }
+                };
+                string rawR = (roundsBox.Text ?? "").Trim();
+                if (!string.IsNullOrEmpty(rawR))
+                {
+                    int rv;
+                    if (!int.TryParse(rawR, out rv) || rv < 0 || rv > 50)
+                    {
+                        ShowCollabFeedback(I18n.T("collab.ctx_invalid"), SemanticTone.Error);
+                        return;
+                    }
+                    body["context_rounds"] = rv;
+                }
+                dlg.Close();
+                Task.Run(delegate
+                {
+                    Dictionary<string, object> resp = null;
+                    bool ok = TryPostHubAdminJson("/_hub/admin/interop/session/create", body, out resp);
+                    window.Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (ok && resp != null)
+                        {
+                            string newCid = JsonString(resp, "chain_id") ?? "";
+                            if (!string.IsNullOrEmpty(newCid))
+                            {
+                                collabSelectedSessionId = newCid;
+                                collabSelectedChainFilter = newCid;
+                                collabHighlightedMessageId = "";
+                                lastCollabSessionsSig = null;
+                                lastCollabChatSig = null;
+                            }
+                            var interop = JsonDict(resp, "interop");
+                            if (interop != null) ApplyInteropSnapshot(interop);
+                            ShowCollabFeedback(I18n.T("collab.session_created_ok"), SemanticTone.Ok);
+                        }
+                        else
+                        {
+                            ShowCollabFeedback(I18n.T("collab.action_failed"), SemanticTone.Error);
+                        }
+                    }));
+                });
+            };
+            btns.Children.Add(cancelBtn);
+            btns.Children.Add(okBtn);
+            root.Children.Add(btns);
+            dlg.Content = root;
+            dlg.ShowDialog();
         }
 
         private void HandleCollabCancelMessage(string msgId)
@@ -950,12 +1670,15 @@ namespace OpenComputerUseDesktop
             var targetBox = Find<ComboBox>("CollabInterjectTarget");
             var targetItem = targetBox.SelectedItem as ComboBoxItem;
             var toFp = targetItem != null && targetItem.Tag != null ? targetItem.Tag.ToString() : "*";
+            var active = FindSelectedSession(lastInteropSnapshot);
             var body = new Dictionary<string, object>
             {
                 { "text", text },
                 { "to_fp", toFp }
             };
-            if (!string.IsNullOrEmpty(collabSelectedChainFilter))
+            if (active != null)
+                body["chain_id"] = JsonString(active, "chain_id") ?? "";
+            else if (!string.IsNullOrEmpty(collabSelectedChainFilter))
                 body["chain_id"] = collabSelectedChainFilter;
             input.Text = "";
             SendInteropAdminPost("/_hub/admin/interop/interject", body, I18n.T("collab.interject_ok"));
@@ -1073,17 +1796,19 @@ namespace OpenComputerUseDesktop
             }
             catch (WebException ex)
             {
-                var errResp = ex.Response as HttpWebResponse;
-                if (errResp != null)
+                using (var errResp = ex.Response as HttpWebResponse)
                 {
-                    try
+                    if (errResp != null)
                     {
-                        using (var stream = errResp.GetResponseStream())
-                            if (stream != null)
-                                using (var reader = new StreamReader(stream, Encoding.UTF8))
-                                    payload = new JavaScriptSerializer().DeserializeObject(reader.ReadToEnd()) as Dictionary<string, object>;
+                        try
+                        {
+                            using (var stream = errResp.GetResponseStream())
+                                if (stream != null)
+                                    using (var reader = new StreamReader(stream, Encoding.UTF8))
+                                        payload = new JavaScriptSerializer().DeserializeObject(reader.ReadToEnd()) as Dictionary<string, object>;
+                        }
+                        catch { }
                     }
-                    catch { }
                 }
                 return false;
             }

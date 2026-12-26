@@ -13,6 +13,7 @@ CSC = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Microsoft.NET/Framewo
 
 HARNESS = r'''
 using System;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Windows.Threading;
 
@@ -115,11 +116,83 @@ class PortProbeRecoveryFixture {
             Check(modeProp.GetValue(ctrl, null).ToString() == "Idle" && reasonProp.GetValue(ctrl, null).ToString() == "",
                 "Expected recovery to Idle with cleared reason, got " + modeProp.GetValue(ctrl, null) + "/" + reasonProp.GetValue(ctrl, null));
 
-            Console.WriteLine("PASS PortProbeRecovery free=" + kFree + " occ=" + kOcc + "(pid=" + pidOcc + "," + elOcc + "ms) half=" + kHalf + "(pid=" + pidHalf + "," + elHalf + "ms) net=" + kNet + "(" + elNet + "ms) totalTimeout=TimedOut i8=ok i9=ok");
+            // 8. Strict OCU header classification: generic 401/405 MUST NOT classify as OcuHealthy
+            var isOcuFn = ctrlType.GetMethod("IsOcuHealthResponse", BindingFlags.Static | BindingFlags.NonPublic);
+            Check(!(bool)isOcuFn.Invoke(null, new object[] { "HTTP/1.1 401 Unauthorized\r\nServer: nginx\r\n\r\n" }), "Generic 401 misclassified as OcuHealthy");
+            Check(!(bool)isOcuFn.Invoke(null, new object[] { "HTTP/1.1 405 Method Not Allowed\r\nServer: uvicorn\r\n\r\n" }), "Generic 405 uvicorn misclassified as OcuHealthy");
+            Check(!(bool)isOcuFn.Invoke(null, new object[] { "HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n401 X-OCU-Service: open-computeruse" }), "Body spoof misclassified as OcuHealthy");
+            Check((bool)isOcuFn.Invoke(null, new object[] { "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer resource_metadata=\"http://127.0.0.1:8001/.well-known/oauth-protected-resource\", scope=\"mcp:tools\"\r\n\r\n" }), "OCU /mcp WWW-Authenticate rejected");
+            Check((bool)isOcuFn.Invoke(null, new object[] { "HTTP/1.1 401 Unauthorized\r\nX-OCU-Service: open-computeruse\r\n\r\n" }), "OCU X-OCU-Service header rejected");
+
+            // 9. LocalAddressMatchesProbeHost checks address family & rejects unrelated interface
+            var addrMatchFn = ctrlType.GetMethod("LocalAddressMatchesProbeHost", BindingFlags.Static | BindingFlags.NonPublic);
+            Check((bool)addrMatchFn.Invoke(null, new object[] { System.Net.IPAddress.Loopback, "127.0.0.1" }), "127.0.0.1 should match loopback");
+            Check((bool)addrMatchFn.Invoke(null, new object[] { System.Net.IPAddress.IPv6Loopback, "::1" }), "::1 should match IPv6 loopback");
+            Check(!(bool)addrMatchFn.Invoke(null, new object[] { System.Net.IPAddress.Parse("192.168.1.50"), "127.0.0.1" }), "Unrelated LAN IP must not match 127.0.0.1");
+
+            // 10. Optional IPv6 [::1] listener PID discovery (arg 4)
+            if (args.Length >= 5 && int.Parse(args[4]) > 0) {
+                int v6Port = int.Parse(args[4]);
+                var pidV6Method = ctrlType.GetMethod("TryFindListeningPid", BindingFlags.Static | BindingFlags.NonPublic, null, new Type[] { typeof(string), typeof(int), typeof(int).MakeByRefType() }, null);
+                object[] v6Args = new object[] { "::1", v6Port, 0 };
+                bool foundV6 = (bool)pidV6Method.Invoke(null, v6Args);
+                Check(foundV6 && (int)v6Args[2] > 0, "Expected AF_INET6 owner PID for ::1 listener on port " + v6Port);
+            }
+
+            // 11. Async Start() does not block UI thread on slow pre-probe
+            var tempRoot = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ocu-async-start-" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(tempRoot);
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(tempRoot, ".venv", "Scripts"));
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(tempRoot, "src", "open_computeruse"));
+            System.IO.File.WriteAllText(System.IO.Path.Combine(tempRoot, ".venv", "Scripts", "python.exe"), "");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(tempRoot, "src", "open_computeruse", "__main__.py"), "");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(tempRoot, "mcp-endpoint.json"),
+                "{\"bind_host\":\"127.0.0.1\",\"bind_port\":8001,\"tunnel_host\":\"127.0.0.1\",\"tunnel_port\":18001,\"path\":\"/mcp\"}");
+            var slowCtrl = Activator.CreateInstance(ctrlType, BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { ui, tempRoot }, null);
+            var slowGate = new System.Threading.ManualResetEventSlim(false);
+            var slowProbeRes = Activator.CreateInstance(resType, true);
+            rt.GetField("Kind", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(slowProbeRes, Enum.Parse(kindType, "PortOccupied"));
+            rt.GetField("Listening", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(slowProbeRes, true);
+            var slowFnType = overrideField.FieldType;
+            var helperHolder = new SlowProbeHelper { Gate = slowGate, Result = slowProbeRes };
+            var pHost = Expression.Parameter(typeof(string), "h");
+            var pPort = Expression.Parameter(typeof(int), "p");
+            var callExpr = Expression.Call(Expression.Constant(helperHolder), typeof(SlowProbeHelper).GetMethod("Run"), pHost, pPort);
+            var convExpr = Expression.Convert(callExpr, resType);
+            var del = Expression.Lambda(slowFnType, convExpr, pHost, pPort).Compile();
+            overrideField.SetValue(slowCtrl, del);
+            var swStart = System.Diagnostics.Stopwatch.StartNew();
+            ctrlType.GetMethod("Start", BindingFlags.Instance | BindingFlags.NonPublic, null, new Type[] { typeof(bool) }, null).Invoke(slowCtrl, new object[] { false });
+            swStart.Stop();
+            Check(swStart.ElapsedMilliseconds < 200, "Start() blocked UI thread: " + swStart.ElapsedMilliseconds + "ms");
+            Check(modeProp.GetValue(slowCtrl, null).ToString() == "Launching", "Start() should enter Launching immediately");
+            slowGate.Set();
+            var frame = new DispatcherFrame();
+            var waitTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
+            int ticks = 0;
+            waitTimer.Tick += delegate {
+                ticks++;
+                if (modeProp.GetValue(slowCtrl, null).ToString() == "Faulted" || ticks > 40) { waitTimer.Stop(); frame.Continue = false; }
+            };
+            waitTimer.Start();
+            Dispatcher.PushFrame(frame);
+            Check(modeProp.GetValue(slowCtrl, null).ToString() == "Faulted", "Async Start() should settle to Faulted on occupied port");
+            try { System.IO.Directory.Delete(tempRoot, true); } catch { }
+
+            Console.WriteLine("PASS PortProbeRecovery free=" + kFree + " occ=" + kOcc + "(pid=" + pidOcc + "," + elOcc + "ms) half=" + kHalf + "(pid=" + pidHalf + "," + elHalf + "ms) net=" + kNet + "(" + elNet + "ms) totalTimeout=TimedOut i8=ok i9=ok strict=ok async=ok");
             return 0;
         } catch (Exception ex) {
             Console.Error.WriteLine(ex);
             return 1;
+        }
+    }
+
+    class SlowProbeHelper {
+        public System.Threading.ManualResetEventSlim Gate;
+        public object Result;
+        public object Run(string h, int p) {
+            Gate.Wait(2000);
+            return Result;
         }
     }
 }
@@ -128,7 +201,7 @@ class PortProbeRecoveryFixture {
 
 class _QuietHandler(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self):
-        self.send_response(200)
+        self.send_response(401)
         self.send_header("Server", "third-party-demo")
         self.end_headers()
 
@@ -175,6 +248,19 @@ class PortProbeRecoveryTests(unittest.TestCase):
             tmp_sock.bind(("127.0.0.1", 0))
             free_port = tmp_sock.getsockname()[1]
 
+        # 4. Optional IPv6 loopback listener (::1)
+        v6_sock = None
+        v6_port = 0
+        try:
+            v6_sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+            v6_sock.bind(("::1", 0))
+            v6_sock.listen(1)
+            v6_port = v6_sock.getsockname()[1]
+        except OSError:
+            if v6_sock is not None:
+                v6_sock.close()
+                v6_sock = None
+
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 folder = Path(tmp)
@@ -187,18 +273,21 @@ class PortProbeRecoveryTests(unittest.TestCase):
                         str(CSC), "/nologo", "/target:exe", "/langversion:5", "/platform:x64",
                         f"/out:{out}",
                         f"/reference:{wpf / 'WindowsBase.dll'}",
+                        "/reference:System.Core.dll",
                         str(cs),
                     ],
                     capture_output=True, text=True, errors="replace", timeout=30,
                 )
                 self.assertEqual(comp.returncode, 0, comp.stdout + comp.stderr)
                 run = subprocess.run(
-                    [str(out), str(exe_path), str(occ_port), str(half_port), str(free_port)],
+                    [str(out), str(exe_path), str(occ_port), str(half_port), str(free_port), str(v6_port)],
                     capture_output=True, text=True, errors="replace", timeout=20,
                 )
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
                 self.assertIn("PASS PortProbeRecovery", run.stdout)
         finally:
+            if v6_sock is not None:
+                v6_sock.close()
             stop_half.set()
             httpd.shutdown()
             httpd.server_close()

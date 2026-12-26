@@ -108,7 +108,7 @@ namespace OpenComputerUseDesktop
 
         private static void FitWorkArea(Window window)
         {
-            var available = SystemParameters.WorkArea;
+            var available = MonitorPlacement.HostWorkArea(window);
             var width = Math.Max(1, available.Width - 20);
             var height = Math.Max(1, available.Height - 20);
             window.MinWidth = Math.Min(window.MinWidth, width);
@@ -678,6 +678,7 @@ namespace OpenComputerUseDesktop
             Find<ContentControl>("SidekickPageHost").Content = sidekickPage;
             DesignSystem.NormalizeForm(sidekickPage);
             InitializeSettingsNavigation();
+            InitializeOAuthClientsUi();
             InitializeCollaborationView();
             var portRetryBtn = Find<Button>("PortRetryProbeButton");
             if (portRetryBtn != null)
@@ -974,6 +975,7 @@ namespace OpenComputerUseDesktop
             UpdateSidekickStatusPill();
             if (sidekickPage != null) sidekickPage.ApplyLanguage();
             TranslateSettingsNavigation();
+            TranslateOAuthClientsUi();
             TranslateCollaborationView();
             var portRetryLbl = Find<TextBlock>("PortRetryProbeLabel");
             if (portRetryLbl != null) portRetryLbl.Text = I18n.T("port.btn_retry");
@@ -5726,6 +5728,230 @@ namespace OpenComputerUseDesktop
             tokenStatusRefresh.Refresh(() => FullAccessTokenClient.EnsureAndLoadStatus(false),
                 snapshot => { if (FullAccess && !closing) ApplyTokensSnapshot(snapshot, tokenStatusRefresh.LastObservation); },
                 () => { if (FullAccess && !closing) RenderUnknownTokens(); });
+        }
+
+        private bool oauthClientsBusy;
+
+        partial void OnAuthorizationRouteEntered()
+        {
+            RefreshOAuthClientsUi();
+        }
+
+        private void InitializeOAuthClientsUi()
+        {
+            var refreshBtn = Find<Button>("OAuthClientsRefreshButton");
+            if (refreshBtn != null)
+                refreshBtn.Click += delegate { RefreshOAuthClientsUi(); };
+            TranslateOAuthClientsUi();
+        }
+
+        private void TranslateOAuthClientsUi()
+        {
+            var title = Find<TextBlock>("OAuthClientsTitle");
+            if (title != null) title.Text = I18n.T("oauth_clients.title");
+            var hint = Find<TextBlock>("OAuthClientsHint");
+            if (hint != null) hint.Text = I18n.T("oauth_clients.hint");
+            var refresh = Find<TextBlock>("OAuthClientsRefreshLabel");
+            if (refresh != null) refresh.Text = I18n.T("oauth_clients.refresh");
+            var empty = Find<TextBlock>("OAuthClientsEmpty");
+            if (empty != null) empty.Text = I18n.T("oauth_clients.empty");
+        }
+
+        private void ShowOAuthClientsFeedback(string message, SemanticTone tone)
+        {
+            var tb = Find<TextBlock>("OAuthClientsFeedback");
+            if (tb == null) return;
+            if (string.IsNullOrEmpty(message))
+            {
+                tb.Text = "";
+                tb.Visibility = Visibility.Collapsed;
+                return;
+            }
+            tb.Text = message;
+            tb.Foreground = SemanticFg(tone);
+            tb.Visibility = Visibility.Visible;
+        }
+
+        private static Dictionary<string, object> OAuthClientsAdminRequest(string method, string routePath, Dictionary<string, object> body)
+        {
+            int port;
+            string token;
+            if (!TryReadHubEndpoint(out port, out token) || port > 65535) return null;
+            var request = (HttpWebRequest)WebRequest.Create(string.Format(CultureInfo.InvariantCulture,
+                "http://127.0.0.1:{0}{1}", port, routePath));
+            request.Method = method;
+            request.Proxy = null;
+            request.AllowAutoRedirect = false;
+            request.Timeout = 2500;
+            request.ReadWriteTimeout = 2500;
+            request.Headers["Authorization"] = "Bearer " + token;
+            request.Accept = "application/json";
+            if (body != null)
+            {
+                var payload = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(body));
+                request.ContentType = "application/json; charset=utf-8";
+                request.ContentLength = payload.Length;
+                using (var stream = request.GetRequestStream()) stream.Write(payload, 0, payload.Length);
+            }
+            using (var response = (HttpWebResponse)request.GetResponse())
+            using (var stream = response.GetResponseStream())
+            {
+                if (stream == null) return null;
+                using (var reader = new System.IO.StreamReader(stream, Encoding.UTF8))
+                    return new JavaScriptSerializer().DeserializeObject(reader.ReadToEnd()) as Dictionary<string, object>;
+            }
+        }
+
+        private async void RefreshOAuthClientsUi()
+        {
+            if (closing || oauthClientsBusy) return;
+            oauthClientsBusy = true;
+            var rowsPanel = Find<StackPanel>("OAuthClientsRows");
+            var emptyText = Find<TextBlock>("OAuthClientsEmpty");
+            try
+            {
+                var data = await Task.Run(delegate
+                {
+                    try { return OAuthClientsAdminRequest("GET", "/_hub/admin/oauth/clients", null); }
+                    catch { return null; }
+                });
+                if (closing || rowsPanel == null || emptyText == null) return;
+                if (data == null || !JsonBool(data, "ok"))
+                {
+                    rowsPanel.Children.Clear();
+                    emptyText.Text = I18n.T("oauth_clients.unavailable");
+                    emptyText.Visibility = Visibility.Visible;
+                    return;
+                }
+                RenderOAuthClients(data);
+            }
+            finally { oauthClientsBusy = false; }
+        }
+
+        private void RenderOAuthClients(Dictionary<string, object> data)
+        {
+            var rowsPanel = Find<StackPanel>("OAuthClientsRows");
+            var emptyText = Find<TextBlock>("OAuthClientsEmpty");
+            if (rowsPanel == null || emptyText == null) return;
+            rowsPanel.Children.Clear();
+            object arrObj;
+            var items = data != null && data.TryGetValue("clients", out arrObj) ? arrObj as object[] : null;
+            if (items == null || items.Length == 0)
+            {
+                emptyText.Text = I18n.T("oauth_clients.empty");
+                emptyText.Visibility = Visibility.Visible;
+                return;
+            }
+            emptyText.Visibility = Visibility.Collapsed;
+            foreach (var obj in items)
+            {
+                var item = obj as Dictionary<string, object>;
+                if (item == null) continue;
+                string cid = JsonString(item, "client_id") ?? "";
+                string cname = JsonString(item, "client_name") ?? cid;
+                bool active = JsonBool(item, "has_active_session");
+                long atCount = JsonLong(item, "active_access_tokens");
+                long rtCount = JsonLong(item, "active_refresh_tokens");
+                long ts = JsonLong(item, "last_used_at");
+                if (ts <= 0) ts = JsonLong(item, "authorized_at");
+                if (ts <= 0) ts = JsonLong(item, "registered_at");
+                string shortId = cid.Length > 28 ? cid.Substring(0, 14) + "…" + cid.Substring(cid.Length - 10) : cid;
+                string timeText = ts > 0
+                    ? DateTimeOffset.FromUnixTimeSeconds(ts).ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+                    : "—";
+
+                var row = new Border
+                {
+                    Style = window.TryFindResource("TableRow") as Style,
+                    Margin = new Thickness(0, 0, 0, 6)
+                };
+                var grid = new Grid();
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var info = new StackPanel { Margin = new Thickness(0, 0, 10, 0) };
+                var titleRow = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                titleRow.Children.Add(new TextBlock
+                {
+                    Text = cname,
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = window.TryFindResource("Ink") as Brush ?? Brushes.White,
+                    TextWrapping = TextWrapping.Wrap
+                });
+                titleRow.Children.Add(new TextBlock
+                {
+                    Text = I18n.T(active ? "oauth_clients.state_active" : "oauth_clients.state_pending"),
+                    FontSize = 11,
+                    Margin = new Thickness(8, 0, 0, 0),
+                    Foreground = SemanticFg(active ? SemanticTone.Ok : SemanticTone.Neutral),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                info.Children.Add(titleRow);
+                info.Children.Add(new TextBlock
+                {
+                    Text = shortId,
+                    FontFamily = window.TryFindResource("MonoFamily") as FontFamily ?? new FontFamily("Consolas"),
+                    FontSize = 11,
+                    Foreground = Muted,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+                info.Children.Add(new TextBlock
+                {
+                    Text = I18n.F("oauth_clients.meta_fmt", (atCount + rtCount).ToString(CultureInfo.InvariantCulture), timeText),
+                    FontSize = 11,
+                    Foreground = Muted,
+                    Margin = new Thickness(0, 2, 0, 0),
+                    TextWrapping = TextWrapping.Wrap
+                });
+                Grid.SetColumn(info, 0);
+                grid.Children.Add(info);
+
+                var revokeBtn = new Button
+                {
+                    Style = window.TryFindResource("DangerButton") as Style,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    MinHeight = 30,
+                    Padding = new Thickness(12, 3, 12, 3),
+                    Content = I18n.T("oauth_clients.revoke")
+                };
+                string capId = cid;
+                string capName = cname;
+                revokeBtn.Click += delegate { HandleOAuthClientRevoke(capId, capName); };
+                Grid.SetColumn(revokeBtn, 1);
+                grid.Children.Add(revokeBtn);
+
+                row.Child = grid;
+                rowsPanel.Children.Add(row);
+            }
+        }
+
+        private async void HandleOAuthClientRevoke(string clientId, string clientName)
+        {
+            if (closing || string.IsNullOrEmpty(clientId)) return;
+            var ans = MessageBox.Show(
+                window,
+                I18n.F("oauth_clients.revoke_confirm_body", clientName),
+                I18n.T("oauth_clients.revoke_confirm_title"),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                MessageBoxResult.No);
+            if (ans != MessageBoxResult.Yes || closing) return;
+            var res = await Task.Run(delegate
+            {
+                try
+                {
+                    return OAuthClientsAdminRequest("POST", "/_hub/admin/oauth/clients/revoke",
+                        new Dictionary<string, object> { { "client_id", clientId } });
+                }
+                catch { return null; }
+            });
+            if (closing) return;
+            if (res != null && JsonBool(res, "ok"))
+                ShowOAuthClientsFeedback(I18n.F("oauth_clients.revoked_ok", clientName), SemanticTone.Ok);
+            else
+                ShowOAuthClientsFeedback(I18n.T("oauth_clients.revoke_failed"), SemanticTone.Error);
+            RefreshOAuthClientsUi();
         }
 
         private bool TokenStatusFresh()

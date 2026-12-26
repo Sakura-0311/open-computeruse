@@ -235,10 +235,15 @@ namespace OpenComputerUseDesktop
         /// <summary>Shows the window without activating it, so the user keeps typing where they were.</summary>
         internal void ShowWithoutActivation()
         {
-            var area = SystemParameters.WorkArea;
-            Left = Math.Max(area.Left + 12, area.Right - Width - 18);
-            Top = Math.Max(area.Top + 12, area.Bottom - 340);
+            var area = MonitorPlacement.HostWorkArea(Owner);
+            MaxWidth = Math.Max(260, area.Width - 24);
+            MaxHeight = Math.Max(200, area.Height - 24);
+            double w = Width > 0 ? Width : 380;
+            double h = ActualHeight > 0 ? ActualHeight : 340;
+            Left = Math.Max(area.Left + 12, area.Right - w - 18);
+            Top = Math.Max(area.Top + 12, area.Bottom - h);
             Show();
+            ClampToWorkArea();
         }
 
         /// <summary>
@@ -509,14 +514,23 @@ namespace OpenComputerUseDesktop
             feedbackTimer.Start();
         }
 
-        /// <summary>Keeps the popup glued to the bottom-right corner of the work area as it grows or shrinks.</summary>
+        /// <summary>Keeps the popup glued to the bottom-right corner of the owner monitor's work area as it grows or shrinks.</summary>
         private void ClampToWorkArea()
         {
-            var area = SystemParameters.WorkArea;
-            if (ActualWidth > 0)
-                Left = Math.Min(Math.Max(area.Right - ActualWidth - 18, area.Left + 12), area.Right - ActualWidth - 12);
-            if (ActualHeight > 0)
-                Top = Math.Min(Math.Max(area.Bottom - ActualHeight - 18, area.Top + 12), area.Bottom - ActualHeight - 12);
+            var hostArea = MonitorPlacement.HostWorkArea(Owner);
+            MaxWidth = Math.Max(260, hostArea.Width - 24);
+            MaxHeight = Math.Max(200, hostArea.Height - 24);
+            if (!MonitorPlacement.PlaceWindowInOwnerWorkArea(
+                    this, Owner,
+                    ActualWidth > 0 ? ActualWidth : Width,
+                    ActualHeight > 0 ? ActualHeight : 340,
+                    true, 18, false))
+            {
+                if (ActualWidth > 0)
+                    Left = Math.Min(Math.Max(hostArea.Right - ActualWidth - 18, hostArea.Left + 12), hostArea.Right - ActualWidth - 12);
+                if (ActualHeight > 0)
+                    Top = Math.Min(Math.Max(hostArea.Bottom - ActualHeight - 18, hostArea.Top + 12), hostArea.Bottom - ActualHeight - 12);
+            }
         }
 
         private static long NowEpoch()

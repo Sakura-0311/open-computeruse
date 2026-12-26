@@ -1,11 +1,13 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
@@ -82,6 +84,7 @@ namespace OpenComputerUseDesktop
         private bool tunnelRestartPending;
         private int tunnelRestartGeneration;
         private int tunnelCrashCount;
+        private int startGeneration;
         private readonly Random tunnelJitter = new Random();
         private bool? portListeningCached;
         private long lastPortProbeTicks;
@@ -478,20 +481,51 @@ namespace OpenComputerUseDesktop
                 SetState(FullAccessMode.Faulted, "elevated");
                 return;
             }
+            int gen = ++startGeneration;
+            string probeHost = endpoint.BindHost;
+            int probePort = endpoint.BindPort;
             var launchObservation = Stopwatch.GetTimestamp();
-            var launchDetail = ProbePortDetailed(endpoint.BindHost, endpoint.BindPort);
-            lastPortProbeResult = launchDetail;
-            var launchPort = launchDetail.Listening;
-            if (launchPort != false)
+            SetState(FullAccessMode.Launching, "");
+            Task.Run((Action)delegate
             {
-                bool allowBypass = bypassTimedOutProbe && launchDetail.Kind == PortProbeKind.TimedOut;
-                if (!allowBypass)
+                PortProbeResult detail;
+                try
                 {
-                    PublishRejectedLaunchProbe(launchPort, launchObservation);
-                    return;
+                    var overrideFn = ProbeOverrideForTest;
+                    detail = overrideFn != null
+                        ? overrideFn(probeHost, probePort)
+                        : ProbePortDetailed(probeHost, probePort);
                 }
-            }
+                catch
+                {
+                    detail = new PortProbeResult { Kind = PortProbeKind.TimedOut, Listening = null, ElapsedMs = ProbeTimeoutMilliseconds };
+                }
+                if (disposed || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+                    return;
+                dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(delegate
+                {
+                    if (disposed || gen != startGeneration || current != null || Mode != FullAccessMode.Launching)
+                        return;
+                    lastPortProbeResult = detail;
+                    var launchPort = detail != null ? detail.Listening : null;
+                    if (launchPort != false)
+                    {
+                        bool allowBypass = bypassTimedOutProbe && detail != null && detail.Kind == PortProbeKind.TimedOut;
+                        if (!allowBypass)
+                        {
+                            PublishRejectedLaunchProbe(launchPort, launchObservation);
+                            return;
+                        }
+                    }
+                    LaunchProcessAfterProbe(gen);
+                }));
+            });
+        }
 
+        private void LaunchProcessAfterProbe(int gen)
+        {
+            if (disposed || gen != startGeneration || current != null)
+                return;
             var start = new ProcessStartInfo
             {
                 FileName = ShimPath,
@@ -646,7 +680,7 @@ namespace OpenComputerUseDesktop
             // Checking the OS TCP listener table first resolves truly free loopback ports in <1ms.
             if (IsLoopbackHost(host))
             {
-                FillTcpListenerOwner(port, result);
+                FillTcpListenerOwner(host, port, result);
                 if (!result.OsListenerPresent && !HasActiveTcpListener(port))
                 {
                     result.Kind = PortProbeKind.Free;
@@ -657,12 +691,16 @@ namespace OpenComputerUseDesktop
             }
             try
             {
-                using (var client = new TcpClient())
+                IPAddress parsedHost;
+                AddressFamily family = (IPAddress.TryParse(host, out parsedHost) && parsedHost.AddressFamily == AddressFamily.InterNetworkV6)
+                    ? AddressFamily.InterNetworkV6
+                    : AddressFamily.InterNetwork;
+                using (var client = new TcpClient(family))
                 {
                     var connect = client.ConnectAsync(host, port);
                     if (!connect.Wait(ProbeTimeoutMilliseconds))
                     {
-                        FillTcpListenerOwner(port, result);
+                        FillTcpListenerOwner(host, port, result);
                         result.Kind = PortProbeKind.TimedOut;
                         result.Listening = null;
                         result.ElapsedMs = (int)sw.ElapsedMilliseconds;
@@ -676,39 +714,39 @@ namespace OpenComputerUseDesktop
                         return result;
                     }
 
-                    // Connected! Check HTTP liveness to detect half-dead listeners separately.
+                    // Connected! Check HTTP liveness with strict status-line and OCU signature headers.
                     result.Listening = true;
                     result.OsListenerPresent = true;
-                    FillTcpListenerOwner(port, result);
+                    FillTcpListenerOwner(host, port, result);
                     try
                     {
                         var stream = client.GetStream();
                         stream.ReadTimeout = HttpLivenessTimeoutMilliseconds;
                         stream.WriteTimeout = ProbeTimeoutMilliseconds;
+                        string hostHeader = FormatHostForHeader(host);
                         var reqBytes = Encoding.ASCII.GetBytes(
-                            string.Format("HEAD /_hub/admin/status HTTP/1.1\r\nHost: {0}:{1}\r\nConnection: close\r\n\r\n", host, port));
+                            string.Format("HEAD /mcp HTTP/1.1\r\nHost: {0}:{1}\r\nConnection: close\r\n\r\n", hostHeader, port));
                         stream.Write(reqBytes, 0, reqBytes.Length);
                         stream.Flush();
-                        var buf = new byte[256];
-                        int read = stream.Read(buf, 0, buf.Length);
-                        if (read <= 0)
+                        var buf = new byte[1024];
+                        int total = 0;
+                        while (total < buf.Length)
+                        {
+                            int read = stream.Read(buf, total, buf.Length - total);
+                            if (read <= 0) break;
+                            total += read;
+                            string soFar = Encoding.ASCII.GetString(buf, 0, total);
+                            if (soFar.IndexOf("\r\n\r\n", StringComparison.Ordinal) >= 0 || soFar.IndexOf("\n\n", StringComparison.Ordinal) >= 0)
+                                break;
+                        }
+                        if (total <= 0)
                         {
                             result.Kind = PortProbeKind.HalfDeadListener;
                         }
                         else
                         {
-                            string head = Encoding.ASCII.GetString(buf, 0, read);
-                            if (head.StartsWith("HTTP/", StringComparison.OrdinalIgnoreCase) &&
-                                (head.IndexOf("uvicorn", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                 head.IndexOf("401", StringComparison.Ordinal) >= 0 ||
-                                 head.IndexOf("405", StringComparison.Ordinal) >= 0))
-                            {
-                                result.Kind = PortProbeKind.OcuHealthy;
-                            }
-                            else
-                            {
-                                result.Kind = PortProbeKind.PortOccupied;
-                            }
+                            string head = Encoding.ASCII.GetString(buf, 0, total);
+                            result.Kind = IsOcuHealthResponse(head) ? PortProbeKind.OcuHealthy : PortProbeKind.PortOccupied;
                         }
                     }
                     catch (IOException)
@@ -733,7 +771,7 @@ namespace OpenComputerUseDesktop
                 }
                 else
                 {
-                    FillTcpListenerOwner(port, result);
+                    FillTcpListenerOwner(host, port, result);
                     result.Kind = PortProbeKind.TimedOut;
                     result.Listening = null;
                 }
@@ -749,7 +787,7 @@ namespace OpenComputerUseDesktop
                 }
                 else
                 {
-                    FillTcpListenerOwner(port, result);
+                    FillTcpListenerOwner(host, port, result);
                     result.Kind = PortProbeKind.TimedOut;
                     result.Listening = null;
                 }
@@ -765,10 +803,102 @@ namespace OpenComputerUseDesktop
             }
         }
 
+        private static readonly Regex HttpStatusLineRegex = new Regex(
+            @"^HTTP/1\.[01]\s+(\d{3})(?:\s.*)?$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        private static string FormatHostForHeader(string host)
+        {
+            if (string.IsNullOrEmpty(host)) return "127.0.0.1";
+            string h = host.Trim();
+            if (h.StartsWith("[", StringComparison.Ordinal) && h.EndsWith("]", StringComparison.Ordinal))
+                return h;
+            if (h.IndexOf(':') >= 0)
+                return "[" + h + "]";
+            return h;
+        }
+
+        internal static bool IsOcuHealthResponse(string rawHttp)
+        {
+            if (string.IsNullOrEmpty(rawHttp)) return false;
+            int headerEnd = rawHttp.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+            string headerBlock;
+            if (headerEnd >= 0)
+                headerBlock = rawHttp.Substring(0, headerEnd);
+            else
+            {
+                int lfEnd = rawHttp.IndexOf("\n\n", StringComparison.Ordinal);
+                headerBlock = lfEnd >= 0 ? rawHttp.Substring(0, lfEnd) : rawHttp;
+            }
+            string[] lines = headerBlock.Replace("\r\n", "\n").Split('\n');
+            if (lines.Length == 0) return false;
+            Match m = HttpStatusLineRegex.Match(lines[0]);
+            if (!m.Success) return false;
+            int statusCode;
+            if (!int.TryParse(m.Groups[1].Value, out statusCode)) return false;
+            if (statusCode != 200 && statusCode != 401 && statusCode != 405) return false;
+
+            bool hasOcuHeader = false;
+            string wwwAuth = null;
+            for (int i = 1; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                int colon = line.IndexOf(':');
+                if (colon <= 0) continue;
+                string name = line.Substring(0, colon).Trim();
+                string value = line.Substring(colon + 1).Trim();
+                if (string.Equals(name, "X-OCU-Service", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(value, "open-computeruse", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasOcuHeader = true;
+                }
+                else if (string.Equals(name, "WWW-Authenticate", StringComparison.OrdinalIgnoreCase))
+                {
+                    wwwAuth = value;
+                }
+            }
+            if (hasOcuHeader) return true;
+            if (statusCode == 401 && !string.IsNullOrEmpty(wwwAuth) &&
+                wwwAuth.IndexOf("resource_metadata=", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                (wwwAuth.IndexOf("/.well-known/oauth-protected-resource", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 wwwAuth.IndexOf("scope=\"mcp:tools\"", StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                return true;
+            }
+            return false;
+        }
+
+        internal static bool LocalAddressMatchesProbeHost(IPAddress boundAddr, string probeHost)
+        {
+            if (boundAddr == null) return false;
+            if (boundAddr.IsIPv4MappedToIPv6)
+                boundAddr = boundAddr.MapToIPv4();
+            string h = (probeHost ?? "").Trim().Trim('[', ']');
+            if (string.IsNullOrEmpty(h) || string.Equals(h, "localhost", StringComparison.OrdinalIgnoreCase))
+            {
+                return boundAddr.Equals(IPAddress.Loopback)
+                    || boundAddr.Equals(IPAddress.Any)
+                    || boundAddr.Equals(IPAddress.IPv6Loopback)
+                    || boundAddr.Equals(IPAddress.IPv6Any);
+            }
+            IPAddress target;
+            if (!IPAddress.TryParse(h, out target))
+                return false;
+            if (target.IsIPv4MappedToIPv6)
+                target = target.MapToIPv4();
+            if (target.AddressFamily == AddressFamily.InterNetwork)
+            {
+                if (boundAddr.Equals(target)) return true;
+                return boundAddr.Equals(IPAddress.Any) || boundAddr.Equals(IPAddress.IPv6Any);
+            }
+            if (boundAddr.Equals(target)) return true;
+            return boundAddr.Equals(IPAddress.IPv6Any);
+        }
+
         private static bool IsLoopbackHost(string host)
         {
             if (string.IsNullOrEmpty(host)) return false;
-            string h = host.Trim();
+            string h = host.Trim().Trim('[', ']');
             return h == "127.0.0.1" || string.Equals(h, "localhost", StringComparison.OrdinalIgnoreCase) || h == "::1";
         }
 
@@ -783,10 +913,10 @@ namespace OpenComputerUseDesktop
             catch { return true; }
         }
 
-        private static void FillTcpListenerOwner(int port, PortProbeResult result)
+        private static void FillTcpListenerOwner(string host, int port, PortProbeResult result)
         {
             int pid;
-            if (!TryFindListeningPid(port, out pid) || pid <= 0)
+            if (!TryFindListeningPid(host, port, out pid) || pid <= 0)
                 return;
             result.OsListenerPresent = true;
             result.OwnerPid = pid;
@@ -803,6 +933,26 @@ namespace OpenComputerUseDesktop
         }
 
         internal static bool TryFindListeningPid(int port, out int pid)
+        {
+            return TryFindListeningPid("127.0.0.1", port, out pid);
+        }
+
+        internal static bool TryFindListeningPid(string host, int port, out int pid)
+        {
+            pid = 0;
+            string cleanHost = (host ?? "").Trim().Trim('[', ']');
+            IPAddress parsed;
+            bool preferV6 = IPAddress.TryParse(cleanHost, out parsed) && parsed.AddressFamily == AddressFamily.InterNetworkV6;
+            if (preferV6)
+            {
+                if (TryFindListeningPidV6(host, port, out pid)) return true;
+                return TryFindListeningPidV4(host, port, out pid);
+            }
+            if (TryFindListeningPidV4(host, port, out pid)) return true;
+            return TryFindListeningPidV6(host, port, out pid);
+        }
+
+        private static bool TryFindListeningPidV4(string host, int port, out int pid)
         {
             pid = 0;
             const int AF_INET = 2;
@@ -824,8 +974,49 @@ namespace OpenComputerUseDesktop
                     int localPort = ((row.localPort & 0xFF) << 8) | ((row.localPort >> 8) & 0xFF);
                     if (localPort == port)
                     {
-                        pid = (int)row.owningPid;
-                        return pid > 0;
+                        var addr = new IPAddress(BitConverter.GetBytes(row.localAddr));
+                        if (LocalAddressMatchesProbeHost(addr, host))
+                        {
+                            pid = (int)row.owningPid;
+                            return pid > 0;
+                        }
+                    }
+                    rowPtr = new IntPtr(rowPtr.ToInt64() + rowSize);
+                }
+                return false;
+            }
+            catch { return false; }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+
+        private static bool TryFindListeningPidV6(string host, int port, out int pid)
+        {
+            pid = 0;
+            const int AF_INET6 = 23;
+            const int TCP_TABLE_OWNER_PID_LISTENER = 3;
+            int size = 0;
+            GetExtendedTcpTable(IntPtr.Zero, ref size, true, AF_INET6, TCP_TABLE_OWNER_PID_LISTENER, 0);
+            if (size <= 0) return false;
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                int ret = GetExtendedTcpTable(buffer, ref size, true, AF_INET6, TCP_TABLE_OWNER_PID_LISTENER, 0);
+                if (ret != 0) return false;
+                int count = Marshal.ReadInt32(buffer);
+                IntPtr rowPtr = new IntPtr(buffer.ToInt64() + 4);
+                int rowSize = Marshal.SizeOf(typeof(MIB_TCP6ROW_OWNER_PID));
+                for (int i = 0; i < count; i++)
+                {
+                    var row = (MIB_TCP6ROW_OWNER_PID)Marshal.PtrToStructure(rowPtr, typeof(MIB_TCP6ROW_OWNER_PID));
+                    int localPort = (int)(((row.localPort & 0xFF) << 8) | ((row.localPort >> 8) & 0xFF));
+                    if (localPort == port && row.localAddr != null && row.localAddr.Length == 16)
+                    {
+                        var addr = new IPAddress(row.localAddr);
+                        if (LocalAddressMatchesProbeHost(addr, host))
+                        {
+                            pid = (int)row.owningPid;
+                            return pid > 0;
+                        }
                     }
                     rowPtr = new IntPtr(rowPtr.ToInt64() + rowSize);
                 }
@@ -843,6 +1034,21 @@ namespace OpenComputerUseDesktop
             public int localPort;
             public uint remoteAddr;
             public int remotePort;
+            public uint owningPid;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MIB_TCP6ROW_OWNER_PID
+        {
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
+            public byte[] localAddr;
+            public uint localScopeId;
+            public uint localPort;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
+            public byte[] remoteAddr;
+            public uint remoteScopeId;
+            public uint remotePort;
+            public uint state;
             public uint owningPid;
         }
 
@@ -1147,6 +1353,7 @@ namespace OpenComputerUseDesktop
         internal Task StopAsync()
         {
             dispatcher.VerifyAccess();
+            startGeneration++;
             var process = current;
             InvalidatePortObservation();
             if (stopTask != null) return stopTask;
@@ -1260,6 +1467,7 @@ namespace OpenComputerUseDesktop
             if (disposed)
                 return;
             disposed = true;
+            startGeneration++;
             portProbe.Dispose();
             idlePortPoll.Stop();
             idlePortPoll.Tick -= ObserveIdlePort;

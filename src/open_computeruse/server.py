@@ -665,15 +665,18 @@ class BearerGate:
                 await Response(status_code=403)(scope, receive, send)
                 return
             if not is_hub_local:
-                await Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
+                await Response(
+                    status_code=401,
+                    headers={"WWW-Authenticate": "Bearer", "X-OCU-Service": "open-computeruse"},
+                )(scope, receive, send)
                 return
             method = scope["method"]
             if scope["path"] == "/_hub/admin/status":
                 if method != "GET":
-                    await Response(status_code=405)(scope, receive, send)
+                    await Response(status_code=405, headers={"X-OCU-Service": "open-computeruse"})(scope, receive, send)
                     return
-                payload = self.admin_status_handler() if self.admin_status_handler else {"ok": True}
-                await JSONResponse(payload)(scope, receive, send)
+                payload = await asyncio.to_thread(self.admin_status_handler) if self.admin_status_handler else {"ok": True}
+                await JSONResponse(payload, headers={"X-OCU-Service": "open-computeruse", "Cache-Control": "no-store"})(scope, receive, send)
                 return
             if scope["path"] == "/_hub/admin/oauth-consent":
                 # This branch is nested under the independent local-admin bearer,
@@ -684,7 +687,8 @@ class BearerGate:
                     await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404, headers=private_headers)(scope, receive, send)
                     return
                 if method == "GET":
-                    await JSONResponse({"pending": self.oauth.local_pending()}, headers=private_headers)(scope, receive, send)
+                    pending_item = await asyncio.to_thread(self.oauth.local_pending)
+                    await JSONResponse({"pending": pending_item}, headers=private_headers)(scope, receive, send)
                     return
                 if method != "POST":
                     await Response(status_code=405, headers={"Allow": "GET, POST"})(scope, receive, send)
@@ -698,8 +702,46 @@ class BearerGate:
                 except (ValueError, RecursionError, TypeError):
                     await JSONResponse({"ok": False, "error": "invalid_request"}, status_code=400, headers=private_headers)(scope, receive, send)
                     return
-                result = self.oauth.local_decision(command)
+                result = await asyncio.to_thread(self.oauth.local_decision, command)
                 await JSONResponse(result, status_code=200 if result.get("ok") else 409, headers=private_headers)(scope, receive, send)
+                return
+            if scope["path"] == "/_hub/admin/oauth/clients":
+                private_headers = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+                if method != "GET":
+                    await Response(status_code=405, headers={"Allow": "GET"})(scope, receive, send)
+                    return
+                if self.oauth is None:
+                    await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404, headers=private_headers)(scope, receive, send)
+                    return
+                clients = await asyncio.to_thread(self.oauth.list_clients)
+                await JSONResponse({"ok": True, "clients": clients}, headers=private_headers)(scope, receive, send)
+                return
+            if scope["path"] == "/_hub/admin/oauth/clients/revoke":
+                private_headers = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+                if method != "POST":
+                    await Response(status_code=405, headers={"Allow": "POST"})(scope, receive, send)
+                    return
+                if self.oauth is None:
+                    await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404, headers=private_headers)(scope, receive, send)
+                    return
+                from .oauth import _OAuthBodyDisconnected
+                try:
+                    raw = await self.oauth._read_body(receive, limit=4096)
+                    command = json.loads(raw) if raw else {}
+                    if not isinstance(command, dict):
+                        raise ValueError
+                except _OAuthBodyDisconnected:
+                    return
+                except (ValueError, RecursionError, TypeError):
+                    await JSONResponse({"ok": False, "error": "invalid_request"}, status_code=400, headers=private_headers)(scope, receive, send)
+                    return
+                client_id = command.get("client_id")
+                if not isinstance(client_id, str) or not client_id.strip():
+                    await JSONResponse({"ok": False, "error": "invalid_client_id"}, status_code=400, headers=private_headers)(scope, receive, send)
+                    return
+                result = await asyncio.to_thread(self.oauth.revoke_client, client_id)
+                status_code = 200 if result.get("ok") else (404 if result.get("error") == "client_not_found" else 400)
+                await JSONResponse(result, status_code=status_code, headers=private_headers)(scope, receive, send)
                 return
             if scope["path"] in {"/_hub/admin/tunnel-extension/status", "/_hub/admin/tunnel-extension/preflight"}:
                 if method != "GET":
@@ -709,7 +751,7 @@ class BearerGate:
                 if self.admin_tunnel_extension_handler is None:
                     await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404)(scope, receive, send)
                     return
-                status_code, payload = self.admin_tunnel_extension_handler(action, False)
+                status_code, payload = await asyncio.to_thread(self.admin_tunnel_extension_handler, action, False)
                 await JSONResponse(payload, status_code=status_code)(scope, receive, send)
                 return
             if scope["path"] == "/_hub/admin/custom-domain/status":
@@ -785,21 +827,22 @@ class BearerGate:
                     await Response(status_code=400)(scope, receive, send)
                     return
                 from .sidekick_replay import TaskReplayStore
-                store = TaskReplayStore()
                 op = command.get("op")
-                try:
+                def _run_replay_op():
+                    store = TaskReplayStore()
                     if op == "list":
-                        payload = {"ok": True, "tasks": store.list_tasks(int(command.get("limit", 40)))}
-                    elif op == "get":
+                        return {"ok": True, "tasks": store.list_tasks(int(command.get("limit", 40)))}
+                    if op == "get":
                         task = store.get_task(str(command.get("task_id", "")))
-                        payload = {"ok": task is not None, "task": task}
-                    elif op == "delete":
-                        payload = {"ok": store.delete_task(str(command.get("task_id", "")))}
-                    elif op == "prune":
+                        return {"ok": task is not None, "task": task}
+                    if op == "delete":
+                        return {"ok": store.delete_task(str(command.get("task_id", "")))}
+                    if op == "prune":
                         removed = store.prune_expired(int(command.get("retention_days", 14)))
-                        payload = {"ok": True, "removed": removed}
-                    else:
-                        payload = {"ok": False, "error": "invalid_op"}
+                        return {"ok": True, "removed": removed}
+                    return {"ok": False, "error": "invalid_op"}
+                try:
+                    payload = await asyncio.to_thread(_run_replay_op)
                 except (ValueError, TypeError):
                     await JSONResponse({"ok": False, "error": "invalid_request"}, status_code=400)(scope, receive, send)
                     return
@@ -833,7 +876,7 @@ class BearerGate:
                     self.voice_engine = LocalWhisperEngine()
                 model = command.get("model") if isinstance(command.get("model"), str) else "tiny"
                 if scope["path"].endswith("/voice-status"):
-                    payload = self.voice_engine.status(model)
+                    payload = await asyncio.to_thread(self.voice_engine.status, model)
                 elif scope["path"].endswith("/voice-download"):
                     payload = await asyncio.to_thread(self.voice_engine.download_model, model)
                 else:
@@ -846,11 +889,11 @@ class BearerGate:
                 await JSONResponse(payload, headers={"Cache-Control": "no-store"})(scope, receive, send)
                 return
             if scope["path"] == "/_hub/admin/release-all-locks":
-                payload = self.admin_release_locks_handler() if self.admin_release_locks_handler else {"ok": True, "released": 0}
+                payload = await asyncio.to_thread(self.admin_release_locks_handler) if self.admin_release_locks_handler else {"ok": True, "released": 0}
                 await JSONResponse(payload)(scope, receive, send)
                 return
             if scope["path"] == "/_hub/admin/cancel-all-dispatches":
-                payload = self.admin_cancel_dispatches_handler() if self.admin_cancel_dispatches_handler else {"ok": True, "canceled": 0}
+                payload = await asyncio.to_thread(self.admin_cancel_dispatches_handler) if self.admin_cancel_dispatches_handler else {"ok": True, "canceled": 0}
                 await JSONResponse(payload)(scope, receive, send)
                 return
             if scope["path"] == "/_hub/admin/emergency-stop":
@@ -867,7 +910,7 @@ class BearerGate:
             if scope["path"] in {"/_hub/admin/swarm/pause", "/_hub/admin/swarm/resume"}:
                 paused = scope["path"].endswith("/pause")
                 payload = (
-                    self.admin_swarm_pause_handler(paused)
+                    await asyncio.to_thread(self.admin_swarm_pause_handler, paused)
                     if self.admin_swarm_pause_handler
                     else {"ok": True, "swarm_paused": paused}
                 )
@@ -903,7 +946,7 @@ class BearerGate:
                     await JSONResponse({"ok": False, "error": str(exc)}, status_code=400)(scope, receive, send)
                     return
                 subpath = scope["path"][len("/_hub/admin/interop/"):]
-                status_code, payload = self.admin_interop_handler(subpath, body_io)
+                status_code, payload = await asyncio.to_thread(self.admin_interop_handler, subpath, body_io)
                 await JSONResponse(payload, status_code=status_code)(scope, receive, send)
                 return
             if scope["path"] in {"/_hub/admin/custom-domain/configure", "/_hub/admin/custom-domain/disable",
@@ -945,7 +988,7 @@ class BearerGate:
                     return
                 query = scope.get("query_string", b"").decode("latin-1")
                 keep_config = "keep_config=1" in query or "keep_config=true" in query.lower()
-                status_code, payload = self.admin_tunnel_extension_handler(action, keep_config)
+                status_code, payload = await asyncio.to_thread(self.admin_tunnel_extension_handler, action, keep_config)
                 await JSONResponse(payload, status_code=status_code)(scope, receive, send)
                 return
             if scope["path"].startswith("/_hub/admin/tokens/"):
@@ -977,7 +1020,7 @@ class BearerGate:
                 except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
                     await JSONResponse({"ok": False, "error": str(exc)}, status_code=400)(scope, receive, send)
                     return
-                status_code, payload = self.admin_tokens_handler(action, body_obj)
+                status_code, payload = await asyncio.to_thread(self.admin_tokens_handler, action, body_obj)
                 await JSONResponse(payload, status_code=status_code)(scope, receive, send)
                 return
             if scope["path"] == "/_hub/admin/public-url":
@@ -1005,7 +1048,7 @@ class BearerGate:
                     await JSONResponse({"ok": False, "error": str(exc)}, status_code=400)(scope, receive, send)
                     return
                 if self.admin_public_url_handler is not None:
-                    payload = self.admin_public_url_handler(normalized)
+                    payload = await asyncio.to_thread(self.admin_public_url_handler, normalized)
                 else:
                     self.set_active_public_url(normalized)
                     payload = {"ok": True, "public_url": normalized}
@@ -1041,7 +1084,11 @@ class BearerGate:
                     return
                 if denied_reason in {"token_storage_unavailable", "scoped_token_inactive"}:
                     status_code = 503 if denied_reason == "token_storage_unavailable" else 401
-                    await JSONResponse({"error": denied_reason}, status_code=status_code)(scope, receive, send)
+                    await JSONResponse(
+                        {"error": denied_reason},
+                        status_code=status_code,
+                        headers={"X-OCU-Service": "open-computeruse"},
+                    )(scope, receive, send)
                     return
                 # Closure between the first check and scoped authentication must never fall back
                 # to a legacy credential or OAuth bearer token.
@@ -1360,7 +1407,10 @@ class BearerGate:
             return Response(status_code=404), "path"
         if not bearer_valid:
             challenge = self.oauth.www_authenticate_header() if self.oauth is not None else "Bearer"
-            return Response(status_code=401, headers={"WWW-Authenticate": challenge}), "bearer"
+            return Response(
+                status_code=401,
+                headers={"WWW-Authenticate": challenge, "X-OCU-Service": "open-computeruse"},
+            ), "bearer"
         hosts = headers.getlist("host")
         origins = headers.getlist("origin")
         if len(hosts) > 1 or len(origins) > 1:
@@ -3372,6 +3422,7 @@ def _build_mcp_server(
         client_type: Literal["codex", "claude", "antigravity", "gemini", "gemini_web", "cursor", "other"] = "other",
         attachments: list[Annotated[str, Field(max_length=512)]] | None = None,
         parent_message_id: Annotated[str, Field(max_length=64)] | None = None,
+        chain_id: Annotated[str, Field(max_length=64)] | None = None,
         expected_artifact: Annotated[str, Field(max_length=512)] | None = None,
         deadline_s: Annotated[int, Field(ge=5, le=3600)] | None = None,
         allow_desktop_ops: bool = False,
@@ -3410,6 +3461,7 @@ def _build_mcp_server(
                     auth_scope_summary=scope_summary,
                     ingress_scope=ingress,
                     attachments=attachments,
+                    chain_id=chain_id,
                     expected_artifact=expected_artifact,
                     deadline_s=deadline_s,
                     allow_desktop_ops=allow_desktop_ops,
@@ -3428,6 +3480,7 @@ def _build_mcp_server(
                 ingress_scope=ingress,
                 attachments=attachments,
                 parent_message_id=parent_message_id,
+                chain_id=chain_id,
                 expected_artifact=expected_artifact,
                 deadline_s=deadline_s,
                 allow_desktop_ops=allow_desktop_ops,
@@ -4664,8 +4717,26 @@ def create_app(
             oauth.purge_persisted_full_access_tokens()
     def admin_status() -> dict[str, Any]:
         interop_snap = controls.interop.admin_snapshot()
+        tok_status: dict[str, Any] | None = None
+        tok_error = False
+        if full_access_tokens is not None:
+            try:
+                tok_status = full_access_tokens.status()
+            except TokenStorageError:
+                tok_error = True
+        full_shared_bearer = False
+        if full_access is not None:
+            if full_access_tokens is None:
+                full_shared_bearer = True
+            elif tok_status is not None:
+                scopes_meta = tok_status.get("scopes") if isinstance(tok_status.get("scopes"), dict) else {}
+                full_shared_bearer = any(
+                    isinstance(scopes_meta.get(k), dict) and scopes_meta[k].get("active") is True
+                    for k in ("local_http", "public_tunnel")
+                )
         interop_snap["shared_bearer_single_client"] = bool(
-            full_access is None and state.config.get("require_distinct_client_credentials") is not True
+            (full_access is None and state.config.get("require_distinct_client_credentials") is not True)
+            or full_shared_bearer
         )
         payload: dict[str, Any] = {
             "ok": True,
@@ -4681,10 +4752,10 @@ def create_app(
             "emergency_stop_receipt": controls.emergency_stop_receipt() if controls.stopped.is_set() else None,
         }
         if full_access_tokens is not None:
-            try:
-                payload["full_access_tokens"] = full_access_tokens.status()
-            except TokenStorageError:
+            if tok_error:
                 payload["full_access_tokens"] = {"token_storage_error": "token_storage_unavailable"}
+            elif tok_status is not None:
+                payload["full_access_tokens"] = tok_status
         return payload
 
     def admin_tokens(action: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -4729,8 +4800,38 @@ def create_app(
                     max_delegations_per_hour=body.get("max_delegations_per_hour"),
                     default_timeout_s=body.get("default_timeout_s"),
                     allow_remote_interop=body.get("allow_remote_interop") if "allow_remote_interop" in body else None,
+                    default_context_rounds=body.get("default_context_rounds"),
                 )
                 return 200, {"ok": True, "interop": snap}
+            if subpath == "session/create":
+                raw_parts = body.get("participants")
+                participants = [str(p) for p in raw_parts] if isinstance(raw_parts, list) else None
+                return 200, controls.interop.create_session(
+                    title=str(body.get("title") or ""),
+                    participants=participants,
+                    context_rounds=body.get("context_rounds"),
+                    actor="local_user",
+                )
+            if subpath == "session/archive":
+                cid = str(body.get("chain_id") or "").strip()
+                archived = body.get("archived") is not False
+                return 200, controls.interop.archive_session(cid, archived=archived, actor="local_user")
+            if subpath == "session/read":
+                cid = str(body.get("chain_id") or "").strip()
+                return 200, controls.interop.mark_session_read(cid)
+            if subpath == "session/settings":
+                cid = str(body.get("chain_id") or "").strip()
+                clear_ctx = body.get("clear_context_rounds") is True
+                return 200, controls.interop.update_session_settings(
+                    cid,
+                    title=str(body["title"]) if "title" in body and body["title"] is not None else None,
+                    context_rounds=body.get("context_rounds") if "context_rounds" in body and body["context_rounds"] is not None else None,
+                    clear_context_rounds=clear_ctx,
+                    actor="local_user",
+                )
+            if subpath == "session/cancel-queued":
+                cid = str(body.get("chain_id") or "").strip()
+                return 200, controls.interop.cancel_session_queued(cid, actor="local_user")
             if subpath == "swarm-toggle":
                 snap = controls.interop.set_swarm_enabled(body.get("enabled") is True)
                 return 200, {"ok": True, "interop": snap}

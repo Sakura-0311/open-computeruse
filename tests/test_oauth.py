@@ -925,6 +925,91 @@ class OAuthFlowTests(unittest.TestCase):
                 self.assertNotIn(expected_hash, remaining_hashes)
                 self.assertNotIn(sha256(tok_rotated.encode("ascii")).hexdigest(), remaining_hashes)
 
+    def test_v430_refresh_grace_idempotent_dcr_eviction_and_admin_client_revoke(self):
+        from open_computeruse.oauth import (
+            UNAUTHORIZED_DCR_CLIENT_TTL_SECONDS,
+            UNAUTHORIZED_DCR_EVICT_AFTER_SECONDS,
+        )
+        # 1. Refresh grace returns EXACT same replacement pair idempotently;
+        #    replaying old token after replacement was rotated revokes the family.
+        reg = self.client.post("/register", json={"redirect_uris": ["http://127.0.0.1:12345/cb"], "client_name": "GraceClient"})
+        self.assertEqual(reg.status_code, 201)
+        cid = reg.json()["client_id"]
+        verifier, challenge = _pkce_pair()
+        code = self._authorize_and_get_code(cid, "http://127.0.0.1:12345/cb", challenge)
+        tok_resp = self.client.post("/token", data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": "http://127.0.0.1:12345/cb",
+            "client_id": cid,
+            "code_verifier": verifier,
+        })
+        self.assertEqual(tok_resp.status_code, 200)
+        pair0 = tok_resp.json()
+        r1 = self.client.post("/token", data={"grant_type": "refresh_token", "refresh_token": pair0["refresh_token"], "client_id": cid})
+        self.assertEqual(r1.status_code, 200)
+        pair1 = r1.json()
+        r_retry = self.client.post("/token", data={"grant_type": "refresh_token", "refresh_token": pair0["refresh_token"], "client_id": cid})
+        self.assertEqual(r_retry.status_code, 200)
+        pair_retry = r_retry.json()
+        self.assertEqual(pair_retry["access_token"], pair1["access_token"])
+        self.assertEqual(pair_retry["refresh_token"], pair1["refresh_token"])
+        self.assertEqual(len(self.app.oauth._refresh_tokens), 1)
+        # Rotate pair1 -> pair2; now pair0 replay MUST revoke the entire family.
+        r2 = self.client.post("/token", data={"grant_type": "refresh_token", "refresh_token": pair1["refresh_token"], "client_id": cid})
+        self.assertEqual(r2.status_code, 200)
+        pair2 = r2.json()
+        r_replay = self.client.post("/token", data={"grant_type": "refresh_token", "refresh_token": pair0["refresh_token"], "client_id": cid})
+        self.assertEqual(r_replay.status_code, 400)
+        self.assertIsNone(self.app.oauth.authenticate_bearer(f"Bearer {pair2['access_token']}".encode("ascii")))
+
+        # 2. Unauthorized DCR clients prune after TTL and LRU-evict oldest when full (never evicting authorized clients).
+        server = self.app.oauth
+        now = int(time.time())
+        auth_cid = "gcu-client-auth-keep"
+        stale_cid = "gcu-client-stale-unauth"
+        evict_cid = "gcu-client-evict-oldest"
+        server._clients[auth_cid] = OAuthClient(
+            auth_cid, ("http://127.0.0.1:12345/cb",), "Authorized",
+            client_id_issued_at=now - UNAUTHORIZED_DCR_CLIENT_TTL_SECONDS - 100,
+            authorized_at=now - 50,
+            issuer=server.endpoints.issuer,
+        )
+        server._clients[stale_cid] = OAuthClient(
+            stale_cid, ("http://127.0.0.1:12345/cb",), "Stale",
+            client_id_issued_at=now - UNAUTHORIZED_DCR_CLIENT_TTL_SECONDS - 10,
+            authorized_at=0,
+            issuer=server.endpoints.issuer,
+        )
+        server._prune_locked(float(now))
+        self.assertIn(auth_cid, server._clients)
+        self.assertNotIn(stale_cid, server._clients)
+
+        server._clients[evict_cid] = OAuthClient(
+            evict_cid, ("http://127.0.0.1:12345/cb",), "OldUnauth",
+            client_id_issued_at=now - UNAUTHORIZED_DCR_EVICT_AFTER_SECONDS - 10,
+            authorized_at=0,
+            issuer=server.endpoints.issuer,
+        )
+        with patch("open_computeruse.oauth.MAX_REGISTERED_CLIENTS", len(server._clients)):
+            r_new = self.client.post("/register", json={"redirect_uris": ["http://127.0.0.1:12345/cb"], "client_name": "Newcomer"})
+            self.assertEqual(r_new.status_code, 201)
+            self.assertNotIn(evict_cid, server._clients)
+            self.assertIn(auth_cid, server._clients)
+
+        # 3. Single-client list & revoke removes registration and invalidates active token immediately.
+        pair_keep = json.loads(_fixture_token_pair(server, auth_cid, MCP_SCOPE, server.endpoints.resource, "fam-keep").body)
+        listed = server.list_clients()
+        entry = next(item for item in listed if item["client_id"] == auth_cid)
+        self.assertTrue(entry["has_active_session"])
+        self.assertEqual(entry["active_access_tokens"], 1)
+        revoked = server.revoke_client(auth_cid)
+        self.assertTrue(revoked["ok"])
+        self.assertTrue(revoked["removed_registration"])
+        self.assertIsNone(server.authenticate_bearer(f"Bearer {pair_keep['access_token']}".encode("ascii")))
+        self.assertNotIn(auth_cid, server._clients)
+        self.assertFalse(server.revoke_client("gcu-client-nonexistent")["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

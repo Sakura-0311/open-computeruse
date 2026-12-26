@@ -443,6 +443,7 @@ _LEGACY_ERRORS = {
 ERROR_KEYS = frozenset({
     "error_generic", "invalid_client", "invalid_redirect_uri", "invalid_form",
     "expired", "invalid_action", "too_many_attempts", "rate_limited",
+    "pending_authorization_exists",
     "local_approval_required", "code_mismatch", "access_denied", "request_changed",
     "not_available"
 })

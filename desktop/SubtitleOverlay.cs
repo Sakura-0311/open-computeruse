@@ -516,12 +516,31 @@ namespace OpenComputerUseDesktop
                 : workTop + Math.Min(margin, Math.Max(0, areaH - h));
             return new PhysicalRect { X = x, Y = y, Width = w, Height = h };
         }
-        internal static Rect HostWorkArea(Window owner)
+        internal const uint MONITOR_DEFAULTTOPRIMARY = 1;
+
+        internal static uint GetPrimaryMonitorDpi()
         {
+            IntPtr hmon = MonitorFromPoint(new POINT { X = 0, Y = 0 }, MONITOR_DEFAULTTOPRIMARY);
+            if (hmon == IntPtr.Zero) return 96;
+            try
+            {
+                uint dx, dy;
+                if (GetDpiForMonitor(hmon, 0, out dx, out dy) == 0 && dx >= 72 && dx <= 480)
+                    return dx;
+            }
+            catch { }
+            return 96;
+        }
+
+        internal static bool TryGetHostMonitorWorkArea(Window owner, out int[] work, out int[] full, out uint dpi)
+        {
+            work = null;
+            full = null;
+            dpi = 96;
             IntPtr hwnd = IntPtr.Zero;
             try
             {
-                if (owner != null) hwnd = new WindowInteropHelper(owner).Handle;
+                if (owner != null) hwnd = new System.Windows.Interop.WindowInteropHelper(owner).Handle;
             }
             catch { }
             IntPtr hmon = IntPtr.Zero;
@@ -535,20 +554,109 @@ namespace OpenComputerUseDesktop
                 }
                 catch { }
             }
-            if (hmon != IntPtr.Zero)
+            if (hmon == IntPtr.Zero)
+                hmon = MonitorFromPoint(new POINT { X = 0, Y = 0 }, MONITOR_DEFAULTTOPRIMARY);
+            return hmon != IntPtr.Zero && TryGetMonitor(hmon, out work, out full, out dpi, false);
+        }
+
+        // Pure geometry helper: origin uses primaryScale (WPF virtual screen coordinates)
+        // while dimensions use the target monitor's own DPI scale so mixed-DPI monitors never shift origin.
+        internal static Rect ComputeHostWorkAreaRect(int[] work, uint monitorDpi, uint primaryDpi)
+        {
+            if (work == null || work.Length != 4)
+                return new Rect(0, 0, 1024, 720);
+            double monScale = Math.Max(72u, monitorDpi) / 96.0;
+            double priScale = Math.Max(72u, primaryDpi) / 96.0;
+            return new Rect(
+                work[0] / priScale,
+                work[1] / priScale,
+                Math.Max(320.0, (work[2] - work[0]) / monScale),
+                Math.Max(240.0, (work[3] - work[1]) / monScale));
+        }
+
+        internal static PhysicalRect ComputePhysicalRectInWorkArea(
+            int workLeft, int workTop, int workRight, int workBottom,
+            uint dpi, double logicalWidth, double logicalHeight,
+            int? preferredPhysicalX, int? preferredPhysicalY,
+            bool anchorBottomRight, int marginDips)
+        {
+            if (dpi < 72) dpi = 96;
+            double scale = dpi / 96.0;
+            int areaW = Math.Max(1, workRight - workLeft);
+            int areaH = Math.Max(1, workBottom - workTop);
+            int margin = Math.Max(0, (int)Math.Round(marginDips * scale));
+            int maxW = Math.Max(1, areaW - margin * 2);
+            int maxH = Math.Max(1, areaH - margin * 2);
+            int w = Math.Max(1, Math.Min(maxW > 0 ? maxW : areaW, (int)Math.Ceiling(Math.Max(1.0, logicalWidth) * scale)));
+            int h = Math.Max(1, Math.Min(maxH > 0 ? maxH : areaH, (int)Math.Ceiling(Math.Max(1.0, logicalHeight) * scale)));
+
+            int minX = workLeft + Math.Min(margin, Math.Max(0, areaW - w));
+            int maxX = workRight - w - Math.Min(margin, Math.Max(0, areaW - w));
+            if (maxX < minX) maxX = minX;
+            int minY = workTop + Math.Min(margin, Math.Max(0, areaH - h));
+            int maxY = workBottom - h - Math.Min(margin, Math.Max(0, areaH - h));
+            if (maxY < minY) maxY = minY;
+
+            int x;
+            int y;
+            if (anchorBottomRight)
             {
-                int[] work, full;
-                uint dpi;
-                if (TryGetMonitor(hmon, out work, out full, out dpi, false))
-                {
-                    double scale = Math.Max(72u, dpi) / 96.0;
-                    return new Rect(
-                        work[0] / scale,
-                        work[1] / scale,
-                        Math.Max(320.0, (work[2] - work[0]) / scale),
-                        Math.Max(240.0, (work[3] - work[1]) / scale));
-                }
+                x = maxX;
+                y = maxY;
             }
+            else if (preferredPhysicalX.HasValue && preferredPhysicalY.HasValue)
+            {
+                x = preferredPhysicalX.Value;
+                y = preferredPhysicalY.Value;
+            }
+            else
+            {
+                x = workLeft + Math.Max(0, (areaW - w) / 2);
+                y = workTop + Math.Max(0, (areaH - h) / 2);
+            }
+            x = Math.Max(minX, Math.Min(maxX, x));
+            y = Math.Max(minY, Math.Min(maxY, y));
+            return new PhysicalRect { X = x, Y = y, Width = w, Height = h };
+        }
+
+        internal static bool PlaceWindowInOwnerWorkArea(
+            Window window, Window owner,
+            double logicalWidth, double logicalHeight,
+            bool anchorBottomRight, int marginDips,
+            bool keepSize = false)
+        {
+            if (window == null) return false;
+            int[] work, full;
+            uint dpi;
+            if (!TryGetHostMonitorWorkArea(owner ?? window, out work, out full, out dpi))
+                return false;
+            IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return false;
+            int? prefX = null, prefY = null;
+            double targetW = logicalWidth;
+            double targetH = logicalHeight;
+            RECT cur;
+            if (GetWindowRect(hwnd, out cur))
+            {
+                double scale = Math.Max(72u, dpi) / 96.0;
+                if (keepSize || targetW <= 0) targetW = Math.Max(1.0, (cur.Right - cur.Left) / scale);
+                if (keepSize || targetH <= 0) targetH = Math.Max(1.0, (cur.Bottom - cur.Top) / scale);
+                prefX = cur.Left;
+                prefY = cur.Top;
+            }
+            PhysicalRect rect = ComputePhysicalRectInWorkArea(
+                work[0], work[1], work[2], work[3], dpi,
+                targetW, targetH, prefX, prefY, anchorBottomRight, marginDips);
+            uint flags = SWP_NOACTIVATE | SWP_NOZORDER;
+            return SetWindowPos(hwnd, IntPtr.Zero, rect.X, rect.Y, rect.Width, rect.Height, flags);
+        }
+
+        internal static Rect HostWorkArea(Window owner)
+        {
+            int[] work, full;
+            uint dpi;
+            if (TryGetHostMonitorWorkArea(owner, out work, out full, out dpi))
+                return ComputeHostWorkAreaRect(work, dpi, GetPrimaryMonitorDpi());
             return SystemParameters.WorkArea;
         }
     }

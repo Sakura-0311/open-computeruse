@@ -25,6 +25,7 @@ namespace OpenComputerUseDesktop
         partial void InitializeCollaborationView();
         partial void TranslateCollaborationView();
         partial void OnCollabRouteEntered(string subTab);
+        partial void OnAuthorizationRouteEntered();
 
         private void InitializeSettingsNavigation()
         {
@@ -209,6 +210,7 @@ namespace OpenComputerUseDesktop
             SyncSettingsModeBadge();
             if (sidekick && sidekickPage != null) sidekickPage.UpdateSuiteSummary();
             if (route == "Collaboration") OnCollabRouteEntered(null);
+            if (route == "Authorization") OnAuthorizationRouteEntered();
             Find<ScrollViewer>("BodyScroll").ScrollToTop();
             FrameworkElement shownPage = home ? (FrameworkElement)Find<Grid>("ConsolePage") : sidekick ? (FrameworkElement)Find<ContentControl>("SidekickPageHost") : (FrameworkElement)Find<StackPanel>("Settings" + route + "Page");
             DesignSystem.PlayEntrance(shownPage);

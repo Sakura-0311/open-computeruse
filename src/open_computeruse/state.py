@@ -21,6 +21,7 @@ _AUDIT_CLIENT_ID = re.compile(
 )
 TRANSPORT_TRACE_LINE_BYTES = 1024
 _EVENT_FILE_BYTES = 1024 * 1024
+_AUDIT_FILE_BYTES = 4 * 1024 * 1024
 
 
 class Blob(ct.Structure):
@@ -192,7 +193,7 @@ class LocalState:
                     cleaned = collapsed[:200]
                 if _AUDIT_DETAIL.fullmatch(cleaned):
                     entry["detail"] = cleaned
-        self._write_event(self.audit_path, entry)
+        self._write_event(self.audit_path, entry, max_bytes=_AUDIT_FILE_BYTES)
 
     def trace_transport(self, event: dict) -> None:
         self._write_event(self.transport_trace_path, {
@@ -226,15 +227,16 @@ class LocalState:
             **entry,
         }
 
-    def _write_event(self, path: Path, entry: dict, *, line_limit: int | None = None) -> None:
+    def _write_event(self, path: Path, entry: dict, *, line_limit: int | None = None, max_bytes: int | None = None) -> None:
         record = self._event_record(entry)
         line = json.dumps(record) + "\n"
         if line_limit is not None and len(line) > line_limit:
             return
+        limit_bytes = _EVENT_FILE_BYTES if max_bytes is None else max_bytes
         with self.audit_lock:
             if path.exists():
                 size = path.stat().st_size
-                rotate = size >= _EVENT_FILE_BYTES if line_limit is None else size + len(line) > _EVENT_FILE_BYTES
+                rotate = size >= limit_bytes if line_limit is None else size + len(line) > limit_bytes
                 if rotate:
                     path.replace(path.with_suffix(".previous.jsonl"))
             with path.open("a", encoding="utf-8", newline="\n" if line_limit is not None else None) as output:

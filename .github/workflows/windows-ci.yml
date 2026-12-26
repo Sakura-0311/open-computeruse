@@ -1,0 +1,75 @@
+name: Windows CI
+
+on:
+  push:
+    branches:
+      - main
+      - "release/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-verify:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.13
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+
+      - name: Check source release version
+        shell: pwsh
+        run: |
+          $version = uv run --no-project python -c "import tomllib; from pathlib import Path; print(tomllib.loads(Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version'])"
+          uv run --no-project python scripts/check_release_version.py --version "$version"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build opencomputeruse.exe (.NET Framework x64)
+        shell: pwsh
+        run: |
+          $version = uv run --no-project python -c "import tomllib; from pathlib import Path; print(tomllib.loads(Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version'])"
+          .\desktop\build.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          uv run --no-project python scripts/check_release_version.py --version "$version" --windows-exe "opencomputeruse.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Run focused Windows CI unit and integration tests
+        shell: pwsh
+        run: |
+          $testTemp = Join-Path $env:RUNNER_TEMP 'ocu-win-ci'
+          New-Item -ItemType Directory -Force -Path $testTemp | Out-Null
+          $env:TEMP = $testTemp
+          $env:TMP = $testTemp
+          $env:GEMINI_MCP_STATE_DIR = Join-Path $testTemp 'state'
+          uv sync --frozen --extra browser --extra ocr --extra capture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          uv run --no-sync --with pytest --with pyyaml python -m pytest -p no:cacheprovider -q -rs `
+            tests/test_agent_interop.py `
+            tests/test_collab_sessions.py `
+            tests/test_updater_304.py `
+            tests/test_port_probe_recovery.py `
+            tests/test_collab_sidebar.py `
+            tests/test_collaboration_view.py `
+            tests/test_mixed_dpi_placement.py `
+            tests/test_uninstall_script.py `
+            tests/test_p1_maintenance.py `
+            tests/test_oauth.py `
+            tests/test_oauth_localized_pages.py `
+            tests/test_identity_acl.py `
+            tests/test_multi_agent_coordination.py `
+            tests/test_phase_b_tasks_dispatch.py `
+            tests/test_settings_navigation.py `
+            tests/test_i18n_and_packaging.py `
+            tests/test_release_version_check.py `
+            tests/test_transport_trace.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

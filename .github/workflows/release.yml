@@ -306,31 +306,35 @@ jobs:
         shell: bash
         env:
           RELEASE_BODY: |
-            ## Open Computer Use（伴行）· 本版更新（v4.2.2）
+            ## Open Computer Use（伴行）· 本版更新（v4.3.0）
 
-            本次 `v4.2.2` 是更新器与安全门禁热修版，只修复关键缺陷，不新增功能。
+            本次 `v4.3.0` 新增了 Agent 交流区多会话与上下文轮数设置，并集中修复了 OAuth 生命周期、端口探测、混合 DPI 弹窗、协同侧边栏与运维清理相关的 6 组问题。
 
-            - **更新器修复**：修复桌面端查新时在正常响应路径遇到 `304 Not Modified` 导致查新失败的问题（复用缓存快照并刷新检查时间，保留原有异常兜底）；补齐 `update-state.json` 的 `tag_name` 与 `release_source` 字段，与 Python 端更新器对齐，避免跨仓库或跨来源误带 ETag。
-            - **安全门禁补齐**：我把 `hub_lock` 纳入统一的协同/蜂群与急停门禁；`hub_task` 的 `claim_next` 改按 `created_by → 调用方` 单向批准矩阵过滤，`update` 修改 `assigned_to` 时同样校验批准矩阵边；`require_swarm_gate` 补上全局暂停（`global_paused`）拦截。
-            - **密钥形态拦截加固**：为 `hub_task` 全部文本入参补上敏感信息扫描；升级 `scan_secret_morphology`，加入 NFKC 归一化、剔除全部 `Cf`/`Cc` 不可见字符与变体选择符、循环 URL 解码（最多 3 轮）、Base64 复扫（开启六位码检测并治理 24 槽上限）以及 Hex 可打印 UTF-8 解码；放宽前缀词边界，补齐驼峰与中文键名、强密码字符集、`Authorization: Basic/Token`、数据库与常见协议 URI、Stripe/`ASIA`/`hf_`/`glpat-`/PGP/Azure 前缀和分组六位码。
-            - **审计与急停回执修复**：放宽 `LocalState.audit` 的 `detail` 字符集（先脱敏再截断至 200 字符）和 `client_id` 范围（保留 `fp_` 指纹、`full-access-` 作用域与 `local_user`）；移除 `core.py` 对 `interop.on_emergency_stop()` 的异常吞没，失败时会如实降级急停回执并允许重试；`user_interject` 补上急停拦截。
-            - **代理路径与 `uv` 安装体验修复**：修复 `start-public.py` 中误把 `\r`/`\n` 写成双字符导致含 `\r` 或 `\n` 路径前缀被错误过滤的问题；桌面端与 `install.ps1` 动态读取注册表 `PATH` 并检查 `WinGet\Links\uv.exe`，未检测到 `uv` 时提供带「复制命令 / 重新检测」按钮的引导弹窗，不再要求用户重开程序。
-            - **9 种语言同步更新**：全部 9 个桌面语言包已同步更新 `uv` 安装引导与版本提示。
+            - **Agent 交流区多会话与上下文轮数**：我把交流区升级为按互通链 / 话题分标签页的多会话视图，每组 Agent 独立收发互不串话，新建会话仍严格受批准矩阵约束；每个会话支持独立暂停/恢复、取消未送达、插话、未读数与归档（归档不删审计），全局暂停与急停仍覆盖全部会话；旧版单流历史自动迁移为「历史会话」不丢消息；侧边栏点击 Agent 可直接跳到对应活跃会话并高亮定位消息。新增全局默认（0–50 轮，默认 10 轮）与每会话覆盖的上下文轮数设置，附带历史上下文（含用户插话）时同样执行敏感凭据形态扫描并明示拦截结果，同时显示约多少字及 50 轮提醒。
+            - **OAuth 生命周期完善**：60 秒刷新宽限期改为幂等复用同一替换令牌，不再派生平行链（替换令牌已轮换或撤销后重放仍会撤销整族）；未授权 DCR 客户端增加短 TTL 与 LRU 驱逐（优先清理从未换过令牌的记录）；控制台新增「已注册 OAuth 客户端」列表与单端撤销；修正重复待审请求返回 `pending_authorization_exists` 文案与错误码。
+            - **端口探测与异步启动**：严格解析 HTTP 状态行与 OCU 专属响应特征（`/mcp` 的 `WWW-Authenticate` 或 `X-OCU-Service`），不再把普通 401/405 误判为健康服务；补齐 `AF_INET6` 查询并按监听地址匹配探测主机；启动前置探测异步化，不再阻塞控制台界面。
+            - **混合 DPI 多屏定位**：修正跨屏工作区坐标计算，不再用副屏缩放除副屏原点；授权确认弹窗、记忆授权窗口与主窗口自适应均改按所在屏幕工作区定位和限制大小。
+            - **侧边栏与协同页稳定性**：修正减少动画模式的指示逻辑（仅活动窗口期运行、静态着色，过期后停止定时器并恢复圆点透明度）；执行中状态与已送达闪光分离；信标在无活跃分支超时后自动熄灭；拖拽过程中延迟 `WM_DPICHANGED` 重排；矩阵/会话/消息/时间线均改为增量刷新，矩阵下拉展开时冻结重建；修复错误响应流未释放的问题。
+            - **卸载脚本、后台并发与存储轮转**：`uninstall.ps1` 对齐真实 Native Messaging 键名 `com.gemini_mcp.tab_fixture` 与 `bind_port`/`path` 字段，并支持清理 DSH 授权记录；管理接口同步数据库与 DPAPI 操作下沉至 `asyncio.to_thread`；完全访问模式下共享静态令牌同样展示单指纹提示；协同链、已完结任务与派发记录定期裁剪并执行 WAL checkpoint；`audit.jsonl` 轮转阈值调整至 4 MiB。
+            - **持续集成与回归测试**：新增 Windows PR CI，扩充 macOS CI 覆盖范围，并补齐多会话、协同视图、端口探测与混合 DPI 的回归测试。
+            - **9 种语言同步更新**：全部 9 个桌面语言包已同步更新本版新增文案与版本提示。
 
-            **建议更新**。覆盖升级会保留已有配置和授权。
+            **建议更新**。覆盖升级会保留已有配置、授权与历史消息。
 
-            ## Open Computer Use (Sidekick / Banxing) · What's new in v4.2.2
+            ## Open Computer Use (Sidekick / Banxing) · What's new in v4.3.0
 
-            `v4.2.2` is a focused hotfix for the updater and security gates, with no new features.
+            `v4.3.0` adds multi-session threads and configurable context rounds to the Agent Collaboration view, along with fixes across OAuth lifecycle, port probing, mixed-DPI placement, sidebar/view stability, and maintenance.
 
-            - **Updater fix**: Fixed the desktop updater failing on `304 Not Modified` returned on the normal response path (reusing the cached snapshot and refreshing `last_checked_at`, while keeping the `WebException` fallback). Added `tag_name` and `release_source` to `update-state.json` to match `updater.py` and avoid sending stale ETags across sources.
-            - **Security gate hardening**: I placed `hub_lock` behind the unified Collaboration/Swarm and emergency-stop gate. `hub_task` `claim_next` now filters candidates by directional `created_by → caller` matrix edges, `update` checks matrix edges when changing `assigned_to`, and `require_swarm_gate` now rejects calls while globally paused.
-            - **Stronger secret-pattern blocking**: Added secret scanning across all `hub_task` text fields. Upgraded `scan_secret_morphology` with NFKC normalization, stripping all `Cf`/`Cc` invisible chars and variation selectors, iterative URL decoding (up to 3 rounds), Base64 rescanning (with 6-digit detection and a governed candidate cap), and printable UTF-8 Hex decoding. Relaxed prefix boundaries and added CamelCase/Chinese KV keys, strong-password charsets, `Authorization: Basic/Token`, DB/protocol URIs, Stripe/`ASIA`/`hf_`/`glpat-`/PGP/Azure prefixes, and grouped 6-digit codes.
-            - **Audit & emergency-stop receipts**: Relaxed `LocalState.audit` `detail` characters (redacting secrets before truncating to 200 chars) and accepted `fp_`, `full-access-`, and `local_user` client IDs. Removed silent exception suppression around `interop.on_emergency_stop()` in `core.py` so failures honestly downgrade the stop receipt and allow retry. Added an emergency-stop check to `user_interject`.
-            - **Proxy path & `uv` onboarding fixes**: Fixed `start-public.py` matching literal `\r`/`\n` escape pairs instead of control characters when filtering `sys.executable`. Updated desktop and `install.ps1` `uv` discovery to read User/Machine registry `PATH` and `WinGet\Links\uv.exe`, and replaced the reopen-app prompt with a dialog offering Copy Command and Re-check.
-            - **9-locale parity**: All 9 desktop language packs are synced with the new `uv` onboarding copy and version strings.
+            - **Multi-session Agent chat & context rounds**: I upgraded the Collaboration chat into topic/chain-scoped sessions so parallel Agent groups never interleave while keeping approval-matrix checks strictly enforced. Each session has independent pause/resume, cancel-queued, interject, unread count, and archive controls (archiving never deletes audit logs), while global pause and emergency stop still override every session. Legacy single-stream history migrates automatically into a "History session" without losing messages. Clicking an Agent in the sidebar jumps directly to its latest active session and highlights the message. Context rounds are configurable globally (0–50, default 10) with per-session overrides; attached history (including user interjections) passes through secret-morphology scanning with explicit redaction notices, and the UI displays an approximate character estimate plus a 50-round warning.
+            - **OAuth lifecycle hardening**: The 60-second refresh retry grace window now idempotently returns the same replacement token pair without minting a parallel chain (replaying after the replacement rotates or is revoked still revokes the family). Unauthorized DCR registrations gain a short TTL and LRU eviction prioritizing clients that never exchanged a token. The console now lists registered OAuth clients with single-client revocation, and concurrent pending authorization requests return `pending_authorization_exists` with localized copy.
+            - **Strict port probing & async startup**: Port probes now parse strict HTTP status lines and OCU-specific headers (`/mcp` `WWW-Authenticate` or `X-OCU-Service`) instead of treating generic 401/405 responses as healthy. Listener owner lookup adds `AF_INET6` and matches bound addresses against the probed host. Startup pre-probing runs asynchronously so it never freezes the console UI.
+            - **Mixed-DPI monitor placement**: Fixed cross-monitor work-area origin math so secondary-monitor origins are no longer divided by the secondary monitor's scale. OAuth consent popups, remembered grants windows, and initial window fitting now use the owner monitor's work area.
+            - **Sidebar & Collaboration view stability**: Fixed reduced-motion behavior (active windows only, static state colors, stopping timers and resetting dot opacity after expiry), separated `in_progress` from `delivered_flash`, cleared finished swarm beacons after 2.4s, deferred `WM_DPICHANGED` repositioning during drag, made matrix/sessions/chat/timeline refresh incrementally (freezing matrix rebuilds while a dropdown is open), and disposed error HTTP responses properly.
+            - **Uninstall, async admin & storage hygiene**: Aligned `uninstall.ps1` with `com.gemini_mcp.tab_fixture` and `bind_port`/`path`, plus optional DSH consent cleanup. Offloaded synchronous DB/DPAPI admin handlers via `asyncio.to_thread`, surfaced the single-fingerprint hint for shared static tokens in Full Access mode as well, added periodic pruning + WAL checkpoints for chains/terminal tasks/dispatch runs, and raised `audit.jsonl` rotation to 4 MiB.
+            - **CI & regression coverage**: Added Windows PR CI, expanded macOS CI test coverage, and added regression tests for multi-session chat, Collaboration view, port probing, and mixed-DPI placement.
+            - **9-locale parity**: All 9 desktop language packs are synced with the new copy and version strings.
 
-            Should you update? **Recommended**. Updating in place keeps your existing settings and authorizations.
+            Should you update? **Recommended**. Updating in place keeps your existing settings, authorizations, and message history.
 
             ---
 

@@ -54,6 +54,7 @@ namespace OpenComputerUseDesktop
         private SidebarDockEdge dockEdge = SidebarDockEdge.Right;
         private bool isCollapsed;
         private bool isDragging;
+        private bool pendingDpiReposition;
         private bool reducedBlinkPhase;
         private bool forceReducedMotion;
         private double demoPhase = -1.0;
@@ -327,6 +328,11 @@ namespace OpenComputerUseDesktop
             if (msg == WM_DPICHANGED || msg == WM_DISPLAYCHANGE)
             {
                 handled = true;
+                if (isDragging)
+                {
+                    pendingDpiReposition = true;
+                    return IntPtr.Zero;
+                }
                 try { RepositionToCurrentMonitor(); }
                 catch { }
                 return IntPtr.Zero;
@@ -577,6 +583,8 @@ namespace OpenComputerUseDesktop
         {
             if (!isDragging) return;
             isDragging = false;
+            bool needDpiReposition = pendingDpiReposition;
+            pendingDpiReposition = false;
             dragHandle.ReleaseMouseCapture();
             try
             {
@@ -593,6 +601,7 @@ namespace OpenComputerUseDesktop
                 ApplyDockLayoutChrome();
                 UpdateTranslations();
                 ApplyMonitorRect(work, dpi);
+                if (needDpiReposition) RepositionToCurrentMonitor();
                 SavePreference();
                 NotifyPreferenceChanged();
             }
@@ -921,7 +930,8 @@ namespace OpenComputerUseDesktop
                         foreach (var bObj in branches)
                         {
                             var b = bObj as Dictionary<string, object>;
-                            if (b != null && JsonString(b, "delivery_status") == "queued" && !JsonBool(b, "rejected"))
+                            var bStatus = b != null ? JsonString(b, "delivery_status") : "";
+                            if (b != null && (bStatus == "queued" || bStatus == "in_progress") && !JsonBool(b, "rejected"))
                                 return true;
                         }
                     }
@@ -929,11 +939,13 @@ namespace OpenComputerUseDesktop
                     continue;
                 }
                 var vizState = JsonString(s, "viz_state") ?? "";
-                if (vizState == "queued_breathe" || vizState == "slide")
+                if (vizState == "queued_breathe" || vizState == "in_progress" || vizState == "slide")
                     return true;
                 if (vizState == "delivered_flash" && elapsed < 1.4)
                     return true;
                 if (vizState == "replied_return" && elapsed < 1.2)
+                    return true;
+                if (vizState == "rejected_break" && elapsed < 1.8)
                     return true;
             }
             return false;
@@ -942,7 +954,7 @@ namespace OpenComputerUseDesktop
         private void SyncAnimationTimers()
         {
             bool hasSignals = activeSignals.Count > 0;
-            bool shouldAnimate = demoPhase < 0 && hasSignals && (ReducedMotion || HasRunningAnimation(animClock.Elapsed.TotalSeconds));
+            bool shouldAnimate = demoPhase < 0 && hasSignals && HasRunningAnimation(animClock.Elapsed.TotalSeconds);
             if (ReducedMotion)
             {
                 animTimer.Stop();
@@ -974,8 +986,8 @@ namespace OpenComputerUseDesktop
             double nowSec = animClock.Elapsed.TotalSeconds;
             if (isCollapsed || !HasRunningAnimation(nowSec))
             {
-                animTimer.Stop();
                 RedrawVisuals();
+                animTimer.Stop();
                 return;
             }
             RedrawVisuals();
@@ -983,10 +995,25 @@ namespace OpenComputerUseDesktop
 
         private void OnReducedBlinkTick(object sender, EventArgs e)
         {
-            reducedBlinkPhase = !reducedBlinkPhase;
-            foreach (var s in activeSignals)
+            double nowSec = animClock.Elapsed.TotalSeconds;
+            if (!HasRunningAnimation(nowSec))
             {
+                reducedBlinkTimer.Stop();
+                ResetStatusDotOpacities();
+                RedrawVisuals();
+                return;
+            }
+            reducedBlinkPhase = !reducedBlinkPhase;
+            ResetStatusDotOpacities();
+            int startIdx = Math.Max(0, activeSignals.Count - 3);
+            for (int i = startIdx; i < activeSignals.Count; i++)
+            {
+                var s = activeSignals[i];
                 var type = JsonString(s, "type") ?? "p2p";
+                var id = JsonString(s, "id") ?? ("s" + i);
+                double seenAt;
+                if (!signalFirstSeenSec.TryGetValue(id, out seenAt)) seenAt = nowSec;
+                double elapsed = Math.Max(0.0, nowSec - seenAt);
                 if (type == "swarm_beacon")
                 {
                     var branches = JsonArray(s, "branches");
@@ -999,26 +1026,22 @@ namespace OpenComputerUseDesktop
                         var bStatus = JsonString(b, "delivery_status") ?? "";
                         bool bRej = JsonBool(b, "rejected");
                         Ellipse bDot;
-                        if (!string.IsNullOrEmpty(bTo) && nodeStatusDots.TryGetValue(bTo, out bDot))
-                        {
-                            if (bRej || bStatus == "queued" || bStatus == "delivered" || bStatus == "in_progress")
-                                bDot.Opacity = reducedBlinkPhase ? 1.0 : 0.35;
-                            else
-                                bDot.Opacity = 1.0;
-                        }
+                        bool bActive = bStatus == "queued" || bStatus == "in_progress"
+                            || ((bRej || bStatus == "delivered") && elapsed < 2.4);
+                        if (bActive && !string.IsNullOrEmpty(bTo) && nodeStatusDots.TryGetValue(bTo, out bDot))
+                            bDot.Opacity = reducedBlinkPhase ? 1.0 : 0.35;
                     }
                     continue;
                 }
                 var st = JsonString(s, "viz_state") ?? "";
                 var toFp = JsonString(s, "to_fp") ?? "";
+                bool sigActive = st == "queued_breathe" || st == "in_progress" || st == "slide"
+                    || (st == "delivered_flash" && elapsed < 1.4)
+                    || (st == "replied_return" && elapsed < 1.2)
+                    || (st == "rejected_break" && elapsed < 1.8);
                 Ellipse dot;
-                if (!string.IsNullOrEmpty(toFp) && nodeStatusDots.TryGetValue(toFp, out dot))
-                {
-                    if (st == "queued_breathe" || st == "delivered_flash" || st == "rejected_break")
-                        dot.Opacity = reducedBlinkPhase ? 1.0 : 0.35;
-                    else
-                        dot.Opacity = 1.0;
-                }
+                if (sigActive && !string.IsNullOrEmpty(toFp) && nodeStatusDots.TryGetValue(toFp, out dot))
+                    dot.Opacity = reducedBlinkPhase ? 1.0 : 0.35;
             }
             RedrawVisuals();
         }
@@ -1074,6 +1097,8 @@ namespace OpenComputerUseDesktop
 
             if (vizState == "rejected_break")
             {
+                if (demoPhase < 0 && elapsed >= 1.8)
+                    return;
                 // Broken red curve split in the middle with an X marker
                 var red = new SolidColorBrush(Color.FromRgb(255, 90, 96));
                 var segA = BuildQuadSubCurve(p0, p1, p2, 0.0, 0.38, red, 2.2, true);
@@ -1087,19 +1112,37 @@ namespace OpenComputerUseDesktop
 
             if (ReducedMotion)
             {
-                // Reduced motion: static colored line only, dot blinking handles motion feedback.
+                if (demoPhase < 0)
+                {
+                    if (vizState == "delivered_flash" && elapsed >= 1.4) return;
+                    if (vizState == "replied_return" && elapsed >= 1.2) return;
+                }
+                // Reduced motion: static solid state-colored line only (no line blinking).
                 Color c = vizState == "replied_return" ? Color.FromRgb(58, 217, 130)
                     : vizState == "queued_breathe" ? Color.FromRgb(245, 163, 27)
+                    : vizState == "in_progress" ? Color.FromRgb(78, 205, 196)
                     : Color.FromRgb(61, 173, 255);
                 var staticPath = BuildQuadSubCurve(p0, p1, p2, 0.0, 1.0,
-                    new SolidColorBrush(Color.FromArgb(reducedBlinkPhase ? (byte)220 : (byte)110, c.R, c.G, c.B)),
+                    new SolidColorBrush(Color.FromArgb(200, c.R, c.G, c.B)),
                     2.0, vizState == "queued_breathe");
                 railVizCanvas.Children.Add(staticPath);
-                if (vizState == "queued_breathe")
+                if (vizState == "queued_breathe" || vizState == "in_progress")
                 {
                     var gate = EvalQuad(p0, p1, p2, 0.80);
-                    DrawGlowDot(gate.X, gate.Y, 6.0, c, reducedBlinkPhase ? 1.0 : 0.35);
+                    DrawGlowDot(gate.X, gate.Y, 6.0, c, 0.9);
                 }
+                return;
+            }
+
+            if (vizState == "in_progress")
+            {
+                // Continuous distinct cyan pulse while the target node is actively executing.
+                double pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.Sin(elapsed * 5.0));
+                railVizCanvas.Children.Add(BuildQuadSubCurve(p0, p1, p2, 0.0, 1.0,
+                    new SolidColorBrush(Color.FromArgb(165, 78, 205, 196)), 2.2, false));
+                double t = 0.15 + 0.70 * (0.5 + 0.5 * Math.Sin(elapsed * 2.8));
+                var pos = EvalQuad(p0, p1, p2, t);
+                DrawGlowDot(pos.X, pos.Y, 8.0, Color.FromRgb(120, 232, 224), pulse);
                 return;
             }
 
@@ -1167,6 +1210,8 @@ namespace OpenComputerUseDesktop
             var branchTargets = new List<double>();
             var branchRejected = new List<bool>();
             var branchQueued = new List<bool>();
+            var branchInProgress = new List<bool>();
+            bool anyActive = false;
             foreach (var bObj in branches)
             {
                 var b = bObj as Dictionary<string, object>;
@@ -1176,11 +1221,16 @@ namespace OpenComputerUseDesktop
                 if (!nodeCenterY.TryGetValue(tfp, out yt)) continue;
                 var status = JsonString(b, "delivery_status") ?? "";
                 bool rej = JsonBool(b, "rejected");
+                bool q = !rej && status == "queued";
+                bool ip = !rej && status == "in_progress";
+                if (q || ip) anyActive = true;
                 branchTargets.Add(yt);
                 branchRejected.Add(rej);
-                branchQueued.Add(!rej && status == "queued");
+                branchQueued.Add(q);
+                branchInProgress.Add(ip);
             }
             if (branchTargets.Count == 0) return;
+            if (demoPhase < 0 && !anyActive && elapsed >= 2.4) return;
 
             double xSpine = (xAnchor + xApex) * 0.5;
             double minY = yFrom;
@@ -1236,6 +1286,16 @@ namespace OpenComputerUseDesktop
                         Stroke = amber, StrokeThickness = 2.0, StrokeDashArray = new DoubleCollection { 2, 2 }
                     });
                     DrawGlowDot(gateX, yt, 6.5, Color.FromRgb(255, 193, 94), breath);
+                }
+                else if (branchInProgress[i])
+                {
+                    var cyan = new SolidColorBrush(Color.FromRgb(78, 205, 196));
+                    railVizCanvas.Children.Add(new Line
+                    {
+                        X1 = xSpine, Y1 = yt, X2 = xAnchor, Y2 = yt,
+                        Stroke = cyan, StrokeThickness = 2.4
+                    });
+                    DrawGlowDot(xAnchor, yt, 6.2, Color.FromRgb(120, 232, 224), breath);
                 }
                 else
                 {
