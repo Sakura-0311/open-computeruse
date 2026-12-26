@@ -10,6 +10,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
+using System.Threading;
 namespace OpenComputerUseDesktop
 {
     internal sealed class ReplayTaskMeta
@@ -58,6 +59,13 @@ namespace OpenComputerUseDesktop
             Rescued = false;
             TimingMs = new Dictionary<string, double>();
         }
+        internal ReplayStepEntry Snapshot()
+        {
+            var copy = (ReplayStepEntry)MemberwiseClone();
+            copy.TimingMs = TimingMs == null ? null : new Dictionary<string, double>(TimingMs);
+            if (String.IsNullOrEmpty(copy.Time)) copy.Time = DateTime.Now.ToString("HH:mm:ss");
+            return copy;
+        }
     }
 
     // A detached numeric timing frame, never included in the model's prompt history.
@@ -92,6 +100,81 @@ namespace OpenComputerUseDesktop
 
     internal static class SidekickReplayStore
     {
+        private static readonly Queue<Action> writes = new Queue<Action>();
+        private static bool draining, pruning;
+        private static DateTime nextPrune;
+        internal static int DroppedWrites;
+
+        // One FIFO also serializes a task's finish before the next task's start.
+        // Keep slots available for lifecycle events when optional steps back up.
+        private static void Enqueue(Action write, bool lifecycle)
+        {
+            lock (writes)
+            {
+                // Reserve capacity for Start/Finish. Apply backpressure only if
+                // even the reserved slots fill, never discard a terminal write.
+                while (lifecycle && writes.Count >= 128) Monitor.Wait(writes);
+                if (!lifecycle && writes.Count >= 120)
+                {
+                    Interlocked.Increment(ref DroppedWrites);
+                    return;
+                }
+                writes.Enqueue(write);
+                if (draining) return;
+                draining = true;
+                ThreadPool.QueueUserWorkItem(Drain);
+            }
+        }
+
+        private static void Drain(object unused)
+        {
+            while (true)
+            {
+                Action write;
+                lock (writes)
+                {
+                    if (writes.Count == 0) { draining = false; Monitor.PulseAll(writes); return; }
+                    write = writes.Dequeue();
+                    Monitor.PulseAll(writes);
+                }
+                try { write(); }
+                catch (Exception) { Interlocked.Increment(ref DroppedWrites); }
+            }
+        }
+
+        internal static bool Flush(int timeoutMs = 2000)
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            lock (writes)
+            {
+                while (draining)
+                {
+                    int remaining = timeoutMs - (int)elapsed.ElapsedMilliseconds;
+                    if (remaining <= 0) return false;
+                    Monitor.Wait(writes, remaining);
+                }
+                return true;
+            }
+        }
+
+        internal static void SchedulePrune(int days)
+        {
+            lock (writes)
+            {
+                if (pruning || DateTime.UtcNow < nextPrune) return;
+                pruning = true;
+                nextPrune = DateTime.UtcNow.AddMinutes(10);
+            }
+            var thread = new Thread(new ThreadStart(delegate {
+                try { PruneExpired(days); }
+                catch (Exception) { Interlocked.Increment(ref DroppedWrites); }
+                finally { lock (writes) pruning = false; }
+            }));
+            thread.IsBackground = true;
+            thread.Priority = ThreadPriority.BelowNormal;
+            thread.Start();
+        }
+
         private static readonly Regex TaskIdPattern = new Regex(@"^[0-9]{8}_[0-9]{6}_[a-f0-9]{8}$", RegexOptions.Compiled);
         private static readonly Regex ShotNamePattern = new Regex(@"^[A-Za-z0-9_.-]+\.jpg$", RegexOptions.Compiled);
 
@@ -135,6 +218,12 @@ namespace OpenComputerUseDesktop
 
         internal static void StartTask(string taskId, string goal)
         {
+            var started = DateTime.Now;
+            Enqueue(delegate { StartTaskCore(taskId, goal, started); }, true);
+        }
+
+        private static void StartTaskCore(string taskId, string goal, DateTime started)
+        {
             string folder = TaskFolder(taskId);
             if (folder == null) return;
             try
@@ -144,10 +233,10 @@ namespace OpenComputerUseDesktop
                 {
                     TaskId = taskId,
                     Goal = CapsuleText.Safe(goal ?? "", 200),
-                    StartedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                    StartedAt = started.ToString("yyyy-MM-dd HH:mm:ss"),
                     Status = "running",
                     StepCount = 0,
-                    StartedEpoch = EpochNow()
+                    StartedEpoch = (started.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds
                 };
                 WriteMeta(folder, meta);
             }
@@ -155,6 +244,13 @@ namespace OpenComputerUseDesktop
         }
 
         internal static void AppendStep(string taskId, ReplayStepEntry entry)
+        {
+            if (entry == null) return;
+            var snapshot = entry.Snapshot();
+            Enqueue(delegate { AppendStepCore(taskId, snapshot); }, false);
+        }
+
+        private static void AppendStepCore(string taskId, ReplayStepEntry entry)
         {
             string folder = TaskFolder(taskId);
             if (folder == null || entry == null) return;
@@ -164,7 +260,6 @@ namespace OpenComputerUseDesktop
                 // Store a sanitized copy; execution state and original model
                 // parameters are never replaced with a redacted display value.
                 var clean=SanitizeEntry(entry);
-                if(String.IsNullOrEmpty(clean.Time))clean.Time=DateTime.Now.ToString("HH:mm:ss");
                 string line = new JavaScriptSerializer().Serialize(clean) + "\n";
                 File.AppendAllText(Path.Combine(folder, "steps.jsonl"), line, new UTF8Encoding(false));
                 var meta = ReadMeta(folder);
@@ -179,6 +274,12 @@ namespace OpenComputerUseDesktop
 
         internal static void FinishTask(string taskId, string status)
         {
+            var finished = DateTime.Now;
+            Enqueue(delegate { FinishTaskCore(taskId, status, finished); }, true);
+        }
+
+        private static void FinishTaskCore(string taskId, string status, DateTime finished)
+        {
             string folder = TaskFolder(taskId);
             if (folder == null || !Directory.Exists(folder)) return;
             try
@@ -186,7 +287,7 @@ namespace OpenComputerUseDesktop
                 var meta = ReadMeta(folder);
                 if (meta == null) return;
                 meta.Status = CapsuleText.Safe(status ?? "finished", 40);
-                meta.FinishedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                meta.FinishedAt = finished.ToString("yyyy-MM-dd HH:mm:ss");
                 WriteMeta(folder, meta);
             }
             catch { }
@@ -271,7 +372,7 @@ namespace OpenComputerUseDesktop
         {
             switch (key)
             {
-                case "planner_request_ms": case "paired_planner_wait_ms":
+                case "planner_request_ms": case "paired_planner_wait_ms": case "planner_first_chunk_ms":
                 case "relocation_total_wall_ms": case "relocation_planner_request_ms":
                 case "retirement_ack_wall_ms": case "retirement_attempt_wall_ms": return true;
                 default: return false;
@@ -289,8 +390,8 @@ namespace OpenComputerUseDesktop
                 case "zoom_observe_without_approval_ms": case "feedback_without_approval_ms":
                 case "observe_approval_wait_ms": case "zoom_observe_approval_wait_ms":
                 case "execute_approval_wait_ms": case "feedback_approval_wait_ms":
-                case "guide_wait_ms": case "approval_wait_ms": case "replay_write_ms":
-                case "planner_request_ms": case "paired_planner_wait_ms":
+                case "guide_wait_ms": case "approval_wait_ms": case "replay_write_ms": case "replay_enqueue_ms":
+                case "planner_request_ms": case "paired_planner_wait_ms": case "planner_first_chunk_ms":
                 case "relocation_total_ms": case "retirement_wait_ms": // read old recordings
                 case "relocation_total_wall_ms": case "relocation_planner_request_ms":
                 case "retirement_ack_wall_ms": case "retirement_attempt_wall_ms": return true;
@@ -316,7 +417,7 @@ namespace OpenComputerUseDesktop
                 case "zoom_observe_without_approval_ms": case "feedback_without_approval_ms":
                 case "observe_approval_wait_ms": case "zoom_observe_approval_wait_ms":
                 case "execute_approval_wait_ms": case "feedback_approval_wait_ms":
-                case "guide_wait_ms": case "approval_wait_ms": case "replay_write_ms": return key;
+                case "guide_wait_ms": case "approval_wait_ms": case "replay_write_ms": case "replay_enqueue_ms": return key;
                 default: return Regex.IsMatch(key ?? "", @"^(observe|zoom_observe|execute|feedback)_(policy|uia|capture|ocr|action)_ms$") ? key : null;
             }
         }
@@ -340,17 +441,26 @@ namespace OpenComputerUseDesktop
             return result;
         }
 
-        internal static void AppendAttemptTiming(string taskId, string status, Dictionary<string, double> raw)
+        internal static void AppendAttemptTiming(string taskId, string status, Dictionary<string, double> raw, string staleCause = null)
+        {
+            if (raw == null) return;
+            var snapshot = new Dictionary<string, double>(raw);
+            Enqueue(delegate { AppendAttemptTimingCore(taskId, status, snapshot, staleCause); }, false);
+        }
+
+        private static void AppendAttemptTimingCore(string taskId, string status, Dictionary<string, double> raw, string staleCause = null)
         {
             string folder = TaskFolder(taskId);
             var values = SanitizeTiming(raw);
             if (folder == null || !Directory.Exists(folder) || values.Count == 0) return;
             // Non-actions (deny, timeout, pause, stale, error) must not inflate the step count.
-            // This separate JSONL is local, numeric-only, and never feeds the planner.
+            // Local diagnostics use numeric counters and allowlisted causes.
             string outcome = Regex.IsMatch(status ?? "", @"^(observed|completed|uncertain|locate_failed|stale|paused|stopped|rejected|failed|unknown|answered|clarify|done|busy|expired|offline|disconnected|unavailable|unpaired|invalid|excluded)$") ? status : "unknown";
             try
             {
-                string line = new JavaScriptSerializer().Serialize(new { Status = outcome, TimingMs = values }) + "\n";
+                var entry = new Dictionary<string,object> { {"Status",outcome}, {"TimingMs",values} };
+                if(outcome=="stale") entry["stale_cause"] = Regex.IsMatch(staleCause ?? "", @"\A(foreground_changed|focus_changed|geometry_changed|deadline_expired|guide_target_moved|capsule_focus|grant_revoked|window_changed|control_changed|target_closed|snapshot_mismatch|guard_unavailable|approval_expired|stale_observation)\z") ? staleCause : "stale_observation";
+                string line = new JavaScriptSerializer().Serialize(entry) + "\n";
                 File.AppendAllText(Path.Combine(folder, "timings.jsonl"), line, new UTF8Encoding(false));
             }
             catch { }
@@ -359,6 +469,11 @@ namespace OpenComputerUseDesktop
         // A late acknowledged retirement after the action frame was flushed is
         // its own event. No action result or previous cumulative times are copied.
         internal static void AppendDetachedRetirement(string taskId, int recordedSteps, double attemptMs, double ackMs, bool uncertain)
+        {
+            Enqueue(delegate { AppendDetachedRetirementCore(taskId, recordedSteps, attemptMs, ackMs, uncertain); }, false);
+        }
+
+        private static void AppendDetachedRetirementCore(string taskId, int recordedSteps, double attemptMs, double ackMs, bool uncertain)
         {
             string folder = TaskFolder(taskId);
             if (folder == null || !Directory.Exists(folder) || !ValidTiming(attemptMs)) return;
@@ -413,6 +528,7 @@ namespace OpenComputerUseDesktop
 
         internal static List<ReplayTaskMeta> ListTasks(int limit = 50)
         {
+            Flush();
             var result = new List<ReplayTaskMeta>();
             string root = ReplayDir();
             if (!Directory.Exists(root)) return result;
@@ -442,6 +558,7 @@ namespace OpenComputerUseDesktop
 
         internal static List<ReplayStepEntry> LoadSteps(string taskId)
         {
+            Flush();
             var result = new List<ReplayStepEntry>();
             string folder = TaskFolder(taskId);
             if (folder == null) return result;
@@ -469,6 +586,7 @@ namespace OpenComputerUseDesktop
 
         internal static bool DeleteTask(string taskId)
         {
+            if (!Flush()) return false;
             string folder = TaskFolder(taskId);
             if (folder == null || !Directory.Exists(folder)) return false;
             try
@@ -481,6 +599,7 @@ namespace OpenComputerUseDesktop
 
         internal static int PruneExpired(int retentionDays)
         {
+            Flush();
             if (retentionDays < 1) retentionDays = 1;
             string root = ReplayDir();
             if (!Directory.Exists(root)) return 0;

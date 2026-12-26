@@ -860,6 +860,10 @@ class Desktop(ScopedActions):
                              scope="sensitive_actions", require_confirmation=True)
         elif scoped:
             self._observe_scope(application, session, window, background)
+        elif getattr(current_step.get(), "direct_revision", None):
+            # Launch capability switches alone are not observation grants.
+            self.approve(PromptText("观察应用窗口"), window["title"] or window["process"],
+                         PromptText("读取界面和窗口截图"), risk="L1", require_confirmation=True)
         elif full_task is None and (not full_task_already_approved or not app_approved) and not (auto_select or same_task_window):
             if policy.permission_mode == "full":
                 included = "所有可配置操作，按应用授权。识别到删除用户数据时逐次确认"
@@ -1160,6 +1164,9 @@ class Desktop(ScopedActions):
             high_risk_scope = high_risk_scope or "sensitive_actions"
         if trusted_sidekick and capability == "scroll" and trusted_scroll_checked is not True:
             high_risk_scope = high_risk_scope or "sensitive_actions"
+        batch = getattr(current_step.get(), "in_batch", False)
+        if batch and (not trusted_sidekick or high_risk_scope or not self._trusted_action_context(window, capability, details)):
+            raise ActionRejected("Batch requires a trusted low-risk action.", code="batch_risk")
         if self.scopes.enabled or trusted_sidekick or profile_guarded:
             if high_risk_scope:
                 self.require_scope(high_risk_scope)
@@ -1169,7 +1176,12 @@ class Desktop(ScopedActions):
             }
             if capability in {"click", "background_invoke"}:
                 high = high or requires_confirmation(details) or details == "未命名控件"
+                if trusted_sidekick and (not isinstance(details, str) or not details.strip()
+                        or re.search(r"支付|付款|转账|购买|删除|提交|\b(pay|purchase|submit|delete|checkout)\b", details, re.I)):
+                    high = True
             risk = "L3" if high else "L2"
+            if batch and high:
+                raise ActionRejected("Individual approval required.", code="batch_risk")
             if trusted_sidekick and not high:
                 category = WINDOW_CATEGORIES[capability]
                 self._trusted_sidekick_receipt(grant.application, window, category, risk, grant.background)
@@ -1188,6 +1200,8 @@ class Desktop(ScopedActions):
             self.approve(PromptText("确认敏感操作"), window["title"] or window["process"],
                          PromptText("{action} · {details}", action=action if isinstance(action, PromptText) else PromptText(action),
                                     details=details), risk="L3", scope=high_risk_scope)
+        elif getattr(current_step.get(), "direct_revision", None):
+            self.approve(action, window["title"] or window["process"], details, require_confirmation=True)
         elif capability not in self._grant(lease).bundled_actions:
             self.approve(action, window["title"] or window["process"], details)
 
@@ -1778,7 +1792,7 @@ class Desktop(ScopedActions):
         annotated = []
         for element in state["elements"]:
             if (len(refs) < 48 and element.get("runtime_id") and element.get("enabled")
-                    and not element.get("offscreen") and not element.get("password")):
+                    and not element.get("offscreen") and not element.get("password") and not element.get("is_pwd")):
                 ref = "e_" + secrets.token_urlsafe(12)
                 refs[ref] = element
                 element = {**element, "element_ref": ref}
@@ -1787,11 +1801,21 @@ class Desktop(ScopedActions):
         semantic = {"element_refs": refs, "time": time.monotonic(), "window": window,
                     "focus": focus_identity(state.get("focused_element") or {})}
         if not include_screenshot:
-            self._same_target(lease, window)
-            self._grant(lease).observation = None
-            self._grant(lease).semantic_observation = semantic
-            return None, {"accessibility": state}
-        image, observation = self.screenshot(lease)
+            if current_step.get() is None:
+                self._same_target(lease, window)
+                self._grant(lease).observation = None
+                self._grant(lease).semantic_observation = semantic
+                return None, {"accessibility": state}
+            after = self._same_target(lease, window)
+            snapshot = secrets.token_urlsafe(18)
+            image = None
+            observation = {"observation": snapshot, "rect": list(after["rect"]), "foreground": True, "input_ready": True}
+            self._grant(lease).observation = {
+                **semantic, "id": snapshot, "image": None,
+                "rect": observation["rect"], "metadata": observation, "scope": None,
+            }
+        else:
+            image, observation = self.screenshot(lease)
         self._same_target(lease, window)
         grant, saved = self._observation(lease, observation["observation"], window)
         saved["elements"] = tuple(state["elements"])
@@ -1890,6 +1914,8 @@ class Desktop(ScopedActions):
             result = self.observer.ocr_window(window["hwnd"], region=region, cancelled=self._approval_interrupted)
         else:
             _, saved = self._observation(lease, observation, window)
+            if saved["image"] is None:
+                raise ActionRejected("OCR requires an image.", code="invalid_observation")
             result = self.observer.ocr_image(saved["image"], saved["metadata"], region=region,
                                              cancelled=self._approval_interrupted)
             result["capture"] = saved["metadata"]
@@ -2161,7 +2187,8 @@ class Desktop(ScopedActions):
             try:
                 # Provider preparation is inert. The actual one-shot commit stays
                 # within the foreground guard and the existing lease owner gate.
-                with ForegroundGuard(tuple(window["rect"]), overlay=False, target_hwnd=window["hwnd"]) as guard:
+                with ForegroundGuard(tuple(window["rect"]), overlay=False, target_hwnd=window["hwnd"],
+                                     takeover_pause=getattr(current_step.get(), "takeover_pause", True)) as guard:
                     def check_guard():
                         if guard.interrupted.is_set():
                             raise ActionRejected("Local foreground input interrupted the action.", code="user_takeover",
@@ -2358,7 +2385,7 @@ class Desktop(ScopedActions):
         grant = self._grant(lease)
         saved = grant.observation
         if not saved or saved["id"] != observation or time.monotonic() - saved["time"] > 20:
-            raise WindowsObservationError("stale_observation", "Pointer input needs a fresh foreground screenshot.")
+            raise WindowsObservationError("stale_observation", "Pointer input needs a fresh foreground observation.")
         self._same_geometry(saved["window"], window)
         if saved["window"]["title"] != window["title"]:
             raise ActionRejected("The window content changed. Capture a new observation.", code="stale_observation")
@@ -2372,12 +2399,25 @@ class Desktop(ScopedActions):
         if getattr(grant, "trusted_sidekick", False) is True and capability == "click":
             high_risk_scope = self._trusted_pointer_risk(window, target_path, high_risk_scope, expected_control=expected_control)
             trust_kwargs["trusted_click_checked"] = high_risk_scope is None
-        expected = [point_pixels(saved["image"], saved["rect"], x, y) for x, y in points]
+        if saved["image"] is None:
+            if capability == "drag":
+                raise ActionRejected("Dragging requires pixel verification.", code="stale_observation")
+            leaf = expected_control or (target_path[0] if target_path else None)
+            if (not leaf or not leaf.get("runtime_id") or not leaf.get("enabled") or leaf.get("offscreen")
+                    or not target_path or any(item.get("password") is not False or item.get("is_pwd") for item in target_path)
+                    or not any(element_identity(el) == element_identity(leaf) and el.get("enabled")
+                               and not el.get("offscreen") for el in saved["elements"])):
+                raise ActionRejected("No verified UIA target.", code="control_changed")
+            expected = None
+        else:
+            expected = [point_pixels(saved["image"], saved["rect"], x, y) for x, y in points]
         grant.observation = None
         self._approve_window_action(
             lease, capability, window, action, details, high_risk_scope=high_risk_scope, **trust_kwargs,
         )
         self._same_target(lease, window)
+        if expected is None:
+            return saved
         image, metadata = self._guard_mac_observation(lease, self.observer.screenshot, window["hwnd"])
         if metadata["rect"] != saved["rect"] or [
             point_pixels(image, metadata["rect"], x, y) for x, y in points
@@ -2393,7 +2433,7 @@ class Desktop(ScopedActions):
         leaf = None
         safe = False
         if (scopes is not None and trusted_window_context(window)
-                and all(trusted_label_context(item["name"], item["automation_id"]) for item in target_path)):
+                and all(not item.get("is_pwd") and trusted_label_context(item["name"], item["automation_id"]) for item in target_path)):
             if expected_control is None:
                 # Raw physical coordinates still require the actionable leaf
                 # itself to be safe; no inferred parent for a blind click.
@@ -2449,6 +2489,9 @@ class Desktop(ScopedActions):
 
     def _client_observation_rect(self, lease: str, observation: str, window: dict) -> list[int]:
         _, saved = self._observation(lease, observation, window)
+        if saved["image"] is None:
+            from .windows import _client_bounds
+            return _client_bounds(window["hwnd"])
         if saved.get("scope") != "window_client":
             raise ActionRejected("Normalized coordinates need a foreground client-area capture.", code="stale_observation")
         return saved["rect"]
@@ -2533,9 +2576,11 @@ class Desktop(ScopedActions):
 
         def same_point_target() -> bool:
             current_path = self.observer.elements_at_point(window["hwnd"], x, y)
+            if saved["image"] is None:
+                return current_path == target_path
             return [focus_identity(item) for item in current_path] == expected_path
 
-        roi_baseline = self._capture_roi_baseline(window, x, y) if saved.get("weak_uia") is True else None
+        roi_baseline = self._capture_roi_baseline(window, x, y) if saved["image"] is not None and saved.get("weak_uia") is True else None
         is_pwd = _is_password_target(target_path)
         auto_icon = None
         if not is_pwd and isinstance(saved.get("image"), (bytes, bytearray)) and isinstance(saved.get("rect"), (list, tuple)):
@@ -3017,7 +3062,10 @@ class Desktop(ScopedActions):
             raise ActionRejected("Provide both coordinates and a recent observation, or omit all three.")
         else:
             _, saved = self._observation(lease, observation, window)
-            point_pixels(saved["image"], saved["rect"], x, y)
+            if saved["image"] is not None:
+                point_pixels(saved["image"], saved["rect"], x, y)
+            else:
+                self._check_point(window, x, y)
         trusted = getattr(self._grant(lease), "trusted_sidekick", False) is True
         checked, high, confirm_point = False, None, None
         if trusted:
@@ -3042,6 +3090,12 @@ class Desktop(ScopedActions):
         action = "滚动窗口"
         if normalized:
             kwargs = {"high_risk_scope": high, "trusted_scroll_checked": checked} if trusted else {}
+            if self._observation(lease, observation, window)[1]["image"] is None:
+                if not trusted:
+                    path = self.observer.elements_at_point(window["hwnd"], x, y)
+                    def confirm_point():
+                        return self.observer.elements_at_point(window["hwnd"], x, y) == path
+                kwargs["target_path"] = path
             self._approve_pointer(lease, window, observation, [(x, y)], "scroll", action, details, **kwargs)
         else:
             kwargs = {"high_risk_scope": high, "trusted_scroll_checked": checked} if trusted else {}
@@ -3051,6 +3105,8 @@ class Desktop(ScopedActions):
 
     def _same_geometry(self, before: dict, after: dict) -> None:
         if any(before.get(key) != after.get(key) for key in ("rect", "window_visible_rect", "dpi")):
+            if step := current_step.get():
+                step.cancel("stale", "geometry_changed")
             raise ActionRejected("Window geometry or DPI changed. Observe the window again.", code="stale_observation")
 
     def _check_point(self, window: dict, x: int, y: int) -> None:
@@ -3193,6 +3249,20 @@ class Desktop(ScopedActions):
             from .foreground_guard import pointer_at
 
             matched = pointer_at(x, y)
+            step_ctx = current_step.get()
+            if matched is False and step_ctx and not step_ctx.takeover_pause:
+                for _ in range(2):
+                    step_ctx.check()
+                    with physical_dpi_context():
+                        if not user32.SetPhysicalCursorPos(x, y):
+                            raise ActionRejected("Cursor correction failed.", code="input_not_delivered")
+                    step_ctx.monitor.takeover.origin = (x, y)
+                    step_ctx.check()
+                    matched = pointer_at(x, y)
+                    if matched is not False:
+                        break
+                if matched is False:
+                    raise ActionRejected("Cursor did not settle.", code="input_not_delivered")
             if matched is None:
                 raise ActionRejected("The local pointer position could not be verified.", code="foreground_guard_unavailable")
             if not matched:
@@ -3212,7 +3282,7 @@ class Desktop(ScopedActions):
         value = value.replace("\r\n", "\n")
         events = text_events(value)
         before = self.observer.focused_element(window["hwnd"])
-        if not before or before.get("password") or not before.get("editable") or not before.get("runtime_id"):
+        if not before or before.get("password") or before.get("enabled") is False or not before.get("editable") or not before.get("runtime_id"):
             raise ActionRejected("Focus a verified, editable, non-password field first.", code="focus_changed")
         direct_editor = window["process"].lower() == "notepad.exe" and before.get("multiline") is True
         if "\n" in value and not direct_editor:
@@ -3222,14 +3292,14 @@ class Desktop(ScopedActions):
         after = self.observer.focused_element(self._same_target(lease, window)["hwnd"])
         # Chrome's address bar changes bounds as the confirmation dialog closes.
         # Keyboard input checks the focused UIA element, while clicks also check its geometry.
-        if (not after or after.get("password") or not after.get("editable")
+        if (not after or after.get("password") or after.get("enabled") is False or not after.get("editable")
                 or focus_identity(before) != focus_identity(after)
                 or (direct_editor and after.get("multiline") is not True)):
             raise ActionRejected("The editable field changed after confirmation.", code="focus_changed")
         self._same_target(lease, window)
         def verify_focus() -> None:
             latest = self.observer.focused_element(window["hwnd"])
-            if (not latest or not latest.get("editable") or latest.get("password")
+            if (not latest or latest.get("enabled") is False or not latest.get("editable") or latest.get("password")
                     or focus_identity(latest) != focus_identity(after)):
                 raise ActionRejected("The editable focus changed during input.", code="focus_changed")
 
@@ -3345,7 +3415,7 @@ class Desktop(ScopedActions):
             else:
                 self._same_target(lease, window)
             after = self.observer.focused_element(hwnd, readback=readback)
-            if (not after or after.get("password") or not after.get("editable")
+            if (not after or after.get("password") or after.get("enabled") is False or not after.get("editable")
                     or focus_identity(after) != focus_identity(focus)):
                 raise ActionRejected("The approved paste target changed.", code="focus_changed")
             return after
@@ -3410,7 +3480,7 @@ class Desktop(ScopedActions):
                 code="chrome_profile_required",
             )
         focused = self.observer.focused_element(hwnd)
-        if not focused or focused.get("password") or not focused.get("runtime_id"):
+        if not focused or focused.get("password") or focused.get("enabled") is False or not focused.get("runtime_id"):
             raise ActionRejected("Chrome navigation requires verified, non-password keyboard focus.", code="focus_changed")
         self._same_target(lease, window)
         self._send_foreground(lease, window, key_sequence("ctrl+l", browser=True))
@@ -3452,7 +3522,7 @@ class Desktop(ScopedActions):
         chord = parse_key(key)
         events = key_sequence(chord, browser=process in BROWSERS)
         focused = self.observer.focused_element(window["hwnd"])
-        if not focused or focused.get("password") or not focused.get("runtime_id"):
+        if not focused or focused.get("password") or focused.get("enabled") is False or not focused.get("runtime_id"):
             raise ActionRejected(
                 "Keyboard input requires a verified non-password focus in the authorized window.", code="focus_changed",
             )
@@ -3481,7 +3551,7 @@ class Desktop(ScopedActions):
         self._same_target(lease, window)
         after = self.observer.focused_element(window["hwnd"])
         if (
-            not after or after.get("password") or focus_identity(focused) != focus_identity(after)
+            not after or after.get("password") or after.get("enabled") is False or focus_identity(focused) != focus_identity(after)
                 or ((needs_editable or expected_focus is not None) and not after.get("editable"))
         ):
             raise ActionRejected("Keyboard focus changed before input. Inspect the window again.", code="focus_changed")

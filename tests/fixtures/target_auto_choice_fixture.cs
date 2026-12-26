@@ -23,6 +23,15 @@ namespace OpenComputerUseDesktop
         }
         internal static void Main()
         {
+            bool only;
+            if(TargetAutoSelection.OpenRequest("打开微信",out only)!="微信" || !only ||
+               !TargetAutoSelection.AppProcess("微信","Weixin.exe") ||
+               !TargetAutoSelection.AppProcess("腾讯QQ","QQNT") ||
+               !TargetAutoSelection.AppProcess("记事本","Notepad") ||
+               TargetAutoSelection.OpenRequest("打开记事本然后输入7316",out only)!="记事本" || only)
+                throw new Exception("Local app intent");
+            foreach(var text in new[]{"不要打开微信","输入打开微信","打开微信或者QQ","打开微信和QQ","打开 D:\\Foo.exe","open app and switch to QQ"})
+                if(TargetAutoSelection.OpenRequest(text,out only)!=null)throw new Exception("Unexpected launch: "+text);
             var fixture=Window(1,"OCU QA Synthetic Button","SidekickFixture");
             var note=Window(2,"Notes - Notepad","notepad");
             var chrome=Window(3,"Public article - Google Chrome","chrome");
@@ -152,6 +161,27 @@ namespace OpenComputerUseDesktop
             var reused=Window(1,fixture.Title,fixture.ProcessName);
             reused.Started++;list.Remove(changed);list.Add(reused);
             Expect("recycled hwnd",TargetAutoSelection.Choose("click Test button",list,fixture,null),null);
+            var pad=Window(71,"OrchidPad 7316","OrchidPad");
+            var assistant=Window(72,"Orca","Orca");
+            var weixin=Window(73,"微信","Weixin");
+            var local=new List<TargetWindowChoice>{assistant,pad,note,weixin,chrome};
+            Expect("short click continuation",TargetAutoSelection.Choose("输入7316然后点查看详情",local,pad,null),pad);
+            Expect("space after open",TargetAutoSelection.Choose("打开 OrchidPad",local,assistant,null),pad);
+            Expect("bare leading process",TargetAutoSelection.Choose("OrchidPad 输入7316",local,assistant,null),pad);
+            Expect("localized process",TargetAutoSelection.Choose("打开记事本",local,assistant,null),note);
+            Expect("unknown prefix",TargetAutoSelection.Choose("UnknownApp 输入7316",local,pad,null),null);
+            Expect("assistant foreground",TargetAutoSelection.Choose("输入7316然后点查看详情",local,assistant,pad),null);
+            Expect("no foreground",TargetAutoSelection.Choose("输入7316然后点查看详情",local,null,pad),null);
+            Expect("ambiguous Chinese",TargetAutoSelection.Choose("打开OrchidPad或记事本",local,pad,null),null);
+            Expect("private target",TargetAutoSelection.Choose("打开微信",local,pad,null),null);
+            Expect("no silent browser",TargetAutoSelection.Choose("输入7316然后点查看详情",local,chrome,pad),null);
+            Expect("negative",TargetAutoSelection.Choose("不要打开 OrchidPad",local,assistant,null),null);
+            Expect("other location",TargetAutoSelection.Choose("输入7316然后点计算器里的按钮",local,pad,null),null);
+            Expect("sensitive",TargetAutoSelection.Choose("输入7316然后点支付",local,pad,null),null);
+            local.Add(Window(74,"OrchidPad 8210","OrchidPad"));
+            Expect("ambiguous process",TargetAutoSelection.Choose("OrchidPad 输入7316",local,pad,null),null);
+            local.Add(Window(75,"画图","unrelated"));
+            Expect("different process",TargetAutoSelection.Choose("打开画图",local,pad,null),null);
             Console.WriteLine("PASS 240 local target cases");
         }
     }

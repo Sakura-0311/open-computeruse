@@ -1,4 +1,4 @@
-# Open Computer Use MCP (v4.4.0) — English Quick Start
+# Open Computer Use MCP (v4.5.0) — English Quick Start
 
 > Default UI language for this archive: **English (`en-US`)** via `package-locale.json`. You can switch between all 9 languages anytime using the top-right dropdown in `opencomputeruse.exe`; preferences persist under `%LOCALAPPDATA%\OpenComputerUse\`.
 

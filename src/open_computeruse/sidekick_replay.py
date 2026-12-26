@@ -14,6 +14,9 @@ import re
 import secrets
 import shutil
 import time
+import queue
+import threading
+import logging
 
 from .state_migration import get_cached_state_dir
 from .subtitle_filter import sanitize_replay
@@ -91,6 +94,23 @@ def sanitize_replay_action(action: str) -> str:
     return _ACTION_HIDDEN
 
 
+_images = queue.Queue(maxsize=8)
+_writer_lock = threading.Lock()
+_writer = None
+
+
+def _write_images():
+    while True:
+        store, args, kwargs = _images.get()
+        try:
+            store.save_screenshot_file(*args, **kwargs)
+        except Exception:
+            logging.getLogger(__name__).warning("Optional replay image write failed")
+        finally:
+            del store, args, kwargs
+            _images.task_done()
+
+
 class TaskReplayStore:
     """Thread-safe-by-atomic-write local replay store."""
 
@@ -124,8 +144,25 @@ class TaskReplayStore:
         self._write_meta(folder, meta)
         return meta
 
+    def enqueue_screenshot(self, task_id, step_index, image_bytes, suffix="", *, attempt_id=None):
+        global _writer
+        if not is_valid_task_id(task_id) or suffix not in ("", "zoom"):
+            raise ValueError("Invalid replay image")
+        nonce = secrets.token_hex(6)
+        with _writer_lock:
+            if _writer is None:
+                _writer = threading.Thread(target=_write_images, daemon=True, name="replay-images")
+                _writer.start()
+        try:
+            _images.put_nowait((self, (task_id, step_index, bytes(image_bytes), suffix),
+                                {"attempt_id": attempt_id, "_nonce": nonce}))
+        except queue.Full:
+            logging.getLogger(__name__).warning("Optional replay image queue full")
+            return ""
+        return f"step_{max(1, int(step_index)):03d}_{nonce}{('_' + suffix) if suffix else ''}.jpg"
+
     def save_screenshot_file(self, task_id: str, step_index: int, image_bytes: bytes,
-                             suffix: str = "", *, attempt_id: str | None = None) -> str:
+                             suffix: str = "", *, attempt_id: str | None = None, _nonce: str | None = None) -> str:
         """Publish one immutable existing replay image with its own attempt index.
 
         The index is written before the image so a lost response never leaves a
@@ -153,8 +190,10 @@ class TaskReplayStore:
         # Exclusive reservation and non-overwriting publication. The metadata
         # remains attached to the exact unique image, even when a retry uses
         # the same displayed step number or capture role.
-        for _ in range(8):
-            name = f"step_{idx:03d}_{secrets.token_hex(6)}{('_' + suffix) if suffix else ''}.jpg"
+        if _nonce is not None and not re.fullmatch(r"[a-f0-9]{12}", _nonce):
+            raise ValueError("Invalid replay nonce")
+        for _ in range(1 if _nonce else 8):
+            name = f"step_{idx:03d}_{_nonce or secrets.token_hex(6)}{('_' + suffix) if suffix else ''}.jpg"
             dest = folder / name
             index = folder / (name + ".json")
             if dest.exists():

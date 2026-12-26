@@ -59,9 +59,8 @@ class SidekickMasterRetirementTests(unittest.TestCase):
 
     def test_uncommitted_guide_policy_cannot_be_published_by_other_settings(self):
         page = source("SidekickPage.cs")
-        for policy in ("true", "false"):
-            self.assertIn(f"SaveAndNotifySidekick(next => next.GuideAutoExecuteLowRisk = {policy});", page)
-        self.assertNotIn("sidekickSettings.GuideAutoExecuteLowRisk =", page)
+        self.assertIn("SaveAndNotifySidekick(next => next.SetDirectControl(enabled));", page)
+        self.assertNotIn("sidekickSettings.DirectControl =", page)
         save = between(page, "private bool SaveAndNotifySidekick(", "private void NotifyAll()")
         self.assertLess(save.index("sidekickSettings.Clone()"), save.index("edit(next)"))
         self.assertLess(save.index("next.Save()"), save.index("sidekickSettings = next;"))

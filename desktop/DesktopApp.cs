@@ -67,6 +67,7 @@ namespace OpenComputerUseDesktop
                 application.SessionEnding += delegate { view.HandleSessionEnding(); };
                 application.MainWindow = window;
                 application.Run(window);
+                SidekickReplayStore.Flush();
                 GC.KeepAlive(view);
                 return 0;
             }

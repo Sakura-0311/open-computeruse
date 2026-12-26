@@ -568,8 +568,22 @@ namespace OpenComputerUseDesktop
                 !VerifyTarget(trackedHwnd, trackedMonitorAnchor, trackedViewport, trackedGeometry, trackedDpi, trackedRect);
         }
 
+        private int fadeGeneration;
+
+        internal void FadeGuide()
+        {
+            if (!IsVisible) return;
+            int generation = ++fadeGeneration;
+            var fade = new System.Windows.Media.Animation.DoubleAnimation(1, 0,
+                new Duration(TimeSpan.FromMilliseconds(120)));
+            fade.Completed += delegate { if (generation == fadeGeneration) ClearGuide(); };
+            canvas.BeginAnimation(UIElement.OpacityProperty, fade);
+        }
+
         internal void ClearGuide()
         {
+            fadeGeneration++;
+            canvas.BeginAnimation(UIElement.OpacityProperty, null);
             trackedHwnd = IntPtr.Zero;
             trackedGeometry = null;
             trackedDpi = 0;

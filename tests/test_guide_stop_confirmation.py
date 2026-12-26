@@ -28,7 +28,7 @@ class GuideStopContracts(unittest.TestCase):
         self.assertIn('guideSession.Call("guide_decision"', waiter)
         self.assertIn('{ "decision", "end" }', waiter)
         self.assertIn('pendingGuide.Task.Result ? "confirm" : "cancel"', waiter)
-        gate = section("private async Task<string> ConfirmCandidate", "private async Task MaybePreviewGuideBriefly")
+        gate = section("private async Task<string> ConfirmCandidate", "private async Task PreviewGuide")
         self.assertLess(gate.index('await CloseActiveStep();'), gate.index('if (decision == "unavailable")'))
         unavailable = gate[gate.index('if (decision == "unavailable")'):gate.index('else if (decision != "stale")')]
         self.assertIn('lastState = "paused";', unavailable)
@@ -45,10 +45,10 @@ class GuideStopContracts(unittest.TestCase):
     def test_guide_display_uses_candidate_not_model_metadata(self):
         for start, end in (
             ("private async Task<string> WaitForGuideConfirmation", "private bool ShouldConfirmWithGuide"),
-            ("private async Task MaybePreviewGuideBriefly", "private static bool CandidateRefExists"),
+            ("private async Task PreviewGuide", "private static bool CandidateRefExists"),
         ):
             code = section(start, end)
-            self.assertIn("GuideCandidate.Derive(view, turn.CandidateJson)", code)
+            self.assertIn("GuideCandidate.Derive(view, " + ("candidate" if "PreviewGuide" in start else "turn.CandidateJson") + ")", code)
             self.assertIn("guideOverlay.ShowCandidate", code)
             self.assertNotIn("turn.GuideBox", code)
             self.assertNotIn("turn.GuideLabel", code)
@@ -68,7 +68,7 @@ class GuideStopContracts(unittest.TestCase):
         self.assertIn('return true;', policy)
         self.assertNotIn('guideConfirmCheck', TEXT)
         self.assertNotIn('GuideEnabled', policy)
-        self.assertIn('sidekickSettings.GuideAutoExecuteLowRisk', policy)
+        self.assertIn('sidekickSettings.DirectControl', policy)
 
     def test_visual_switch_does_not_bypass_click_or_target_freshness(self):
         waiter = section("private async Task<string> WaitForGuideConfirmation", "private bool ShouldConfirmWithGuide")
@@ -91,7 +91,11 @@ class GuideStopContracts(unittest.TestCase):
 
     def test_every_execute_call_in_multistep_has_a_distinct_guide_barrier(self):
         step = section("private async Task RunMultiStep", "private async Task CloseActiveStep")
-        calls = list(re.finditer(r'session\.Call\("execute"', step))
+        calls = list(re.finditer(r'await ExecuteTurn\(', step))
+        dispatch = section("private async Task<Json> ExecuteTurn", "private async Task PreviewGuide")
+        self.assertIn('session.Call(batch ? "execute_batch" : "execute", token, fields)', dispatch)
+        self.assertIn('!ShouldConfirmWithGuide() && currentGuideNonce == null', step)
+        self.assertIn('batch = false;', step)
         self.assertEqual(len(calls), 2)
         pairs = [('guideDecision', 'ConfirmCandidate(view, snapshot["snapshot"], turn, speak, token)'),
                  ('relocatedDecision', 'ConfirmCandidate(relocatedView, snapshot["snapshot"], relocated, relocatedSpeak, token)')]
@@ -99,7 +103,8 @@ class GuideStopContracts(unittest.TestCase):
         for call, (name, expression) in zip(calls, pairs):
             segment = step[offset:call.start()]
             self.assertIn(expression, segment)
-            self.assertIn(f'if ({name} == "stale") {{ FlushAttemptTiming("stale"); continue; }}', segment)
+            self.assertIn(f'if ({name} == "stale")', segment)
+            self.assertIn("retries < 2 && await ReobserveStale(token)", segment)
             self.assertIn(f'if ({name} != "confirm") return;', segment)
             self.assertIn('EnsurePinnedPlanner(token);', segment)
             offset = call.end()
@@ -138,6 +143,9 @@ class GuideStopContracts(unittest.TestCase):
         self.assertIn('throw new OperationCanceledException();', close)
 
     def test_voice_stop_never_claims_stopped_before_receipt(self):
+        self.assertIn("if (SubtitleSanitizer.IsStopPhrase(text))", TEXT)
+        self.assertNotIn("voiceSettings.VoiceStopEnabled &&", TEXT)
+        self.assertNotIn("voiceStopToggle", (D / "SidekickPage.cs").read_text(encoding="utf-8-sig"))
         branch = section('SubtitleSanitizer.IsStopPhrase(text)', '// A remote ASR transcript')
         self.assertIn('if (cancel != null) Interrupt("stop");', branch)
         self.assertIn('else await StopFromUi();', branch)

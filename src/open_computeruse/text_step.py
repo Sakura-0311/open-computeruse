@@ -14,9 +14,10 @@ import time
 
 from .agent_planning import LocalPlanners
 from .core import ExecutionError, prepare_desktop_screenshot
-from .desktop import ActionRejected, focus_identity, window_identity
+from .desktop import ROUTINE_KEYS, ActionRejected, control_approval_scope, focus_identity, window_identity
 from .foreground_guard import ForegroundGuard, current_step
 from .phase_timing import current_timing
+from .semantic_policy import trusted_label_context
 from .sidekick_replay import TaskReplayStore, is_valid_task_id
 from .subtitle_filter import sanitize_subtitle
 from .target_identity import parse_pinned_observe
@@ -139,17 +140,46 @@ def _control_summary_list(refs, focused):
     return items
 
 
+def visible_labels(state):
+    elements = state["elements"]
+    if any(e.get("password") or e.get("is_pwd") for e in elements):
+        return []
+    if state.get("truncated", True) or any(e.get("control_type") in {"Document", "Edit"} for e in elements):
+        return None
+    labels = []
+    for e in elements:
+        name = str(e.get("name") or "").strip()[:200]
+        if (name and name not in labels and not e.get("offscreen")
+                and e.get("control_type") in {"Text", "Label", "ListItem", "Hyperlink"}):
+            labels.append(name)
+            if len(labels) >= 120 or sum(len(s)+1 for s in labels) >= 6000:
+                break
+    return labels
+
+
 def build_step_evidence(before_title, after_title, before_refs, after_refs, image_changed, focus_changed):
     """Build structured post-observation evidence so callers never guess or blindly retry."""
-    before_names = {str(el.get("name") or "").strip() for el in before_refs.values() if el.get("name")}
-    after_names = {str(el.get("name") or "").strip() for el in after_refs.values() if el.get("name")}
+    def names(refs):
+        return {str(el["name"]).strip() for el in refs.values()
+                if el.get("name") and not el.get("password") and not el.get("offscreen")}
+
+    before_names = names(before_refs)
+    after_names = names(after_refs)
     added = sorted(after_names - before_names)[:8]
     removed = sorted(before_names - after_names)[:8]
     title_changed = before_title != after_title
-    uncertain = not (image_changed or title_changed or focus_changed or added or removed)
+
+    def signature(refs):
+        return [(e.get("control_type"), e.get("name"), e.get("value"), e.get("text"), e.get("enabled"))
+                for e in refs.values() if not e.get("password") and not e.get("is_pwd") and not e.get("offscreen")]
+
+    semantic_change = image_changed is None and signature(before_refs) != signature(after_refs)
+    uncertain = not (image_changed or title_changed or focus_changed or added or removed or semantic_change)
     parts = []
     if image_changed:
         parts.append("画面已变化")
+    if semantic_change:
+        parts.append("控件内容已变化")
     if title_changed:
         parts.append(f"标题变为「{after_title[:40]}」")
     if focus_changed:
@@ -160,7 +190,7 @@ def build_step_evidence(before_title, after_title, before_refs, after_refs, imag
         parts.append("移除控件：" + "、".join(removed[:3]))
     summary = "；".join(parts) if parts else "未检测到明显变化，标为待确认"
     return {
-        "changed": bool(image_changed),
+        "changed": not uncertain if image_changed is None else bool(image_changed),
         "title_before": before_title,
         "title_after": after_title,
         "title_changed": bool(title_changed),
@@ -304,6 +334,23 @@ def _phase_delta(ms, prefix, before):
             ms[name] = round(ms.get(name, 0) + elapsed / 1_000_000, 3)
 
 
+def direct_control_current(revision):
+    """An opt-in permits skipping Guide only. Scope receipts stay independent."""
+    if not isinstance(revision, str) or not re.fullmatch("[a-f0-9]{32}", revision):
+        return False
+    from .oauth import default_user_data_dir
+    try:
+        with (default_user_data_dir() / "sidekick-settings.json").open("rb") as source:
+            raw = source.read(32769)
+        if len(raw) > 32768:
+            return False
+        settings = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique)
+        return (isinstance(settings, dict) and settings.get("Enabled") is True
+                and settings.get("DirectControl") is True and settings.get("DirectRevision") == revision)
+    except (OSError, ValueError, TypeError, RecursionError):
+        return False
+
+
 class Step:
     def __init__(self, controls, pixels, takeover_pause=True, confirm_mode="dialog",
                  replay_task_id=None, replay_step_index=0, capsule_hwnd=None, guide_required=False, target_identity=None):
@@ -323,11 +370,16 @@ class Step:
         self.monitor = None
         self.capsule_hwnd = capsule_hwnd
         self.target_identity = target_identity
+        self.direct_revision = None
+        self._next_preference_check = 0.0
         self.guide_required = guide_required is True
         self._guide_pending = None
         self._guide_confirmed = None
         self.locked = False
         self.dispatched = False
+        self.in_batch = False
+        self.batch_count = 0
+        self.batch_committing = False
         self.busy = True
         self.heartbeat = time.monotonic()
         self.deadline = self.heartbeat + 45
@@ -491,8 +543,8 @@ class Step:
             except (ValueError, TypeError):
                 return {"state": "unavailable"}
             if self.observation_grant is not None and not self.desktop.scopes.valid(self.observation_grant):
-                self.cancel("stale")
-                return {"state": "unavailable"}
+                self.cancel("stale", "grant_revoked")
+                return {"state": "stale", **self.receipt}
             if not self.monitor.begin_inline(self.capsule_hwnd, guide_rects=body["buttons"]):
                 return {"state": "unavailable"}
             nonce = secrets.token_hex(16)
@@ -504,6 +556,8 @@ class Step:
     def decide_guide(self, body):
         with self.gate:
             if self.interrupted() or self._guide_pending is None:
+                if self.reason == "stale":
+                    return {"state": "stale", **self.receipt}
                 return {"state": "unavailable"}
             pending = self._guide_pending
             if body.get("guide_nonce") != pending[0]:
@@ -532,10 +586,12 @@ class Step:
             return (confirmed is not None and valid
                     and confirmed == (body.get("guide_nonce"), body.get("snapshot"), body.get("candidate")))
 
-    def cancel(self, reason):
+    def cancel(self, reason, cause=None):
         with self.gate:
             if not self.reason or reason == "stopped":
                 self.reason = reason
+                if reason == "stale":
+                    self.receipt["stale_cause"] = cause or "stale_observation"
             self._clear_guide()
         self._inline_event.set()
 
@@ -554,24 +610,39 @@ class Step:
             self.receipt["pause_cause"] = "input_guard"
         logging.getLogger(__name__).info("Sidekick input guard pause: %s", self.receipt["pause_cause"])
 
+    def _direct_current(self, now):
+        # Keep per-node UIA checks cheap. Each delivery still reads the exact
+        # revision again, even if a heartbeat just checked it.
+        if now < self._next_preference_check:
+            return True
+        if not direct_control_current(self.direct_revision):
+            return False
+        self._next_preference_check = now + 0.05
+        return True
+
     def interrupted(self):
         if self.retiring:
             return True
         now = time.monotonic()
         if self.controls.stopped.is_set() or self.controls.paused.is_set() or self.controls.cancelled.is_set():
             self.cancel("stopped")
+        elif self.direct_revision is not None and not self._direct_current(now):
+            self.cancel("stale", "grant_revoked")
         elif self.planner is not None and self.planner.valid_for(self) is False:
             self.cancel("disconnected")
         elif now - self.heartbeat > 4:
             self.cancel("disconnected")
-        elif (self.takeover_pause or self._guide_pending is not None) and self.monitor and self.monitor.interrupted.is_set():
+        elif self.monitor and self.monitor.interrupted.is_set() and (
+                self.takeover_pause or self._guide_pending is not None or getattr(getattr(self.monitor, "takeover", None), "reason", None) in {"escape", "keyboard", "mouse_button", "input_guard"}):
             self._note_input_pause()
-            self.cancel("paused")
+            self.cancel("stopped" if self.receipt["pause_cause"] == "escape" else "paused")
         elif ((self._guide_pending is not None or self._guide_confirmed is not None)
               and self.observation_grant is not None and not self.desktop.scopes.valid(self.observation_grant)):
-            self.cancel("stale")
-        elif now >= self.deadline or (self.monitor and (not self.monitor.healthy or self.monitor.changed.is_set())):
-            self.cancel("stale")
+            self.cancel("stale", "grant_revoked")
+        elif now >= self.deadline:
+            self.cancel("stale", "deadline_expired")
+        elif self.monitor and (not self.monitor.healthy or self.monitor.changed.is_set()):
+            self.cancel("stale", getattr(self.monitor, "stale_cause", None) or "guard_unavailable")
         return self.reason is not None
 
     def check(self):
@@ -586,7 +657,7 @@ class Step:
 
     def focus(self):
         focus = self.desktop.observer.focused_element(self.window["hwnd"]) or {}
-        if focus.get("password"):
+        if focus.get("password") or focus.get("is_pwd"):
             raise ActionRejected("Password fields cannot be targeted.", code="sensitive_window")
         return focus_identity(focus)
 
@@ -597,22 +668,46 @@ class Step:
                 or not self.target_identity.matches(self.desktop.observer.foreground_window(require_complete_identity=True))):
             raise ActionRejected("The selected window changed. Select it again.", code="foreground_changed")
         if self.observation_grant and not self.desktop.scopes.valid(self.observation_grant):
-            raise ActionRejected("The saved approval was revoked.", code="approval_unavailable")
-        if not self.dispatched and self.focus() != self.focused:
-            self.cancel("stale")
+            self.cancel("stale", "grant_revoked")
+            self.check()
+        if self.monitor and isinstance(getattr(self.monitor, "focus_dirty", None), threading.Event):
+            self.monitor.focus_dirty.clear()
+        if self.in_batch and self.focus() != self.batch_focus:
+            raise ActionRejected("Batch focus changed.", code="focus_changed")
+        if not self.in_batch and not self.dispatched and self.focus() != self.focused:
+            self.cancel("stale", "focus_changed")
         self.check()
 
     def position(self, x, y, move):
+        self.check()
         self.validate()
-        def position():
-            self.monitor.takeover.origin = (x, y)
-            return move(x, y)
-        return self._deliver(position)
+        ox, oy = self.monitor.takeover.origin
+        started = time.monotonic()
+        for i in range(1, 16):
+            self.check()
+            t = i / 15
+            weight = t * t * (3 - 2 * t)
+            point = (round(ox + (x - ox) * weight), round(oy + (y - oy) * weight))
+
+            def position():
+                self.monitor.takeover.origin = point
+                self.check()
+                return move(*point)
+
+            if not self._deliver(position):
+                return False
+            self.monitor.interrupted.wait(max(0, started + i * 0.010 - time.monotonic()))
+            self.check()
+        return True
+
+    def check_delivery(self):
+        self._next_preference_check = 0.0
+        self.check()
 
     def _deliver(self, deliver):
         def checked():
             with self.gate:
-                self.check()
+                self.check_delivery()
                 return deliver()
         try:
             return self.controls.hub.deliver_foreground(self.owner, self.owner, checked)
@@ -622,12 +717,24 @@ class Step:
     def commit(self, deliver):
         self.validate()
         def send():
+            if self.direct_revision is not None:
+                self.desktop._check_receipts()
+                if self.observation_grant and not self.desktop.scopes.valid(self.observation_grant):
+                    self.cancel("stale", "grant_revoked")
+                    self.check()
+            dirty = getattr(self.monitor, "focus_dirty", None)
+            if isinstance(dirty, threading.Event) and dirty.is_set():
+                self.cancel("stale", "focus_changed")
+                self.check()
             self.monitor.started_input = True
             self.dispatched = True
+            self.batch_committing = self.in_batch
             return deliver()
         return self._deliver(send)
 
     def observe(self, hwnd):
+        if not self.pixels:
+            self.ms["capture_ms"] = 0
         self._start_stage("observe")
         active = self.desktop.observer.foreground_window(require_complete_identity=True) if self.target_identity is not None else self.desktop.observer.foreground_window()
         if not active or active["hwnd"] != hwnd or (self.target_identity is not None and not self.target_identity.matches(active)):
@@ -640,7 +747,8 @@ class Step:
         # Own the guard before startup: __enter__ may time out while its
         # thread is still running. Retirement must keep that exact guard
         # until close confirms exit, even when observation never started.
-        self.monitor = ForegroundGuard(tuple(self.window["rect"]), overlay=False, target_hwnd=hwnd)
+        self.monitor = ForegroundGuard(tuple(self.window["rect"]), overlay=False, target_hwnd=hwnd, takeover_pause=self.takeover_pause)
+        self.monitor.capsule_hwnd = self.capsule_hwnd
         try:
             self.monitor.__enter__()
         except OSError:
@@ -649,13 +757,14 @@ class Step:
         if self.target_identity is not None and not self.target_identity.matches(self.desktop.observer.foreground_window(require_complete_identity=True)):
             raise ActionRejected("Select the target again.", code="foreground_changed")
         self.focused = self.focus()
-        image, meta = self.desktop.observe_window(self.lease, max_nodes=48, max_depth=6, include_document_text=False)
+        image, meta = self.desktop.observe_window(self.lease, include_screenshot=self.pixels, max_nodes=48, max_depth=6, include_document_text=False)
         self.validate()
         if self.target_identity is not None and not self.target_identity.matches(self.desktop.observer.foreground_window(require_complete_identity=True)):
             raise ActionRejected("Select the target again.", code="foreground_changed")
         self.snapshot = meta["observation"]
         saved = self.desktop._grant(self.lease).observation
         self.deadline = saved["time"] + 90
+        self.pointer_deadline = saved["time"] + 20
         self.before = image
         self.before_title = str(self.window.get("title") or "")
         self.rect = meta["rect"]
@@ -670,11 +779,17 @@ class Step:
             "monitor_rect": _window_monitor_work_rect(hwnd, self.rect),
             "controls": _control_summary_list(self.refs, self.focused),
         }
-        try:
-            visible_text = self.desktop.observer.read_window_text(hwnd)
-        except Exception:
-            visible_text = []
+        self.before_elements = saved.get("elements", ())
+        visible_text = visible_labels(meta["accessibility"]) if meta.get("accessibility") else None
+        self.supplemental_text = visible_text is None
+        if self.supplemental_text:
+            try:
+                visible_text = self.desktop.observer.read_window_text(hwnd)
+            except (OSError, WindowsObservationError):
+                visible_text = []
         view["visible_text"] = visible_text if isinstance(visible_text, list) else []
+        if self.supplemental_text:
+            self.validate()
         if self.pixels:
             jpeg, _ = prepare_desktop_screenshot(image, meta, "jpeg", 78, 960)
             view["jpeg"] = base64.b64encode(jpeg).decode("ascii")
@@ -682,6 +797,7 @@ class Step:
         self._finish_stage()
         self.phase = "planning"
         self.plan_start = time.monotonic()
+        view["batch_allowed"] = self.batch_allowed()
         self.view = view
         result = {"state": self.phase, "snapshot": self.snapshot, "view": view, "ms": dict(self.ms)}
         if self.target_identity is not None:
@@ -694,15 +810,18 @@ class Step:
         self._start_stage("zoom_observe")
         self.validate()
         roi = normalize_zoom_region(region)
-        image, meta = self.desktop.observe_window(self.lease, max_nodes=80, max_depth=8, include_document_text=False)
+        image, meta = self.desktop.observe_window(self.lease, include_screenshot=self.pixels, max_nodes=80, max_depth=8, include_document_text=False)
         self.validate()
         self.snapshot = meta["observation"]
         saved = self.desktop._grant(self.lease).observation
         self.deadline = saved["time"] + 90
+        self.pointer_deadline = saved["time"] + 20
         self.before = image
         self.before_title = str(self.window.get("title") or "")
         self.rect = meta["rect"]
         self.refs = saved.get("element_refs", {})
+        self.before_elements = saved.get("elements", ())
+        self.supplemental_text = False
         self._semantic_sample = (80, 8)
         self._semantic_before_complete = semantic_observation_complete(meta, saved, 80)
         all_controls = _control_summary_list(self.refs, self.focused)
@@ -727,17 +846,140 @@ class Step:
         self.plan_start = time.monotonic()
         self.view = view
         resp = {"state": "planning", "snapshot": self.snapshot, "view": view, "zoom_region": roi, "ms": dict(self.ms)}
-        if self._replay_store and self.replay_step_index > 0:
+        if self.pixels and image is not None and self._replay_store and self.replay_step_index > 0:
             try:
                 # Reuse this observation's exact zoom image, not a cached or older frame.
                 if zoom_bytes is None:
                     zoom_bytes, _ = crop_and_zoom_image(image, roi, scale=2.0, max_edge=1280)
-                resp["replay_zoom_screenshot"] = self._replay_store.save_screenshot_file(
+                resp["replay_zoom_screenshot"] = self._replay_store.enqueue_screenshot(
                     self.replay_task_id, self.replay_step_index, zoom_bytes, suffix="zoom", attempt_id=self._replay_attempt_id
                 )
             except Exception:
                 pass
         return resp
+
+    def _wait_feedback(self, baseline):
+        deadline = time.monotonic() + 0.120
+        observer = self.desktop.observer
+        for _ in range(6):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or self.monitor.interrupted.wait(min(0.020, remaining)):
+                return
+            if time.monotonic() >= deadline:
+                return
+            if baseline is not None:
+                signal = observer.feedback_signal(self.window["hwnd"], self.window["pid"])
+                if signal and (signal[0] != baseline[0] or
+                               (signal[1] and baseline[1] and signal[1] != baseline[1])):
+                    return
+            elif not hasattr(type(observer), "feedback_signal"):
+                current = observer.foreground_window()
+                if not current or current.get("hwnd") != self.window["hwnd"]:
+                    return
+                if current.get("title", "") != self.before_title:
+                    return
+                focus = focus_identity(observer.focused_element(self.window["hwnd"]) or {})
+                if focus[1] and self.focused[1] and focus != self.focused:
+                    return
+
+    def batch_allowed(self):
+        return (not self.guide_required and not self.pixels and self.planner is None
+                and self.target_identity is not None and bool(self.observation_grant)
+                and self.desktop._grant(self.lease).trusted_sidekick is True
+                and self.desktop.scopes.valid(self.observation_grant))
+
+    def _batch_target(self, raw, previous):
+        self.check()
+        if not self.batch_allowed():
+            raise ActionRejected("Individual approval required.", code="batch_untrusted")
+        try:
+            kind, target = parse_candidate(raw, self.refs, False)
+        except ValueError as error:
+            raise ActionRejected("Invalid batch candidate.", code="invalid_candidate") from error
+        live = self.desktop.observer.focused_element(self.window["hwnd"]) or {}
+        if (live.get("password") is not False or not live.get("runtime_id") or live.get("enabled") is not True
+                or not (live.get("name") or "").strip()):
+            raise ActionRejected("Unsafe focus.", code="unsafe_focus")
+        focus = focus_identity(live)
+        if focus != self.batch_focus and (not previous or previous.get("runtime_id") != live["runtime_id"]):
+            raise ActionRejected("Unexpected focus.", code="focus_changed")
+        self.batch_focus = focus
+        self.validate()
+        capability = {"element": "click", "type": "type_text", "key": "navigation_keys", "scroll": "scroll"}.get(kind)
+        if (not capability or (kind == "key" and target not in ROUTINE_KEYS)
+                or (kind == "type" and not target.isprintable())
+                or not self.desktop._trusted_action_context(self.window, capability, target)):
+            raise ActionRejected("Individual approval required.", code="batch_risk")
+        if kind == "element":
+            item = self.refs[target]
+            if time.monotonic() >= self.pointer_deadline:
+                raise ActionRejected("Expired batch target.", code="stale_observation")
+            if (not (item.get("name") or "").strip() or item.get("enabled") is not True
+                    or not trusted_label_context(item["name"], item.get("automation_id") or "")
+                    or not any(all(original.get(k) == item.get(k) for k in
+                                   ("runtime_id", "name", "automation_id", "control_type", "rect"))
+                               for original in self.before_elements)
+                    or item.get("password") or item.get("offscreen")
+                    or control_approval_scope(item.get("name"), item.get("automation_id"))):
+                raise ActionRejected("Unsafe target.", code="batch_risk")
+            # click_element checks the original snapshot and live hit ancestry again at commit.
+        self.check()
+        return kind, target
+
+    def act_batch(self, candidates):
+        if not isinstance(candidates, list) or not 1 <= len(candidates) <= 3 or not self.batch_allowed():
+            return {"state": "rejected", "executed_count": 0, "truncated_reason": "single_step_required"}
+        self._end_plan_gap()
+        self.phase = "executing"
+        self._start_stage("execute")
+        self.batch_focus = self.focused
+        self.in_batch = True
+        reason = previous = None
+        observer = self.desktop.observer
+        try:
+            baseline = (observer.feedback_signal(self.window["hwnd"], self.window["pid"])
+                        if hasattr(type(observer), "feedback_signal") else None)
+            for self.batch_index, raw in enumerate(candidates):
+                if self.batch_count:
+                    self.monitor.interrupted.wait(0.05)
+                try:
+                    kind, target = self._batch_target(raw, previous)
+                    early = self._dispatch(kind, target)
+                    if early is not None:
+                        reason = early["reason"]
+                        break
+                except (ActionRejected, WindowsObservationError) as exc:
+                    if (self.interrupted() or self.batch_committing or getattr(exc, "outcome_unknown", False)
+                            or exc.code in {"LOCK_HELD", "user_takeover"}):
+                        raise
+                    reason = exc.code or "batch_rejected"
+                    break
+                self.batch_count += 1
+                self.batch_committing = False
+                previous = self.refs[target] if kind == "element" else None
+        finally:
+            self.in_batch = False
+        if reason:
+            self.receipt.update(executed_count=self.batch_count, truncated_reason=reason)
+            # Never sample an unsafe focus or a different window for feedback.
+            if reason in {"unsafe_focus", "sensitive_window", "batch_untrusted", "foreground_changed",
+                          "window_changed", "window_unavailable", "window_minimized"}:
+                self._finish_stage()
+                cause = "focus_changed" if reason in {"unsafe_focus", "sensitive_window"} else reason
+                return dict(self.receipt, state="stale", stale_cause=cause, unknown=self.dispatched, ms=self.ms)
+        try:
+            result = self._feedback("batch", baseline)
+        except (ActionRejected, WindowsObservationError) as exc:
+            if self.interrupted() or exc.code not in {"approval_unavailable", "foreground_changed",
+                                                       "window_changed", "sensitive_window"}:
+                raise
+            self._finish_stage()
+            return dict(state="stale", stale_cause="window_changed", unknown=self.dispatched, ms=self.ms,
+                        executed_count=self.batch_count, truncated_reason=reason or exc.code)
+        result.update(executed_count=self.batch_count, truncated_reason=reason)
+        if reason:
+            result["uncertain"] = result["evidence"]["uncertain"] = True
+        return result
 
     def act(self, candidate):
         self._end_plan_gap()
@@ -759,6 +1001,18 @@ class Step:
                 return {"state": "locate_failed", "reason": "element_ref_missing", "message": str(exc), "ms": dict(self.ms)}
             raise
         self.validate()
+        if kind in {"element", "invoke"} and not self.pixels and time.monotonic() >= self.pointer_deadline:
+            self.cancel("stale", "deadline_expired")
+            self.check()
+        observer = self.desktop.observer
+        baseline = (observer.feedback_signal(self.window["hwnd"], self.window["pid"])
+                    if hasattr(type(observer), "feedback_signal") else None)
+        early = self._dispatch(kind, target)
+        if early is not None:
+            return early
+        return self._feedback(kind, baseline)
+
+    def _dispatch(self, kind, target):
         if kind == "element":
             try:
                 self.desktop.click_element(self.lease, None, None, observation=self.snapshot, element_ref=target)
@@ -800,15 +1054,18 @@ class Step:
                 path = [tuple(round(a + (b - a) * i / count) for a, b in zip(point, end))
                         for i in range(count + 1)]
                 self.desktop.drag(self.lease, self.snapshot, path)
+
+    def _feedback(self, kind, baseline):
         self._finish_stage()
         self.phase = "feedback"
         self._start_stage("feedback")
-        self.monitor.interrupted.wait(0.12)
+        self._wait_feedback(baseline)
         self.check()
+        self.trusted_tree_context = None
         if self.target_identity is not None and not self.target_identity.matches(self.desktop.observer.foreground_window(require_complete_identity=True), exact_title=False):
             raise ActionRejected("The original target changed.", code="foreground_changed")
         sample = self._semantic_sample if kind == "invoke" else (48, 6)
-        image, meta = self.desktop.observe_window(self.lease, max_nodes=sample[0], max_depth=sample[1], include_document_text=False)
+        image, meta = self.desktop.observe_window(self.lease, include_screenshot=self.pixels, max_nodes=sample[0], max_depth=sample[1], include_document_text=False)
         if self.target_identity is not None and not self.target_identity.matches(self.desktop.observer.foreground_window(require_complete_identity=True), exact_title=False):
             raise ActionRejected("The original target changed.", code="foreground_changed")
         after_grant = self.desktop._grant(self.lease).observation
@@ -821,20 +1078,28 @@ class Step:
         after_window = self.desktop.current(self.lease)
         after_title = str(after_window.get("title") or "")
         after_focus = focus_identity(self.desktop.observer.focused_element(after_window["hwnd"]) or {})
-        focus_changed = after_focus != self.focused
+        focus_changed = bool(after_focus[1] and self.focused[1] and after_focus != self.focused)
         before_refs = self.refs
         if kind == "invoke":
-            # A failed focused-element read becomes an empty identity; it does
-            # not prove a transition. Only two actual scoped identities count.
-            focus_changed = bool(complete and self.focused[1] and after_focus[1] and focus_changed)
+            focus_changed = complete and focus_changed
             if not complete:
                 before_refs = {}
+        control_refs = after_refs
+        if (self.before is None or image is None) and kind != "invoke":
+            before_refs = dict(enumerate(self.before_elements))
+            after_refs = dict(enumerate(after_grant.get("elements", ())))
+            if self.supplemental_text and self.view.get("visible_text") and visible_labels(meta["accessibility"]) is None:
+                latest_text = self.desktop.observer.read_window_text(after_window["hwnd"])
+                self.desktop._same_target(self.lease, after_window)
+                if latest_text:
+                    before_refs["document"] = {"text": self.view["visible_text"]}
+                    after_refs["document"] = {"text": latest_text}
         evidence = build_step_evidence(
             self.before_title,
             after_title,
             before_refs,
             after_refs,
-            image != self.before,
+            None if image is None or self.before is None else image != self.before,
             focus_changed,
         )
         after_view = {
@@ -843,7 +1108,7 @@ class Step:
             "rect": [int(v) for v in meta["rect"]],
             "dpi": int(after_window.get("dpi") or 96),
             "monitor_rect": _window_monitor_work_rect(after_window["hwnd"], meta["rect"]),
-            "controls": _control_summary_list(after_refs, after_focus),
+            "controls": _control_summary_list(control_refs, after_focus),
         }
         self._finish_stage()
         resp = {
@@ -863,17 +1128,17 @@ class Step:
                 resp["state"] = "semantic_uncertain"
                 resp["uncertain"] = True
                 evidence["uncertain"] = True
-        if self._replay_store and self.replay_step_index > 0:
+        if self.pixels and image is not None and self._replay_store and self.replay_step_index > 0:
             replay_start = time.monotonic()
             try:
-                shot_name = self._replay_store.save_screenshot_file(
+                shot_name = self._replay_store.enqueue_screenshot(
                     self.replay_task_id, self.replay_step_index, image, attempt_id=self._replay_attempt_id
                 )
                 resp["replay_screenshot"] = shot_name
             except Exception:
                 pass
             finally:
-                self.ms["replay_write_ms"] = _elapsed(replay_start)
+                self.ms["replay_enqueue_ms"] = _elapsed(replay_start)
         return resp
 
     def run(self, function, arg):
@@ -882,8 +1147,11 @@ class Step:
             self.check()
             return function(arg)
         except (ActionRejected, WindowsObservationError) as error:
-            if error.code in {"foreground_changed", "window_changed", "control_changed", "stale_observation"}:
-                self.cancel("stale")
+            if error.code in {"foreground_changed", "window_changed", "control_changed", "stale_observation",
+                              "focus_changed", "window_unavailable", "window_minimized"}:
+                cause = {"window_unavailable": "target_closed", "window_minimized": "foreground_changed"}.get(
+                    error.code, error.code)
+                self.cancel("stale", cause)
             elif error.code == "user_takeover":
                 self._note_input_pause(getattr(error, "pause_cause", None))
                 self.cancel("paused")
@@ -929,8 +1197,10 @@ class TextSteps:
         self.recent = {}
         self.planners = LocalPlanners()
 
-    def _remember(self, task, state, *, retired, unknown=False, timing=None, pause_cause=None):
+    def _remember(self, task, state, *, retired, unknown=False, timing=None, pause_cause=None, stale_cause=None):
         self.recent[task] = {"state": state, "retired": retired, "unknown": unknown}
+        if state == "stale":
+            self.recent[task]["stale_cause"] = stale_cause or "deadline_expired"
         if state == "paused" and pause_cause:
             self.recent[task]["pause_cause"] = pause_cause
         if timing:
@@ -943,7 +1213,7 @@ class TextSteps:
         # acquired a lease or dispatched input. Keep a bounded retirement
         # receipt so the authenticated client still completes its Stop.
         self._remember(task, state, retired=True, unknown=False)
-        return {"state": state, "request_expired": True} if request_expired else {"state": state}
+        return {"state": state, **({"request_expired": True} if request_expired else {})}
 
     def finish(self, task, step):
         if self.active.get(task) is not step:
@@ -966,7 +1236,7 @@ class TextSteps:
         else:
             self._remember(task, step.reason or "finished", retired=True,
                            unknown=step.dispatched and (step.reason is not None or step.response is None), timing=step.ms,
-                           pause_cause=step.receipt.get("pause_cause"))
+                           pause_cause=step.receipt.get("pause_cause"), stale_cause=step.receipt.get("stale_cause"))
             del self.active[task]
             step.finished.set()
             return True
@@ -985,6 +1255,8 @@ class TextSteps:
             receipt["ms"] = dict(step.ms)
         if step.reason and step.reason != state:
             receipt["cause"] = step.reason
+        if step.reason == "stale" and step.receipt.get("stale_cause") not in (None, "stale_observation"):
+            receipt["stale_cause"] = step.receipt["stale_cause"]
         return receipt
 
     async def refresh(self, step):
@@ -993,7 +1265,7 @@ class TextSteps:
             window = step.desktop.current(step.lease)
             if step.target_identity is not None and (not step.target_identity.matches(window, exact_title=False) or not step.target_identity.matches(step.desktop.observer.foreground_window(require_complete_identity=True), exact_title=False)):
                 raise ActionRejected("The original target changed.", code="foreground_changed")
-            step.desktop.observe_window(step.lease, max_nodes=48, max_depth=6, include_document_text=False)
+            step.desktop.observe_window(step.lease, include_screenshot=step.pixels, max_nodes=48, max_depth=6, include_document_text=False)
         if hasattr(step, "lease") and step.reason not in {"paused", "stopped", "disconnected"}:
             try:
                 await self.controls.run("text_bar_recheck", "L0", check, transport=step.owner,
@@ -1004,13 +1276,13 @@ class TextSteps:
 
     async def watch(self, task, step):
         while self.active.get(task) is step:
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.05)
             if step.retiring:
                 return
             if step.interrupted() and not step.busy:
                 step.busy = True
                 try:
-                    if step.reason == "stale":
+                    if step.reason == "stale" and hasattr(step, "lease"):
                         await self.refresh(step)
                 finally:
                     self.finish(task, step)
@@ -1028,6 +1300,26 @@ class TextSteps:
         if not isinstance(task, str) or not re.fullmatch("[a-f0-9]{32}", task):
             return {"state": "invalid"}
         step = self.active.get(task)
+        if op == "prepare_app":
+            # Pin a cancellable frame before any lookup or action. A delayed
+            # start cannot resurrect a retired frame, even during approval.
+            from .sidekick_apps import aliases
+            if task in self.recent or step is not None or len(self.active) >= 4:
+                return {"state": "busy"}
+            if (os.name != "nt" or set(body) - {"task", "op", "name", "direct_revision"}
+                    or not aliases(body.get("name")) or self.controls.desktop.full_access is not None):
+                return self._reject_observe(task, "pick_blocked")
+            step = Step(self.controls, False, guide_required=True)
+            if "direct_revision" in body:
+                if not direct_control_current(body["direct_revision"]):
+                    return self._reject_observe(task, "pick_blocked")
+                step.direct_revision = body["direct_revision"]
+            step.app_name = body["name"]
+            step.phase = "locating"
+            step.busy = False
+            self.active[task] = step
+            step.watcher = asyncio.create_task(self.watch(task, step))
+            return {"state": "ready"}
         if op in {"observe", "observe_pinned"}:
             # Never overwrite an active frame or a previously recorded ID.
             if task in self.recent or step is not None:
@@ -1061,9 +1353,15 @@ class TextSteps:
                 replay_task_id=replay_task_id,
                 replay_step_index=replay_step_index,
                 capsule_hwnd=body.get("capsule_hwnd") if type(body.get("capsule_hwnd")) is int else None,
-                guide_required=body.get("guide_required") is True,
+                guide_required=True,
                 target_identity=target_identity,
             )
+            if "direct_revision" in body:
+                if (getattr(step.desktop, "full_access", None) is not None
+                        or not direct_control_current(body["direct_revision"])):
+                    return self._reject_observe(task, "rejected")
+                step.direct_revision = body["direct_revision"]
+                step.guide_required = False
             generation = body.get("planner_id")
             if generation:
                 if not isinstance(generation, str) or not re.fullmatch("[a-f0-9]{32}", generation):
@@ -1094,6 +1392,7 @@ class TextSteps:
                 self._remember(task, "unknown", retired=False, unknown=True)
                 return {"state": "unknown", "unknown": True}
             return {"state": receipt["state"] if receipt else "expired",
+                    **({"stale_cause": receipt["stale_cause"], "unknown": receipt["unknown"]} if receipt and receipt.get("stale_cause") else {}),
                     **({"pause_cause": receipt["pause_cause"]} if receipt and receipt.get("pause_cause") else {})}
         elif op in {"pause", "stop"}:
             step.cancel("paused" if op == "pause" else "stopped")
@@ -1108,16 +1407,24 @@ class TextSteps:
             step.interrupted()
             step.heartbeat = time.monotonic()
             response = {"state": step.reason or ("waiting" if step._guide_pending is not None else step.phase)}
+            if step.reason == "stale":
+                response.update(step.receipt)
             if step.reason == "paused" and step.receipt.get("pause_cause"):
                 response["pause_cause"] = step.receipt["pause_cause"]
+            if not step.reason and step.in_batch and hasattr(step, "batch_index"):
+                response["batch_index"] = step.batch_index
             if not step.reason and step.planner and step.candidate is not None:
                 response["candidate"] = step.candidate
             if not step.reason and step.phase == "waiting" and step.approval_info:
                 response["approval_prompt"] = step.approval_info
             return response
+        elif op == "launch_app" and not step.busy and step.phase == "locating":
+            from .sidekick_apps import launch
+            step.busy = True
+            function, arg = lambda name: launch(step, name), step.app_name
         elif op == "confirm_decision":
             accepted = step.submit_inline_decision(body.get("approval_id"), body.get("decision"))
-            return {"state": "accepted" if accepted else "stale"}
+            return {"state": "accepted"} if accepted else {"state": "stale", "stale_cause": "approval_expired"}
         elif op == "guide_begin" and not step.busy and step.phase == "planning":
             if not isinstance(body.get("buttons"), dict):
                 return {"state": "unavailable"}
@@ -1130,14 +1437,24 @@ class TextSteps:
             step._clear_guide()
             step.busy = True
             function, arg = step.zoom_observe, body.get("region")
+        elif op == "execute_batch" and not step.busy and step.phase == "planning":
+            candidates = body.get("candidates")
+            if (not isinstance(candidates, list) or not 1 <= len(candidates) <= 3
+                    or not all(isinstance(c, (str, dict)) for c in candidates)
+                    or body.get("snapshot") != step.snapshot or body.get("guide_nonce") is not None
+                    or step.guide_required or step.planner is not None or not step.view.get("batch_allowed")):
+                return {"state": "rejected", "executed_count": 0, "truncated_reason": "single_step_required"}
+            arg = [json.dumps(c, ensure_ascii=False) if isinstance(c, dict) else c for c in candidates]
+            step.busy = True
+            function = step.act_batch
         elif op == "execute" and not step.busy and step.phase == "planning":
             if (body.get("snapshot") != step.snapshot
                     or not step.consume_guide(body)
                     or (step.planner and (step.candidate is None or step.candidate != body.get("candidate")))):
-                step.cancel("stale")
+                step.cancel("stale", "guide_target_moved" if step.guide_required else "snapshot_mismatch")
                 if not self.finish(task, step):
                     return {"state": "unknown", "unknown": True}
-                return {"state": "stale"}
+                return {"state": step.reason, "unknown": step.dispatched, **step.receipt}
             step.busy = True
             function, arg = step.act, body.get("candidate")
         else:
@@ -1160,7 +1477,7 @@ class TextSteps:
                 completed_result = result
         except ExecutionError:
             step.interrupted()
-            if step.reason == "stale" or step.dispatched:
+            if op != "launch_app" and (step.reason == "stale" or step.dispatched):
                 await self.refresh(step)
         except asyncio.CancelledError:
             step.cancel("stopped")
@@ -1176,6 +1493,8 @@ class TextSteps:
             return {"state": "unknown", "unknown": True, **({"ms": dict(step.ms)} if step.ms else {})}
         if completed_result is not None:
             return completed_result
+        if op == "execute_batch":
+            step.receipt.update(executed_count=step.batch_count, truncated_reason=step.reason or "rejected")
         return {"state": step.reason or ("unknown" if step.dispatched else "rejected"),
                 "unknown": step.dispatched, "ms": step.ms, **step.receipt}
 

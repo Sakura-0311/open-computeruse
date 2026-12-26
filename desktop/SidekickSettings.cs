@@ -20,7 +20,14 @@ namespace OpenComputerUseDesktop
         public bool Enabled { get; set; }
         public bool GuideEnabled { get; set; }
         public string GuideColor { get; set; }
-        public bool GuideAutoExecuteLowRisk { get; set; }
+        // Never inherit the old preview/auto-execute flag as authorization.
+        public bool DirectControl { get; set; }
+        public string DirectRevision { get; set; }
+        internal void SetDirectControl(bool enabled)
+        {
+            DirectControl = enabled;
+            DirectRevision = enabled ? Guid.NewGuid().ToString("N") : null;
+        }
         public int MaxSteps { get; set; }
         public bool HumanTakeoverPause { get; set; }
         public string HighRiskConfirmMode { get; set; }
@@ -33,9 +40,9 @@ namespace OpenComputerUseDesktop
             Enabled = false;
             GuideEnabled = true;
             GuideColor = DefaultGuideColor;
-            GuideAutoExecuteLowRisk = false;
+            DirectControl = false;
             MaxSteps = 12;
-            HumanTakeoverPause = true;
+            HumanTakeoverPause = false;
             HighRiskConfirmMode = "dialog";
             ReplayEnabled = true;
             LogRetentionDays = 14;
@@ -77,6 +84,9 @@ namespace OpenComputerUseDesktop
 
         internal void Clamp()
         {
+            Guid revision;
+            if (!Enabled || !DirectControl || !Guid.TryParseExact(DirectRevision, "N", out revision))
+                SetDirectControl(false);
             GuideColor = NormalizeGuideColor(GuideColor);
             if (MaxSteps < 1) MaxSteps = 1;
             if (MaxSteps > 30) MaxSteps = 30;
@@ -92,7 +102,8 @@ namespace OpenComputerUseDesktop
                 Enabled = Enabled,
                 GuideEnabled = GuideEnabled,
                 GuideColor = GuideColor,
-                GuideAutoExecuteLowRisk = GuideAutoExecuteLowRisk,
+                DirectControl = DirectControl,
+                DirectRevision = DirectRevision,
                 MaxSteps = MaxSteps,
                 HumanTakeoverPause = HumanTakeoverPause,
                 HighRiskConfirmMode = HighRiskConfirmMode,

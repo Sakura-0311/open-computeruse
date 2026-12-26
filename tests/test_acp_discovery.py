@@ -20,7 +20,7 @@ class AcpDiscoveryTests(unittest.TestCase):
             cmd = [str(CSC), "/nologo", "/target:exe", "/platform:x64", "/langversion:5",
                    "/reference:System.Web.Extensions.dll", f"/out:{harness}",
                    str(ROOT / "desktop/AcpDiscovery.cs"), str(ROOT / "desktop/AcpAgentClient.cs"),
-                   str(ROOT / "tests/fixtures/acp_discovery_fixture.cs")]
+                   str(ROOT / "tests/fixtures/acp_settings.cs"), str(ROOT / "tests/fixtures/acp_discovery_fixture.cs")]
             built = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
 

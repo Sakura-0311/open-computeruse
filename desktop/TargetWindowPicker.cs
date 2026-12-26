@@ -65,7 +65,7 @@ namespace OpenComputerUseDesktop
         [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd,int attr,out uint value,int size);
         private const int WindowSelectionMilliseconds=15000;
         private const int AutomaticScanMilliseconds=1400;
-        internal const int AutomaticPreviewMilliseconds=2000;
+        internal const int AutomaticPreviewMilliseconds=400;
         internal const int TargetMemoryMilliseconds=120000;
 
         // Capture only at the user interaction boundary; never cache all open
@@ -223,6 +223,74 @@ namespace OpenComputerUseDesktop
             if(stale)throw new TargetWindowSelectionException("pick_stale");
             if(!confirmed || selected==null)throw new TargetWindowSelectionException("pick_cancelled");
             return await ActivateConfirmed(selected,true,clock,WindowSelectionMilliseconds,token);
+        }
+
+        internal static TargetWindowChoice MatchApplication(string name,string image,bool only,CancellationToken token)
+        {
+            bool complete;
+            var items=Enumerate((uint)Process.GetCurrentProcess().Id,Stopwatch.StartNew(),AutomaticScanMilliseconds,token,out complete);
+            if(!complete)throw new TargetWindowSelectionException("pick_scan_timeout");
+            TargetWindowChoice result=null;
+            foreach(var item in items)
+            {
+                if(!TargetAutoSelection.IsSelectable(item))continue;
+                bool messaging=TargetAutoSelection.AppProcess("微信",item.ProcessName)||TargetAutoSelection.AppProcess("QQ",item.ProcessName);
+                if(image==null)
+                {
+                    if(!TargetAutoSelection.AppProcess(name,item.ProcessName))continue;
+                }
+                else
+                {
+                    // A single-instance app can reuse an existing process or HWND.
+                    // Match the verified executable, never just a newly visible title.
+                    try
+                    {
+                        using(var proc=Process.GetProcessById((int)item.Pid))
+                        {
+                            if(proc.StartTime.ToFileTimeUtc()!=item.Started)continue;
+                            if(!String.Equals(proc.MainModule.FileName,image,StringComparison.OrdinalIgnoreCase))
+                            {
+                                string stem=System.IO.Path.GetFileNameWithoutExtension(image).ToLowerInvariant();
+                                if((stem!="notepad"&&stem!="calc"&&stem!="mspaint")||
+                                    !TargetAutoSelection.AppProcess(stem,item.ProcessName)||
+                                    !proc.MainModule.FileName.StartsWith(System.IO.Path.Combine(
+                                        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"WindowsApps") + "\\",
+                                        StringComparison.OrdinalIgnoreCase))continue;
+                            }
+                        }
+                    }
+                    catch(Exception){continue;}
+                }
+                // A private app may be brought forward explicitly. This never
+                // authorizes reading its UI or grants it ordinary trust.
+                if(!TargetAutoSelection.IsAutomatic(item) && !(only && messaging))
+                    throw new TargetWindowSelectionException("pick_blocked");
+                if(result!=null)throw new TargetWindowSelectionException("pick_ambiguous");
+                result=item;
+            }
+            return result;
+        }
+
+        internal static async Task<TargetWindowChoice> OpenApplication(string name,string image,bool only,
+            IntPtr before,CancellationToken token)
+        {
+            var clock=Stopwatch.StartNew();
+            do
+            {
+                token.ThrowIfCancellationRequested();
+                var selected=await Task.Run(()=>MatchApplication(name,image,only,token),token);
+                if(selected!=null)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var actual=GetForegroundWindow();
+                    if(actual!=selected.Hwnd && actual!=before)
+                        throw new TargetWindowSelectionException("pick_stale");
+                    return await ActivateConfirmed(selected,true,Stopwatch.StartNew(),1500,token,before);
+                }
+                if(image==null)return null;
+                await Task.Delay(120,token);
+            }while(clock.ElapsedMilliseconds<8000);
+            throw new TargetWindowSelectionException("pick_launch_timeout");
         }
 
         internal static async Task<TargetWindowChoice> ActivateAutomatic(TargetWindowChoice selected,IntPtr before,CancellationToken token)

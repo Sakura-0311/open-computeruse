@@ -76,7 +76,7 @@ namespace OpenComputerUseDesktop
             @"\b(?:window|application|app|browser|website|program|document|spreadsheet|tab|page|open|launch|switch to|in|on|using)\b|窗口|視窗|应用|應用|程序|浏览器|瀏覽器|网页|網頁|文档|文件|标签页|標籤頁|打开|打開|启动|啟動|切换|切換|进入|進入|(?:在|到).{1,30}(?:里|中|内|內)|ウィンドウ|アプリ|ブラウザ|開く|프로그램|브라우저|앱|ouvrez|öffnen|apri|открой",
             RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
         private static readonly Regex ActionCue=new Regex(
-            @"\b(?:click|press|read|scroll|show|hide|inspect|select|type|enter|copy|find|search|check)\b|点击|點擊|按下|读取|讀取|查看|顯示|显示|滚动|捲動|输入|輸入|选择|選擇|查找|检查|檢查|クリック|押して|읽어|클릭|cliquez|klick|clicca|нажми",
+            @"\b(?:click|press|read|scroll|show|hide|inspect|select|type|enter|copy|find|search|check)\b|点击|點擊|点(?=一下|查看|详情|下一页|返回|搜索|帮助|展开|收起)|按下|读取|讀取|查看|顯示|显示|滚动|捲動|输入|輸入|选择|選擇|查找|检查|檢查|クリック|押して|읽어|클릭|cliquez|klick|clicca|нажми",
             RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
         private static bool NegatedBefore(string goal,int at)
         {
@@ -95,7 +95,7 @@ namespace OpenComputerUseDesktop
             @"\b(?:and|then|afterwards|und|dann|et|puis|e|poi|и|затем)\b|然后|然後|接着|接著|之后|之後|随后|隨後|并且|並且|以及|和|与|與|再|并|並|そして|その後|그리고|다음에|[,，;；]",
             RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
         private static readonly Regex ContinuationAction=new Regex(
-            @"^(?:(?:please|also|now|just|next)\s+)*(?:\b(?:click|press|read|scroll|show|hide|inspect|select|type|enter|copy|find|search|check|report|tell|summarize|return|count|verify)\b|(?:请|請|继续|繼續)?(?:点击|點擊|按下|读取|讀取|查看|顯示|显示|滚动|捲動|输入|輸入|选择|選擇|查找|检查|檢查|报告|報告|告诉|告訴|返回|总结|總結|统计|統計|计数|計數)|クリック|押して|報告|읽어|클릭|보고|cliquez|rapportez|klick|berichte|clicca|riporta|нажми|сообщи)",
+            @"^(?:(?:please|also|now|just|next)\s+)*(?:\b(?:click|press|read|scroll|show|hide|inspect|select|type|enter|copy|find|search|check|report|tell|summarize|return|count|verify)\b|(?:请|請|继续|繼續)?(?:点击|點擊|点(?=一下|查看|详情|下一页|返回|搜索|帮助|展开|收起)|按下|读取|讀取|查看|顯示|显示|滚动|捲動|输入|輸入|选择|選擇|查找|检查|檢查|报告|報告|告诉|告訴|返回|总结|總結|统计|統計|计数|計數)|クリック|押して|報告|읽어|클릭|보고|cliquez|rapportez|klick|berichte|clicca|riporta|нажми|сообщи)",
             RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
         private static readonly Regex ContinuationTargetCue=new Regex(
             @"\b(?:use|activate|target|switch)\b|里(?:面)?的|裡(?:面)?的|中的|内的|內的|使用|切换|切換|激活|啟用",
@@ -264,7 +264,7 @@ namespace OpenComputerUseDesktop
                     (!IsAsciiWord(label[label.Length-1])||end==goal.Length||!IsAsciiWord(goal[end]));
                 if(boundary)
                 {
-                    string before=goal.Substring(Math.Max(0,at-28),Math.Min(28,at));
+                    string before=goal.Substring(Math.Max(0,at-28),Math.Min(28,at)).TrimEnd();
                     string after=goal.Substring(end,Math.Min(20,goal.Length-end));
                     // Process aliases such as "code" are words in commands too;
                     // require scope syntax unless a full window title is named.
@@ -279,6 +279,70 @@ namespace OpenComputerUseDesktop
             }
             return false;
         }
+        // An explicit leading label must resolve uniquely, even if there is
+        // already an eligible foreground window. Never search inside typed text.
+        private static readonly Regex LeadingAppAction=new Regex(
+            @"^(?<name>[a-z][a-z0-9._-]{2,63}|记事本|画图|计算器|资源管理器)\s*(?=输入|点击|点一下|点查看|查看|滚动|查找|选择)",
+            RegexOptions.CultureInvariant);
+        private static readonly Regex LocalAppAlias=new Regex(
+            @"^(?:请|帮我|请帮我)?(?:打开|启动|切换到|在)\s*[“""「『]?(?<name>记事本|画图|计算器|资源管理器)(?=$|[”""」』]|窗口|里|中|然后|并|输入|点击|查看|[，,。！!])",
+            RegexOptions.CultureInvariant);
+        private static bool MatchesAppLabel(TargetWindowChoice item,string label)
+        {
+            if(label.Length==0)return false;
+            string process=Normal(item.ProcessName);
+            switch(label)
+            {
+                case "记事本": return process=="notepad";
+                case "画图": return process=="mspaint";
+                case "计算器": return process=="calc"||process=="calculatorapp"||process=="calculator";
+                case "资源管理器": return process=="explorer";
+                default: return process==label;
+            }
+        }
+        // Parse only an explicit local app command. Never interpret a planner
+        // suggestion, path, text being typed, or a choice between apps as a launch.
+        internal static string OpenRequest(string goal,out bool only)
+        {
+            only = false;
+            string text = Normal(goal).TrimEnd('。','!','！');
+            if (text.Length > 1200 || AlternativeCue.IsMatch(text)) return null;
+            var m=Regex.Match(text,@"^(?:请帮我|帮我|请|直接|给我)?\s*(?:打开|打開|启动|啟動|open\s+|launch\s+)\s*(.+)$");
+            if(!m.Success)return null;
+            string body=m.Groups[1].Value;
+            var split=Regex.Match(body,@"(?:然后|然後|并且|并|[，,;；]|\s+and\s+)");
+            string name=(split.Success ? body.Substring(0,split.Index) : body).Trim();
+            if(split.Success)
+            {
+                string rest=body.Substring(split.Index+split.Length).Trim();
+                if(!ContinuationAction.IsMatch(rest)||TargetCue.IsMatch(rest)||ContinuationTargetCue.IsMatch(rest))return null;
+            }
+            if(name.Length>=2 && ("“”|「」|『』|\"\"|''").Contains(""+name[0]+name[name.Length-1]))
+                name=name.Substring(1,name.Length-2).Trim();
+            if(!Regex.IsMatch(name,@"^[\p{L}\p{N}][\p{L}\p{N} ._()-]{0,79}$") ||
+                Regex.IsMatch(name,@"(?:输入|点击|查看|然后|发送|删除|支付|转账|卸载|关机|提交|密码|口令|授权|执行|切换|以及|和|\band\b|\.((?!exe$)[a-z0-9]{1,6})$)"))return null;
+            only=!split.Success;
+            return name;
+        }
+
+        internal static bool AppProcess(string label,string process)
+        {
+            string name=Normal(label), stem=Normal(process);
+            if(name.EndsWith(".exe",StringComparison.Ordinal))name=name.Substring(0,name.Length-4);
+            if(stem.EndsWith(".exe",StringComparison.Ordinal))stem=stem.Substring(0,stem.Length-4);
+            if(Regex.IsMatch(name,@"^(微信|wechat|weixin)$"))return stem=="weixin"||stem=="wechat";
+            if(Regex.IsMatch(name,@"^(腾讯qq|qq|qqnt)$"))return stem=="qq"||stem=="qqnt";
+            if(Regex.IsMatch(name,@"^(edge|微软浏览器|microsoft edge)$"))return stem=="msedge";
+            if(Regex.IsMatch(name,@"^(谷歌浏览器|google chrome)$"))return stem=="chrome";
+            if(name=="記事本")return stem=="notepad";
+            if(name=="visual studio code"||name=="vscode")return stem=="code";
+            if(name=="paint")return stem=="mspaint";
+            if(name=="wps office")return stem=="wps";
+            if(name=="计算器"||name=="calculator"||name=="calc")return stem=="calculatorapp"||stem=="calc"||stem=="calculator";
+            return stem==name || (name=="记事本"&&stem=="notepad") || (name=="画图"&&stem=="mspaint") ||
+                ((name=="资源管理器"||name=="文件管理器")&&stem=="explorer");
+        }
+
         internal static TargetWindowChoice Choose(string goal,IList<TargetWindowChoice> windows,
                                                      TargetWindowChoice foreground,TargetWindowChoice recent)
         {
@@ -293,8 +357,12 @@ namespace OpenComputerUseDesktop
             if((current&&previous)||(current&&NegatedBefore(text,currentMatch.Index))||(previous&&NegatedBefore(text,previousMatch.Index)))return null;
             // Consider even inaccessible/internal matching identities before
             // rejecting them. Never ignore a named blocked target and fall back.
+            var prefix=LeadingAppAction.Match(text);
+            if(!prefix.Success)prefix=LocalAppAlias.Match(text);
+            string app=prefix.Groups["name"].Value;
             var matches=windows.Where(w=>w!=null&&
-                (NamedMatch(text,Normal(w.Title),false)||NamedMatch(text,Normal(w.ProcessName),true))).ToList();
+                (MatchesAppLabel(w,app)||NamedMatch(text,Normal(w.Title),false)||NamedMatch(text,Normal(w.ProcessName),true))).ToList();
+            if(prefix.Success&&(matches.Count!=1||!MatchesAppLabel(matches[0],app)))return null;
             if(matches.Count>0)
             {
                 if(matches.Count!=1||!IsAutomatic(matches[0]))return null;
@@ -312,6 +380,8 @@ namespace OpenComputerUseDesktop
             if(!current&&!previous)
             {
                 if(TargetCue.IsMatch(MouseConstraint.Replace(text,""))||!ActionCue.IsMatch(text))return null;
+                // An assistant console is not a safe default for an unscoped action.
+                if(Normal(expected.ProcessName)=="orca")return null;
                 // A generic action while a browser is in front must be explicit
                 // about that current window or a title, because its tab may
                 // contain account or private web content not in the title.

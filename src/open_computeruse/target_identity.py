@@ -101,7 +101,12 @@ def parse_pinned_observe(command):
     """Admission-level field bounds independently of the raw JSON size."""
     if command.get("op")!="observe_pinned" or not isinstance(command.get("task"),str) or not re.fullmatch(r"[a-f0-9]{32}",command["task"]) or type(command.get("pixels")) is not bool:
         return None
-    if set(command) - {"op", "task", "hwnd", "pixels", "target_identity", "capsule_hwnd", "planner_id", "takeover_pause", "confirm_mode", "guide_required", "replay_task_id", "replay_step_index", "code", "instruction", "request_id"}:
+    if set(command) - {"op", "task", "hwnd", "pixels", "target_identity", "capsule_hwnd", "planner_id", "direct_revision", "takeover_pause", "confirm_mode", "guide_required", "replay_task_id", "replay_step_index", "code", "instruction", "request_id"}:
+        return None
+    if "direct_revision" in command and (
+            not isinstance(command["direct_revision"], str) or not re.fullmatch("[a-f0-9]{32}", command["direct_revision"])
+            or command.get("guide_required") is not False or command.get("pixels") is not False
+            or "code" in command or not command.get("capsule_hwnd")):
         return None
     for key in ("pixels", "takeover_pause", "guide_required"):
         if key in command and type(command[key]) is not bool:

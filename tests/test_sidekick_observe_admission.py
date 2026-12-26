@@ -21,7 +21,7 @@ class SidekickObserveAdmissionTests(unittest.TestCase):
         self.assertLess(start, published)
         self.assertLess(published, sent)
         self.assertLess(sent, run.index("EnsurePinnedPlanner(token);", sent))
-        self.assertLess(run.index("EnsurePinnedPlanner(token);", sent), run.index("TextPlanner.PlanNextStep", sent))
+        self.assertLess(run.index("EnsurePinnedPlanner(token);", sent), run.index("TextPlanner.PlanPreparedStep", sent))
         self.assertIn("retirement.Request(op, observeAdmission.Retire)", BAR)
         self.assertIn("retirement.Wait(() => true, observeAdmission.Retire)", BAR)
         self.assertIn("retirement.Wait(() => closing || stopRequired, observeAdmission.Retire)", BAR)

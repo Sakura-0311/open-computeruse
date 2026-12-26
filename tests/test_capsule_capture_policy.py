@@ -58,7 +58,7 @@ def test_private_prompt_never_retained_in_idle_capture():
     assert "surface.SetCaption(clean,complete,!sensitive)" in SURFACE and "if(!sensitive&&complete" in SURFACE
     assert "if(remember&&complete" in SURFACE
     assert "RetirePrivateCaption(){generation++;streamOwner=null;" in SURFACE
-    low_guide=block("private async Task MaybePreviewGuideBriefly(","private async Task<string>")
+    low_guide=block("private async Task PreviewGuide(","private async Task<string>")
     assert "ShowPrivateMessage(summary, StepBadge(), false)" in low_guide
 
 def test_pick_is_explicit_visible_and_no_observe_on_timeout():
@@ -79,7 +79,7 @@ def test_pick_is_explicit_visible_and_no_observe_on_timeout():
     assert "TargetWindowPicker.Resume(selectedTarget,token)" in run
     assert "RejectUnsentSelection(resuming,incomingSubmission,ex.MessageKey)" in run
     reject=block("private void RejectUnsentSelection(","private async Task RunMultiStep(")
-    assert "pickTimedOut=true;" in reject and "customResultText=T(reason)" in reject
+    assert "pickTimedOut=!launchSent;" in reject and "customResultText=T(reason)" in reject
     begin=block("private async void Begin(","private Task polling;")
     for text in ("questionDraftRevision==clearedDraftRevision","String.IsNullOrEmpty(instruction.Text)","!voiceQuestionPending","presentedRequestId==null","instruction.Text=entered"):
         assert text in begin

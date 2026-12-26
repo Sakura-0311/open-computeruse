@@ -86,6 +86,7 @@ namespace ReplayTests
                     throw new Exception("Previously returned snapshot mutated");
                 SidekickReplayStore.AppendAttemptTiming(tid,"stale",incomplete);
                 SidekickReplayStore.AppendAttemptTiming(tid," private text ",new Dictionary<string,double>{{"another-user-content",1},{"retirement_attempt_wall_ms",8}});
+                if(!SidekickReplayStore.Flush()) throw new Exception("Replay flush timeout");
                 string attemptLog=File.ReadAllText(Path.Combine(SidekickReplayStore.TaskFolder(tid),"timings.jsonl"));
                 if(!attemptLog.Contains("stale")||!attemptLog.Contains("unknown")||!attemptLog.Contains("relocation_planner_request_ms")||
                    attemptLog.Contains("private text")||attemptLog.Contains("another-user-content"))throw new Exception("Attempt telemetry invalid");
@@ -94,6 +95,7 @@ namespace ReplayTests
                 // retirement is separate telemetry, not another executed step.
                 SidekickReplayStore.AppendDetachedRetirement(tid,1,25,20,false);
                 SidekickReplayStore.AppendDetachedRetirement(tid,1,40,-1,true);
+                if(!SidekickReplayStore.Flush()) throw new Exception("Replay flush timeout");
                 var retiredLines=File.ReadAllLines(Path.Combine(SidekickReplayStore.TaskFolder(tid),"timings.jsonl"));
                 var knownLine=retiredLines[retiredLines.Length-2];
                 var unknownLine=retiredLines[retiredLines.Length-1];
@@ -105,6 +107,7 @@ namespace ReplayTests
                 var rawEntry=new ReplayStepEntry{Step=2,Subtitle="Click Allow to grant permission",Evidence="alice@example.invalid",Action="sk-short",TimingMs=timing};
                 SidekickReplayStore.AppendStep(tid,rawEntry);
                 if(rawEntry.Subtitle!="Click Allow to grant permission"||rawEntry.Action!="sk-short")throw new Exception("Replay mutated original values");
+                if(!SidekickReplayStore.Flush()) throw new Exception("Replay flush timeout");
                 string persisted=File.ReadAllText(Path.Combine(SidekickReplayStore.TaskFolder(tid),"steps.jsonl"));
                 if(persisted.Contains("Click Allow")||persisted.Contains("alice@example.invalid")||persisted.Contains("sk-short")||persisted.Contains("another-user-content")||persisted.Contains("Infinity"))throw new Exception("New sensitive replay value escaped");
                 SidekickReplayStore.FinishTask(tid, "done");
@@ -152,6 +155,7 @@ namespace ReplayTests
                 SidekickReplayStore.AppendStep(actionTid,new ReplayStepEntry{Step=13,Action=@"{""scroll"":-3}"});
                 SidekickReplayStore.AppendStep(actionTid,new ReplayStepEntry{Step=14,Action=@"{""element_ref"":""e1""}"});
                 string actionPath = Path.Combine(SidekickReplayStore.TaskFolder(actionTid),"steps.jsonl");
+                if(!SidekickReplayStore.Flush()) throw new Exception("Replay flush timeout");
                 if(File.ReadAllText(actionPath).Contains("opaque fixture value"))throw new Exception("Unsafe decoded candidate reached replay on write");
                 // Legacy raw rows are sanitized at read time as well.
                 var legacySerializer=new System.Web.Script.Serialization.JavaScriptSerializer();

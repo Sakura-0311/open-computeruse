@@ -17,7 +17,7 @@ _DANGEROUS_PROCESSES = {
     "systemsettings.exe", "regedit.exe", "control.exe", "mmc.exe",
     "powershell.exe", "pwsh.exe", "windowsterminal.exe", "cmd.exe",
     "conhost.exe", "wscript.exe", "cscript.exe", "wt.exe", "consent.exe",
-    "credentialuibroker.exe", "taskmgr.exe", "msiexec.exe",
+    "credentialuibroker.exe", "taskmgr.exe", "msiexec.exe", "lsass.exe", "runas.exe", "rundll32.exe",
 }
 
 # The explicit local trust profile must not classify a recognizably
@@ -102,14 +102,14 @@ def trusted_label_context(*values):
 
 def trusted_window_context(window):
     """Ordinary local trust is only available for a complete non-sensitive context."""
-    if not isinstance(window, dict) or window.get("password"):
+    if not isinstance(window, dict) or window.get("password") or window.get("is_pwd"):
         return False
     title, process = window.get("title"), window.get("process")
     if (not _trusted_bounded(title, 256) or not _trusted_bounded(process, 256)
             or not process.casefold().endswith(".exe") or "/" in process or "\\" in process
-            or process.casefold() in _DANGEROUS_PROCESSES | _TRUSTED_PRIVATE_PROCESSES):
+            or process.casefold() in _DANGEROUS_PROCESSES):
         return False
-    return trusted_label_context(title, process)
+    return process.casefold() not in _TRUSTED_PRIVATE_PROCESSES and trusted_label_context(title, process)
 
 
 def trusted_tree_context(window, tree, *, complete=True):
@@ -132,7 +132,7 @@ def trusted_tree_context(window, tree, *, complete=True):
         if (item.get("pid") != window.get("pid") or item.get("password") is not False
                 or not _trusted_bounded(item.get("name"), 256, allow_empty=True)
                 or not _trusted_bounded(item.get("automation_id"), 128, allow_empty=True)
-                or not trusted_label_context(item["name"], item["automation_id"])
+                or item.get("is_pwd") or not trusted_label_context(item["name"], item["automation_id"])
                 or not isinstance(item.get("control_type"), str)
                 or not item["control_type"] or item["control_type"].isdigit()):
             return False
@@ -185,7 +185,7 @@ def trusted_focus_context(window, focus):
               and focus.get("multiline") is True and focus.get("control_type") in {"Edit", "Document"})
     if not (name.strip() or aid.strip() or editor):
         return False
-    return trusted_label_context(name, aid)
+    return not focus.get("is_pwd") and trusted_label_context(name, aid)
 
 
 def trusted_text_focus(window, focus):
@@ -210,7 +210,7 @@ def _bounded_labels(window, path):
     # The ordinary Win32 title and UIA labels are capped by the observer.
     # Exactly at a cap we cannot tell whether a sensitive suffix was lost.
     title = window.get("title")
-    if not isinstance(title, str) or len(title) >= 256:
+    if window.get("password") or window.get("is_pwd") or not isinstance(title, str) or len(title) >= 256:
         return False
     # GetWindowTextW's 257-character buffer holds at most 256 UTF-16
     # code units, not Python Unicode code points. An astral prefix can
@@ -223,7 +223,7 @@ def _bounded_labels(window, path):
     if not isinstance(path, list) or not 1 <= len(path) <= 16:
         return False
     for item in path:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or item.get("password") or item.get("is_pwd"):
             return False
         name, automation_id = item.get("name"), item.get("automation_id")
         if (not isinstance(name, str) or len(name) >= 256
@@ -262,7 +262,9 @@ def semantic_button_allowed(window, button, path=None):
     """Reject ambiguous names and any sensitive visible context; never grant permission."""
     title, process = window.get("title"), window.get("process")
     if (not _bounded_labels(window, [button]) or not title.strip() or not isinstance(process, str)
-            or process.casefold() in _DANGEROUS_PROCESSES or _sensitive(title, process)):
+            or process.casefold() in _DANGEROUS_PROCESSES | {
+                "keepass.exe", "keepassxc.exe", "bitwarden.exe", "1password.exe"
+            } or _sensitive(title, process)):
         return False
     if (button.get("control_type") != "Button" or _normalized(button.get("name")) not in _INFORMATION_BUTTONS
             or button.get("password") or _sensitive(button.get("name"), button.get("automation_id"))):

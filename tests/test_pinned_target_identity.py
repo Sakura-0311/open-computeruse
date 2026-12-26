@@ -105,9 +105,9 @@ def test_client_never_downgrades_and_never_replays_unselected_goal():
     run=bar.split("private async Task RunMultiStep(",1)[1].split("private async Task CloseActiveStep()",1)[0]
     assert run.index('Call("pinned_target_protocol"') < run.index('await PickTarget(token)') < run.index('fields["target_identity"]=targetPin.ToProtocolFields()') < run.index('pinnedSession.Call("observe_pinned"')
     assert 'pinnedSession.Call("observe"' not in run
-    assert run.index('target_identity_verified') < run.index('if(!resuming && iteration==0 && view!=null)conversation.Add("user",goal)') < run.index("TextPlanner.PlanNextStep")
+    assert run.index('target_identity_verified') < run.index('if(!resuming && iteration==0 && view!=null)conversation.Add("user",goal)') < run.index("TextPlanner.PlanPreparedStep")
     assert run.count('conversation.Add("user",goal)')==1
-    assert run.rindex('ViewMatchesPin(view,targetPin)',0,run.index("TextPlanner.PlanNextStep")) < run.index("TextPlanner.PlanNextStep")
+    assert run.rindex('ViewMatchesPin(view,targetPin)',0,run.index("TextPlanner.PlanPreparedStep")) < run.index("TextPlanner.PlanPreparedStep")
     zoom=bar.split("private async Task<PlanTurnResult> TryZoomRelocate(",1)[1].split("private void RejectUnsentSelection",1)[0]
     assert zoom.index('ViewMatchesPin(zoomView,targetPin)') < zoom.index("TextPlanner.RelocateInZoom")
     qa=bar.split("private async void AnswerMidTaskQuestion(",1)[1].split("private string StepBadge()",1)[0]

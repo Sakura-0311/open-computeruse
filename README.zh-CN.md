@@ -33,14 +33,21 @@ Windows v4.2.1 是针对协同模式与端口诊断的安全与稳定性补丁�
 
 Windows v4.3.0 是针对更新器、多 Agent 安全门禁、急停回执与首次安装 `uv` 引导的热修版：修复桌面端更新器在正常响应路径遇到 `304 Not Modified` 的异常，并与 `updater.py` 对齐 `update-state.json`（补齐 `tag_name`、`release_source`）；将 `hub_lock` 纳入统一蜂群与急停门禁，`hub_task` 的 `claim_next` 与 `update assigned_to` 按单向批准矩阵过滤校验，并在 `require_swarm_gate` 中拦截全局暂停；补齐 `hub_task` 全文本入参敏感信息扫描，将密钥形态检测升级为 NFKC 归一化、剔除全部 `Cf`/`Cc` 不可见字符、循环 URL 解码、Base64/Hex 复扫，覆盖驼峰与中文键名、强密码字符集、数据库 URI、常见厂商前缀及分组六位码；保留 `fp_`、`full-access-`、`local_user` 审计来源与脱敏后的明细，移除急停互通落盘的静默吞错并在失败时降级回执支持重试，同时在 `user_interject` 增加急停拦截；修复 `start-public.py` 代理路径过滤误将 `\r`/`\n` 写成双字符的问题，并改进缺少 `uv` 时的引导，动态读取注册表 `PATH` 与 `WinGet\Links\uv.exe`，提供「复制命令 / 重新检测」按钮。
 
+Windows v4.5.0 是伴行的一次大升级（参考社区 Skydive R4 实践并按主线安全规则重构）：修好了本机自动选窗、补齐了安全应用发现与拉起/恢复、引入独立的「直控」开关、统一无图 UIA 观察并显著提速规划与反馈：
+- **本机自动选窗修复**：我修好了“点查看详情”等短续句、中文前缀空格、句首应用名和常用系统应用别名，并将 Orca 控制台排除在无目标默认前台之外；模糊或否定目标仍拒绝猜窗，反重力继续保留 B3 隐私边界（绝不把其他窗口标题外发给模型）。
+- **安全应用发现与拉起/恢复**：我补齐了已开/最小化/隐藏托盘窗口恢复、App Paths、用户与公用桌面/开始菜单快捷方式、Uninstall 注册表双视图、固定盘已知目录以及 Explorer 任务栏/桌面 UIA 精准调用；拒绝危险工具、脚本、重解析点与带参快捷方式，启动结果不明时不自动重复启动，并区分未找到、歧义、扫描超时、启动失败、前台未确认与手选超时等错误状态。
+- **直控开关（默认关闭）**：我用独立的「直控」开关（`DirectControl` 默认 `false`，不继承旧自动执行标志）替代了原低风险自动执行按钮；关开关或撤权变更 `DirectRevision` 后立即停止任务（每次下发重读磁盘核验）。L3 高危拦截（含空名与支付/付款/转账/购买/删除/提交等控件）、协同批准矩阵默认全关与委派档锁定全部保留。
+- **`HumanTakeoverPause` 默认改为 `false`（预期变更）**：我把“移动鼠标时暂停任务”的默认值改为 `false`，开启直控后单纯移动鼠标不会自动暂停任务；**Esc 急停、语音喊停（已改为恒开不可关）、键盘按键与鼠标点击仍无条件暂停或停止**，开关本身保留，需要时可自行重新打开。
+- **无图观察、规划提速与有界回放（感谢社区成员 `werandl`）**：伴行统一走 `pixels=false`（仅 UIA 控件与可见文本，零截图外发与落盘）；新增 Antigravity ACP 空白预热（180 秒）与任务内热会话复用（`thought_level=low`、上限 12 轮 / 512 KiB），支持受控两步微批（协议最多 3 步）、120 ms 高亮淡出、轻量 `feedback_signal` 检测以及预留生命周期槽位的有界 FIFO 回放队列。全部 9 份桌面语言包已对齐（各 **1481 键**，无缺无余）。
+
+**v4.5.0 已正式发布。** Windows 为主要支持平台；macOS 仍为 Beta。真人抢鼠标、真实麦克风语音喊停、实际拉起微信（仅做了只读路径定位）、实体混合 DPI 双屏、真实外部模型与多实例真机仍有未覆盖场景，具体验收范围见发行说明。
+
 Windows v4.4.0 带来纯净白/深色外观重设计、多 Antigravity 实例隔离接入与完全访问生命周期修复：
 - **纯净白浅色与深色主题**：我按统一的外观 token 重做了控制台、普通对话框、设置页、协同/伴行页与浏览器扩展引导页，支持浅色 / 深色 / 跟随系统原子保存与动态切换，修复了主按钮早创建遗漏样式及德语、俄语三节点状态标签裁切问题。
 - **多 Antigravity 实例接入与隔离**：我补齐了 `--user-data-dir` 进程枚举、profile 指纹身份、可持久改名、逐实例 MCP 配置写入（写入前备份、目录句柄锁定、拒绝硬链接/符号链接与指纹不一致），并派生实例专属 HTTP/stdio 凭据与收紧 ACL；每个实例对应独立协同节点，批准矩阵默认全关、委派档保持锁定。
 - **完全访问生命周期修复**：我收紧了优雅关机校验，确保 L3/本机取消与超时退出码下启动器自动退出不再卡住等回车，结束完全访问后只恢复原模式而不连带关闭主控制台。
 - **无公网本地伴行与 Antigravity 兼容修复（感谢社区成员 `werandl`）**：我选择性合入了 `werandl` 贡献的 4 项修复——未配置公网网关时完全访问不再反复拉起无效隧道进程；无公网配置时可在安全日常下从控制台直接启动本地伴行（支持 `--sidekick-local`）；兼容 Antigravity ACP 的 `usage_update` 计数事件（仅元数据校验）；使用反重力且目标窗口不明确时改走本机选窗，不向模型外发其他候选窗口标题。
 - **9 种语言同步更新**：全部 9 份桌面语言包（各 1469 键）已同步新增主题、多实例与本地伴行文案。
-
-**v4.4.0 已正式发布。** Windows 为主要支持平台；macOS 仍为 Beta。实体桌面、混合 DPI 双屏、真麦克风语音、真实厂商模型接入及多实例真机仍有未覆盖场景，具体验收范围见发行说明。
 
 Windows v4.0.0 改进了控制台后台响应、远程代次、急停门禁和有界图像处理。Pillow 仍为默认编码器，原生 PNG 与大帧实验默认关闭。macOS 仍为 Beta；合成测试不等于真实桌面或模型验收。
 
@@ -63,17 +70,17 @@ Windows v3.8.0 重做伴行胶囊框、支持共享规划模型连接及默认�
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
-| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
-| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
-| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64.zip) | — |
-| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-macOS-Beta.zip) | — |
+| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.5.0/Open-Computer-Use-v4.5.0-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.5.0/Open-Computer-Use-v4.5.0-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
+| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.5.0/Open-Computer-Use-v4.5.0-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
+| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.5.0/Open-Computer-Use-v4.5.0-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.5.0/Open-Computer-Use-v4.5.0-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.5.0/Open-Computer-Use-v4.5.0-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.5.0/Open-Computer-Use-v4.5.0-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.5.0/Open-Computer-Use-v4.5.0-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.5.0/Open-Computer-Use-v4.5.0-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
+| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.5.0/Open-Computer-Use-v4.5.0-win64.zip) | — |
+| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.5.0/Open-Computer-Use-v4.5.0-macOS-Beta.zip) | — |
 
 **macOS Beta 架构：** macOS ZIP 必须包含同时具备 Apple Silicon（arm64）和 Intel（x86_64）两个 Mach-O 架构的通用 Swift 启动器，目标系统为 macOS 13.0 及以上。任一架构无法用 SDK 交叉构建时，发版打包将失败，不以通用包名称发布单架构文件。Python 后端通过 uv 按本机架构安装；架构及构建校验不等于两种架构均完成实体 Mac 真机验收，也不代表所有功能在两种架构完全一致。
 

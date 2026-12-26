@@ -311,9 +311,17 @@ def test_replay_semantic_action_never_stores_reference():
     assert sanitize_replay_action('{"invoke_element_ref":"opaque-ref"}')=="[semantic button requested]"
 
 
+def _semantic_step(**fields):
+    from open_computeruse.text_step import Step
+    step = Mock(pointer_deadline=float("inf"), **fields)
+    step._dispatch = Step._dispatch.__get__(step)
+    step._feedback = Step._feedback.__get__(step)
+    return step
+
+
 def test_semantic_step_unsupported_has_no_relocation_or_physical_fallback():
     from open_computeruse.text_step import Step
-    step = Mock(refs={"e1": {}}, pixels=False, dispatched=False, ms={}, _semantic_before_complete=True)
+    step = _semantic_step(refs={"e1": {}}, pixels=False, dispatched=False, ms={}, _semantic_before_complete=True)
     step.desktop.invoke_observed_button.side_effect=ActionRejected("Not supported", code="semantic_invoke_unsupported")
     assert Step.act(step, '{"invoke_element_ref":"e1"}')["state"]=="semantic_unsupported"
     assert Step.act(step, '{"invoke_element_ref":"missing"}')["state"]=="semantic_unsupported"
@@ -353,7 +361,7 @@ def test_native_ordinary_still_can_use_generic_button_with_original_authorizatio
 def test_semantic_unsupported_only_catches_unsupported_not_approval_or_target_failure():
     from open_computeruse.text_step import Step
     for code in ("approval_denied", "scope_not_granted", "control_changed", "sensitive_window"):
-        step = Mock(refs={"e1": {}}, pixels=False, dispatched=False, ms={}, _semantic_before_complete=True)
+        step = _semantic_step(refs={"e1": {}}, pixels=False, dispatched=False, ms={}, _semantic_before_complete=True)
         step.desktop.invoke_observed_button.side_effect=ActionRejected("Rejected",code=code)
         with pytest.raises(ActionRejected) as caught:
             Step.act(step,'{"invoke_element_ref":"e1"}')
@@ -366,7 +374,7 @@ def test_semantic_delivered_no_effect_returns_terminal_uncertain(after_image):
     from open_computeruse.text_step import Step
     from open_computeruse.desktop import focus_identity
     button={"name":"Show details","runtime_id":[7],"enabled":True,"offscreen":False,"password":False}
-    step=Mock(refs={"e1":button}, pixels=False, dispatched=False,
+    step=_semantic_step(refs={"e1":button}, pixels=False, dispatched=False,
               ms={}, before=b"image", before_title="Ordinary demo", focused=focus_identity({}),
               target_identity=None, snapshot="snap", lease="lease", _replay_store=None,
               _semantic_sample=(48,6), _semantic_before_complete=True)
@@ -389,7 +397,7 @@ def test_semantic_delivered_no_effect_returns_terminal_uncertain(after_image):
 
 def test_semantic_malformed_delivery_receipt_never_advances_to_feedback():
     from open_computeruse.text_step import Step
-    step=Mock(refs={"e1":{}},pixels=False,dispatched=False,ms={},_semantic_before_complete=True)
+    step=_semantic_step(refs={"e1":{}},pixels=False,dispatched=False,ms={},_semantic_before_complete=True)
     step.desktop.invoke_observed_button.return_value={"delivered":"true"}
     result=Step.act(step,'{"invoke_element_ref":"e1"}')
     assert result["state"]=="unknown" and result["unknown"] is True
@@ -484,7 +492,7 @@ def test_semantic_incomplete_or_mismatched_feedback_never_continues(bad):
          "enabled":True,"offscreen":False,"password":False}
     focus=focus_identity(old)
     sample=(80,8) if bad=="zoom_unchanged" else (48,6)
-    step=Mock(refs={"e1":old}, pixels=False, dispatched=False, ms={}, before=b"image",
+    step=_semantic_step(refs={"e1":old}, pixels=False, dispatched=False, ms={}, before=b"image",
               before_title="Ordinary demo", focused=focus, target_identity=None, snapshot="snap", lease="lease",
               _replay_store=None, _semantic_sample=sample, _semantic_before_complete=bad!="before_incomplete")
     def delivered(*_):
@@ -517,7 +525,7 @@ def test_semantic_incomplete_or_mismatched_feedback_never_continues(bad):
     assert result["state"]=="semantic_uncertain" and result["uncertain"] is True
     assert result["evidence"]["controls_removed"]==[]
     if bad=="focus_unavailable": assert result["evidence"]["focus_changed"] is False
-    step.desktop.observe_window.assert_called_once_with("lease",max_nodes=sample[0],max_depth=sample[1],include_document_text=False)
+    step.desktop.observe_window.assert_called_once_with("lease",include_screenshot=False,max_nodes=sample[0],max_depth=sample[1],include_document_text=False)
     step.desktop.invoke_observed_button.assert_called_once()
     step.desktop.click_element.assert_not_called()
 

@@ -147,8 +147,11 @@ def _border(rect: tuple[int, int, int, int]):
 
 
 class ForegroundGuard:
-    def __init__(self, rect: tuple[int, int, int, int], *, overlay: bool = True, target_hwnd=None):
+    def __init__(self, rect: tuple[int, int, int, int], *, overlay: bool = True, target_hwnd=None, takeover_pause: bool = True):
+        self.takeover_pause = takeover_pause
         self.target_hwnd = target_hwnd
+        self.capsule_hwnd = None
+        self.stale_cause = None
         self.dialog = None
         self._inline_target = None
         self._inline_lock = RLock()
@@ -162,6 +165,7 @@ class ForegroundGuard:
         self._guide_down = None
         self._guide_choice = None
         self.changed = Event()
+        self.focus_dirty = Event()
         self.started_input = False
         point = wt.POINT()
         with physical_dpi_context():
@@ -291,6 +295,24 @@ class ForegroundGuard:
                 return True
         return False
 
+    def _guide_panel_approach(self, point, hwnd):
+        # Before pressing, the operator may read the summary and approach the
+        # button row in two motions. Only the actual, pinned panel qualifies.
+        # This never records a decision or extends the path outside the panel.
+        if self._guide_rects is None or self._guide_down is not None or self._guide_choice is not None:
+            return False
+        x, y = point.x, point.y
+        left, top, right, bottom = self._guide_window_rect
+        if not (left <= x < right and top <= y < bottom):
+            return False
+        ox, oy = self._guide_origin
+        pad = 48 * self._guide_scale()
+        for l, t, r, b in self._guide_rects.values():
+            if (min(ox, l) - pad <= x < max(ox, r) + pad
+                    and min(oy, t) - pad <= y < max(oy, b) + pad):
+                return _root(_hit(point), 2) == hwnd
+        return False
+
     def _guide_hit(self, point, hwnd):
         if _root(_hit(point), 2) != hwnd:
             return None
@@ -314,6 +336,9 @@ class ForegroundGuard:
     def mouse_event(self, message, point, *, injected):
         with self._inline_lock:
             hwnd = self._inline_target
+            if message == 0x200 and hwnd is None and not getattr(self, "takeover_pause", True):
+                self.takeover.origin = (point.x, point.y)
+                return
             if self._guide_rects is not None and injected:
                 # No agent-generated input belongs to a physical Guide gate.
                 self.takeover.button_or_key(injected=False)
@@ -339,8 +364,11 @@ class ForegroundGuard:
                     # Allow approaching the nonactivating capsule, including
                     # modest path corrections; never allow unlimited motion away.
                     distance = self._inline_distance(point.x, point.y, rect)
-                    if (distance <= self._inline_best + 25 * (self._guide_scale() if self._guide_rects is not None else 1)
-                            and (self._guide_rects is None or self._guide_approach(point))
+                    approaching = (
+                        distance <= self._inline_best + 25 * (self._guide_scale() if self._guide_rects is not None else 1)
+                        and (self._guide_rects is None or self._guide_approach(point))
+                    )
+                    if ((approaching or self._guide_panel_approach(point, hwnd))
                             and (self._guide_down is None or self._guide_hit(point, hwnd) == self._guide_down)
                             and (self._guide_choice is None or self._guide_hit(point, hwnd) == self._guide_choice)):
                         self._inline_best = min(self._inline_best, distance)
@@ -368,6 +396,9 @@ class ForegroundGuard:
                     self.takeover.button_or_key(injected=injected, reason="mouse_button")
 
     def keyboard_event(self, *, injected, key=None, modified=True, shifted=False):
+        if key == 0x1B and not injected:
+            self.takeover.escape(injected=False)
+            return
         with self._inline_lock:
             # Native approval accepts normal keyboard navigation. The exception
             # covers only unmodified dialog keys while that exact modal owns
@@ -378,6 +409,35 @@ class ForegroundGuard:
                 return
             self.takeover.button_or_key(injected=injected and self._guide_rects is None,
                                         reason="input_guard" if injected else "keyboard")
+
+    def window_event(self, kind, hwnd, obj):
+        if not hwnd:
+            return
+        if kind == 0x8005:
+            # Sidekick revalidates focus identity at dispatch. Other clients
+            # retain the original strict event guard.
+            if self.capsule_hwnd:
+                # Never call UIA on the WinEvent hook thread.
+                if hwnd == self.target_hwnd or (hwnd != self.dialog and _root(hwnd, 2) == self.target_hwnd):
+                    self.focus_dirty.set()
+            elif (not self.started_input or self._inline_target) and not self.dialog:
+                if _root(hwnd, 2) == self.target_hwnd:
+                    self.changed.set()
+            return
+        if kind == 3 and hwnd not in (self.target_hwnd, self.dialog):
+            if hwnd == self.capsule_hwnd and self._capsule_rect(hwnd):
+                return
+            self.stale_cause = "foreground_changed"
+        elif hwnd == self.target_hwnd and obj == 0 and kind in (0x8001, 0x800B):
+            if kind == 0x800B and _window_rect:
+                rect = wt.RECT()
+                if (_window_rect(hwnd, ct.byref(rect))
+                        and (rect.left, rect.top, rect.right, rect.bottom) == self._rect):
+                    return
+            self.stale_cause = "geometry_changed" if kind == 0x800B else "target_closed"
+        else:
+            return
+        self.changed.set()
 
     def _sample_initial_pointer(self):
         # Construction can precede actual hook startup, including after a
@@ -400,15 +460,7 @@ class ForegroundGuard:
 
         @_WIN_EVENT
         def changed(hook, kind, hwnd, obj, child, thread, when):
-            if not hwnd:
-                return
-            if kind == 3 and hwnd not in (self.target_hwnd, self.dialog):
-                self.changed.set()
-            if kind == 0x800B and hwnd == self.target_hwnd and obj == 0:
-                self.changed.set()
-            if kind == 0x8005 and (not self.started_input or self._inline_target) and not self.dialog:
-                if _root(hwnd, 2) == self.target_hwnd:
-                    self.changed.set()
+            self.window_event(kind, hwnd, obj)
 
         @_HOOK
         def mouse(code, message, data):
@@ -445,7 +497,7 @@ class ForegroundGuard:
                     return
                 hooks.append(hook)
             if self.target_hwnd:
-                for kind in (3, 0x8005, 0x800B):  # Foreground, keyboard focus, window geometry.
+                for kind in (3, 0x8001, 0x8005, 0x800B):  # Foreground, keyboard focus, window geometry.
                     watch = _watch(kind, kind, None, changed, 0, 0, 2)  # Ignore our own approval dialog.
                     if not watch:
                         return

@@ -15,7 +15,7 @@ class AcpAgentClientTests(unittest.TestCase):
         with TemporaryDirectory(prefix="ocu-acp-test-") as tmp:
             folder = Path(tmp)
             exe = folder / "AcpFixture.exe"
-            compile_result = subprocess.run([str(CSC), "/nologo", "/target:exe", "/platform:x64", "/langversion:5", "/codepage:65001", "/reference:System.Web.Extensions.dll", f"/out:{exe}", str(ROOT / "desktop" / "AcpAgentClient.cs"), str(ROOT / "tests" / "fixtures" / "acp_agent_fixture.cs")], capture_output=True, text=True, timeout=40)
+            compile_result = subprocess.run([str(CSC), "/nologo", "/target:exe", "/platform:x64", "/langversion:5", "/codepage:65001", "/reference:System.Web.Extensions.dll", f"/out:{exe}", str(ROOT / "desktop" / "AcpAgentClient.cs"), str(ROOT / "tests/fixtures/acp_settings.cs"), str(ROOT / "tests" / "fixtures" / "acp_agent_fixture.cs")], capture_output=True, text=True, timeout=40)
             self.assertEqual(compile_result.returncode, 0, compile_result.stdout + compile_result.stderr)
             for mode in ("good", "tool", "fs", "activity", "wrong", "wrongmetadata", "duplicate", "invalidjson", "late", "large", "stderr", "stall", "tree", "cline", "cursor-agent", "probe-before", "probe-after", "probe-both", "probe-wrongbefore", "probe-wrongafter", "probe-toolbefore", "probe-toolafter", "probe-malformed", "probe-textafter", "plan-before"):
                 shutil.copyfile(exe, folder / (mode + ".exe"))
@@ -36,7 +36,7 @@ class AcpAgentClientTests(unittest.TestCase):
         with TemporaryDirectory(prefix="ocu-acp-node-test-") as tmp:
             folder = Path(tmp)
             exe = folder / "AcpFixture.exe"
-            compile_result = subprocess.run([str(CSC), "/nologo", "/target:exe", "/platform:x64", "/langversion:5", "/codepage:65001", "/reference:System.Web.Extensions.dll", f"/out:{exe}", str(ROOT / "desktop" / "AcpAgentClient.cs"), str(ROOT / "tests" / "fixtures" / "acp_agent_fixture.cs")], capture_output=True, text=True, timeout=40)
+            compile_result = subprocess.run([str(CSC), "/nologo", "/target:exe", "/platform:x64", "/langversion:5", "/codepage:65001", "/reference:System.Web.Extensions.dll", f"/out:{exe}", str(ROOT / "desktop" / "AcpAgentClient.cs"), str(ROOT / "tests/fixtures/acp_settings.cs"), str(ROOT / "tests" / "fixtures" / "acp_agent_fixture.cs")], capture_output=True, text=True, timeout=40)
             self.assertEqual(compile_result.returncode, 0, compile_result.stdout + compile_result.stderr)
             script = folder / "synthetic agent.js"
             shutil.copyfile(ROOT / "tests" / "fixtures" / "acp_node_fixture.js", script)

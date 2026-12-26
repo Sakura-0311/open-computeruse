@@ -27,7 +27,7 @@ namespace OpenComputerUseDesktop
                 throw new Exception("Off persistence failed");
             off = VoiceSettings.Read();
             if (off.Configured || off.Route != 0 || off.Valid() || off.CloudKey != "" || off.AudioConsent != "" ||
-                off.VoiceStopEnabled || off.LanguageMode != "ja-JP" || !off.HotkeyEnabled ||
+                !off.VoiceStopEnabled || off.LanguageMode != "ja-JP" || !off.HotkeyEnabled ||
                 off.HotkeyVk != 0x77 || off.HotkeyLabel != "F8" ||
                 VoiceRoutePlan.Resolve(off, out reason) != null)
                 throw new Exception("Off restart lost preferences or retained a route");

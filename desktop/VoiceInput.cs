@@ -35,7 +35,7 @@ namespace OpenComputerUseDesktop
         public uint HotkeyModifiers { get; set; }
         public uint HotkeyVk { get; set; }
         public string HotkeyLabel { get; set; }
-        public bool VoiceStopEnabled { get; set; }
+        public bool VoiceStopEnabled { get { return true; } set { /* Ignore legacy opt-out. */ } }
         public string LanguageMode { get; set; }
 
         public VoiceSettings()

@@ -154,17 +154,20 @@ class LocateSelfRescueTests(unittest.TestCase):
             self.assertRegex(step._replay_attempt_id, r"^[a-f0-9]{16}$")
             attempt_ids.add(step._replay_attempt_id)
             step._replay_store = MagicMock()
-            step._replay_store.save_screenshot_file.return_value = "fixture-zoom"
+            step._replay_store.enqueue_screenshot.return_value = "fixture-zoom"
             with patch("open_computeruse.text_step.crop_and_zoom_image", wraps=crop_and_zoom_image) as crop:
                 result = step.zoom_observe([200, 200, 800, 800])
-            self.assertEqual(crop.call_count, 1)
-            step._replay_store.save_screenshot_file.assert_called_once()
-            saved = step._replay_store.save_screenshot_file.call_args.args[2]
-            self.assertEqual(step._replay_store.save_screenshot_file.call_args.kwargs["attempt_id"], step._replay_attempt_id)
-            if pixels:
-                self.assertEqual(saved, base64.b64decode(result["view"]["zoom_jpeg"]))
-            else:
+            if not pixels:
+                crop.assert_not_called()
+                step._replay_store.enqueue_screenshot.assert_not_called()
                 self.assertNotIn("zoom_jpeg", result["view"])
+                self.assertNotIn("replay_zoom_screenshot", result)
+                continue
+            self.assertEqual(crop.call_count, 1)
+            step._replay_store.enqueue_screenshot.assert_called_once()
+            saved = step._replay_store.enqueue_screenshot.call_args.args[2]
+            self.assertEqual(step._replay_store.enqueue_screenshot.call_args.kwargs["attempt_id"], step._replay_attempt_id)
+            self.assertEqual(saved, base64.b64decode(result["view"]["zoom_jpeg"]))
             self.assertEqual(result["replay_zoom_screenshot"], "fixture-zoom")
         self.assertEqual(len(attempt_ids), 2)
 

@@ -19,6 +19,7 @@ namespace OpenComputerUseDesktop
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int command);
         [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int command);
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
         [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
@@ -131,8 +132,11 @@ namespace OpenComputerUseDesktop
         private string lastZoomShot = "";
         private SidekickAttemptTiming attemptTiming;
 
+        private string staleCause;
+
         private void CaptureAttemptTiming(Json reply)
         {
+            if (reply != null && reply.ContainsKey("stale_cause")) staleCause = reply["stale_cause"] as string;
             if (attemptTiming != null && reply != null && reply.ContainsKey("ms"))
                 attemptTiming.Backend(reply["ms"] as Json);
         }
@@ -153,7 +157,7 @@ namespace OpenComputerUseDesktop
             var frame = attemptTiming;
             attemptTiming = null;
             if (!string.IsNullOrEmpty(activeReplayTaskId))
-                SidekickReplayStore.AppendAttemptTiming(activeReplayTaskId, outcome, frame.Snapshot());
+                SidekickReplayStore.AppendAttemptTiming(activeReplayTaskId, outcome, frame.Snapshot(), staleCause);
         }
         private CancellationTokenSource qaCancel;
         private string lastApprovalSignature = "";
@@ -217,6 +221,15 @@ namespace OpenComputerUseDesktop
         private readonly TextBlock destination = Label("");
         private PlannerSettings saved;
         private TextPlanner session;
+        private readonly AcpAgentClient.StandbySlot standby = new AcpAgentClient.StandbySlot();
+
+        private void WarmStandby()
+        {
+            if (previewOnly || closing || !IsVisible || cancel != null || session != null ||
+                unconfirmedStop != null || !Excluded() || sidekickSettings == null || !sidekickSettings.Enabled) return;
+            string failure;
+            standby.Warm(PlannerSettings.ResolveEffective(out failure));
+        }
         private TextPlanner unconfirmedStop;
         private bool actionUnknownBeforeStopFailure;
         private bool stopRetryInFlight;
@@ -348,7 +361,8 @@ namespace OpenComputerUseDesktop
             instruction.ToolTip = T("title");
             input.Children.Add(instruction);
             main.Children.Add(input);
-            instruction.TextChanged += delegate { questionDraftRevision++; RefreshQuestionDraft(); };
+            Loaded += delegate { WarmHub(); };
+            instruction.TextChanged += delegate { questionDraftRevision++; RefreshQuestionDraft(); WarmHub(); WarmStandby(); };
             var questionButtons = Row(voiceQuestionSubmit, voiceQuestionDiscard);
             questionButtons.HorizontalAlignment = HorizontalAlignment.Right;
             questionButtons.Margin = new Thickness(0, 5, 0, 5);
@@ -367,7 +381,16 @@ namespace OpenComputerUseDesktop
             cancelGuideBtn.Foreground = ColorOf("#902E19");
             cancelGuideBtn.Click += delegate { ResolveGuide(false); };
             guideConfirmPanel.Children.Add(guideActionText);
-            guideConfirmPanel.Children.Add(Row(confirmGuideBtn, cancelGuideBtn));
+            // Keep the decision near the action buttons, on a separate row so
+            // a second click on Start can never be a confirmation.
+            foreach (var button in new[] { confirmGuideBtn, cancelGuideBtn })
+            {
+                button.MinWidth = 104;
+                button.MinHeight = 40;
+            }
+            var guideButtons = Row(confirmGuideBtn, cancelGuideBtn);
+            guideButtons.HorizontalAlignment = HorizontalAlignment.Right;
+            guideConfirmPanel.Children.Add(guideButtons);
             main.Children.Add(guideConfirmPanel);
             inlineApproveBtn.Background = ColorOf("#C06818");
             inlineApproveBtn.Foreground = Brushes.White;
@@ -452,6 +475,7 @@ namespace OpenComputerUseDesktop
             if(!previewOnly) { PlannerSettings.Changed += OnPlannerConfigurationChanged; inbox.Start(); }
             else {capsule.Mic.IsEnabled=false;capsule.Pause.IsEnabled=false;capsule.Stop.IsEnabled=false;capsule.Expand.IsEnabled=false;}
             Closed += delegate {
+                standby.Dispose();
                 if (taskPaused) FinishReplay(lastState == "unknown" ? "unknown" : "stopped");
                 CancelVoiceCapture();
                 if (voiceQuestionPending) ClearQuestionDraft();
@@ -486,7 +510,8 @@ namespace OpenComputerUseDesktop
                 };
             };
             IsVisibleChanged+=delegate {
-                if(!IsVisible)return;
+                if(!IsVisible) { standby.Dispose(); return; }
+                Dispatcher.BeginInvoke(new Action(WarmStandby));
                 everDisplayed=true;
                 if(capsuleHwnd!=IntPtr.Zero&&!Excluded())FailCapture(capsuleHwnd);
                 else if(!captureRestoring && !closing && cancel==null && session==null && unconfirmedStop==null && config.Visibility!=Visibility.Visible)
@@ -495,6 +520,7 @@ namespace OpenComputerUseDesktop
             Activated+=delegate {if(!Excluded())FailCapture(capsuleHwnd);};
             Deactivated+=delegate {if(draggingCapsule){FinishCapsuleDrag();Mouse.Capture(null);}};
             Closing += delegate(object sender, System.ComponentModel.CancelEventArgs args) {
+                standby.Dispose();
                 if(unconfirmedStop!=null){args.Cancel=true;if(!CaptureFailed)capsule.SetExpanded(true);SetStatus("unknown");return;}
                 if (cancel != null) {
                     args.Cancel = true;
@@ -946,6 +972,7 @@ namespace OpenComputerUseDesktop
             DiscardIncomingRequest();
             if (previewOnly) { SetStatus("idle"); return; }
             RefreshPlannerWhenIdle();
+            WarmStandby();
             string failure; var current = PlannerSettings.ResolveEffective(out failure);
             SetStatus(current != null ? "idle" : "configure", current != null ? I18n.F("model_connection.current", current.DisplayModel, I18n.T("model_connection.source_" + current.ResolvedSource)) : I18n.T(failure));
         }
@@ -978,6 +1005,7 @@ namespace OpenComputerUseDesktop
             if (previewOnly || closing || capsuleHwnd == IntPtr.Zero || !Excluded()) return;
             string failure; var current = PlannerSettings.ResolveEffective(out failure);
             if (PlannerSettings.SameRoute(saved, current)) return;
+            standby.Dispose();
             CancelVoiceCapture();
             RegisterVoiceHotkey();
             if (qaCancel != null) { try { qaCancel.Cancel(); } catch { } }
@@ -1025,10 +1053,9 @@ namespace OpenComputerUseDesktop
             var profile = saved;
             checking = true;
             try {
-                int port;
-                string bearer;
-                if (!DesktopView.TryReadHubEndpoint(out port, out bearer)) return;
-                var client = new TextPlanner(port, bearer);
+                var hub = await ProbeHub();
+                if (hub == null || !CanDisplayIncomingRequest() || profile != saved) return;
+                var client = new TextPlanner(hub.Port, hub.Bearer);
                 var reply = await client.Call("inbox", CancellationToken.None, new Json { { "code", profile.Model } });
                 string routeFailure; var effective = PlannerSettings.ResolveEffective(out routeFailure);
                 if (!CanDisplayIncomingRequest() || !PlannerSettings.SameRoute(profile, effective) || profile != saved) return;
@@ -1242,7 +1269,12 @@ namespace OpenComputerUseDesktop
             if(capsuleHwnd!=IntPtr.Zero&&!Excluded())return;
             if (nextSidekick != null)
             {
+                if (cancel != null && sidekickSettings != null &&
+                    (nextSidekick.DirectRevision != sidekickSettings.DirectRevision ||
+                     nextSidekick.DirectControl != sidekickSettings.DirectControl))
+                    Interrupt("stop");
                 sidekickSettings = nextSidekick.Clone();
+                if (!sidekickSettings.Enabled) standby.Dispose();
                 if(!sidekickSettings.Enabled)
                 {
                     CancelVoiceCapture();
@@ -1709,8 +1741,8 @@ namespace OpenComputerUseDesktop
                     SetStatus(cancel != null ? "executing" : "idle", T("voice_empty"));
                     return;
                 }
-                // Highest priority when enabled: voice "停" stops immediately in any state.
-                if ((voiceSettings == null || voiceSettings.VoiceStopEnabled) && SubtitleSanitizer.IsStopPhrase(text))
+                // Always highest priority: voice "停" stops immediately in any state.
+                if (SubtitleSanitizer.IsStopPhrase(text))
                 {
                     if (incoming == null) instruction.Clear();
                     // Interrupt owns the pinned stop receipt; never report stopped while it is pending.
@@ -2074,6 +2106,91 @@ namespace OpenComputerUseDesktop
             RefreshCapsuleControls();
         }
 
+        private sealed class HubEndpoint
+        {
+            internal int Port;
+            internal string Bearer;
+            internal readonly System.Diagnostics.Stopwatch Age = System.Diagnostics.Stopwatch.StartNew();
+        }
+
+        // UI thread owns the task. Only successful probes have a TTL.
+        private Task<HubEndpoint> hubProbe;
+        private Task<HubEndpoint> ProbeHub()
+        {
+            if (hubProbe != null && (!hubProbe.IsCompleted ||
+                (hubProbe.Status == TaskStatus.RanToCompletion && hubProbe.Result != null &&
+                 hubProbe.Result.Age.ElapsedMilliseconds < 500))) return hubProbe;
+            hubProbe = Task.Run<HubEndpoint>(delegate {
+                var endpoint = new HubEndpoint();
+                try
+                {
+                    if (DesktopView.TryReadHubEndpoint(out endpoint.Port, out endpoint.Bearer)) return endpoint;
+                }
+                catch (System.IO.IOException) { }
+                catch (UnauthorizedAccessException) { }
+                catch (ArgumentException) { }
+                catch (InvalidOperationException) { }
+                return null;
+            });
+            return hubProbe;
+        }
+
+        private void WarmHub()
+        {
+            if (!previewOnly && !closing) ProbeHub();
+        }
+
+        private void ProgressCaption(string key, CancellationToken token)
+        {
+            if (token.IsCancellationRequested || stopRequired || closing || taskPaused || unconfirmedStop != null ||
+                guideConfirmPanel.IsVisible || activeApprovalSession != null ||
+                lastApprovalSignature.Length != 0 || inlineApproveBtn.IsVisible || !Excluded() || subtitle == null) return;
+            subtitle.ShowMessage(T(key), StepBadge(), false);
+        }
+        private bool launchSent;
+        private string openOnlyName;
+        private TextPlanner appLauncher;
+
+        private async Task<long> OpenRequestedApp(string name,bool only,CancellationToken token)
+        {
+            var selected=await TargetWindowPicker.OpenApplication(name,null,only,selectionStartForeground,token);
+            if(selected==null)
+            {
+                EnsurePinnedPlanner(token);
+                var fields=new Json {{"name",name}};
+                if(!ShouldConfirmWithGuide())fields["direct_revision"]=sidekickSettings.DirectRevision;
+                var client=appLauncher;
+                var admission=SidekickObserveAdmission.Start(token,
+                    ct=>client.Call("prepare_app",ct,fields),(op,ct)=>client.Call(op,ct));
+                observeAdmission=admission;
+                session=client;
+                var ready=await admission.Observation;
+                token.ThrowIfCancellationRequested();
+                if(!Equals(ready["state"],"ready"))throw new TargetWindowSelectionException("pick_blocked");
+                stepPollCancel=CancellationTokenSource.CreateLinkedTokenSource(token);
+                polling=Poll(client,stepPollCancel.Token);
+                launchSent=true;
+                var launch=await client.Call("launch_app",token);
+                await CloseActiveStep();
+                token.ThrowIfCancellationRequested();
+                var state=launch["state"] as string;
+                if(state!="launched")
+                {
+                    switch(state)
+                    {
+                        case "pick_scan_timeout":case "pick_ambiguous":case "pick_launch_failed":
+                        case "pick_blocked":case "pick_not_found":case "pick_stale":case "unknown":
+                            throw new TargetWindowSelectionException(state);
+                        default: throw new TargetWindowSelectionException("pick_blocked");
+                    }
+                }
+                selected=await TargetWindowPicker.OpenApplication(name,(string)launch["image"],only,selectionStartForeground,token);
+            }
+            selectedTarget=selected;
+            if(only)openOnlyName=name;
+            return selected.Hwnd.ToInt64();
+        }
+
         private async Task<long> PickTarget(CancellationToken token)
         {
             if(subtitle!=null)subtitle.CancelPending(); // prior fade/stream cannot clear the pick prompt
@@ -2082,22 +2199,28 @@ namespace OpenComputerUseDesktop
                 if(allowAutomaticTarget)
                 {
                     var recent=TargetWindowPicker.Fresh(recentTargetTick)?recentTarget:null;
-                    var proposed=TargetWindowPicker.ProposeAutomatic(pendingGoal,selectionForeground,recent,token);
+                    bool only;
+                    string app=TargetAutoSelection.OpenRequest(pendingGoal,out only);
+                    if(app!=null && !saved.IsAgent)
+                        return await OpenRequestedApp(app,only,token);
+                    var proposed=await Task.Run(()=>TargetWindowPicker.ProposeAutomatic(pendingGoal,selectionForeground,recent,token),token);
                     if(proposed!=null)
                     {
                         // No confirmation click is required, but the user sees
                         // the chosen identity and may change or cancel BEFORE
                         // activation, observation or any planner request.
-                        var choice=new TaskCompletionSource<bool>();
+                        var choice=new TaskCompletionSource<string>();
                         var panel=new StackPanel{Margin=new Thickness(0,3,0,6)};
                         string notice=I18n.F("bar.auto_target",CapsuleText.Safe(proposed.Title,120));
                         var caption=Label(notice);caption.TextWrapping=TextWrapping.Wrap;
                         var change=Button("auto_target_change");
                         var dismiss=Button("pick_cancel");
-                        change.Focusable=dismiss.Focusable=false;
-                        change.Click+=delegate {choice.TrySetResult(true);};
-                        dismiss.Click+=delegate {choice.TrySetResult(false);};
-                        panel.Children.Add(caption);panel.Children.Add(Row(change,dismiss));
+                        var use=Button("use_now");
+                        use.Focusable=change.Focusable=dismiss.Focusable=false;
+                        use.Click+=delegate {choice.TrySetResult("use");};
+                        change.Click+=delegate {choice.TrySetResult("change");};
+                        dismiss.Click+=delegate {choice.TrySetResult("cancel");};
+                        panel.Children.Add(caption);panel.Children.Add(Row(use,change,dismiss));
                         main.Children.Insert(0,panel);
                         SetStatus("pick",notice);
                         capsule.SetCaption(notice,false);capsule.SetExpanded(true);
@@ -2105,9 +2228,9 @@ namespace OpenComputerUseDesktop
                         {
                             await Task.WhenAny(choice.Task,Task.Delay(TargetWindowPicker.AutomaticPreviewMilliseconds,token));
                             token.ThrowIfCancellationRequested();
-                            if(choice.Task.IsCompleted)
+                            if(choice.Task.IsCompleted && choice.Task.Result!="use")
                             {
-                                if(!choice.Task.Result)throw new TargetWindowSelectionException("pick_cancelled");
+                                if(choice.Task.Result=="cancel")throw new TargetWindowSelectionException("pick_cancelled");
                                 // Explicit change goes through the existing
                                 // confirmed picker instead of auto activation.
                             }
@@ -2115,7 +2238,7 @@ namespace OpenComputerUseDesktop
                             {
                                 // Recheck uniqueness and identity after the
                                 // grace period; a new candidate is not consent.
-                                var refreshed=TargetWindowPicker.ProposeAutomatic(pendingGoal,selectionForeground,recent,token);
+                                var refreshed=await Task.Run(()=>TargetWindowPicker.ProposeAutomatic(pendingGoal,selectionForeground,recent,token),token);
                                 if(!proposed.Same(refreshed,true))throw new TargetWindowSelectionException("pick_stale");
                                 selectedTarget=await TargetWindowPicker.ActivateAutomatic(proposed,selectionStartForeground,token);
                                 return selectedTarget.Hwnd.ToInt64();
@@ -2152,7 +2275,7 @@ namespace OpenComputerUseDesktop
         {
             try {
                 while (!token.IsCancellationRequested) {
-                    await Task.Delay(300, token);
+                    await Task.Delay(50, token);
                     EnsurePinnedPlanner(token);
                     var report = await client.Call("status", token);
                     EnsurePinnedPlanner(token);
@@ -2160,6 +2283,10 @@ namespace OpenComputerUseDesktop
                     string code = (string)report["state"];
                     if (report.ContainsKey("candidate")) proposal = (string)report["candidate"];
                     if (code == "finished" || code == "expired") { HideInlineApproval(); lastApprovalSignature=""; continue; }
+                    if (code == "stale" && !saved.IsAgent) {
+                        CaptureAttemptTiming(report);
+                        return;
+                    }
                     if (code == "paused" || code == "stale" || code == "disconnected" || code == "stopped") {
                         if (code == "paused") customResultText = PauseCaption(report);
                         Interrupt(code == "stopped" ? "stop" : "pause");
@@ -2205,9 +2332,22 @@ namespace OpenComputerUseDesktop
                     {
                         // Native or inline approvals must still be visible, but
                         // routine polling cannot overwrite the live listening UI.
-                        if (code == "waiting") CancelVoiceCapture();
-                        else continue;
+                        continue;
                     }
+                    // A heartbeat must not replace the physical decision panel's
+                    // instruction or reflow it while the cursor approaches.
+                    if (guideDecision != null && guideConfirmPanel.IsVisible &&
+                        (code == "waiting" || code == "planning") && !report.ContainsKey("approval_prompt"))
+                        continue;
+                    object index;
+                    if (code == "executing" && batchCandidates != null && client == session &&
+                        report.TryGetValue("batch_index", out index) && index is int &&
+                        (int)index > highlightedIndex && (int)index < batchCandidates.Count)
+                    {
+                        highlightedIndex = (int)index;
+                        await PreviewGuide(batchView, batchCandidates[highlightedIndex], token);
+                    }
+                    if (code == "feedback") ProgressCaption("checking", token);
                     SetStatus(code, StepPrefix() + T(code));
                 }
             } catch (PlannerConnectionException ex) { if (!token.IsCancellationRequested) { customResultText = ex.Format(I18n.T(ex.ErrorKey)); Interrupt("stop"); } }
@@ -2445,7 +2585,7 @@ namespace OpenComputerUseDesktop
                 selectedTarget = null;
                 if (sidekickSettings == null || sidekickSettings.ReplayEnabled)
                 {
-                    try { SidekickReplayStore.PruneExpired(sidekickSettings != null ? sidekickSettings.LogRetentionDays : 14); } catch { }
+                    SidekickReplayStore.SchedulePrune(sidekickSettings != null ? sidekickSettings.LogRetentionDays : 14);
                     activeReplayTaskId = SidekickReplayStore.NewTaskId();
                     replayStepSeq = 0;
                     SidekickReplayStore.StartTask(activeReplayTaskId, goal);
@@ -2478,6 +2618,7 @@ namespace OpenComputerUseDesktop
             var completion = new TaskCompletionSource<bool>();
             runCompletion = completion;
             try {
+                ProgressCaption("received", cancel.Token);
                 await RunMultiStep(goal, resuming, cancel.Token, presentedRequestId, incomingSubmission);
                 await Finish(incomingSubmission);
                 if (pickTimedOut && !closing && !stopRequired && unconfirmedStop==null && !CaptureFailed)
@@ -2620,7 +2761,8 @@ namespace OpenComputerUseDesktop
                 EnsurePinnedPlanner(token);
                 yes = GuideButtonBounds(confirmGuideBtn);
                 no = GuideButtonBounds(cancelGuideBtn);
-                if (yes == null || no == null || !Excluded() || !targetIsFresh()) return "unavailable";
+                if (yes == null || no == null || !Excluded()) return "unavailable";
+                if (!targetIsFresh()) return "stale";
                 Json begin;
                 using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
                 {
@@ -2630,8 +2772,9 @@ namespace OpenComputerUseDesktop
                         { "buttons", new Json { { "confirm", yes }, { "cancel", no } } }
                     });
                 }
+                CaptureAttemptTiming(begin);
                 if (Convert.ToString(begin["state"]) != "guide_waiting" || !begin.ContainsKey("guide_nonce"))
-                    return "unavailable";
+                    return staleCause != null || Convert.ToString(begin["state"]) == "stale" ? "stale" : "unavailable";
                 nonce = Convert.ToString(begin["guide_nonce"]);
                 EnsurePinnedPlanner(token);
                 if (!targetIsFresh()) return "stale";
@@ -2639,7 +2782,7 @@ namespace OpenComputerUseDesktop
                 while (!pendingGuide.Task.IsCompleted)
                 {
                     EnsurePinnedPlanner(token);
-                    if (!targetIsFresh())
+                    if (staleCause != null || !targetIsFresh())
                     {
                         if (subtitle != null) subtitle.ShowMessage(I18n.T("bar.guide_stale"), StepBadge(), false);
                         return "stale";
@@ -2659,6 +2802,8 @@ namespace OpenComputerUseDesktop
                 EnsurePinnedPlanner(token);
                 if (!pendingGuide.Task.Result)
                     return Convert.ToString(reply["state"]) == "guide_ended" ? "cancel" : "unavailable";
+                CaptureAttemptTiming(reply);
+                if (Convert.ToString(reply["state"]) == "stale" || staleCause != null) return "stale";
                 if (Convert.ToString(reply["state"]) != "guide_confirmed") return "unavailable";
                 confirmed = true;
                 if (!targetIsFresh()) return "stale";
@@ -2699,7 +2844,7 @@ namespace OpenComputerUseDesktop
 
         private bool ShouldConfirmWithGuide()
         {
-            if (sidekickSettings != null && sidekickSettings.GuideAutoExecuteLowRisk) return false;
+            if (allowAutomaticTarget && !saved.IsAgent && sidekickSettings != null && sidekickSettings.DirectControl) return false;
             // The persisted control-console policy is the only source of truth.
             return true;
         }
@@ -2731,7 +2876,6 @@ namespace OpenComputerUseDesktop
                 }
                 return decision;
             }
-            await MaybePreviewGuideBriefly(view, turn, speak, token);
             EnsurePinnedPlanner(token);
             if (subtitle != null)
             {
@@ -2743,19 +2887,58 @@ namespace OpenComputerUseDesktop
             return "confirm";
         }
 
-        private async Task MaybePreviewGuideBriefly(Json view, PlanTurnResult turn, string speak, CancellationToken token)
+        private Json batchView;
+        private System.Collections.Generic.List<string> batchCandidates;
+        private int highlightedIndex;
+
+        private async Task<Json> ExecuteTurn(Json view, object snapshot, PlanTurnResult turn, bool batch, CancellationToken token)
+        {
+            Json result = null;
+            try
+            {
+                if (!ShouldConfirmWithGuide())
+                {
+                    if (batch)
+                    {
+                        batchView = view;
+                        batchCandidates = turn.ActionsJson;
+                        highlightedIndex = 0;
+                    }
+                    await PreviewGuide(view, batch ? turn.ActionsJson[0] : turn.CandidateJson, token);
+                }
+                EnsurePinnedPlanner(token);
+                var fields = new Json { { "snapshot", snapshot }, { "guide_nonce", currentGuideNonce } };
+                if (batch) fields["candidates"] = turn.ActionsJson;
+                else fields["candidate"] = turn.CandidateJson;
+                result = await session.Call(batch ? "execute_batch" : "execute", token, fields);
+                return result;
+            }
+            finally
+            {
+                batchView = null;
+                batchCandidates = null;
+                if (guideOverlay != null)
+                {
+                    object state;
+                    if (token.IsCancellationRequested || result == null || !result.TryGetValue("state", out state)
+                        || Equals(state, "stopped") || Equals(state, "paused")) guideOverlay.ClearGuide();
+                    else guideOverlay.FadeGuide();
+                }
+            }
+        }
+
+        private async Task PreviewGuide(Json view, string candidate, CancellationToken token)
         {
             if (guideOverlay == null || sidekickSettings == null || !sidekickSettings.GuideEnabled) return;
-            if (!sidekickSettings.GuideAutoExecuteLowRisk) return;
-            var action = GuideCandidate.Derive(view, turn.CandidateJson);
-            if (action == null) return;
+            if (!sidekickSettings.DirectControl) return;
+            var action = GuideCandidate.Derive(view, candidate);
+            if (action == null) { guideOverlay.ClearGuide(); return; }
             string summary = GuideActionSummary(action);
             guideOverlay.SetAccentColor(sidekickSettings.GuideColor);
             if (guideOverlay.ShowCandidate(new IntPtr(targetHwnd), action, summary))
             {
                 if (subtitle != null) subtitle.ShowPrivateMessage(summary, StepBadge(), false);
-                try { await Task.Delay(260, token); }
-                finally { guideOverlay.ClearGuide(); }
+                await Task.Delay(16, token);
             }
             else guideOverlay.ClearGuide();
         }
@@ -2815,7 +2998,7 @@ namespace OpenComputerUseDesktop
                 : new int[] { 200, 200, 800, 800 };
             lastZoomShot = "";
             EnsurePinnedPlanner(token);
-            if(!TargetWindowPicker.IsCurrent(targetPin,true)){lastState="stale";throw new OperationCanceledException();}
+            if(!TargetWindowPicker.IsCurrent(targetPin,true)){staleCause="window_changed";lastState="stale";throw new OperationCanceledException();}
             EnsurePinnedPlanner(token);
             var zoomReply = await session.Call("zoom_observe", token, new Json { { "region", region } });
             CaptureAttemptTiming(zoomReply);
@@ -2833,7 +3016,7 @@ namespace OpenComputerUseDesktop
                     roiArr = new int[] { Convert.ToInt32(rl[0]), Convert.ToInt32(rl[1]), Convert.ToInt32(rl[2]), Convert.ToInt32(rl[3]) };
             }
             EnsurePinnedPlanner(token);
-            if(!ViewMatchesPin(zoomView,targetPin)){lastState="stale";throw new OperationCanceledException();}
+            if(!ViewMatchesPin(zoomView,targetPin)){staleCause="window_changed";lastState="stale";throw new OperationCanceledException();}
             var requestClock = System.Diagnostics.Stopwatch.StartNew();
             PlanTurnResult relocated;
             try { relocated = await TextPlanner.RelocateInZoom(saved, goal, targetHint, zoomView, roiArr, token, I18n.CurrentLocale); }
@@ -2846,26 +3029,63 @@ namespace OpenComputerUseDesktop
 
         private void RejectUnsentSelection(bool resuming,SidekickIncomingSubmission incomingSubmission,string reason)
         {
-            pickTimedOut=true; // includes cancellation or stale selection before any Observe
+            // Never re-fill a goal which may already have launched a process.
+            pickTimedOut=!launchSent;
+            if(launchSent && reason=="pick_stale")reason="unknown";
             lastState=resuming ? "paused" : "failed";
             taskPaused=resuming;
             customResultText=T(reason);
             if(incomingSubmission!=null)incomingSubmission.RecordPreSendSelectionTimeout();
         }
 
+        private async Task<bool> ReobserveStale(CancellationToken token)
+        {
+            lastState = "stale";
+            await CloseActiveStep();
+            if (GetForegroundWindow() == capsuleHwnd && Excluded() &&
+                (staleCause == "foreground_changed" || staleCause == "guide_target_moved" || staleCause == "window_changed")) {
+                staleCause = "capsule_focus";
+                for (int i=0; i<6 && GetForegroundWindow()==capsuleHwnd; ++i)
+                    await Task.Delay(25,token);
+            }
+            EnsurePinnedPlanner(token);
+            bool current = TargetWindowPicker.IsCurrent(selectedTarget,false);
+            if (!current && staleCause != "capsule_focus") staleCause = "foreground_changed";
+            FlushAttemptTiming("stale");
+            return current && !saved.IsAgent && (staleCause == "focus_changed" || staleCause == "geometry_changed"
+                || staleCause == "window_changed" || staleCause == "deadline_expired" || staleCause == "guide_target_moved"
+                || staleCause == "capsule_focus" || staleCause == "control_changed" || staleCause == "stale_observation");
+        }
         private async Task RunMultiStep(string goal, bool resuming, CancellationToken token, string presentedRequestId, SidekickIncomingSubmission incomingSubmission)
         {
             customResultText = null;
+            AcpAgentClient.TaskSession prepared = null;
+            bool singlesOnly = false;
+            // Cover selection and gaps between per-step native guards as well.
+            var escapeWatch = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Input);
+            escapeWatch.Interval = TimeSpan.FromMilliseconds(25);
+            escapeWatch.Tick += delegate {
+                if (!token.IsCancellationRequested && (GetAsyncKeyState(0x1B) & 0x8000) != 0)
+                    Interrupt("stop");
+            };
+            escapeWatch.Start();
             try
             {
-                int port;
-                string bearer;
-                if (!DesktopView.TryReadHubEndpoint(out port, out bearer))
+                var pendingHub = ProbeHub();
+                if (saved.IsAcp && saved.AcpKind == "antigravity" && !saved.Pixels)
+                    prepared = standby.Take(saved, token);
+                else standby.Dispose();
+                var hub = await pendingHub;
+                token.ThrowIfCancellationRequested();
+                if (hub == null)
                 {
                     lastState = "offline"; // No observe was sent.
                     if (incomingSubmission != null) incomingSubmission.RecordPreSendOffline();
                     return;
                 }
+                int port = hub.Port;
+                string bearer = hub.Bearer;
+                ProgressCaption("locating", token);
                 // Negotiate support before starting the 15-second picker; older
                 // runtimes cannot ignore a pin and silently admit an observe.
                 try
@@ -2880,6 +3100,9 @@ namespace OpenComputerUseDesktop
                 }
                 catch(OperationCanceledException){if(token.IsCancellationRequested)throw;RejectUnsentSelection(resuming,incomingSubmission,"pick_protocol");return;}
                 catch{RejectUnsentSelection(resuming,incomingSubmission,"pick_protocol");return;}
+                launchSent=false;
+                openOnlyName=null;
+                appLauncher=new TextPlanner(port,bearer);
                 if (!resuming || targetHwnd == 0)
                 {
                     try { targetHwnd = await PickTarget(token); }
@@ -2900,6 +3123,14 @@ namespace OpenComputerUseDesktop
                     RejectUnsentSelection(resuming,incomingSubmission,"pick_stale");
                     return;
                 }
+                if(openOnlyName!=null)
+                {
+                    taskCompleted=true;
+                    lastState="done";
+                    customResultText=I18n.F("bar.opened",CapsuleText.Safe(openOnlyName,80));
+                    if(subtitle!=null)subtitle.ShowMessage(customResultText,StepBadge(),false);
+                    return;
+                }
                 // The chosen target can now be observed. Keep the capsule out of
                 // model capture and preserve the backend's real 0x11 HWND guard
                 // until the exact observation/session retires. Picking stays visible.
@@ -2912,24 +3143,27 @@ namespace OpenComputerUseDesktop
                 }
 
                 int maxSteps = (sidekickSettings != null && sidekickSettings.MaxSteps >= 1) ? sidekickSettings.MaxSteps : 12;
-                for (int iteration = 0; iteration < maxSteps; iteration++)
+                int retries = 0;
+                for (int iteration = 0; iteration < maxSteps + retries; iteration++)
                 {
                     token.ThrowIfCancellationRequested();
                     EnsurePinnedPlanner(token);
                     var pinnedSession = new TextPlanner(port, bearer);
                     FlushAttemptTiming(lastState ?? "unknown");
                     attemptTiming = new SidekickAttemptTiming();
+                    staleCause = null;
                     SetStatus("observing", StepPrefix() + T("observing"));
                     var fields = new Json
                     {
                         { "hwnd", targetHwnd },
                         { "capsule_hwnd", capsuleHwnd.ToInt64() },
-                        { "pixels", saved.Pixels },
+                        { "pixels", false },
                         { "planner_id", saved.PlannerId },
-                        { "takeover_pause", sidekickSettings == null || sidekickSettings.HumanTakeoverPause },
+                        { "takeover_pause", ShouldConfirmWithGuide() || sidekickSettings.HumanTakeoverPause },
                         { "confirm_mode", sidekickSettings != null ? sidekickSettings.HighRiskConfirmMode : "dialog" },
                         { "guide_required", ShouldConfirmWithGuide() }
                     };
+                    if (!ShouldConfirmWithGuide()) fields["direct_revision"] = sidekickSettings.DirectRevision;
                     if (!string.IsNullOrEmpty(activeReplayTaskId))
                     {
                         fields["replay_task_id"] = activeReplayTaskId;
@@ -2947,7 +3181,7 @@ namespace OpenComputerUseDesktop
                     if(targetPin==null)
                     {
                         if(iteration==0)RejectUnsentSelection(resuming,incomingSubmission,"pick_stale");
-                        else lastState="stale";
+                        else { staleCause="foreground_changed"; lastState="stale"; }
                         return;
                     }
                     fields["target_identity"]=targetPin.ToProtocolFields();
@@ -2974,12 +3208,21 @@ namespace OpenComputerUseDesktop
                     if (observeState != "planning")
                     {
                         lastState = observeState;
+                        if (observeState == "stale" && !snapshot.ContainsKey("request_expired") &&
+                            (!snapshot.ContainsKey("unknown") || Equals(snapshot["unknown"],false)) &&
+                            retries < 2 && await ReobserveStale(token)) { retries++; continue; }
                         if (observeState == "paused") customResultText = PauseCaption(snapshot);
                         return;
                     }
                     if(!snapshot.ContainsKey("target_identity_verified") || !Equals(snapshot["target_identity_verified"],true)) {lastState="invalid";customResultText=T("pick_protocol");return;}
                     var view = snapshot["view"] as Json;
-                    if (!Excluded() || !ViewMatchesPin(view,targetPin)) { lastState = "stale"; return; }
+                    if (!Excluded()) { lastState="excluded"; return; }
+                    if (!ViewMatchesPin(view,targetPin)) {
+                        staleCause = "window_changed";
+                        if (retries < 2 && await ReobserveStale(token)) { retries++; continue; }
+                        return;
+                    }
+                    if (singlesOnly || maxSteps + retries - iteration < 2) view["batch_allowed"] = false;
                     questionObservedSession = pinnedSession; questionObservedPin=targetPin;
                     // A recent target is a local identity hint, not a lease.
                     // Only remember an actually admitted observation, and each
@@ -2990,7 +3233,11 @@ namespace OpenComputerUseDesktop
                     // The authorized frame may have become stale during the IPC/UI
                     // handoff. Recheck the actual full selected identity before
                     // giving any observation or its instruction to a model.
-                    if(!ViewMatchesPin(view,targetPin)){lastState="stale";return;}
+                    if(!ViewMatchesPin(view,targetPin) || staleCause != null){
+                        staleCause = staleCause ?? "window_changed";
+                        if (retries < 2 && await ReobserveStale(token)) { retries++; continue; }
+                        return;
+                    }
                     if(!resuming && iteration==0 && view!=null)conversation.Add("user",goal);
                     PlanTurnResult turn;
                     var plannerClock = System.Diagnostics.Stopwatch.StartNew();
@@ -3007,7 +3254,10 @@ namespace OpenComputerUseDesktop
                     }
                     else
                     {
-                        turn = await TextPlanner.PlanNextStep(saved, goal, view, stepHistory, conversation, token, I18n.CurrentLocale);
+                        long firstChunkMs = -1;
+                        turn = await TextPlanner.PlanPreparedStep(saved, goal, view, stepHistory, conversation, token, I18n.CurrentLocale, prepared,
+                            delegate { Interlocked.CompareExchange(ref firstChunkMs, plannerClock.ElapsedMilliseconds, -1); });
+                        if (firstChunkMs >= 0) AddAttemptTiming("planner_first_chunk_ms", firstChunkMs);
                     }
                     }
                     finally
@@ -3021,6 +3271,10 @@ namespace OpenComputerUseDesktop
                     token.ThrowIfCancellationRequested();
                     EnsurePinnedPlanner(token);
 
+                    if (staleCause != null) {
+                        if (retries < 2 && await ReobserveStale(token)) { retries++; continue; }
+                        return;
+                    }
                     if (turn.StepIndex > 0) currentStepIndex = turn.StepIndex;
                     else currentStepIndex = stepHistory.Count + 1;
                     if (turn.TotalSteps > 0) currentTotalSteps = Math.Max(currentTotalSteps, turn.TotalSteps);
@@ -3137,15 +3391,21 @@ namespace OpenComputerUseDesktop
                         : turn.Speech;
                     var guideDecision = await ConfirmCandidate(view, snapshot["snapshot"], turn, speak, token);
                     EnsurePinnedPlanner(token);
-                    if (guideDecision == "stale") { FlushAttemptTiming("stale"); continue; }
+                    if (guideDecision == "stale") {
+                        staleCause = staleCause ?? "guide_target_moved";
+                        if (retries < 2 && await ReobserveStale(token)) { retries++; continue; }
+                        return;
+                    }
                     if (guideDecision != "confirm") return;
 
                     lastState = "unknown";
                     SetStatus("executing", StepPrefix() + T("executing"));
+                    ProgressCaption("acting", token);
                     EnsurePinnedPlanner(token);
-                    var result = await session.Call("execute", token, new Json {
-                        { "snapshot", snapshot["snapshot"] }, { "candidate", turn.CandidateJson }, { "guide_nonce", currentGuideNonce }
-                    });
+                    bool batch = !ShouldConfirmWithGuide() && currentGuideNonce == null && turn.ActionsJson.Count > 1
+                        && turn.ActionsJson.Count <= maxSteps + retries - iteration
+                        && view.ContainsKey("batch_allowed") && Equals(view["batch_allowed"], true);
+                    var result = await ExecuteTurn(view, snapshot["snapshot"], turn, batch, token);
                     CaptureAttemptTiming(result);
                     EnsurePinnedPlanner(token);
                     if (result.ContainsKey("unknown") && (!(result["unknown"] is bool) || (bool)result["unknown"])) return;
@@ -3170,16 +3430,20 @@ namespace OpenComputerUseDesktop
                             string relocatedSpeak = string.IsNullOrWhiteSpace(relocated.Speech) ? speak : relocated.Speech;
                             var relocatedDecision = await ConfirmCandidate(relocatedView, snapshot["snapshot"], relocated, relocatedSpeak, token);
                             EnsurePinnedPlanner(token);
-                            if (relocatedDecision == "stale") { FlushAttemptTiming("stale"); continue; }
+                            if (relocatedDecision == "stale") {
+                                staleCause = staleCause ?? "guide_target_moved";
+                                if (retries < 2 && await ReobserveStale(token)) { retries++; continue; }
+                                return;
+                            }
                             if (relocatedDecision != "confirm") return;
                             turn = relocated;
                             view = relocatedView;
                             lastState = "unknown";
                             SetStatus("executing", StepPrefix() + T("executing"));
+                            ProgressCaption("acting", token);
                             EnsurePinnedPlanner(token);
-                            result = await session.Call("execute", token, new Json {
-                                { "snapshot", snapshot["snapshot"] }, { "candidate", relocated.CandidateJson }, { "guide_nonce", currentGuideNonce }
-                            });
+                            batch = false;
+                            result = await ExecuteTurn(view, snapshot["snapshot"], relocated, false, token);
                             CaptureAttemptTiming(result);
                             EnsurePinnedPlanner(token);
                             if (result.ContainsKey("unknown") && (!(result["unknown"] is bool) || (bool)result["unknown"])) return;
@@ -3213,10 +3477,22 @@ namespace OpenComputerUseDesktop
                             return;
                         }
                     }
+                    if (batch && execState == "stale" && result.ContainsKey("executed_count"))
+                    {
+                        singlesOnly = true;
+                        int sent = (int)result["executed_count"];
+                        stepHistory.Add(new Json {
+                            {"step", currentStepIndex}, {"speech", speak}, {"status", "uncertain"},
+                            {"candidate", "[" + String.Join(",", turn.ActionsJson.GetRange(0, sent)) + "]"},
+                            {"executed_count", sent}, {"truncated_reason", result["truncated_reason"]},
+                            {"uncertain", true}, {"evidence", T("guide_stale")}
+                        });
+                    }
+                    if (execState == "observed" || execState == "semantic_uncertain") ProgressCaption("checking", token);
                     await CloseActiveStep();
                         EnsurePinnedPlanner(token);
 
-                    if (SemanticCandidate(turn.CandidateJson) &&
+                    if (!batch && SemanticCandidate(turn.CandidateJson) &&
                         (execState == "semantic_uncertain" ||
                          (execState == "observed" && !GuideCandidate.SemanticFeedbackVerified(result))))
                     {
@@ -3228,6 +3504,7 @@ namespace OpenComputerUseDesktop
                         // No replay success count or new planner turn is started.
                         stepHistory.Add(new Json {
                             {"step", currentStepIndex}, {"speech", speak}, {"status", "uncertain"},
+                            {"candidate", turn.CandidateJson},
                             {"uncertain", true}, {"changed", currentChanged},
                             {"evidence", FormatStepEvidence(currentEvidence, currentChanged)}
                         });
@@ -3256,6 +3533,16 @@ namespace OpenComputerUseDesktop
                             { "status", uncertain ? "uncertain" : "completed" },
                             { "evidence", evSummary }
                         };
+                        if (batch)
+                        {
+                            int count = (int)result["executed_count"];
+                            record["executed_count"] = count;
+                            iteration += Math.Max(0, count - 1);
+                            record["truncated_reason"] = result["truncated_reason"];
+                            record["candidate"] = "[" + String.Join(",", turn.ActionsJson.GetRange(0, count)) + "]";
+                            if (count != turn.ActionsJson.Count || result["truncated_reason"] != null || uncertain || !changed)
+                                singlesOnly = true;
+                        }
                         stepHistory.Add(record);
                         if (!string.IsNullOrEmpty(activeReplayTaskId))
                         {
@@ -3265,7 +3552,7 @@ namespace OpenComputerUseDesktop
                             {
                                 Step = replayStepSeq,
                                 Subtitle = speak,
-                                Action = turn.CandidateJson,
+                                Action = (string)record["candidate"],
                                 Status = uncertain ? "uncertain" : "completed",
                                 Evidence = evSummary,
                                 Screenshot = shotName,
@@ -3279,7 +3566,14 @@ namespace OpenComputerUseDesktop
                             if (subtitle != null) subtitle.ShowMessage(I18n.T("bar.step_uncertain"), StepBadge(), false);
                             SetStatus("feedback", StepPrefix() + T("step_uncertain"));
                         }
-                        if (saved.IsAgent || (turn.TotalSteps <= 1 && iteration == 0 && !saved.Pixels && stepHistory.Count == 1))
+                        // A changed control alone does not prove that a multi-action goal is complete.
+                        if (uncertain || (batch && singlesOnly))
+                        {
+                            lastState = "unknown";
+                            SetDetail(BuildEvidenceReport(null), false);
+                            return;
+                        }
+                        if (turn.ActionsJson.Count <= 1 && (saved.IsAgent || (turn.TotalSteps <= 1 && iteration == 0 && !saved.Pixels && stepHistory.Count == 1)))
                         {
                             lastState = changed ? "changed" : "unchanged";
                             SetDetail(BuildEvidenceReport(null), false);
@@ -3306,9 +3600,10 @@ namespace OpenComputerUseDesktop
                         else if (execState == "stale")
                         {
                             if (subtitle != null) subtitle.ShowMessage(I18n.T("bar.guide_stale"), StepBadge(), false);
-                            FlushAttemptTiming("stale");
-                            if (SemanticCandidate(turn.CandidateJson)) return; // Never replan an interrupted semantic action.
-                            continue;
+                            if (batch || SemanticCandidate(turn.CandidateJson) || !result.ContainsKey("unknown") || !Equals(result["unknown"], false))
+                            { FlushAttemptTiming("stale"); return; }
+                            if (retries < 2 && await ReobserveStale(token)) { retries++; continue; }
+                            return;
                         }
                         return;
                     }
@@ -3326,6 +3621,7 @@ namespace OpenComputerUseDesktop
             catch (TimeoutException) { if(!token.IsCancellationRequested && lastState!="unknown")lastState="failed"; }
             catch (OperationCanceledException) { }
             catch (Exception) { if (!token.IsCancellationRequested && lastState != "unknown") lastState = "failed"; }
+            finally { appLauncher=null; escapeWatch.Stop(); if (prepared != null) prepared.Dispose(); }
         }
 
         private async Task CloseActiveStep()
@@ -3489,7 +3785,7 @@ namespace OpenComputerUseDesktop
             }
             // All polling has stopped and a valid retirement receipt (or no
             // admission) is known. Never expose a pending approval or its caption.
-            if (!closing && unconfirmedStop==null) RestoreOrdinaryCapture();
+            if (!closing && unconfirmedStop==null) { RestoreOrdinaryCapture(); WarmStandby(); }
             string statusText = customResultText ?? (StepPrefix() + T(lastState) + detail);
             SetStatus(lastState, statusText);
             if(subtitle!=null)

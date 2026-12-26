@@ -145,6 +145,12 @@ _rect_pointer = ctypes.POINTER(wintypes.RECT)
 _filetime_pointer = ctypes.POINTER(wintypes.FILETIME)
 
 
+class _GuiThreadInfo(ctypes.Structure):
+    _fields_ = [("cbSize", _dword), ("flags", _dword), ("active", _hwnd), ("focus", _hwnd),
+                ("capture", _hwnd), ("menu", _hwnd), ("move", _hwnd), ("caret", _hwnd),
+                ("caret_rect", wintypes.RECT)]
+
+
 def enable_per_monitor_dpi() -> None:
     if os.name != "nt" or _process_dpi is None:
         return
@@ -167,6 +173,7 @@ if os.name == "nt":
         ctypes.POINTER(ctypes.c_void_p), _dword_pointer,
     )
     _free_wts = _winapi(_wts, "WTSFreeMemory", None, ctypes.c_void_p)
+    _gui_thread_info = _winapi(_user, "GetGUIThreadInfo", _bool, _dword, ctypes.POINTER(_GuiThreadInfo))
     _foreground = _winapi(_user, "GetForegroundWindow", _hwnd)
     _console_window = _winapi(_kernel, "GetConsoleWindow", _hwnd)
     _set_foreground = _winapi(_user, "SetForegroundWindow", _bool, _hwnd)
@@ -700,6 +707,18 @@ class WindowsObserver:
             return _object_name(desktop) == _object_name(_thread_desktop(_thread_id())) == "default"
         finally:
             _close_desktop(desktop)
+
+    def feedback_signal(self, hwnd, pid):
+        # A hint only. No UIA traversal or control text during the short wait.
+        owner = _dword()
+        if _foreground() != hwnd or not _window_owner(hwnd, ctypes.byref(owner)) or owner.value != pid:
+            return None
+        info = _GuiThreadInfo()
+        info.cbSize = ctypes.sizeof(info)
+        focus = info.focus if _gui_thread_info(0, ctypes.byref(info)) else None
+        title = ctypes.create_unicode_buffer(1024)
+        _window_title(hwnd, title, len(title))
+        return title.value, focus
 
     def foreground_window(self, *, require_complete_identity=False) -> dict | None:
         if not self.is_interactive():

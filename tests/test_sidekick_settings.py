@@ -159,7 +159,20 @@ namespace SidekickTests
                 if (def.Enabled) throw new Exception("Default Enabled must be false");
                 if (!def.GuideEnabled) throw new Exception("Default GuideEnabled must be true");
                 if (def.MaxSteps != 12) throw new Exception("Default MaxSteps must be 12");
-                if (!def.HumanTakeoverPause) throw new Exception("Default HumanTakeoverPause must be true");
+                if (def.HumanTakeoverPause || def.DirectControl) throw new Exception("Unexpected default policy");
+                var migrated = new System.Web.Script.Serialization.JavaScriptSerializer()
+                    .Deserialize<SidekickSettings>("{\"Enabled\":true,\"GuideAutoExecuteLowRisk\":true}");
+                migrated.Clamp();
+                if (migrated.DirectControl) throw new Exception("Legacy flag cannot grant direct control");
+                migrated.SetDirectControl(true);
+                string firstRevision = migrated.DirectRevision;
+                if (firstRevision.Length != 32) throw new Exception("Missing revision");
+                migrated.SetDirectControl(false);
+                migrated.SetDirectControl(true);
+                if (migrated.DirectRevision == firstRevision) throw new Exception("Reused revision");
+                migrated.Enabled = false;
+                migrated.Clamp();
+                if (migrated.DirectControl || migrated.DirectRevision != null) throw new Exception("Master off");
                 if (def.HighRiskConfirmMode != "dialog") throw new Exception("Default HighRiskConfirmMode must be dialog");
                 if (SidekickSettings.NormalizeConfirmMode("off") != "dialog") throw new Exception("Confirm mode off must fall back to dialog");
                 if (SidekickSettings.NormalizeConfirmMode("none") != "dialog") throw new Exception("Confirm mode none must fall back to dialog");

@@ -67,7 +67,7 @@ def fixture(pixels, failure=None):
     window = dict(WINDOW)
     focus = dict(FOCUS)
     consent = [True]
-    grant = SimpleNamespace(observation={})
+    grant = SimpleNamespace(observation={}, trusted_sidekick=False)
     events = {name: threading.Event() for name in ("stopped", "paused", "cancelled")}
     guard = SimpleNamespace(healthy=True, changed=threading.Event(), interrupted=threading.Event())
     guard.__enter__ = lambda: guard
@@ -107,14 +107,17 @@ def fixture(pixels, failure=None):
         delay("capture")
         return IMAGE
 
-    def observe_window(lease, max_nodes, max_depth, include_document_text):
+    def observe_window(lease, max_nodes, max_depth, include_document_text, *, include_screenshot):
         assert lease == "fixture-lease" and include_document_text is False
         counts["observe_window"] += 1
         refs = uia(max_nodes)
-        image = capture()
+        assert include_screenshot is pixels
+        image = capture() if include_screenshot else None
         snapshot = f"fixture-{counts['observe_window']}"
-        grant.observation = dict(time=time.monotonic(), element_refs=refs)
-        return image, dict(observation=snapshot, rect=window["rect"])
+        elements = list(refs.values())
+        grant.observation = dict(id=snapshot, time=time.monotonic(), element_refs=refs, elements=elements)
+        return image, dict(observation=snapshot, rect=window["rect"],
+                           accessibility=dict(elements=elements, truncated=False))
 
     def deliver_foreground(owner, session, callback):
         assert owner == session
@@ -136,8 +139,15 @@ def fixture(pixels, failure=None):
         image_sha[suffix or "after"] = hashlib.sha256(image).hexdigest()
         return "fixture-" + suffix
 
+    class Observer(SimpleNamespace):
+        def feedback_signal(self, hwnd, pid):
+            # Deterministic change for the early wakeup path. Fresh observation
+            # and evidence checks remain mandatory even after a change signal.
+            counts["feedback_signal"] += 1
+            return counts["feedback_signal"], None
+
     desktop = SimpleNamespace(
-        observer=SimpleNamespace(foreground_window=active, focused_element=focused),
+        observer=Observer(foreground_window=active, focused_element=focused, read_window_text=lambda _: []),
         scopes=SimpleNamespace(valid=scope_valid), _same_target=same_target,
         select=lambda **kwargs: {"lease": "fixture-lease"}, current=lambda _: dict(window),
         _grant=lambda _: grant, observe_window=observe_window, click_element=click_element,
@@ -150,7 +160,7 @@ def fixture(pixels, failure=None):
     step.observation_grant = grant
     step.replay_task_id = "a" * 32
     step.replay_step_index = 1
-    step._replay_store = SimpleNamespace(save_screenshot_file=save)
+    step._replay_store = SimpleNamespace(enqueue_screenshot=save)
     original_check, original_crop = step.check, ts.crop_and_zoom_image
 
     def counted_check():
@@ -186,9 +196,11 @@ def fixture(pixels, failure=None):
                 zoom = step.run(step.zoom_observe, ROI)
             except ts.ActionRejected as error:
                 assert failure and error.code == {
-                    "revoked": "approval_unavailable", "identity": "foreground_changed",
+                    "revoked": "operation_cancelled", "identity": "foreground_changed",
                     "password": "sensitive_window", "stopped": "operation_cancelled",
                 }[failure], (failure, error.code)
+                if failure == "revoked":
+                    assert step.receipt.get("stale_cause") == "grant_revoked"
                 assert counts["observe_window"] == counts_before_zoom["observe_window"]
                 assert counts["action"] == 0 and counts["crop_encode"] == 0
                 return {}, dict(counts), image_sha
@@ -206,12 +218,14 @@ def fixture(pixels, failure=None):
             assert response["fresh"] and response["state"] == "observed"
             assert counts["permission_scope"] >= 5 and counts["identity_foreground"] >= 8
             assert counts["focus_password_check"] >= 5 and counts["cancel_check"] >= 12
-            assert counts["observe_window"] == counts["uia"] == counts["capture"] == 3
+            assert counts["observe_window"] == counts["uia"] == 3
             assert counts["action"] == counts["foreground_delivery_gate"] == 1
-            assert counts["replay_zoom"] == counts["replay_after"] == 1
-            assert counts["crop_encode"] in (1, 2)
+            assert counts["feedback_signal"] == 2
+            assert counts["capture"] == (3 if pixels else 0)
+            assert counts["replay_zoom"] == counts["replay_after"] == int(pixels)
+            assert counts["crop_encode"] == int(pixels)
             if not pixels:
-                assert counts["crop_encode"] == 1
+                assert not image_sha and "replay_screenshot" not in response
             return {**output, **step.ms}, dict(counts), image_sha
     finally:
         current_timing.reset(timing_token)

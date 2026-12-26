@@ -85,10 +85,167 @@ namespace OpenComputerUseDesktop
         {return PlanAsync(kind,exe,sha,null,null,instructions,prompt,cancellation,allowed);}
         public static Task<string> PlanAsync(string kind,string exe,string sha,string nodeExe,string nodeSha,string instructions,string prompt,CancellationToken cancellation,Func<bool> allowed)
         {
-            if(String.IsNullOrWhiteSpace(instructions)||String.IsNullOrWhiteSpace(prompt)||allowed==null||
+            if(allowed==null)throw Bad("invalid route guard");
+            ValidateInput(instructions,prompt);
+            return RunAsync(kind,exe,sha,nodeExe,nodeSha,instructions,prompt,cancellation,allowed);
+        }
+        private static void ValidateInput(string instructions,string prompt)
+        {
+            if(String.IsNullOrWhiteSpace(instructions)||String.IsNullOrWhiteSpace(prompt)||
                instructions.Length>MaxText||prompt.Length>MaxText||Utf8.GetByteCount(instructions)+Utf8.GetByteCount(prompt)>MaxFrame/2)
                 throw Bad("invalid planning input");
-            return RunAsync(kind,exe,sha,nodeExe,nodeSha,instructions,prompt,cancellation,allowed);
+        }
+
+        // Single producer (RunMultiStep), single protocol reader. Never shared across tasks.
+        private sealed class Turn
+        {
+            internal string Instructions, Prompt;
+            internal Action FirstChunk;
+            internal readonly TaskCompletionSource<string> Reply = new TaskCompletionSource<string>();
+        }
+
+        // The slot owns only an empty session. Take transfers ownership exactly once.
+        internal sealed class StandbySlot : IDisposable
+        {
+            private readonly object sync = new object();
+            private readonly int idleMs;
+            private TaskSession idle;
+            private Timer expiry;
+            private long touched;
+
+            internal StandbySlot(int idleMs = 180000) { this.idleMs = idleMs; }
+
+            internal void Warm(PlannerSettings route)
+            {
+                lock (sync)
+                {
+                    if (route == null || !route.IsAcp || route.AcpKind != "antigravity" || route.Pixels
+                        || !PlannerSettings.AcpEffectiveAllowed(route)) { Dispose(); return; }
+                    if (idle != null && !idle.Matches(route)) Dispose();
+                    if (idle == null)
+                    {
+                        idle = new TaskSession(route, CancellationToken.None);
+                        expiry = new Timer(Expire, idle, Timeout.Infinite, Timeout.Infinite);
+                    }
+                    touched = System.Diagnostics.Stopwatch.GetTimestamp();
+                    expiry.Change(idleMs, Timeout.Infinite);
+                }
+            }
+
+            private int Remaining()
+            {
+                return idleMs - (int)((System.Diagnostics.Stopwatch.GetTimestamp() - touched)
+                    * 1000 / System.Diagnostics.Stopwatch.Frequency);
+            }
+
+            private void Expire(object owner)
+            {
+                lock (sync)
+                {
+                    if (!ReferenceEquals(idle, owner)) return;
+                    int left = Remaining();
+                    if (left <= 0) Dispose();
+                    else expiry.Change(left, Timeout.Infinite);
+                }
+            }
+
+            private TaskSession Detach()
+            {
+                var session = idle;
+                idle = null;
+                if (expiry != null) expiry.Dispose();
+                expiry = null;
+                return session;
+            }
+
+            internal TaskSession Take(PlannerSettings route, CancellationToken token)
+            {
+                lock (sync)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (idle != null && Remaining() > 0 && idle.Matches(route))
+                    {
+                        var session = Detach();
+                        session.Attach(token);
+                        return session;
+                    }
+                    Dispose();
+                    return new TaskSession(route, token);
+                }
+            }
+
+            public void Dispose()
+            {
+                lock (sync) { if (idle != null) Detach().Dispose(); }
+            }
+        }
+
+        internal sealed class TaskSession : IDisposable
+        {
+            private readonly PlannerSettings route;
+            private readonly CancellationTokenSource lifetime;
+            private readonly System.Collections.Concurrent.BlockingCollection<Turn> queue =
+                new System.Collections.Concurrent.BlockingCollection<Turn>(1);
+            private readonly Task<string> worker;
+            private CancellationTokenRegistration taskCancellation;
+            internal void Attach(CancellationToken token) { taskCancellation = token.Register(lifetime.Cancel); }
+            internal bool Matches(PlannerSettings settings)
+            {
+                return disposed == 0 && !worker.IsCompleted && PlannerSettings.SameRoute(settings, route);
+            }
+            private int disposed, rounds, bytes;
+            internal bool Reusing { get { return rounds > 0 && !worker.IsCompleted && disposed == 0; } }
+
+            internal TaskSession(PlannerSettings settings,CancellationToken token)
+            {
+                if(!settings.IsAcp || settings.AcpKind!="antigravity" || settings.Pixels)throw Bad("unexpected preparation route");
+                token.ThrowIfCancellationRequested();
+                route=settings;
+                lifetime=CancellationTokenSource.CreateLinkedTokenSource(token);
+                worker=RunAsync(route.AcpKind,route.AcpExecutable,route.AcpSha,route.AcpNodeExecutable,route.AcpNodeSha,
+                    null,null,lifetime.Token,()=>PlannerSettings.AcpEffectiveAllowed(route),queue);
+            }
+
+            internal async Task<string> Submit(PlannerSettings settings,string instructions,string prompt,CancellationToken token,Func<string> coldPrompt=null,Action firstChunk=null)
+            {
+                token.ThrowIfCancellationRequested();
+                ValidateInput(instructions,prompt);
+                if(!PlannerSettings.SameRoute(settings,route) || !PlannerSettings.AcpEffectiveAllowed(route))
+                    throw new OperationCanceledException("ACP route changed");
+                bytes+=Utf8.GetByteCount(instructions)+Utf8.GetByteCount(prompt);
+                if(disposed==0 && rounds<12 && bytes<=524288){
+                    var turn=new Turn{Instructions=instructions,Prompt=prompt,FirstChunk=firstChunk};
+                    using(token.Register(lifetime.Cancel)){
+                        if(!queue.TryAdd(turn))throw Bad("concurrent prompt");
+                        var completed=await Task.WhenAny(turn.Reply.Task,worker).ConfigureAwait(false);
+                        token.ThrowIfCancellationRequested();
+                        if(completed==turn.Reply.Task){
+                            string answer=await turn.Reply.Task.ConfigureAwait(false);
+                            rounds++;
+                            bytes+=Utf8.GetByteCount(answer);
+                            return answer;
+                        }
+                    }
+                }
+                // The worker has unwound its Job before retrying a planning request.
+                Dispose();
+                token.ThrowIfCancellationRequested();
+                if(!PlannerSettings.AcpEffectiveAllowed(route))throw new OperationCanceledException();
+                await worker.ContinueWith(t=>GC.KeepAlive(t.Exception),TaskScheduler.Default).ConfigureAwait(false);
+                var fullPrompt=coldPrompt==null?prompt:coldPrompt();
+                ValidateInput(instructions,fullPrompt);
+                return await RunAsync(route.AcpKind,route.AcpExecutable,route.AcpSha,route.AcpNodeExecutable,
+                    route.AcpNodeSha,instructions,fullPrompt,token,()=>PlannerSettings.AcpEffectiveAllowed(route),null,true).ConfigureAwait(false);
+            }
+
+            public void Dispose()
+            {
+                if(Interlocked.Exchange(ref disposed,1)!=0)return;
+                taskCancellation.Dispose();
+                lifetime.Cancel();
+                worker.ContinueWith(t=>{GC.KeepAlive(t.Exception);queue.Dispose();lifetime.Dispose();},
+                    CancellationToken.None,TaskContinuationOptions.None,TaskScheduler.Default);
+            }
         }
         private sealed class ProtocolFailure : Exception {internal ProtocolFailure(string detail):base("ACP: "+detail){}}
         private static Exception Bad(string detail){return new ProtocolFailure(detail);}
@@ -98,6 +255,38 @@ namespace OpenComputerUseDesktop
         private static Json Map(object o){var d=o as Json;if(d==null)throw Bad("invalid object");return d;}
         private static string Str(Json d,string k){var s=Get(d,k) as string;if(s==null)throw Bad("invalid string");return s;}
         private static string SessionKey(Json d){string sid=Str(d,"sessionId");if(sid.Length==0||sid.Length>256||Regex.IsMatch(sid,@"[\x00-\x1f\x7f]"))throw Bad("invalid session id");return sid;}
+        private static Json ConfigOption(Json reply,string id)
+        {
+            var entries=Get(reply,"configOptions") as System.Collections.IList;
+            if(entries==null || entries.Count>256)throw Bad("missing session options");
+            Json found=null;
+            foreach(var raw in entries){
+                var option=Map(raw);
+                if(Str(option,"id")!=id)continue;
+                if(found!=null || Str(option,"type")!="select")throw Bad("ambiguous session option");
+                found=option;
+            }
+            if(found==null || String.IsNullOrEmpty(Str(found,"currentValue")))throw Bad("missing session option");
+            return found;
+        }
+        private static bool NeedLowThought(Json created)
+        {
+            var level=ConfigOption(created,"thought_level");
+            if(Str(level,"currentValue")=="low")return false;
+            var choices=Get(level,"options") as System.Collections.IList;
+            if(choices!=null && choices.Count<=128)
+                foreach(var item in choices)
+                    if(Str(Map(item),"value")=="low")return true;
+            throw Bad("low reasoning is unavailable");
+        }
+        private static void CheckLowThought(Json created,Json reply)
+        {
+            if(Str(ConfigOption(reply,"thought_level"),"currentValue")!="low")
+                throw Bad("low reasoning was not applied");
+            foreach(var id in new[]{"model","mode"})
+                if(Str(ConfigOption(created,id),"currentValue")!=Str(ConfigOption(reply,id),"currentValue"))
+                    throw Bad("agent model or permission mode changed");
+        }
         private static bool Advisory(Json update){
             string type=Str(update,"sessionUpdate");
             // Data-only fields are never passed to the planner or invoked. Validate
@@ -165,10 +354,10 @@ namespace OpenComputerUseDesktop
             }
             public void Validate(){Value(0);White();if(offset!=raw.Length)throw Bad("trailing JSON data");}
         }
-        private static Task<string> RunAsync(string kind,string exe,string sha,string nodeExe,string nodeSha,string instructions,string prompt,CancellationToken ct,Func<bool> allowed)
+        private static Task<string> RunAsync(string kind,string exe,string sha,string nodeExe,string nodeSha,string instructions,string prompt,CancellationToken ct,Func<bool> allowed,System.Collections.Concurrent.BlockingCollection<Turn> pending=null,bool sidekick=false)
         {
             return Task.Run(()=>{
-                bool probe=instructions==null;
+                bool probe=instructions==null && pending==null;
                 string work=null;
                 using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct)){
                     deadline.CancelAfter(probe?20000:90000);
@@ -185,7 +374,7 @@ namespace OpenComputerUseDesktop
                         bool node=!String.IsNullOrEmpty(nodeExe);
                         using(var child=new NativeChild(node?nodeExe:exe,Arguments[kind],node?nodeSha:sha,work,token,allowed,node?exe:null,node?sha:null)){
                             using(var session=new Session(child,token,allowed)){
-                                var initialized=session.Call(1,"initialize",Obj("protocolVersion",1,"clientCapabilities",Obj(),"clientInfo",Obj("name","open-computeruse","version","4.4.0")),null,null);
+                                var initialized=session.Call(1,"initialize",Obj("protocolVersion",1,"clientCapabilities",Obj(),"clientInfo",Obj("name","open-computeruse","version","4.5.0")),null,null);
                                 if(!(Get(initialized,"protocolVersion") is int)||(int)initialized["protocolVersion"]!=1)throw Bad("unsupported protocol version");
                                 // Grok's official cached_token ACP authentication uses an
                                 // already logged-in native profile. No key, token, account
@@ -202,10 +391,35 @@ namespace OpenComputerUseDesktop
                                 string sid=SessionKey(created);
                                 session.SessionId=sid;
                                 if(probe){session.Check();session.Retire(true);return "ACP protocol 1";}
-                                var text=new StringBuilder();
-                                var ended=session.Call(3,"session/prompt",Obj("sessionId",sid,"prompt",new object[]{Obj("type","text","text",instructions+"\n\n"+prompt)}),sid,text);
-                                if(Str(ended,"stopReason")!="end_turn"||text.Length==0)throw Bad("incomplete planner response");
-                                session.Check();session.Retire();return text.ToString();
+                                // Session-local only. Do not change the user's model, permissions or profile.
+                                if((pending!=null || sidekick) && kind=="antigravity" && NeedLowThought(created)){
+                                    var options=session.Call(4,"session/set_config_option",
+                                        Obj("sessionId",sid,"configId","thought_level","value","low"),sid,null);
+                                    CheckLowThought(created,options);
+                                }
+                                if((pending!=null || sidekick) && kind=="antigravity"){
+                                    ConfigOption(created,"model");
+                                    ConfigOption(created,"mode");
+                                    session.PinnedOptions=created;
+                                }
+                                int requestId=5;
+                                while(true){
+                                    Turn turn=null;
+                                    if(pending!=null){
+                                        deadline.CancelAfter(Timeout.Infinite);
+                                        turn=pending.Take(token);
+                                        deadline.CancelAfter(60000);
+                                        session.Check();
+                                        instructions=turn.Instructions;
+                                        prompt=turn.Prompt;
+                                    }
+                                    var text=new StringBuilder();
+                                    var ended=session.Call(pending==null?3:requestId++,"session/prompt",Obj("sessionId",sid,"prompt",new object[]{Obj("type","text","text",instructions+"\n\n"+prompt)}),sid,text,turn==null?null:turn.FirstChunk);
+                                    if(Str(ended,"stopReason")!="end_turn"||text.Length==0)throw Bad("incomplete planner response");
+                                    session.Check();
+                                    if(turn==null){session.Retire();return text.ToString();}
+                                    turn.Reply.TrySetResult(text.ToString());
+                                }
                             }
                         }
                     }catch(OperationCanceledException){throw;}
@@ -228,6 +442,7 @@ namespace OpenComputerUseDesktop
             private readonly CancellationTokenRegistration registration;private readonly Timer poll;private readonly Task stderr;
             private readonly byte[] inputBuffer=new byte[4096];private int inputAt,inputEnd;private int total,frames,aborted,stderrExceeded;private readonly object sendLock=new object();
             public volatile string SessionId;
+            public Json PinnedOptions;
             public Session(NativeChild c,CancellationToken t,Func<bool> a){child=c;token=t;allowed=a;
                 registration=t.Register(Abort);poll=new Timer(_=>{try{if(!allowed())Abort();}catch{Abort();}},null,100,100);
                 stderr=Task.Run(()=>{try{byte[] b=new byte[4096];int n,k=0;while((n=c.Err.Read(b,0,b.Length))>0){k+=n;if(k>MaxStderr){Interlocked.Exchange(ref stderrExceeded,1);Abort();return;}}}catch{}});
@@ -247,7 +462,7 @@ namespace OpenComputerUseDesktop
                 string raw=Utf8.GetString(m.ToArray());if(raw.EndsWith("\r",StringComparison.Ordinal))raw=raw.Substring(0,raw.Length-1);
                 new StrictJson(raw).Validate();var d=Map(Serializer().DeserializeObject(raw));if(Str(d,"jsonrpc")!="2.0")throw Bad("invalid protocol frame");return d;
             }
-            public Json Call(int id,string method,Json args,string sid,StringBuilder text){
+            public Json Call(int id,string method,Json args,string sid,StringBuilder text,Action firstChunk=null){
                 Send(Obj("jsonrpc","2.0","id",id,"method",method,"params",args));
                 string provisional=null;
                 while(true){var d=Read();object requestId=Get(d,"id");
@@ -268,11 +483,24 @@ namespace OpenComputerUseDesktop
                             if(provisional!=null&&provisional!=observed)throw Bad("session mismatch");
                             provisional=observed;continue;
                         }
-                        if(sid==null||text==null||observed!=sid)throw Bad("session mismatch");
-                        if(Advisory(update))continue;
+                        if(sid==null||observed!=sid)throw Bad("session mismatch");
+                        if(PinnedOptions!=null){
+                        if(type=="config_option_update")CheckLowThought(PinnedOptions,update);
+                        if(type=="current_mode_update" && Str(update,"currentModeId")!=Str(ConfigOption(PinnedOptions,"mode"),"currentValue"))
+                            throw Bad("agent permission mode changed");
+                    }
+                    if(Advisory(update))continue;
+                        if(text==null)throw Bad("unexpected content before prompt");
                         if(type!="agent_message_chunk"&&type!="agent_thought_chunk")throw Bad("agent attempted tool or unsupported activity");
                         var content=Map(Get(update,"content"));if(Str(content,"type")!="text")throw Bad("non-text agent content");
-                        string chunk=Str(content,"text");if(type=="agent_message_chunk"){if(text.Length+chunk.Length>MaxText)throw Bad("planner output too large");text.Append(chunk);}continue;
+                        string chunk=Str(content,"text");
+                        if(type=="agent_message_chunk"){
+                            if(text.Length+chunk.Length>MaxText)throw Bad("planner output too large");
+                            // Progress only. Never expose a fragment as an executable decision.
+                            if(text.Length==0 && chunk.Length>0 && firstChunk!=null)firstChunk();
+                            text.Append(chunk);
+                        }
+                        continue;
                     }
                     if(d.Count!=3||!(requestId is int)||(int)requestId!=id||!d.ContainsKey("result")||d.ContainsKey("error"))throw Bad("unexpected or failed response");
                     var result=Map(d["result"]);

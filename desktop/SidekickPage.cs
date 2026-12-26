@@ -85,7 +85,7 @@ namespace OpenComputerUseDesktop
         private TextBlock voiceHotkeyLabel;
         private ComboBox voiceHotkeyPreset;
         private Button voiceHotkeyCaptureBtn;
-        private CheckBox voiceStopToggle;
+        private TextBlock voiceStopNotice;
         private TextBlock voiceLangLabel;
         private ComboBox voiceLangCombo;
         private TextBlock voiceDisclosure;
@@ -116,9 +116,7 @@ namespace OpenComputerUseDesktop
         private CheckBox guideEnableToggle;
         private TextBlock guideColorLabel;
         private readonly List<Button> guideColorSwatches = new List<Button>();
-        private TextBlock guidePolicyLabel;
-        private Button guidePolicyConfirmBtn;
-        private Button guidePolicyAutoBtn;
+        private CheckBox directControlToggle;
         private TextBlock guidePolicyHint;
         private Button trustedSidekickBtn;
 
@@ -339,6 +337,7 @@ namespace OpenComputerUseDesktop
                 try { next.Save(); }
                 catch { masterToggle.IsChecked = sidekickSettings.Enabled; ShowFeedback(T("save_failed"), true); UpdateSuiteSummary(); return; }
                 sidekickSettings = next;
+                UpdateGuidePolicyButtons();
                 ShowFeedback("", false);
                 NotifyAll();
                 UpdateSuiteSummary();
@@ -566,9 +565,8 @@ namespace OpenComputerUseDesktop
             hkRow.Children.Add(voiceHotkeyCaptureBtn);
             voiceBody.Children.Add(hkRow);
 
-            voiceStopToggle = MakeSwitch("");
-            voiceStopToggle.Click += delegate { if (!loading) SaveVoiceFromUi(false); };
-            voiceBody.Children.Add(voiceStopToggle);
+            voiceStopNotice = MakeLabel("");
+            voiceBody.Children.Add(voiceStopNotice);
 
             voiceLangLabel = MakeLabel("");
             voiceLangLabel.Margin = new Thickness(0, 6, 0, 3);
@@ -696,21 +694,13 @@ namespace OpenComputerUseDesktop
             }
             guideBody.Children.Add(colorRow);
 
-            guidePolicyLabel = MakeLabel("");
-            guidePolicyLabel.Margin = new Thickness(0, 0, 0, 4);
-            guideBody.Children.Add(guidePolicyLabel);
-            var gpRow = new WrapPanel();
-            guidePolicyConfirmBtn = MakeButton("", false);
-            guidePolicyAutoBtn = MakeButton("", false);
-            guidePolicyConfirmBtn.Click += delegate {
-                SaveAndNotifySidekick(next => next.GuideAutoExecuteLowRisk = false);
+            directControlToggle = MakeSwitch("");
+            directControlToggle.Click += delegate {
+                if (loading) return;
+                bool enabled = directControlToggle.IsChecked == true;
+                SaveAndNotifySidekick(next => next.SetDirectControl(enabled));
             };
-            guidePolicyAutoBtn.Click += delegate {
-                SaveAndNotifySidekick(next => next.GuideAutoExecuteLowRisk = true);
-            };
-            gpRow.Children.Add(guidePolicyConfirmBtn);
-            gpRow.Children.Add(guidePolicyAutoBtn);
-            guideBody.Children.Add(gpRow);
+            guideBody.Children.Add(directControlToggle);
             guidePolicyHint = MakeLabel("");
             guidePolicyHint.FontSize = 12;
             guidePolicyHint.Foreground = UiTokens.Get("Muted", "#656560");
@@ -865,7 +855,6 @@ namespace OpenComputerUseDesktop
                 voiceSettings.NormalizeHotkey();
                 voiceHotkeyToggle.IsChecked = voiceSettings.HotkeyEnabled;
                 SetHotkeySelection(voiceSettings.HotkeyLabel);
-                voiceStopToggle.IsChecked = voiceSettings.VoiceStopEnabled;
                 int langIdx = Array.IndexOf(voiceLangCodes, voiceSettings.LanguageMode ?? "follow_ui");
                 voiceLangCombo.SelectedIndex = langIdx >= 0 ? langIdx : 0;
 
@@ -986,7 +975,7 @@ namespace OpenComputerUseDesktop
                 SetSwitchText(voiceHotkeyToggle, T("voice_hotkey_enable"));
                 voiceHotkeyLabel.Text = T("voice_hotkey_label");
                 voiceHotkeyCaptureBtn.Content = capturingHotkey ? T("voice_hotkey_listening") : T("voice_hotkey_capture");
-                SetSwitchText(voiceStopToggle, T("voice_stop_enable"));
+                voiceStopNotice.Text = T("voice_stop_enable");
                 voiceLangLabel.Text = T("voice_lang_label");
                 int lIdx = voiceLangCombo.SelectedIndex;
                 voiceLangCombo.ItemsSource = new string[]
@@ -1012,9 +1001,7 @@ namespace OpenComputerUseDesktop
                 guideTitle.Text = T("guide_title");
                 SetSwitchText(guideEnableToggle, T("guide_enable"));
                 guideColorLabel.Text = T("guide_color");
-                guidePolicyLabel.Text = T("guide_policy");
-                guidePolicyConfirmBtn.Content = T("guide_policy_confirm");
-                guidePolicyAutoBtn.Content = T("guide_policy_auto");
+                SetSwitchText(directControlToggle, T("guide_policy_auto"));
                 guidePolicyHint.Text = T("guide_policy_hint") + "\n" + T("guide_trusted_sidekick_hint");
                 trustedSidekickBtn.Content = I18n.T("grants.trusted_sidekick");
 
@@ -1421,7 +1408,7 @@ namespace OpenComputerUseDesktop
             if(idx<=0)
             {
                 bool persisted = VoiceSettings.TrySaveOff(previousVoice, voiceHotkeyToggle.IsChecked == true,
-                    voiceStopToggle.IsChecked == true, langMode, out voiceSettings);
+                    true, langMode, out voiceSettings);
                 voiceCloudKey.Clear();
                 if (!persisted) ShowFeedback(I18n.T("bar.voice_save_not_revoked"), true);
                 UpdateVoiceDisclosure();NotifyAll();UpdateSuiteSummary();return;
@@ -1433,7 +1420,7 @@ namespace OpenComputerUseDesktop
                 CloudEndpoint=voiceCloudEndpoint.Text.Trim(),CloudModel=voiceCloudModel.Text.Trim(),
                 CloudKey=voiceCloudKey.Password.Trim(),HotkeyEnabled=voiceHotkeyToggle.IsChecked==true,
                 HotkeyModifiers=previousVoice.HotkeyModifiers,HotkeyVk=previousVoice.HotkeyVk,
-                HotkeyLabel=previousVoice.HotkeyLabel,VoiceStopEnabled=voiceStopToggle.IsChecked==true,
+                HotkeyLabel=previousVoice.HotkeyLabel,VoiceStopEnabled=true,
                 LanguageMode=langMode
             };
             if(next.Route==2&&next.CloudEndpoint==previousVoice.CloudEndpoint&&next.CloudKey.Length==0)next.CloudKey=previousVoice.CloudKey;
@@ -1511,8 +1498,8 @@ namespace OpenComputerUseDesktop
 
         private void UpdateGuidePolicyButtons()
         {
-            StyleSegment(guidePolicyConfirmBtn, !sidekickSettings.GuideAutoExecuteLowRisk);
-            StyleSegment(guidePolicyAutoBtn, sidekickSettings.GuideAutoExecuteLowRisk);
+            directControlToggle.IsChecked = sidekickSettings.DirectControl;
+            directControlToggle.IsEnabled = sidekickSettings.Enabled;
         }
 
         private void UpdateConfirmModeButtons()

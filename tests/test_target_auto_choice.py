@@ -37,7 +37,7 @@ def test_auto_selection_before_any_observe_and_with_manual_override():
     assert "allowAutomaticTarget=incoming==null" in begin
     assert begin.index("selectionStartForeground=GetForegroundWindow()")<begin.index("capsule.SetExpanded(false)")
     assert "msg==0x0021&&cancel==null)RememberForegroundForDraft()" in bar
-    assert "choice.TrySetResult(true)" in pick and "choice.TrySetResult(false)" in pick
+    assert all(f'choice.TrySetResult("{action}")' in pick for action in ("use","change","cancel"))
     assert pick.index("Task.WhenAny(choice.Task,Task.Delay")<pick.index("ActivateAutomatic")<pick.index("TargetWindowPicker.Select(this,token)")
     assert "proposed.Same(refreshed,true)" in pick and "token.ThrowIfCancellationRequested()" in pick
     assert "actual!=before&&actual!=selected.Hwnd" in picker and "selected.Same(current,true)" in picker
