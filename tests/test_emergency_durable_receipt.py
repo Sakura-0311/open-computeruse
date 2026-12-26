@@ -355,12 +355,13 @@ class StartupAndLauncherTests(unittest.TestCase):
             c=fake_controls(store);c._emergency_expected_durable={"oauth_revoke"};c.shutdown=Mock()
             oauth=Mock()
             def create(*args,**kwargs):
+                self.assertTrue(c.hotkey_registered)
                 c.add_emergency_durable_listener("oauth_revoke",oauth)
                 c.add_emergency_durable_listener("remote_close",store.emergency_close)
                 return object()
             def hotkey_factory(callback,**kwargs):
                 def start():
-                    self.assertEqual(set(c._emergency_durable_listeners),{"oauth_revoke","remote_close"})
+                    c.hotkey_registered = True
                     callback()  # deterministic Esc before start() returns to launcher
                     return True
                 return SimpleNamespace(start=start,close=Mock(return_value=True),accepted_stop=True,label="fixture")

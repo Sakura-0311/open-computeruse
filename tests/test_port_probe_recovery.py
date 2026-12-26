@@ -165,7 +165,8 @@ class PortProbeRecoveryFixture {
             ctrlType.GetMethod("Start", BindingFlags.Instance | BindingFlags.NonPublic, null, new Type[] { typeof(bool) }, null).Invoke(slowCtrl, new object[] { false });
             swStart.Stop();
             Check(swStart.ElapsedMilliseconds < 200, "Start() blocked UI thread: " + swStart.ElapsedMilliseconds + "ms");
-            Check(modeProp.GetValue(slowCtrl, null).ToString() == "Launching", "Start() should enter Launching immediately");
+            Check(modeProp.GetValue(slowCtrl, null).ToString() == "Launching",
+                "Start() should enter Launching immediately, got " + modeProp.GetValue(slowCtrl, null) + "/" + reasonProp.GetValue(slowCtrl, null));
             slowGate.Set();
             var frame = new DispatcherFrame();
             var waitTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
@@ -279,9 +280,11 @@ class PortProbeRecoveryTests(unittest.TestCase):
                     capture_output=True, text=True, errors="replace", timeout=30,
                 )
                 self.assertEqual(comp.returncode, 0, comp.stdout + comp.stderr)
+                run_env = os.environ.copy()
+                run_env["GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS"] = "1"
                 run = subprocess.run(
                     [str(out), str(exe_path), str(occ_port), str(half_port), str(free_port), str(v6_port)],
-                    capture_output=True, text=True, errors="replace", timeout=20,
+                    capture_output=True, text=True, errors="replace", timeout=20, env=run_env,
                 )
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
                 self.assertIn("PASS PortProbeRecovery", run.stdout)

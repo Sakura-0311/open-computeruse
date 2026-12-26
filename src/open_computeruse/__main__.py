@@ -3,6 +3,7 @@
 import argparse
 import ctypes
 from ctypes import wintypes
+import errno
 import json
 import logging
 import os
@@ -54,6 +55,19 @@ from .window_security import operator_token_accepted, unelevated_operator
 # Fixed, non-secret exit code consumed by tunnel launcher and desktop UI.
 EMERGENCY_HOTKEY_UNAVAILABLE_EXIT = 23
 EMERGENCY_STOP_SHUTDOWN_UNCONFIRMED_EXIT = 26
+# Non-secret Full Access startup exit codes consumed by the desktop console
+# so failures report their true cause instead of blaming Windows Console Host.
+FULL_ACCESS_CONSOLE_HOST_EXIT = 27
+FULL_ACCESS_CANCELLED_EXIT = 28
+FULL_ACCESS_ELEVATED_EXIT = 29
+FULL_ACCESS_PORT_BUSY_EXIT = 30
+FULL_ACCESS_STARTUP_ERROR_EXIT = 31
+
+
+class _FullAccessStartupError(ValueError):
+    def __init__(self, message: str, exit_code: int) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
 
 
 def require_emergency_hotkey(controls: Controls, hotkey, label: str | None = None) -> bool:
@@ -61,7 +75,14 @@ def require_emergency_hotkey(controls: Controls, hotkey, label: str | None = Non
     if controls.hotkey_registered:
         return True
     controls.latch_stop()
-    _confirm_stopped_before_shutdown(controls)
+    if (
+        getattr(controls, "full_access", None) is not None
+        and isinstance(getattr(controls, "_emergency_durable_listeners", None), dict)
+        and not controls._emergency_durable_listeners
+    ):
+        controls.stop()
+    else:
+        _confirm_stopped_before_shutdown(controls)
     label = label or ("Esc (CGEventTap)" if is_macos() else STOP_HOTKEY_LABEL)
     print(f"Emergency stop {label} is unavailable. MCP was not started; free the shortcut or grant Accessibility and retry.",
           file=sys.stderr, flush=True)
@@ -251,19 +272,34 @@ def show_full_access_credential(activation: FullAccess) -> bool:
 
 
 def serve_full_access(settings_path: Path | None) -> int:
-    if not sys.stdin.isatty() or not sys.stdout.isatty() or not operator_token_accepted():
-        raise ValueError("Full access requires a local interactive, unelevated Windows operator "
-                         "(or set GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS=1 to explicitly allow an elevated operator).")
+    if not operator_token_accepted():
+        raise _FullAccessStartupError(
+            "Full access requires a local interactive, unelevated Windows operator "
+            "(or set GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS=1 to explicitly allow an elevated operator).",
+            FULL_ACCESS_ELEVATED_EXIT,
+        )
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise _FullAccessStartupError(
+            "Full access requires a local interactive, unelevated Windows operator "
+            "(or set GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS=1 to explicitly allow an elevated operator).",
+            FULL_ACCESS_STARTUP_ERROR_EXIT,
+        )
     elevated = not unelevated_operator()
     if elevated:
         print("警告：完全访问以提权（管理员）令牌启动，Shell 与应用启动将继承管理员权限。"
               "此放行由 GEMINI_MCP_ALLOW_ELEVATED_FULL_ACCESS 显式开启。", flush=True)
     observer = WindowsObserver()
     if not observer.is_interactive():
-        raise ValueError("Full access requires the interactive input desktop.")
+        raise _FullAccessStartupError(
+            "Full access requires the interactive input desktop.",
+            FULL_ACCESS_STARTUP_ERROR_EXIT,
+        )
     console_hwnd = observer.local_control_console()
     if not console_hwnd:
-        raise ValueError("Full access requires a visible Windows Console Host control console.")
+        raise _FullAccessStartupError(
+            "Full access requires a visible Windows Console Host control console.",
+            FULL_ACCESS_CONSOLE_HOST_EXIT,
+        )
     settings_path = settings_path.resolve(strict=True) if settings_path is not None else None
     settings = load_settings(settings_path, default_state_dir())
     if settings_path is None:
@@ -271,7 +307,10 @@ def serve_full_access(settings_path: Path | None) -> int:
     shell_label = "非隔离提权 Shell" if elevated else "非隔离同用户 Shell"
     if not confirm("启动完全访问实例", BRAND_NAME,
                    f"共享回环端口 {ENDPOINT.bind_host}:{ENDPOINT.bind_port} · 窗口控制 · {shell_label}（默认每条命令单次风险确认；仅明确保存并匹配的未过期控制台 L3 Shell 预授权免重复弹窗；非操作系统沙箱，data_roots 不限制 Shell）· {len(settings['data_roots'])} 个文件工具数据根", "L3"):
-        raise ValueError("Full access was not confirmed locally.")
+        raise _FullAccessStartupError(
+            "Full access was not confirmed locally.",
+            FULL_ACCESS_CANCELLED_EXIT,
+        )
     activation = FullAccess.issue(console_hwnd=console_hwnd, settings_path=settings_path)
     folder = make_state_directory(get_app_state_dir("OpenComputerUse-FullAccess"),
                                   activation, default_state_dir())
@@ -288,34 +327,44 @@ def serve_full_access(settings_path: Path | None) -> int:
     try:
         from .full_access_tokens import FullAccessTokenStore, TokenStorageError
 
-        # Assemble every durable stop participant before the hotkey callback
-        # can run. No credential display, listener binding, runtime publication
-        # or serving is possible before hotkey registration has succeeded.
+        # Register the emergency stop hotkey before create_app so server setup
+        # sees controls.hotkey_registered == True, while keeping credential
+        # display, listener binding, runtime publication, and serving blocked
+        # until both hotkey registration and durable stop wiring succeed.
+        if not require_emergency_hotkey(controls, hotkey, FULL_ACCESS_STOP_HOTKEY_LABEL):
+            return EMERGENCY_HOTKEY_UNAVAILABLE_EXIT
         controls.expect_emergency_durable("remote_close")
         token_store = FullAccessTokenStore(state_dir=default_user_data_dir(), audit_fn=state.audit)
         app = create_app(
             state, controls, port=ENDPOINT.bind_port,
             hub_local_token=hub_local_token, full_access_tokens=token_store,
         )
-        if not require_emergency_hotkey(controls, hotkey, FULL_ACCESS_STOP_HOTKEY_LABEL):
-            return EMERGENCY_HOTKEY_UNAVAILABLE_EXIT
         if controls.stopped.is_set():
-            raise ValueError("Full access was cancelled before listening.")
+            raise _FullAccessStartupError("Full access was cancelled before listening.", FULL_ACCESS_CANCELLED_EXIT)
         try:
             token_store.ensure_tokens()
         except TokenStorageError:
             if controls.stopped.is_set():
-                raise ValueError("Full access was cancelled before listening.") from None
+                raise _FullAccessStartupError("Full access was cancelled before listening.", FULL_ACCESS_CANCELLED_EXIT) from None
             print("token_storage_unavailable: repair local credential storage before restarting Full Access.", file=sys.stderr, flush=True)
             return 25
         if controls.stopped.is_set() or not show_full_access_credential(activation) or controls.stopped.is_set():
-            raise ValueError("Full access was cancelled before listening.")
-        with listen(endpoint) as listener:
+            raise _FullAccessStartupError("Full access was cancelled before listening.", FULL_ACCESS_CANCELLED_EXIT)
+        try:
+            listener_sock = listen(endpoint)
+        except OSError as exc:
+            if exc.errno in {errno.EADDRINUSE, 10048, 10013}:
+                raise _FullAccessStartupError(
+                    f"Port {endpoint[0]}:{endpoint[1]} is already in use.",
+                    FULL_ACCESS_PORT_BUSY_EXIT,
+                ) from None
+            raise
+        with listener_sock as listener:
             actual_port = listener.getsockname()[1]
             controls.warm_capture()
             controls.warm_ocr()
             if controls.stopped.is_set():
-                raise ValueError("Full access was cancelled before serving.")
+                raise _FullAccessStartupError("Full access was cancelled before serving.", FULL_ACCESS_CANCELLED_EXIT)
             info = build_hub_runtime_info(
                 port=actual_port,
                 local_token=hub_local_token,
@@ -565,9 +614,14 @@ def main() -> int:
             return serve_full_access(args.full_access_settings)
         except (OSError, ValueError) as error:
             # OS/TOML errors can include local paths and raw user configuration.
+            if isinstance(error, _FullAccessStartupError):
+                print(f"{SERVER_NAME}: error: {error}", file=sys.stderr, flush=True)
+                return error.exit_code
             if type(error) is ValueError:
-                parser.error(str(error))
-            parser.error("The Full Access mode could not start.")
+                print(f"{SERVER_NAME}: error: {error}", file=sys.stderr, flush=True)
+                return FULL_ACCESS_STARTUP_ERROR_EXIT
+            print(f"{SERVER_NAME}: error: The Full Access mode could not start.", file=sys.stderr, flush=True)
+            return FULL_ACCESS_STARTUP_ERROR_EXIT
     if args.full_access_settings is not None:
         parser.error("Full-access settings require --access-mode full.")
     if (args.command in {"client-token", "revoke-client"}) != (args.client is not None):

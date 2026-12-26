@@ -2517,6 +2517,9 @@ namespace OpenComputerUseDesktop
                         : I18n.F("detail.full_port_half_dead", fullAccess.LocalAddress, fullAccess.PortOwnerSummary);
                 case "port-unknown": return I18n.F("detail.full_port_timeout", fullAccess.LocalAddress);
                 case "start-failed": return I18n.T("explain.full_start_failed");
+                case "console-host": return I18n.T("explain.full_console_host");
+                case "cancelled": return I18n.T("explain.full_cancelled");
+                case "startup-error": return I18n.T("explain.full_startup_error");
                 case "gates": return I18n.T("explain.full_gates");
                 case "emergency-hotkey-unavailable": return I18n.T("explain.full_emergency_hotkey");
                 case "exited": return I18n.T("explain.full_exited");

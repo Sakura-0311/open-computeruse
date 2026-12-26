@@ -621,7 +621,7 @@ namespace OpenComputerUseDesktop
                 exitCleanupPending = true;
                 var requested = stopRequested;
                 var listened = everListened;
-                var reason = restartBlocked ? "emergency-restart-blocked" : requested ? "" : code == 23 ? "emergency-hotkey-unavailable" : code == 24 ? "update-recovery" : listened ? "exited" : code == 2 ? "gates" : "exited";
+                var reason = ClassifyExitReason(code, restartBlocked, requested, listened);
                 tunnelRestartPending = false;
                 tunnelRestartGeneration++;
                 TunnelPhase = "";
@@ -647,6 +647,22 @@ namespace OpenComputerUseDesktop
             }
 
             RefreshPortListeningAsync();
+        }
+
+        internal static string ClassifyExitReason(int code, bool restartBlocked, bool requested, bool listened)
+        {
+            if (restartBlocked) return "emergency-restart-blocked";
+            if (requested) return "";
+            if (code == 23) return "emergency-hotkey-unavailable";
+            if (code == 24) return "update-recovery";
+            if (listened) return "exited";
+            if (code == 27) return "console-host";
+            if (code == 28) return "cancelled";
+            if (code == 29) return "elevated";
+            if (code == 30) return "port-busy";
+            if (code == 31 || code == 2) return "startup-error";
+            if (code == 3 || code == 4 || code == 5) return "start-failed";
+            return "exited";
         }
 
         private int SafeExitCode()

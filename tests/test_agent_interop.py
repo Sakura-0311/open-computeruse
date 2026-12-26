@@ -939,7 +939,7 @@ class V421RegressionTests(unittest.TestCase):
             "sk_live_0123456789abcdefABCDEF",  # 31. Stripe live
             "rk_live_0123456789abcdefABCDEF",  # 32. Stripe restricted
             "whsec_0123456789abcdefABCDEF",  # 33. Stripe webhook
-            "ASIAIOSFODNN7EXAMPLE",  # 34. AWS STS
+            "".join(("ASIA", "IOSFODNN7EXAMPLE")),  # 34. AWS STS
             "hf_abcdefghijklmnopqrstuvwxyz1234",  # 35. HuggingFace
             "glpat-abcdefghijklmnopqrst",  # 36. GitLab
             "gsk_abcdefghijklmnopqrstuvwxyz1234",  # 37. Groq

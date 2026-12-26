@@ -260,6 +260,164 @@ class StartupTests(TestCase):
             confirm.assert_not_called()
             listener.assert_not_called()
 
+    def test_real_create_app_runs_after_hotkey_registration_and_succeeds(self):
+        events = []
+        orig_create = launcher.create_app
+        with (TemporaryDirectory() as folder,
+              patch.object(launcher, "unelevated_operator", return_value=True),
+              patch.object(launcher, "operator_token_accepted", return_value=True),
+              patch.object(launcher.sys.stdin, "isatty", return_value=True),
+              patch.object(launcher.sys.stdout, "isatty", return_value=True),
+              patch.object(launcher, "WindowsObserver", return_value=startup_observer()),
+              patch.object(launcher, "confirm", return_value=True),
+              patch.object(launcher, "make_state_directory", return_value=Path(folder)),
+              isolated_startup_state(folder) as token_store,
+              patch.object(launcher, "StopHotkey") as hotkey,
+              patch.object(launcher, "create_app", wraps=orig_create) as wrapped_create,
+              patch.object(launcher, "show_full_access_credential", return_value=True),
+              patch.object(launcher, "listen", new_callable=MagicMock) as listener,
+              patch.object(launcher.uvicorn, "Server") as server):
+            def start_hotkey():
+                events.append("hotkey_start")
+                return True
+            hotkey.return_value.start.side_effect = start_hotkey
+            hotkey.return_value.close.return_value = True
+            hotkey.return_value.accepted_stop = False
+            token_store.return_value.status.return_value = {"scopes": {}}
+            def check_create(state, controls, **kwargs):
+                events.append(("create_app", controls.hotkey_registered))
+                return orig_create(state, controls, **kwargs)
+            wrapped_create.side_effect = check_create
+            self.assertEqual(launcher.serve_full_access(None), 0)
+            self.assertEqual(events, ["hotkey_start", ("create_app", True)])
+            wrapped_create.assert_called_once()
+            listener.assert_called_once_with(launcher.ENDPOINT.loopback)
+            server.return_value.run.assert_called_once()
+
+    def test_main_full_access_returns_cause_specific_exit_codes(self):
+        import io
+        cases = [
+            (
+                "console-host",
+                launcher._FullAccessStartupError(
+                    "Full access requires a visible Windows Console Host control console.",
+                    launcher.FULL_ACCESS_CONSOLE_HOST_EXIT,
+                ),
+                27,
+                "Windows Console Host",
+            ),
+            (
+                "cancelled",
+                launcher._FullAccessStartupError(
+                    "Full access was not confirmed locally.",
+                    launcher.FULL_ACCESS_CANCELLED_EXIT,
+                ),
+                28,
+                "not confirmed locally",
+            ),
+            (
+                "elevated",
+                launcher._FullAccessStartupError(
+                    "Full access requires a local interactive, unelevated Windows operator.",
+                    launcher.FULL_ACCESS_ELEVATED_EXIT,
+                ),
+                29,
+                "unelevated",
+            ),
+            (
+                "port-busy",
+                launcher._FullAccessStartupError(
+                    "Port 127.0.0.1:8001 is already in use.",
+                    launcher.FULL_ACCESS_PORT_BUSY_EXIT,
+                ),
+                30,
+                "already in use",
+            ),
+            (
+                "generic-value-error",
+                ValueError("unknown or invalid setting"),
+                31,
+                "unknown or invalid",
+            ),
+            (
+                "os-error-sanitized",
+                OSError(r"C:\secret\private\settings.toml"),
+                31,
+                "could not start",
+            ),
+        ]
+        for label, exc, expected_code, expected_text in cases:
+            with self.subTest(case=label):
+                err = io.StringIO()
+                with (patch.object(launcher.sys, "argv", ["open-computeruse", "serve", "--access-mode", "full"]),
+                      patch.object(launcher, "update_recovery_pending", return_value=False),
+                      patch.object(launcher, "serve_full_access", side_effect=exc),
+                      patch.object(launcher.sys, "stderr", err)):
+                    self.assertEqual(launcher.main(), expected_code)
+                self.assertIn(expected_text, err.getvalue())
+                if label == "os-error-sanitized":
+                    self.assertNotIn("secret", err.getvalue())
+
+        with (patch.object(launcher.sys, "argv", ["open-computeruse", "serve", "--access-mode", "full"]),
+              patch.object(launcher, "update_recovery_pending", return_value=False),
+              patch.object(launcher, "serve_full_access", return_value=launcher.EMERGENCY_HOTKEY_UNAVAILABLE_EXIT)):
+            self.assertEqual(launcher.main(), 23)
+
+    def test_full_access_controller_classifies_exit_codes_by_cause(self):
+        import json
+        import os
+        import subprocess
+
+        locales_dir = Path(__file__).resolve().parents[1] / "desktop" / "locales"
+        expected_keys = ("explain.full_console_host", "explain.full_cancelled", "explain.full_startup_error")
+        locale_files = sorted(locales_dir.glob("*.json"))
+        self.assertEqual(len(locale_files), 9)
+        for lf in locale_files:
+            data = json.loads(lf.read_text(encoding="utf-8-sig"))
+            for key in expected_keys:
+                self.assertTrue(data.get(key), f"Missing {key} in {lf.name}")
+
+        if os.name != "nt":
+            return
+        exe_path = Path(__file__).resolve().parents[1] / "opencomputeruse.exe"
+        self.assertTrue(exe_path.is_file(), "opencomputeruse.exe must be built")
+        ps = r"""
+param([string]$ExePath)
+$ErrorActionPreference = 'Stop'
+$asm = [Reflection.Assembly]::LoadFrom($ExePath)
+$t = $asm.GetType('OpenComputerUseDesktop.FullAccessController')
+$m = $t.GetMethod('ClassifyExitReason', [Reflection.BindingFlags]'Static,NonPublic')
+function Check([int]$code, [bool]$rb, [bool]$req, [bool]$listened, [string]$expected) {
+    $actual = [string]$m.Invoke($null, @($code, $rb, $req, $listened))
+    if ($actual -ne $expected) { throw "code=$code rb=$rb req=$req listened=$listened expected=$expected actual=$actual" }
+}
+Check 2 $false $false $false 'startup-error'
+Check 27 $false $false $false 'console-host'
+Check 28 $false $false $false 'cancelled'
+Check 29 $false $false $false 'elevated'
+Check 30 $false $false $false 'port-busy'
+Check 31 $false $false $false 'startup-error'
+Check 3 $false $false $false 'start-failed'
+Check 4 $false $false $false 'start-failed'
+Check 5 $false $false $false 'start-failed'
+Check 23 $false $false $false 'emergency-hotkey-unavailable'
+Check 24 $false $false $false 'update-recovery'
+Check 25 $true $false $false 'emergency-restart-blocked'
+Check 26 $true $false $false 'emergency-restart-blocked'
+Check 1 $false $false $true 'exited'
+Check 0 $false $true $false ''
+Write-Output 'OK'
+"""
+        with TemporaryDirectory() as td:
+            script = Path(td) / "check_exit_reasons.ps1"
+            script.write_text(ps, encoding="utf-8")
+            proc = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script), str(exe_path)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("OK", proc.stdout)
+
 
 def startup_observer(*, console_hwnd=400):
     observer = Mock(spec=win.WindowsObserver)
