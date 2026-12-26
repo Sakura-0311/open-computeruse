@@ -45,14 +45,14 @@ namespace OpenComputerUseDesktop
                 <Thumb>
                   <Thumb.Template>
                     <ControlTemplate TargetType='Thumb'>
-                      <Border x:Name='ThumbFace' Background='#386650' CornerRadius='3'
+                      <Border x:Name='ThumbFace' Background='{DynamicResource DsLineStrong}' CornerRadius='3'
                               Width='5' HorizontalAlignment='Right' Margin='0,0,3,0'/>
                       <ControlTemplate.Triggers>
                         <Trigger Property='IsMouseOver' Value='True'>
                           <Setter TargetName='ThumbFace' Property='Background' Value='{DynamicResource DsFocus}'/>
                         </Trigger>
                         <Trigger Property='IsDragging' Value='True'>
-                          <Setter TargetName='ThumbFace' Property='Background' Value='#4CC38A'/>
+                          <Setter TargetName='ThumbFace' Property='Background' Value='{DynamicResource DsFocus}'/>
                         </Trigger>
                       </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -164,7 +164,7 @@ namespace OpenComputerUseDesktop
       <Setter.Value>
         <ControlTemplate TargetType='TextBox'>
           <Border Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
-                  BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='8'>
+                  BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='{DynamicResource ControlRadius}'>
             <ScrollViewer x:Name='PART_ContentHost' Margin='{TemplateBinding Padding}' VerticalAlignment='Center'/>
           </Border>
           <ControlTemplate.Triggers>
@@ -196,8 +196,8 @@ namespace OpenComputerUseDesktop
                 CornerRadius = new CornerRadius(0),
             });
             window.WindowStyle = WindowStyle.None;
-            window.Background = UiTokens.Get("Canvas", "#0B1D16");
-            window.BorderBrush = UiTokens.Get("LineStrong", "#386650");
+            window.Background = DesktopTheme.Brush("Canvas");
+            window.BorderBrush = DesktopTheme.Brush("Line");
             window.BorderThickness = new Thickness(1);
 
             var close = new Button
@@ -284,13 +284,13 @@ namespace OpenComputerUseDesktop
                 Width = 26,
                 Height = 26,
                 CornerRadius = new CornerRadius(8),
-                Background = Paint.Brush("#183E33"),
+                Background = DesktopTheme.Brush("Accent"),
             };
             var glyph = new Grid { Width = 16, Height = 16 };
             var line = new System.Windows.Shapes.Path
             {
                 Data = Geometry.Parse("M 3,10 L 6,10 L 10,6 L 13,6"),
-                Stroke = Paint.Brush("#DDF39E"),
+                Stroke = DesktopTheme.Brush("AccentInk"),
                 StrokeThickness = 1.3,
                 StrokeStartLineCap = System.Windows.Media.PenLineCap.Round,
                 StrokeEndLineCap = System.Windows.Media.PenLineCap.Round,
@@ -301,8 +301,8 @@ namespace OpenComputerUseDesktop
             {
                 Width = 4,
                 Height = 4,
-                Fill = Paint.Brush("#183E33"),
-                Stroke = Paint.Brush("#DDF39E"),
+                Fill = DesktopTheme.Brush("Accent"),
+                Stroke = DesktopTheme.Brush("AccentInk"),
                 StrokeThickness = 1.2,
                 Margin = new Thickness(1, 9, 0, 0),
                 HorizontalAlignment = HorizontalAlignment.Left,
@@ -313,7 +313,7 @@ namespace OpenComputerUseDesktop
             {
                 Width = 4,
                 Height = 4,
-                Fill = Paint.Brush("#DDF39E"),
+                Fill = DesktopTheme.Brush("AccentInk"),
                 Margin = new Thickness(0, 4, 1, 0),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,

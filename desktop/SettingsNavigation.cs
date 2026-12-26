@@ -59,6 +59,23 @@ namespace OpenComputerUseDesktop
             Find<Button>("RememberedGrantsButton").Click += delegate {
                 if (runtime.Root != null) new GrantsWindow(window, runtime.Root).ShowDialog();
             };
+            var theme = Find<ComboBox>("ThemeSelector");
+            theme.SelectedValue = DesktopTheme.Preference;
+            theme.SelectionChanged += delegate
+            {
+                string choice = theme.SelectedValue as string;
+                if (choice == null || choice == DesktopTheme.Preference) return;
+                var notice = Find<TextBlock>("ThemeNotice");
+                if (!DesktopTheme.SavePreference(choice))
+                {
+                    theme.SelectedValue = DesktopTheme.Preference;
+                    notice.Text = I18n.T("theme.save_failed");
+                    notice.Visibility = Visibility.Visible;
+                    return;
+                }
+                notice.Visibility = Visibility.Collapsed;
+                DesktopTheme.Select(choice);
+            };
             settingsNavigationReady = true;
             TranslateSettingsNavigation();
             NavigateSettings("Home");
@@ -116,6 +133,10 @@ namespace OpenComputerUseDesktop
         private void TranslateSettingsNavigation()
         {
             if (!settingsNavigationReady) return;
+            Find<TextBlock>("ThemeHeading").Text = I18n.T("theme.title");
+            Find<TextBlock>("ThemeNotice").Text = I18n.T("theme.save_failed");
+            foreach (ComboBoxItem choice in Find<ComboBox>("ThemeSelector").Items)
+                choice.Content = I18n.T("theme." + choice.Tag);
             Find<MenuItem>("SettingsMenuRoot").Header = I18n.T("navigation.settings") + " ▾";
             AutomationProperties.SetName(Find<MenuItem>("SettingsMenuRoot"), I18n.T("navigation.settings"));
             foreach (var route in SettingsRoutes)
@@ -225,7 +246,7 @@ namespace OpenComputerUseDesktop
             text.Foreground = SemanticFg(full ? SemanticTone.Warn : SemanticTone.Ok);
             Find<Ellipse>("SettingsModeDot").Fill = SemanticDotBrush(full ? SemanticTone.Warn : SemanticTone.Ok);
             var badge = Find<Border>("SettingsModeBadge");
-            badge.CornerRadius = new CornerRadius(10);
+            badge.CornerRadius = DesktopTheme.Radius("BadgeRadius");
             badge.Background = SemanticBg(full ? SemanticTone.Warn : SemanticTone.Ok);
             badge.BorderBrush = SemanticBorder(full ? SemanticTone.Warn : SemanticTone.Ok);
             badge.BorderThickness = new Thickness(1);
@@ -237,17 +258,41 @@ namespace OpenComputerUseDesktop
         {
             // Original header locations are retained when they fit. In compact windows the same
             // explicit links move into the nav strip rather than crowd the language menu.
-            var wide = width >= 1000;
-            Find<TextBlock>("BrandTitle").FontSize = width < 760 ? 13 : 14;
-            Find<Button>("LegacyHeaderAuthorization").Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
+            var wide = width >= 760;
+            Find<TextBlock>("BrandTitle").FontSize = wide ? 15 : 13;
+            Find<Button>("LegacyHeaderAuthorization").Visibility = Visibility.Collapsed;
             Find<Button>("LegacyHeaderUpdate").Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
-            Find<Button>("LegacyCompactAuthorization").Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+            Find<Button>("LegacyCompactAuthorization").Visibility = Visibility.Collapsed;
             Find<Button>("LegacyCompactUpdate").Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
-            Find<TextBlock>("NavShortcutHint").Visibility = width < 720 ? Visibility.Collapsed : Visibility.Visible;
+            Find<TextBlock>("NavShortcutHint").Visibility = Visibility.Collapsed;
         }
 
         private void ArrangePolishedConnectionCard(bool compact)
         {
+            var route = Find<StackPanel>("RoutePanel");
+            var copy = Find<StackPanel>("HeroContent");
+            Grid.SetColumn(route, compact ? 0 : 1);
+            Grid.SetRow(route, compact ? 1 : 0);
+            Grid.SetColumnSpan(route, compact ? 2 : 1);
+            Grid.SetColumnSpan(copy, compact ? 2 : 1);
+            route.Margin = compact ? new Thickness(0, 16, 0, 0) : new Thickness(24, 0, 0, 0);
+            route.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Right;
+            Find<Border>("HeroModeBadge").HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Right;
+            var modeCopy = Find<StackPanel>("ModeCopy");
+            var modeSelector = Find<Border>("ModeSwitchHost");
+            Grid.SetColumnSpan(modeCopy, compact ? 2 : 1);
+            Grid.SetColumn(modeSelector, compact ? 0 : 1);
+            Grid.SetRow(modeSelector, compact ? 1 : 0);
+            Grid.SetColumnSpan(modeSelector, compact ? 2 : 1);
+            modeSelector.Margin = compact ? new Thickness(0, 12, 0, 0) : new Thickness(0);
+            modeSelector.MinWidth = compact ? 0 : 260;
+            var addressBox = Find<Border>("AddressField");
+            var addressActions = Find<StackPanel>("AddressActions");
+            Grid.SetColumnSpan(addressBox, compact ? 2 : 1);
+            Grid.SetColumn(addressActions, compact ? 0 : 1);
+            Grid.SetRow(addressActions, compact ? 1 : 0);
+            Grid.SetColumnSpan(addressActions, compact ? 2 : 1);
+            addressBox.Margin = compact ? new Thickness(0, 0, 0, 10) : new Thickness(0, 0, 10, 0);
             var button = Find<Button>("LocalModelConnectionLauncher");
             Grid.SetColumn(button, compact ? 0 : 1);
             Grid.SetRow(button, compact ? 1 : 0);
@@ -258,26 +303,12 @@ namespace OpenComputerUseDesktop
 
         private void ArrangeSettingsStatusBar(bool compact)
         {
-            var grid = Find<Grid>("StatusBarGrid");
-            var oldLink = Find<Border>("BarSidekickPill");
-            // At narrow widths the three connection lights take the full row. The main-page
-            // Sidekick switch and legacy navigation button remain available.
-            grid.ColumnDefinitions[3].Width = compact ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-            oldLink.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
             foreach (var name in new[] {"Local", "Tunnel", "Entry", "Sidekick"})
             {
-                var layout = Find<Grid>("Bar" + name + "Layout");
-                var value = Find<TextBlock>("Bar" + name + "Value");
-                // Long localized labels and live status values each get their own line in compact
-                // windows instead of being clipped by an unbounded horizontal StackPanel.
-                layout.RowDefinitions[1].Height = compact ? GridLength.Auto : new GridLength(0);
-                // In a wide window the label hugs the indicator and the value follows it,
-                // so the pair reads as one fact instead of two loose columns.
-                layout.ColumnDefinitions[1].Width = compact ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
-                layout.ColumnDefinitions[2].Width = compact ? new GridLength(0) : GridLength.Auto;
-                Grid.SetRow(value, compact ? 1 : 0);
-                Grid.SetColumn(value, compact ? 1 : 2);
-                value.Margin = compact ? new Thickness(0, 3, 0, 0) : new Thickness(0);
+                var card = Find<Border>("Bar" + name + "Pill");
+                card.Padding = compact ? new Thickness(8, 9, 8, 9) : new Thickness(16, 12, 16, 12);
+                card.Margin = new Thickness(0, 0, name == "Sidekick" ? 0 : compact ? 6 : 12, 0);
+                Find<TextBlock>("Bar" + name + "Value").FontSize = compact ? 13 : 15;
             }
         }
 

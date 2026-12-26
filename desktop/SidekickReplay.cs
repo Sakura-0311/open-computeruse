@@ -545,49 +545,21 @@ namespace OpenComputerUseDesktop
         private string selectedTaskId = "";
 
         private static string T(string key) { return I18n.T("sidekick." + key); }
-        private static Brush RawBrush(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
-        private static Brush BrushOf(string hex)
-        {
-            if (SystemParameters.HighContrast) return RawBrush(hex);
-            switch (hex.ToUpperInvariant())
-            {
-                case "#D8DDD0": return UiTokens.Get("Line", "#25483A");
-                case "#D6DDD0": return UiTokens.Get("Line", "#25483A");
-                case "#DCE1D5": return UiTokens.Get("Line", "#25483A");
-                case "#C6DC7B": return UiTokens.Get("PrimaryBg", "#277452");
-                case "#AFCB5D": return UiTokens.Get("PrimaryBg", "#277452");
-                case "#FCFCF7": return UiTokens.Get("Paper", "#132B21");
-                case "#F7F8F1": return UiTokens.Get("Inset", "#0E231A");
-                case "#F2F4EB": return UiTokens.Get("Inset", "#0E231A");
-                case "#EFF2EA": return UiTokens.Get("Inset", "#0E231A");
-                case "#EAEFE2": return UiTokens.Get("SecondaryBg", "#1A3B2D");
-                case "#E0F2A3": return UiTokens.Get("PrimaryBg", "#277452");
-                case "#182A23": return UiTokens.Get("Ink", "#EBF4EE");
-                case "#182C22": return UiTokens.Get("Ink", "#EBF4EE");
-                case "#44574E": return UiTokens.Get("Muted", "#9DBBA9");
-                case "#5F7067": return UiTokens.Get("Muted", "#9DBBA9");
-                case "#B33232": return UiTokens.Get("SemanticFg_Error", "#FF898F");
-                case "#1F6E47": return UiTokens.Get("SemanticFg_Ok", "#63E79E");
-                case "#1E5EA8": return UiTokens.Get("SemanticFg_Progress", "#72C4FF");
-                case "#101412": return UiTokens.Get("Canvas", "#0B1D16");
-                default: return RawBrush(hex);
-            }
-        }
 
         internal ReplaySectionView()
         {
-            CornerRadius = new CornerRadius(16);
-            Padding = new Thickness(20, 16, 20, 16);
-            Margin = new Thickness(0, 0, 0, 12);
-            BorderBrush = BrushOf("#D8DDD0");
+            CornerRadius = UiTokens.CardRadius;
+            Padding = UiTokens.CardPadding;
+            Margin = new Thickness(0, 0, 0, 16);
+            BorderBrush = UiTokens.Get("Line", "#E9E9E3");
             BorderThickness = new Thickness(1);
-            Background = BrushOf("#FCFCF7");
+            Background = UiTokens.Get("Paper", "#FFFFFF");
 
-            titleText.Foreground = BrushOf("#182A23");
-            hintText.Foreground = BrushOf("#44574E");
+            titleText.Foreground = UiTokens.Get("Ink", "#181816");
+            hintText.Foreground = UiTokens.Get("Muted", "#656560");
             StyleBtn(refreshBtn);
             StyleBtn(deleteBtn);
-            deleteBtn.Foreground = BrushOf("#B33232");
+            deleteBtn.Foreground = UiTokens.Get("SemanticFg_Error", "#181816");
 
             var root = new StackPanel();
             var top = new DockPanel { LastChildFill = true };
@@ -611,8 +583,8 @@ namespace OpenComputerUseDesktop
             top.Children.Add(head);
             root.Children.Add(top);
 
-            taskList.BorderBrush = BrushOf("#D8DDD0");
-            taskList.Background = BrushOf("#F7F8F1");
+            taskList.BorderBrush = UiTokens.Get("Line", "#E9E9E3");
+            taskList.Background = UiTokens.Get("Inset", "#F7F7F5");
             taskList.SelectionChanged += delegate {
                 int idx = taskList.SelectedIndex;
                 if (idx >= 0 && idx < currentTasks.Count)
@@ -641,9 +613,9 @@ namespace OpenComputerUseDesktop
             btn.FontSize = 12;
             btn.FontWeight = FontWeights.SemiBold;
             btn.BorderThickness = new Thickness(1);
-            btn.Background = BrushOf("#EAEFE2");
-            btn.BorderBrush = BrushOf("#D6DDD0");
-            btn.Foreground = BrushOf("#182C22");
+            btn.Background = UiTokens.Get("Paper", "#FFFFFF");
+            btn.BorderBrush = UiTokens.Get("Line", "#E9E9E3");
+            btn.Foreground = UiTokens.Get("Ink", "#181816");
             btn.Margin = new Thickness(6, 0, 0, 0);
         }
 
@@ -664,7 +636,7 @@ namespace OpenComputerUseDesktop
             if (currentTasks.Count == 0)
             {
                 deleteBtn.IsEnabled = false;
-                timelinePanel.Children.Add(new TextBlock { Text = T("replay_empty"), FontSize = 12, Foreground = BrushOf("#5F7067") });
+                timelinePanel.Children.Add(new TextBlock { Text = T("replay_empty"), FontSize = 12, Foreground = UiTokens.Get("Muted", "#656560") });
                 return;
             }
             deleteBtn.IsEnabled = true;
@@ -683,7 +655,7 @@ namespace OpenComputerUseDesktop
             var steps = SidekickReplayStore.LoadSteps(taskId);
             if (steps.Count == 0)
             {
-                timelinePanel.Children.Add(new TextBlock { Text = T("replay_select_hint"), FontSize = 12, Foreground = BrushOf("#5F7067") });
+                timelinePanel.Children.Add(new TextBlock { Text = T("replay_select_hint"), FontSize = 12, Foreground = UiTokens.Get("Muted", "#656560") });
                 return;
             }
             for (int i = 0; i < steps.Count; i++)
@@ -692,8 +664,8 @@ namespace OpenComputerUseDesktop
                 var card = new Border
                 {
                     CornerRadius = new CornerRadius(10),
-                    Background = BrushOf("#F7F8F1"),
-                    BorderBrush = BrushOf("#D8DDD0"),
+                    Background = UiTokens.Get("Inset", "#F7F7F5"),
+                    BorderBrush = UiTokens.Get("Line", "#E9E9E3"),
                     BorderThickness = new Thickness(1),
                     Padding = new Thickness(12, 8, 12, 8),
                     Margin = new Thickness(0, 0, 0, 6)
@@ -727,11 +699,11 @@ namespace OpenComputerUseDesktop
                 var textStack = new StackPanel();
                 string header = "#" + s.Step + "  " + s.Time + "  [" + SidekickReplayStore.DisplayStepStatus(s.Status) + "]"
                     + (s.Rescued ? ("  · " + T("replay_rescued")) : "");
-                textStack.Children.Add(new TextBlock { Text = header, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#1F6E47") });
+                textStack.Children.Add(new TextBlock { Text = header, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = UiTokens.Get("SemanticFg_Ok", "#181816") });
                 if (!string.IsNullOrWhiteSpace(s.Subtitle))
-                    textStack.Children.Add(new TextBlock { Text = s.Subtitle, FontSize = 13, Foreground = BrushOf("#182A23"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+                    textStack.Children.Add(new TextBlock { Text = s.Subtitle, FontSize = 13, Foreground = UiTokens.Get("Ink", "#181816"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
                 if (!string.IsNullOrWhiteSpace(s.Evidence))
-                    textStack.Children.Add(new TextBlock { Text = s.Evidence, FontSize = 11.5, Foreground = BrushOf("#44574E"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+                    textStack.Children.Add(new TextBlock { Text = s.Evidence, FontSize = 11.5, Foreground = UiTokens.Get("Muted", "#656560"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
                 row.Children.Add(textStack);
                 card.Child = row;
                 timelinePanel.Children.Add(card);
@@ -750,7 +722,7 @@ namespace OpenComputerUseDesktop
                     Width = 900,
                     Height = 620,
                     WindowStartupLocation = WindowStartupLocation.CenterScreen,
-                    Background = BrushOf("#101412"),
+                    Background = UiTokens.Get("Canvas", "#F7F7F5"),
                     Content = new Image { Source = bmp, Stretch = Stretch.Uniform, Margin = new Thickness(12) }
                 };
                 win.ShowDialog();

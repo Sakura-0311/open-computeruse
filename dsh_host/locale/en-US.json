@@ -5,7 +5,7 @@
   },
   "install": {
     "title": "Install opencomputeruse",
-    "download": "Download official Sakura-0311/open-computeruse v4.3.0 ({asset})? It is free to download; provider/OS costs are separate. Destination: {target}. Until the release is published it cannot be downloaded. No existing install or permissions are changed. You can cancel now or after verification; the synchronous download has no cancel button.",
+    "download": "Download official Sakura-0311/open-computeruse v4.4.0 ({asset})? It is free to download; provider/OS costs are separate. Destination: {target}. Until the release is published it cannot be downloaded. No existing install or permissions are changed. You can cancel now or after verification; the synchronous download has no cancel button.",
     "launch": "Checksums and version verified. Open the official OCU console from {target}? Its normal first-time environment setup remains in OCU. No automatic elevation/full access.",
     "already_installed": "opencomputeruse is already installed or the target exists. Nothing was changed.",
     "launch_failed": "The verified installation was saved at {target}, but the console did not open. Open opencomputeruse.exe there manually; setup will not overwrite it.",
@@ -18,6 +18,6 @@
     "size_limit": "Size limit exceeded.",
     "checksum_invalid": "Checksum mismatch or invalid checksum file.",
     "unsafe_zip": "Unsafe archive refused.",
-    "version_invalid": "The executable version is not 4.3.0."
+    "version_invalid": "The executable version is not 4.4.0."
   }
 }

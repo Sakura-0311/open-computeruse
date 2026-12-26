@@ -2323,6 +2323,9 @@ namespace OpenComputerUseDesktop
         // (app, title, screen position) are sent to the planner, never screen content.
         private async Task<long> TryModelPickTarget(CancellationToken token)
         {
+            // Keep other window titles local. An ambiguous Antigravity task
+            // goes to the existing on-device picker before any ACP request.
+            if (saved.IsAcp && saved.AcpKind == "antigravity") return 0;
             System.Collections.Generic.List<TargetWindowChoice> candidates;
             try { candidates = TargetWindowPicker.EnumerateCandidates(token); }
             catch (OperationCanceledException) { throw; }

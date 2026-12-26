@@ -1,6 +1,6 @@
 """Private listener fixtures for Phase 1 activation and lifecycle boundaries."""
 
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from http.client import HTTPConnection
 import json
 import os
@@ -112,6 +112,90 @@ def isolated_startup_state(folder):
 
 
 class StartupTests(TestCase):
+    def test_interrupted_shutdown_requires_listener_lifespan_and_work_to_be_finished(self):
+        def finished_server():
+            return SimpleNamespace(
+                started=True, should_exit=True, force_exit=False,
+                servers=[SimpleNamespace(is_serving=lambda: False)],
+                server_state=SimpleNamespace(connections=set(), tasks=set()),
+                lifespan=SimpleNamespace(
+                    shutdown_failed=False, error_occurred=False,
+                    shutdown_event=SimpleNamespace(is_set=lambda: True),
+                ),
+            )
+
+        self.assertTrue(launcher._full_access_interrupt_confirmed(finished_server()))
+        for field, value in (("started", False), ("should_exit", False), ("force_exit", True),
+                             ("servers", []), ("servers", [SimpleNamespace(is_serving=lambda: True)]),
+                             ("server_state", None), ("lifespan", None)):
+            with self.subTest(field=field, value=value):
+                server = finished_server()
+                setattr(server, field, value)
+                self.assertFalse(launcher._full_access_interrupt_confirmed(server))
+        for field, value in (("shutdown_failed", True), ("error_occurred", True),
+                             ("shutdown_event", SimpleNamespace(is_set=lambda: False))):
+            with self.subTest(field=field):
+                server = finished_server()
+                setattr(server.lifespan, field, value)
+                self.assertFalse(launcher._full_access_interrupt_confirmed(server))
+        for field in ("connections", "tasks"):
+            with self.subTest(field=field):
+                server = finished_server()
+                getattr(server.server_state, field).add(object())
+                self.assertFalse(launcher._full_access_interrupt_confirmed(server))
+
+    def test_replayed_interrupt_preserves_hotkey_receipt_and_final_cleanup(self):
+        import signal
+        from sse_starlette.sse import AppStatus
+
+        prev_should_exit = AppStatus.should_exit
+        try:
+            for forced, receipt, expected in ((False, True, 0), (False, False, 26), (True, True, 26)):
+                server = launcher.uvicorn.Server(launcher.uvicorn.Config(Mock(), log_config=None))
+
+                async def simulated_shutdown(sockets=None):
+                    server.started = True
+                    server.servers = [SimpleNamespace(is_serving=lambda: False)]
+                    server.lifespan = SimpleNamespace(
+                        shutdown_event=SimpleNamespace(is_set=lambda: True),
+                        shutdown_failed=False, error_occurred=False,
+                    )
+                    server.handle_exit(signal.SIGINT, None)
+                    server.force_exit = forced
+
+                with (self.subTest(forced=forced, receipt=receipt), TemporaryDirectory() as folder,
+                      isolated_startup_state(folder), ExitStack() as stack):
+                    for name, value in {
+                        "unelevated_operator": True, "operator_token_accepted": True, "confirm": True,
+                        "WindowsObserver": startup_observer(), "load_settings": {"data_roots": []},
+                        "make_state_directory": Path(folder), "require_emergency_hotkey": True,
+                        "show_full_access_credential": True, "build_hub_runtime_info": {},
+                    }.items():
+                        stack.enter_context(patch.object(launcher, name, return_value=value))
+                    for name in ("LocalState", "StopHotkey", "create_app", "listen"):
+                        stack.enter_context(patch.object(launcher, name))
+                    for stream in (launcher.sys.stdin, launcher.sys.stdout):
+                        stack.enter_context(patch.object(stream, "isatty", return_value=True))
+                    stack.enter_context(patch.object(launcher.FullAccess, "issue"))
+                    stack.enter_context(patch.object(launcher.uvicorn, "Server", return_value=server))
+                    stack.enter_context(patch.object(server, "_serve", simulated_shutdown))
+                    stack.enter_context(patch("builtins.print"))
+                    replay = stack.enter_context(patch.object(signal, "raise_signal", side_effect=KeyboardInterrupt))
+                    close = stack.enter_context(patch.object(launcher, "_close_full_access_hotkey", return_value=receipt))
+                    controls = stack.enter_context(patch.object(launcher, "Controls"))
+                    controls.return_value.stopped.is_set.return_value = False
+                    self.assertEqual(launcher.serve_full_access(None), expected)
+                    replay.assert_called_once_with(signal.SIGINT)
+                    launcher.clear_hub_runtime.assert_called_once()
+                    close.assert_called_once()
+                    controls.return_value.shutdown.assert_called_once()
+        finally:
+            AppStatus.should_exit = prev_should_exit
+            if isinstance(getattr(AppStatus, "should_exit_event", None), dict):
+                AppStatus.should_exit_event.clear()
+            elif hasattr(AppStatus, "should_exit_event"):
+                AppStatus.should_exit_event = None
+
     def test_missing_local_confirmation_never_creates_state_or_listens(self):
         with (patch.object(launcher, "unelevated_operator", return_value=True),
               patch.object(launcher, "operator_token_accepted", return_value=True),

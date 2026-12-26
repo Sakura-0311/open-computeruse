@@ -38,7 +38,14 @@ Windows v4.2.1 is a security and stability patch for Collaboration Mode and port
 
 Windows v4.3.0 is a focused hotfix for the updater, multi-Agent security gates, emergency stop receipts, and first-run `uv` setup: it handles HTTP `304 Not Modified` on the normal response path in `UpdateManager` and aligns `update-state.json` (`tag_name`, `release_source`) with `updater.py`; brings `hub_lock` under the unified Swarm/emergency gate, filters `hub_task` `claim_next` and `update assigned_to` by directional matrix edges, and rejects `global_paused` inside `require_swarm_gate`; scans all text fields on `hub_task` and upgrades secret-pattern detection with NFKC normalization, `Cf`/`Cc` stripping, iterative URL decoding, Base64/Hex decoding, CamelCase/Chinese keys, strong-password charsets, DB URIs, provider prefixes, and grouped 6-digit codes; retains `fp_`/`full-access-`/`local_user` audit IDs and redacted detail strings, reports unconfirmed interop emergency-stop failures honestly with retry, and blocks `user_interject` after emergency stop; fixes `start-public.py` proxy path filtering (`\r`/`\n` literals) and updates missing-`uv` onboarding with dynamic registry/`WinGet\Links` discovery plus Copy Command and Re-check controls.
 
-**v4.3.0 is released.** Windows is the primary platform; macOS remains Beta. Physical desktop, mixed-DPI, human takeover, and real provider integration still have unverified scenarios; see the release notes for the exact acceptance scope.
+Windows v4.4.0 refreshes the console with a clean light/dark theme system, adds isolated multi-instance Antigravity support, and tightens two Full Access lifecycle edges:
+- **Pure-white light & dark theme system**: I redesigned the console, dialogs, settings pages, collaboration/sidekick views, and extension helper pages around unified light/dark/system tokens, with atomic preference saving, dynamic primary-button styling, and wrapped three-node status labels for German and Russian.
+- **Multi-instance Antigravity support**: I added `--user-data-dir` process enumeration, profile-fingerprint identity, persistent display renaming, per-instance MCP config backup and handle-pinned fingerprint verification before writing (refusing mismatches and hardlinks), per-instance derived HTTP/stdio credentials with ACL tightening, and separate collaboration nodes whose approval matrix defaults all off with delegation locked.
+- **Full Access lifecycle fixes**: I confirmed graceful interrupt checks so L3/local cancellation and timeout statuses let the launcher exit automatically without waiting for Enter, and stopping Full Access restores the previous mode without closing the main console.
+- **Local-only Sidekick & Antigravity compatibility (thanks to `werandl`)**: I selectively merged four fixes contributed by `werandl`: skipping tunnel supervisor launches in Full Access when no SSH gateway is configured, allowing local-only Sidekick startup from the console (and via `--sidekick-local`) without remote configuration, accepting ACP `usage_update` counter events as validated metadata only, and routing ambiguous Antigravity target picks to the on-device window picker so other window titles stay local.
+- **9-locale sync**: All 9 desktop language packs are updated with the new appearance, multi-instance, and local Sidekick strings (`1469` keys each, exact parity).
+
+**v4.4.0 is released.** Windows is the primary platform; macOS remains Beta. Physical desktop, mixed-DPI, real microphone voice, real vendor model integration, and real multi-instance user machines still have unverified scenarios; see the release notes for the exact acceptance scope.
 
 Windows v4.0.0 improved background console responsiveness, remote generation and emergency-stop safeguards, and bounded image processing. Pillow remains the default; the native PNG and large-frame experiments are default off. macOS remains Beta; synthetic tests are not real desktop or provider acceptance.
 
@@ -55,17 +62,17 @@ Each release ships 9 separate Windows x64 language packages, each containing a l
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| English | `en-US` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.3.0/Open-Computer-Use-v4.3.0-win64-en-US.zip) | [Guide](docs/locales/README.en-US.md) |
-| 简体中文 | `zh-CN` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.3.0/Open-Computer-Use-v4.3.0-win64-zh-CN.zip) | [Guide](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.3.0/Open-Computer-Use-v4.3.0-win64-zh-TW.zip) | [Guide](docs/locales/README.zh-TW.md) |
-| 日本語 | `ja-JP` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.3.0/Open-Computer-Use-v4.3.0-win64-ja-JP.zip) | [Guide](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.3.0/Open-Computer-Use-v4.3.0-win64-ko-KR.zip) | [Guide](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.3.0/Open-Computer-Use-v4.3.0-win64-fr-FR.zip) | [Guide](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.3.0/Open-Computer-Use-v4.3.0-win64-de-DE.zip) | [Guide](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.3.0/Open-Computer-Use-v4.3.0-win64-it-IT.zip) | [Guide](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.3.0/Open-Computer-Use-v4.3.0-win64-ru-RU.zip) | [Guide](docs/locales/README.ru-RU.md) |
-| Default (Simplified Chinese content, no locale suffix; for older updaters) | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.3.0/Open-Computer-Use-v4.3.0-win64.zip) | — |
-| macOS Beta | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.3.0/Open-Computer-Use-v4.3.0-macOS-Beta.zip) | — |
+| English | `en-US` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-en-US.zip) | [Guide](docs/locales/README.en-US.md) |
+| 简体中文 | `zh-CN` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-zh-CN.zip) | [Guide](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-zh-TW.zip) | [Guide](docs/locales/README.zh-TW.md) |
+| 日本語 | `ja-JP` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-ja-JP.zip) | [Guide](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-ko-KR.zip) | [Guide](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-fr-FR.zip) | [Guide](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-de-DE.zip) | [Guide](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-it-IT.zip) | [Guide](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64-ru-RU.zip) | [Guide](docs/locales/README.ru-RU.md) |
+| Default (Simplified Chinese content, no locale suffix; for older updaters) | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-win64.zip) | — |
+| macOS Beta | — | [⬇ Download ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.4.0/Open-Computer-Use-v4.4.0-macOS-Beta.zip) | — |
 
 **macOS Beta architecture:** the macOS ZIP is gated on a universal Swift launcher containing both Apple Silicon (arm64) and Intel (x86_64) Mach-O slices. It targets macOS 13.0+; if either SDK cross-build fails, release packaging stops rather than publishing a thin binary under the generic name. The Python backend is installed for the local architecture via uv. Architecture/build verification is not physical-Mac testing or a guarantee of feature parity on both architectures.
 

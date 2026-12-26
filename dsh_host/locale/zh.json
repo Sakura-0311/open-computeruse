@@ -5,7 +5,7 @@
   },
   "install": {
     "title": "安装 opencomputeruse",
-    "download": "是否下载官方 Sakura-0311/open-computeruse v4.3.0（{asset}）？免费下载，模型服务/系统费用另计。目标：{target}。版本未发布时不可下载；不会改动现有安装或授权。 可在现在或校验完成后取消；下载期间没有取消按钮。",
+    "download": "是否下载官方 Sakura-0311/open-computeruse v4.4.0（{asset}）？免费下载，模型服务/系统费用另计。目标：{target}。版本未发布时不可下载；不会改动现有安装或授权。 可在现在或校验完成后取消；下载期间没有取消按钮。",
     "launch": "校验值及版本验证通过。是否从 {target} 打开官方 OCU 控制台？首次环境准备仍由 OCU 原有界面引导，不自动提权或开放完全访问。",
     "already_installed": "检测到已有安装或目标目录，未做改动。",
     "launched": "已启动校验通过的官方控制台。",
@@ -17,7 +17,7 @@
     "size_limit": "超出大小限制。",
     "checksum_invalid": "校验值不匹配或校验文件无效。",
     "unsafe_zip": "拒绝不安全压缩包。",
-    "version_invalid": "可执行文件版本不是 4.3.0。",
+    "version_invalid": "可执行文件版本不是 4.4.0。",
     "launch_failed": "校验通过的可执行文件启动失败。"
   }
 }

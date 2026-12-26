@@ -60,6 +60,7 @@ class ClientScope:
     generation: str = field(repr=False)
     instance: str | None = field(default=None, repr=False)
     remote_epoch: str | None = field(default=None, repr=False)
+    antigravity_profile: str | None = field(default=None, repr=False)
 
 
 DesktopTransport = str | CapabilityScope | ClientScope | None

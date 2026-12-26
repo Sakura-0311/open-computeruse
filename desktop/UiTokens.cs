@@ -27,6 +27,26 @@ namespace OpenComputerUseDesktop
             return Raw(fallbackHex);
         }
 
+        internal static CornerRadius CardRadius
+        {
+            get
+            {
+                var app = Application.Current;
+                var value = app == null ? null : app.TryFindResource("CardRadius");
+                return value is CornerRadius ? (CornerRadius)value : new CornerRadius(20);
+            }
+        }
+
+        internal static Thickness CardPadding
+        {
+            get
+            {
+                var app = Application.Current;
+                var value = app == null ? null : app.TryFindResource("CardPadding");
+                return value is Thickness ? (Thickness)value : new Thickness(24, 22, 24, 22);
+            }
+        }
+
         private static Brush Lookup(string resourceKey)
         {
             var app = Application.Current;

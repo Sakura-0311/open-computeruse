@@ -242,6 +242,7 @@ namespace OpenComputerUseDesktop
         {
             bool remove = command == null && url == null;
             var entry = remove ? null : Entry(agent.Kind, command, url, token, stdioArgs);
+            if (agent.IsProfileBound && command != null) entry["env"] = NewProfileEnvironment(agent);
             if (agent.Kind == LocalAgentKind.Continue)
             {
                 ReadServer(agent, original);

@@ -102,6 +102,17 @@ namespace OpenComputerUseDesktop
             string type=Str(update,"sessionUpdate");
             // Data-only fields are never passed to the planner or invoked. Validate
             // the basic ACP shape to avoid accepting malformed notifications.
+            if(type=="usage_update"){
+                // ACP v1 counters are metadata, never instructions or candidate text.
+                foreach(string field in new[]{"used","size"}){
+                    var n=Get(update,field);
+                    if(!((n is int && (int)n>=0) || (n is long && (long)n>=0) ||
+                         (n is decimal && (decimal)n>=0 && (decimal)n<=UInt64.MaxValue &&
+                          Decimal.Truncate((decimal)n)==(decimal)n)))
+                        throw Bad("invalid usage counter");
+                }
+                return true;
+            }
             if(type=="current_mode_update"){if(String.IsNullOrEmpty(Str(update,"currentModeId")))throw Bad("invalid advisory metadata");return true;}
             if(type=="session_info_update"){
                 foreach(string key in new[]{"title","updatedAt"})if(update.ContainsKey(key)&&Get(update,key)!=null&&!(Get(update,key) is string))throw Bad("invalid advisory metadata");
@@ -174,7 +185,7 @@ namespace OpenComputerUseDesktop
                         bool node=!String.IsNullOrEmpty(nodeExe);
                         using(var child=new NativeChild(node?nodeExe:exe,Arguments[kind],node?nodeSha:sha,work,token,allowed,node?exe:null,node?sha:null)){
                             using(var session=new Session(child,token,allowed)){
-                                var initialized=session.Call(1,"initialize",Obj("protocolVersion",1,"clientCapabilities",Obj(),"clientInfo",Obj("name","open-computeruse","version","4.3.0")),null,null);
+                                var initialized=session.Call(1,"initialize",Obj("protocolVersion",1,"clientCapabilities",Obj(),"clientInfo",Obj("name","open-computeruse","version","4.4.0")),null,null);
                                 if(!(Get(initialized,"protocolVersion") is int)||(int)initialized["protocolVersion"]!=1)throw Bad("unsupported protocol version");
                                 // Grok's official cached_token ACP authentication uses an
                                 // already logged-in native profile. No key, token, account

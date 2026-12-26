@@ -19,6 +19,7 @@ import threading
 import time
 from typing import Any, Callable, Literal
 
+from . import antigravity
 from .desktop_auth import ClientScope, RemoteEpochRevoked
 from .oauth import _atomic_write_bytes
 from .state import dpapi
@@ -1174,6 +1175,10 @@ class FullAccessTokenStore:
             elif principal.remote_epoch is not None:
                 return False
             token = self._tokens.get(scope)
+            if principal.antigravity_profile is not None:
+                if not token or scope != "local_http" or not antigravity.PROFILE.fullmatch(principal.antigravity_profile):
+                    return False
+                token = antigravity.local_credential(token, principal.antigravity_profile)
             return bool(token and secrets.compare_digest(principal.generation, self._principal(scope, token, instance).generation))
 
     def authenticate(
@@ -1215,6 +1220,20 @@ class FullAccessTokenStore:
                 if expected_remote_epoch is not None and epoch != expected_remote_epoch:
                     return None, "remote_access_epoch_changed"
             expected = self._tokens.get(request_scope)
+            if presented.startswith(antigravity.HTTP_HEADER):
+                # Reserve the child namespace even on malformed, revoked or
+                # cross-ingress requests. Do not fall back to OAuth or legacy.
+                if request_scope != "local_http" or not expected:
+                    return None, "scoped_token_inactive"
+                match = re.fullmatch(rb"([a-f0-9]{64})\.[a-f0-9]{64}", presented[len(antigravity.HTTP_HEADER):])
+                if not match:
+                    return None, "scoped_token_inactive"
+                profile = match[1].decode("ascii")
+                derived = antigravity.local_credential(expected, profile)
+                if not secrets.compare_digest(presented, b"Bearer " + derived.encode("ascii")):
+                    return None, "scoped_token_inactive"
+                base = self._principal(request_scope, derived, instance)
+                return ClientScope(base.label, base.generation, instance, antigravity_profile=profile), None
             if not expected:
                 if self._native_storage and any(presented.startswith(b"Bearer " + prefix.encode("ascii")) for prefix in TOKEN_PREFIX.values()):
                     return None, "token_storage_unavailable" if self._keychain_error else "scoped_token_inactive"

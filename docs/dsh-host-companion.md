@@ -1,6 +1,6 @@
 # dsh-Sidekick / DSH 伴行 Host 插件（实验性）
 
-**Compatibility:** Windows x64, official DeepSeek Harness `0.1.7-alpha.1`, `0.3.0-rc.3`, `0.3.1`, and `0.3.2` only (for `0.3.0-rc.3`, Desktop vendor package contracts were inspected, synthetic compatibility verified, and actual Desktop installation and protected discovery-file creation verified; for `0.3.1` (`@deepseek-ai/dsh@0.1.5-rc.1`) and `0.3.2` (`@deepseek-ai/dsh@0.1.6-alpha.2`), Desktop vendor LLM `prepareCall`/`currentSelection` contracts were inspected and match, while `dsh-experimental-speech-to-text` is absent in both runtimes so local SenseVoice returns `not_ready`; actual alpha.1 Host loading and full Sidekick task integration and voice on any version remain unverified; a real authenticated arithmetic reply (42) was verified on 0.3.0-rc.3 only). This is an optional OCU plugin, not an official DeepSeek product. It uses native Host interfaces; it is not the Orb plugin and does not upgrade DSH. The OCU Windows download includes `dsh_host/dsh-sidekick-4.3.0.tgz` and its SHA-256 sidecar. Installing OCU does not install or turn on the DSH plugin.
+**Compatibility:** Windows x64, official DeepSeek Harness `0.1.7-alpha.1`, `0.3.0-rc.3`, `0.3.1`, and `0.3.2` only (for `0.3.0-rc.3`, Desktop vendor package contracts were inspected, synthetic compatibility verified, and actual Desktop installation and protected discovery-file creation verified; for `0.3.1` (`@deepseek-ai/dsh@0.1.5-rc.1`) and `0.3.2` (`@deepseek-ai/dsh@0.1.6-alpha.2`), Desktop vendor LLM `prepareCall`/`currentSelection` contracts were inspected and match, while `dsh-experimental-speech-to-text` is absent in both runtimes so local SenseVoice returns `not_ready`; actual alpha.1 Host loading and full Sidekick task integration and voice on any version remain unverified; a real authenticated arithmetic reply (42) was verified on 0.3.0-rc.3 only). This is an optional OCU plugin, not an official DeepSeek product. It uses native Host interfaces; it is not the Orb plugin and does not upgrade DSH. The OCU Windows download includes `dsh_host/dsh-sidekick-4.4.0.tgz` and its SHA-256 sidecar. Installing OCU does not install or turn on the DSH plugin.
 
 **兼容范围：** Windows x64，仅限官方 DSH `0.1.7-alpha.1`、`0.3.0-rc.3`、`0.3.1` 与 `0.3.2`；`0.3.0-rc.3` 已核对 Desktop 厂商包接口并通过合成兼容测试，实际 Desktop 安装和受保护发现文件生成已验证；`0.3.1`（`@deepseek-ai/dsh@0.1.5-rc.1`）与 `0.3.2`（`@deepseek-ai/dsh@0.1.6-alpha.2`）已核对 Desktop `prepareCall`/`currentSelection` 规划接口匹配，但两者运行包均不含 `dsh-experimental-speech-to-text`（本机 SenseVoice 语音会明确返回 `not_ready`）。alpha.1 的真实 Host 加载及各版本的完整伴行任务联调与语音仍待验；仅 0.3.0-rc.3 已验证真实登录模型返回算术答案 42。
 
@@ -10,8 +10,8 @@
 
 ## 使用方法
 
-1. 解压 OCU Windows 4.3.0 语言包，确认 `dsh_host` 文件夹中的 tgz 与 SHA-256 校验文件。
-2. 在正在使用的 DSH 的插件管理页添加这个本地 tgz。如果使用的是 `dsh web` 的 web profile，可在解压目录执行官方本地安装命令：`dsh plugin --profile web add ".\dsh_host\dsh-sidekick-4.3.0.tgz"`。不要把插件装到错误的 profile。安装只注册，不自动启用。
+1. 解压 OCU Windows 4.4.0 语言包，确认 `dsh_host` 文件夹中的 tgz 与 SHA-256 校验文件。
+2. 在正在使用的 DSH 的插件管理页添加这个本地 tgz。如果使用的是 `dsh web` 的 web profile，可在解压目录执行官方本地安装命令：`dsh plugin --profile web add ".\dsh_host\dsh-sidekick-4.4.0.tgz"`。不要把插件装到错误的 profile。安装只注册，不自动启用。
 3. 在 DSH 插件管理器里找到 `dsh-sidekick`，核对版本及风险后手动启用。尚未热重载的 Host 需要重启 DSH 才应用插件状态。
 4. 打开 OCU「设置 → 连接 → 本地 Agent / 规划连接」，在风险确认后选择实验性 dsh-Sidekick Host 路线。它读取仅在本机授权生成的桥接描述并核验 Host 当前模型，不要求重新填供应商 API Key。真实推理按 DSH 当前模型的额度或计费，不会自动改用另一个供应商。
 5. 可在伴行语音设置选择 DSH SenseVoice 本地转写路线。需要 DSH 的官方 SenseVoice 模型已就绪；缺失时先在 DSH 自己的语音设置完成准备。OCU 不自动下载、不上传至另一 ASR 服务。任何语音转写与规划执行都须通过对应同意和授权流程。
@@ -20,7 +20,7 @@
 
 ### 可选 OCU 联装
 
-DSH 设置页的 dsh-Sidekick 安装引导提供官方链接和本机运行命令。alpha.1 Web 接口不能可靠证明调用来自本机真人，因此不开放远程安装 API。用户在已验证的插件包目录双击 `Install-OCU.cmd`，或本机执行 `powershell.exe -NoProfile -File ".\install-ocu.ps1"`；安装助手检测常见 OCU 安装，要求本机两次明确确认后才下载固定版本官方包、校验双 SHA256、安全解压至新目录并打开 OCU 自带环境准备界面。不自动运行安装或授权、已有安装不覆盖。下载期间没有单独取消按钮，单次下载有超时；未公开 4.3.0 或验证失败时停止。正式独立 npm 发布之后，才可在本机运行 `npx --package dsh-sidekick@4.3.0 dsh-sidekick-setup`。
+DSH 设置页的 dsh-Sidekick 安装引导提供官方链接和本机运行命令。alpha.1 Web 接口不能可靠证明调用来自本机真人，因此不开放远程安装 API。用户在已验证的插件包目录双击 `Install-OCU.cmd`，或本机执行 `powershell.exe -NoProfile -File ".\install-ocu.ps1"`；安装助手检测常见 OCU 安装，要求本机两次明确确认后才下载固定版本官方包、校验双 SHA256、安全解压至新目录并打开 OCU 自带环境准备界面。不自动运行安装或授权、已有安装不覆盖。下载期间没有单独取消按钮，单次下载有超时；未公开 4.4.0 或验证失败时停止。正式独立 npm 发布之后，才可在本机运行 `npx --package dsh-sidekick@4.4.0 dsh-sidekick-setup`。
 
 The optional setup helper requires a local native confirmation (twice), fixed official release, two matching SHA-256 sources, a protected new destination and a final console launch. The DSH Web settings page provides guidance only, because alpha.1 does not prove local caller identity. Do not run the npm setup command until the package is publicly released. Existing installations are not overwritten, and permissions remain unchanged.
 

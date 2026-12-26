@@ -69,6 +69,7 @@ namespace OpenComputerUseDesktop
         private readonly DispatcherTimer poll;
         private readonly object tunnelSync = new object();
         private Process current;
+        private EventWaitHandle stopSignal;
         private Process tunnelSupervisor;
         private Process tunnelStopOwner;
         private bool tunnelExitUnconfirmed;
@@ -464,7 +465,7 @@ namespace OpenComputerUseDesktop
         internal void Start(bool bypassTimedOutProbe)
         {
             dispatcher.VerifyAccess();
-            if (disposed || current != null)
+            if (disposed || current != null || exitCleanupPending || (stopTask != null && !stopTask.IsCompleted))
                 return;
 
             InvalidatePortObservation();
@@ -481,6 +482,10 @@ namespace OpenComputerUseDesktop
                 SetState(FullAccessMode.Faulted, "elevated");
                 return;
             }
+            // A stop during this launch's initial port check must cancel this
+            // generation, even after a previous session finished normally.
+            stopTask = null;
+            stopRequested = false;
             int gen = ++startGeneration;
             string probeHost = endpoint.BindHost;
             int probePort = endpoint.BindPort;
@@ -526,10 +531,11 @@ namespace OpenComputerUseDesktop
         {
             if (disposed || gen != startGeneration || current != null)
                 return;
+            var stopId = Guid.NewGuid().ToString("N");
             var start = new ProcessStartInfo
             {
                 FileName = ShimPath,
-                Arguments = FullAccessShim.Argument + " \"" +
+                Arguments = FullAccessShim.Argument + " " + FullAccessShim.StopArgument + stopId + " \"" +
                     Path.Combine(root, ".venv", "Scripts", "python.exe") + "\" -m open_computeruse serve --access-mode full",
                 WorkingDirectory = root,
                 // The shim allocates the visible console the backend requires and re-enables
@@ -540,6 +546,10 @@ namespace OpenComputerUseDesktop
 
             try
             {
+                bool created;
+                stopSignal = new EventWaitHandle(false, EventResetMode.ManualReset,
+                    FullAccessShim.StopEventPrefix + stopId, out created);
+                if (!created) throw new InvalidOperationException();
                 // The backend runs as a module from the checkout's src directory, which only
                 // the production launcher puts on PYTHONPATH. Shell execution cannot carry a
                 // per-child environment, so the console supplies it for this launch alone.
@@ -560,11 +570,17 @@ namespace OpenComputerUseDesktop
             }
             catch (Exception error)
             {
-                if (!(error is System.ComponentModel.Win32Exception) && !(error is InvalidOperationException))
+                if (!(error is System.ComponentModel.Win32Exception) && !(error is InvalidOperationException) &&
+                    !(error is UnauthorizedAccessException) && !(error is IOException) &&
+                    !(error is WaitHandleCannotBeOpenedException))
                     throw;
                 current = null;
                 SetState(FullAccessMode.Faulted, "start-failed");
                 return;
+            }
+            finally
+            {
+                if (current == null) ReleaseStopSignal();
             }
 
             if (current == null)
@@ -573,8 +589,6 @@ namespace OpenComputerUseDesktop
                 return;
             }
 
-            stopRequested = false;
-            stopTask = null;
             stopUnconfirmed = false;
             everListened = false;
             tunnelSupervisorAttempted = false;
@@ -614,6 +628,7 @@ namespace OpenComputerUseDesktop
                 if (code == 25 || code == 26 || stopUnconfirmed || (stopRequested && code != 0))
                     restartBlocked = true;
                 current = null;
+                ReleaseStopSignal();
                 InvalidatePortObservation();
                 poll.Stop();
                 if (exitCleanupPending)
@@ -1079,6 +1094,13 @@ namespace OpenComputerUseDesktop
                 return;
             tunnelSupervisorAttempted = true;
             tunnelRestartPending = false;
+            // A local-only installation has no SSH gateway. Starting the
+            // supervisor there creates a permanent retry loop and a false
+            // unconfirmed shutdown. Keep partial configurations diagnosable.
+            var sshState = Path.Combine(root, ".state", "ssh-v2");
+            if (!File.Exists(Path.Combine(sshState, "gateway.json")) &&
+                !File.Exists(Path.Combine(sshState, "public-url.dpapi")))
+                return;
             var generation = ++tunnelRestartGeneration;
             var python = Path.Combine(root, ".venv", "Scripts", "python.exe");
             var start = new ProcessStartInfo
@@ -1394,6 +1416,7 @@ namespace OpenComputerUseDesktop
             ProxyConfigured = false;
             TunnelReconnectAttempt = 0;
             SetState(FullAccessMode.Stopping, "");
+            SignalOwnedShim();
             stopTask = StopOwnedProcessAsync(process);
             return stopTask;
         }
@@ -1407,27 +1430,31 @@ namespace OpenComputerUseDesktop
             await exitCleanupTask;
         }
 
+        // The dispatcher owns the per-launch event. Only the shim broadcasts
+        // Ctrl+C, inside its own console, so the GUI cannot receive that signal.
+        private void SignalOwnedShim()
+        {
+            try
+            {
+                if (stopSignal == null || !stopSignal.Set()) stopUnconfirmed = true;
+            }
+            catch (IOException) { stopUnconfirmed = true; }
+            catch (ObjectDisposedException) { stopUnconfirmed = true; }
+            catch (UnauthorizedAccessException) { stopUnconfirmed = true; }
+        }
+
+        private void ReleaseStopSignal()
+        {
+            if (stopSignal == null) return;
+            stopSignal.Dispose();
+            stopSignal = null;
+        }
+
         private void RequestStop(Process process)
         {
             var pid = 0;
             try { pid = process.Id; }
             catch (InvalidOperationException) { stopUnconfirmed = true; return; }
-
-            // Ctrl+C lets the backend unwind its own shutdown path (hotkey release and
-            // worker teardown) instead of being terminated mid-flight.
-            try
-            {
-                SetConsoleCtrlHandler(IntPtr.Zero, true);
-                FreeConsole();
-                if (AttachConsole((uint)pid))
-                {
-                    GenerateConsoleCtrlEvent(0, 0);
-                    FreeConsole();
-                }
-                SetConsoleCtrlHandler(IntPtr.Zero, false);
-            }
-            catch (DllNotFoundException) { }
-            catch (EntryPointNotFoundException) { }
 
             try
             {
@@ -1489,21 +1516,14 @@ namespace OpenComputerUseDesktop
             idlePortPoll.Tick -= ObserveIdlePort;
             poll.Stop();
             poll.Tick -= Sample;
-            if (current != null && !stopRequested)
-                Task.Run(() => RequestStop(current));
+            var process = current;
+            if (process != null && !stopRequested)
+            {
+                SignalOwnedShim();
+                Task.Run(() => RequestStop(process));
+            }
+            ReleaseStopSignal();
             Task.Run(new Action(StopTunnelSupervisor));
         }
-
-        [DllImport("kernel32.dll")]
-        private static extern bool AttachConsole(uint processId);
-
-        [DllImport("kernel32.dll")]
-        private static extern bool FreeConsole();
-
-        [DllImport("kernel32.dll")]
-        private static extern bool GenerateConsoleCtrlEvent(uint controlEvent, uint processGroupId);
-
-        [DllImport("kernel32.dll")]
-        private static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
     }
 }

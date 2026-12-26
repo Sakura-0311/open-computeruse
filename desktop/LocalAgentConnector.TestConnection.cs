@@ -65,7 +65,9 @@ namespace OpenComputerUseDesktop
                 if (desc == null || desc.Kind == LocalAgentKind.Dsh || string.IsNullOrEmpty(desc.ConfigPath) || !File.Exists(desc.ConfigPath))
                     return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.F("agent.fail_config_entry", string.IsNullOrEmpty(configPath) ? "-" : configPath), outerSw);
 
-                string content = File.ReadAllText(desc.ConfigPath, Encoding.UTF8);
+                string content;
+                using (var guard = desc.IsProfileBound ? new ProfileGuard(desc, desc.ConfigPath, false) : null)
+                    content = File.ReadAllText(desc.ConfigPath, Encoding.UTF8);
                 LocalAgentTransport recorded;
                 bool hasEntry;
                 try { hasEntry = InspectConfig(desc, content, out recorded); }
@@ -82,6 +84,7 @@ namespace OpenComputerUseDesktop
 
                 if (http)
                 {
+                    localHttpToken = AntigravityHttpToken(desc, localHttpToken);
                     if (desc.IsToml)
                     {
                         string cfgUrl, cfgToken;
@@ -134,7 +137,10 @@ namespace OpenComputerUseDesktop
 
                     LogAgentTest(agentId, "stdio-precheck-ok", "resolved_command=" + exePath);
                     long budget = Math.Max(1500, ProbeBudgetMs - outerSw.ElapsedMilliseconds);
-                    result = ProbeStdio(exePath, probeArgs, desc.Id, budget, cancellationToken);
+                    var profileEnv = ReadProfileEnvironment(desc, jsonEntry);
+                    if (desc.IsProfileBound && profileEnv == null)
+                        return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.T("agent.profile_mismatch"), outerSw);
+                    result = ProbeStdio(exePath, probeArgs, desc.Id, budget, cancellationToken, profileEnv);
                 }
 
                 result.ElapsedMs = outerSw.ElapsedMilliseconds;
@@ -147,7 +153,12 @@ namespace OpenComputerUseDesktop
                     return result;
                 }
                 string afterContent = null;
-                try { afterContent = File.ReadAllText(desc.ConfigPath, Encoding.UTF8); } catch (Exception) { }
+                try
+                {
+                    using (var guard = desc.IsProfileBound ? new ProfileGuard(desc, desc.ConfigPath, false) : null)
+                        afterContent = File.ReadAllText(desc.ConfigPath, Encoding.UTF8);
+                }
+                catch (Exception) { }
                 if (!string.Equals(afterContent, content, StringComparison.Ordinal))
                 {
                     result.Ok = false;
@@ -342,6 +353,7 @@ namespace OpenComputerUseDesktop
             if (string.IsNullOrEmpty(text)) return "";
             string cleaned = BearerTokenRegex.Replace(text, "Bearer <redacted>");
             cleaned = JsonSecretRegex.Replace(cleaned, "$1<redacted>\"");
+            cleaned = Regex.Replace(cleaned, @"(?:gcu-fal\.ag1\.)?[a-fA-F0-9]{64}(?:\.[a-fA-F0-9]{64})?", "<redacted>");
             return ShortenText(cleaned, 1200);
         }
 
@@ -1036,6 +1048,13 @@ namespace OpenComputerUseDesktop
                     raw = "stdio\n" + (command ?? "") + "\n" + string.Join("\u001f", args ?? new string[0]);
                 else
                     raw = "stdio\n" + content;
+                if (desc.IsProfileBound)
+                {
+                    var env = ReadProfileEnvironment(desc, ReadServer(desc, content));
+                    if (env == null) return "";
+                    raw += "\n" + desc.ProfileFingerprint + "\n" + Sha256Hex((string)env["OCU_AG_CREDENTIAL"]) +
+                        "\n" + (string)env["GEMINI_MCP_COORDINATION_DB"];
+                }
             }
             return Sha256Hex(raw);
         }

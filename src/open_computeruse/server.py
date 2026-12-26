@@ -29,7 +29,7 @@ from starlette.applications import Starlette
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse, Response
 
-from . import SERVER_NAME, VERSION
+from . import SERVER_NAME, VERSION, antigravity
 from .adapter_registry import ADAPTER_KEY
 from .approval import FULL_ACCESS_STOP_HOTKEY_LABEL, STOP_HOTKEY_LABEL
 from .batch_control import BatchStep, require_visible, run_batch, wait_for
@@ -1747,7 +1747,8 @@ def _build_mcp_server(
                 commit_capability.reset(token)
         return guarded
 
-    stdio_agent_identity = "stdio:" + secrets.token_hex(16)
+    ag_stdio = antigravity.stdio_binding(os.environ) if is_stdio else None
+    stdio_agent_identity = ag_stdio[1] if ag_stdio else "stdio:" + secrets.token_hex(16)
 
     def session_key_for(ctx: Context) -> str:
         if is_stdio:
@@ -3366,6 +3367,18 @@ def _build_mcp_server(
             # Fallback for stdio or authenticated hub session without HTTP bearer header
             skey = coordination_key_for(ctx)
             cred_mat = f"session:{skey}"
+        profile = client.antigravity_profile if isinstance(client, ClientScope) else None
+        if ag_stdio:
+            profile = ag_stdio[0]
+        if profile:
+            # Persist the node across server restarts, but never across a
+            # credential rotation. The HTTP generation also includes the
+            # transient server instance, so bind to the authenticated child
+            # digest instead. stdio uses the private launcher's own material.
+            if not ag_stdio:
+                cred_mat = "ag1:http:" + cred_mat.rsplit(":", 1)[-1]
+            fp = fingerprint_from_credential_material(cred_mat)
+            return fp, f"Antigravity {profile[:8]}", ingress, antigravity.SCOPE + profile
         fp = fingerprint_from_credential_material(cred_mat)
         if isinstance(client, ClientScope):
             scope_summary = f"{client.label} (gen={client.generation})"

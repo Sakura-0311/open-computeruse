@@ -153,34 +153,6 @@ namespace OpenComputerUseDesktop
         private ReplaySectionView replayView;
 
         private static string T(string key) { return I18n.T("sidekick." + key); }
-        private static Brush RawBrush(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
-        private static Brush BrushOf(string hex)
-        {
-            if (SystemParameters.HighContrast) return RawBrush(hex);
-            switch (hex.ToUpperInvariant())
-            {
-                case "#D8DDD0": return UiTokens.Get("Line", "#25483A");
-                case "#D6DDD0": return UiTokens.Get("Line", "#25483A");
-                case "#DCE1D5": return UiTokens.Get("Line", "#25483A");
-                case "#C6DC7B": return UiTokens.Get("PrimaryBg", "#277452");
-                case "#AFCB5D": return UiTokens.Get("PrimaryBg", "#277452");
-                case "#FCFCF7": return UiTokens.Get("Paper", "#132B21");
-                case "#F7F8F1": return UiTokens.Get("Inset", "#0E231A");
-                case "#F2F4EB": return UiTokens.Get("Inset", "#0E231A");
-                case "#EFF2EA": return UiTokens.Get("Inset", "#0E231A");
-                case "#EAEFE2": return UiTokens.Get("SecondaryBg", "#1A3B2D");
-                case "#E0F2A3": return UiTokens.Get("PrimaryBg", "#277452");
-                case "#182A23": return UiTokens.Get("Ink", "#EBF4EE");
-                case "#182C22": return UiTokens.Get("Ink", "#EBF4EE");
-                case "#44574E": return UiTokens.Get("Muted", "#9DBBA9");
-                case "#5F7067": return UiTokens.Get("Muted", "#9DBBA9");
-                case "#B33232": return UiTokens.Get("SemanticFg_Error", "#FF898F");
-                case "#1F6E47": return UiTokens.Get("SemanticFg_Ok", "#63E79E");
-                case "#1E5EA8": return UiTokens.Get("SemanticFg_Progress", "#72C4FF");
-                case "#101412": return UiTokens.Get("Canvas", "#0B1D16");
-                default: return RawBrush(hex);
-            }
-        }
 
         internal SidekickPage(SidekickSettings initialSidekick)
         {
@@ -213,12 +185,12 @@ namespace OpenComputerUseDesktop
         {
             return new Border
             {
-                CornerRadius = new CornerRadius(16),
-                Padding = new Thickness(20, 16, 20, 16),
-                Margin = new Thickness(0, 0, 0, 12),
-                BorderBrush = BrushOf("#D8DDD0"),
+                CornerRadius = UiTokens.CardRadius,
+                Padding = UiTokens.CardPadding,
+                Margin = new Thickness(0, 0, 0, 16),
+                BorderBrush = UiTokens.Get("Line", "#E9E9E3"),
                 BorderThickness = new Thickness(1),
-                Background = BrushOf("#FCFCF7"),
+                Background = UiTokens.Get("Paper", "#FFFFFF"),
                 Child = child
             };
         }
@@ -230,7 +202,7 @@ namespace OpenComputerUseDesktop
                 Text = text,
                 FontSize = 16,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = BrushOf("#182A23"),
+                Foreground = UiTokens.Get("Ink", "#181816"),
                 TextWrapping = TextWrapping.Wrap
             };
         }
@@ -241,7 +213,7 @@ namespace OpenComputerUseDesktop
             {
                 Text = text,
                 FontSize = 12.5,
-                Foreground = BrushOf("#44574E"),
+                Foreground = UiTokens.Get("Muted", "#656560"),
                 TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -258,9 +230,9 @@ namespace OpenComputerUseDesktop
                 FontSize = 12.5,
                 FontWeight = FontWeights.SemiBold,
                 BorderThickness = new Thickness(1),
-                Background = BrushOf(primary ? "#E0F2A3" : "#EAEFE2"),
-                BorderBrush = BrushOf(primary ? "#C6DC7B" : "#D6DDD0"),
-                Foreground = BrushOf("#182C22"),
+                Background = primary ? UiTokens.Get("Accent", "#181816") : UiTokens.Get("Paper", "#FFFFFF"),
+                BorderBrush = primary ? UiTokens.Get("Accent", "#181816") : UiTokens.Get("Line", "#E9E9E3"),
+                Foreground = primary ? UiTokens.Get("AccentInk", "#FFFFFF") : UiTokens.Get("Ink", "#181816"),
                 Margin = new Thickness(0, 0, 8, 0)
             };
             return btn;
@@ -279,7 +251,7 @@ namespace OpenComputerUseDesktop
                 {
                     Text = text,
                     FontSize = 13,
-                    Foreground = BrushOf("#182A23"),
+                    Foreground = UiTokens.Get("Ink", "#181816"),
                     TextWrapping = TextWrapping.Wrap
                 }
             };
@@ -301,15 +273,15 @@ namespace OpenComputerUseDesktop
                 Text = "",
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = BrushOf("#44574E")
+                Foreground = UiTokens.Get("Muted", "#656560")
             };
             return new Border
             {
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(10, 5, 10, 5),
                 Margin = new Thickness(0, 0, 8, 6),
-                Background = BrushOf("#EFF2EA"),
-                BorderBrush = BrushOf("#DCE1D5"),
+                Background = UiTokens.Get("Inset", "#F7F7F5"),
+                BorderBrush = UiTokens.Get("Line", "#E9E9E3"),
                 BorderThickness = new Thickness(1),
                 Child = textBlock
             };
@@ -317,9 +289,9 @@ namespace OpenComputerUseDesktop
 
         private void StyleSegment(Button btn, bool active)
         {
-            btn.Background = BrushOf(active ? "#E0F2A3" : "#F2F4EB");
-            btn.BorderBrush = BrushOf(active ? "#AFCB5D" : "#D8DDD0");
-            btn.Foreground = BrushOf("#182A23");
+            btn.Background = active ? UiTokens.Get("Accent", "#181816") : UiTokens.Get("Inset", "#F7F7F5");
+            btn.BorderBrush = active ? UiTokens.Get("Accent", "#181816") : UiTokens.Get("Line", "#E9E9E3");
+            btn.Foreground = active ? UiTokens.Get("AccentInk", "#FFFFFF") : UiTokens.Get("Ink", "#181816");
         }
 
         private void BuildUi()
@@ -344,8 +316,8 @@ namespace OpenComputerUseDesktop
             var toggleRow = new Border
             {
                 CornerRadius = new CornerRadius(11),
-                Background = BrushOf("#F2F4EB"),
-                BorderBrush = BrushOf("#D8DDD0"),
+                Background = UiTokens.Get("Inset", "#F7F7F5"),
+                BorderBrush = UiTokens.Get("Line", "#E9E9E3"),
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(14, 10, 14, 10),
                 Margin = new Thickness(0, 12, 0, 10)
@@ -463,7 +435,7 @@ namespace OpenComputerUseDesktop
 
             plannerDisclosure = MakeLabel("");
             plannerDisclosure.FontSize = 12;
-            plannerDisclosure.Foreground = BrushOf("#5F7067");
+            plannerDisclosure.Foreground = UiTokens.Get("Muted", "#656560");
             plannerDisclosure.Margin = new Thickness(0, 2, 0, 8);
             plannerBody.Children.Add(plannerDisclosure);
 
@@ -607,7 +579,7 @@ namespace OpenComputerUseDesktop
 
             voiceDisclosure = MakeLabel("");
             voiceDisclosure.FontSize = 12;
-            voiceDisclosure.Foreground = BrushOf("#5F7067");
+            voiceDisclosure.Foreground = UiTokens.Get("Muted", "#656560");
             voiceDisclosure.Margin = new Thickness(0, 6, 0, 0);
             voiceBody.Children.Add(voiceDisclosure);
             rootStack.Children.Add(MakeCard(voiceBody));
@@ -709,9 +681,9 @@ namespace OpenComputerUseDesktop
                     Margin = new Thickness(0, 0, 8, 0),
                     Cursor = Cursors.Hand,
                     Tag = hex,
-                    Background = RawBrush(hex),
+                    Background = UiTokens.Raw(hex),
                     BorderThickness = new Thickness(2),
-                    BorderBrush = BrushOf("#D8DDD0"),
+                    BorderBrush = UiTokens.Get("Line", "#E9E9E3"),
                     ToolTip = hex
                 };
                 swBtn.Click += delegate(object s, RoutedEventArgs e)
@@ -741,7 +713,7 @@ namespace OpenComputerUseDesktop
             guideBody.Children.Add(gpRow);
             guidePolicyHint = MakeLabel("");
             guidePolicyHint.FontSize = 12;
-            guidePolicyHint.Foreground = BrushOf("#5F7067");
+            guidePolicyHint.Foreground = UiTokens.Get("Muted", "#656560");
             guidePolicyHint.Margin = new Thickness(0, 4, 0, 0);
             guideBody.Children.Add(guidePolicyHint);
             trustedSidekickBtn = MakeButton("", false);
@@ -790,7 +762,7 @@ namespace OpenComputerUseDesktop
             safetyBody.Children.Add(cmRow);
             confirmModeHint = MakeLabel("");
             confirmModeHint.FontSize = 12;
-            confirmModeHint.Foreground = BrushOf("#5F7067");
+            confirmModeHint.Foreground = UiTokens.Get("Muted", "#656560");
             confirmModeHint.Margin = new Thickness(0, 4, 0, 0);
             safetyBody.Children.Add(confirmModeHint);
             rootStack.Children.Add(MakeCard(safetyBody));
@@ -1104,7 +1076,7 @@ namespace OpenComputerUseDesktop
         private void ShowFeedback(string text, bool isError)
         {
             feedbackBanner.Text = text ?? "";
-            feedbackBanner.Foreground = BrushOf(isError ? "#B33232" : "#1F6E47");
+            feedbackBanner.Foreground = isError ? UiTokens.Get("SemanticFg_Error", "#181816") : UiTokens.Get("SemanticFg_Ok", "#181816");
             feedbackBanner.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
         }
 
@@ -1207,7 +1179,7 @@ namespace OpenComputerUseDesktop
         private void ShowPlannerDraftHint()
         {
             plannerTestResult.Visibility = Visibility.Visible;
-            plannerTestResult.Foreground = BrushOf("#B33232");
+            plannerTestResult.Foreground = UiTokens.Get("SemanticFg_Error", "#181816");
             plannerTestResult.Text = T("planner_test_save_first");
         }
 
@@ -1229,7 +1201,7 @@ namespace OpenComputerUseDesktop
             plannerTestResult.Visibility = Visibility.Visible;
             if (candidate == null)
             {
-                plannerTestResult.Foreground = BrushOf("#B33232");
+                plannerTestResult.Foreground = UiTokens.Get("SemanticFg_Error", "#181816");
                 plannerTestResult.Text = I18n.T(failure ?? "model_connection.connection_failed");
                 return;
             }
@@ -1237,7 +1209,7 @@ namespace OpenComputerUseDesktop
             plannerTestCancellation = request;
             plannerTestBtn.IsEnabled = false;
             string testedRoute = PlannerTestRoute(candidate);
-            plannerTestResult.Foreground = BrushOf("#1E5EA8");
+            plannerTestResult.Foreground = UiTokens.Get("SemanticFg_Progress", "#181816");
             plannerTestResult.Text = testedRoute + Environment.NewLine + T("planner_testing");
             try
             {
@@ -1250,7 +1222,7 @@ namespace OpenComputerUseDesktop
                     ResetPlannerTestStatus();
                     return;
                 }
-                plannerTestResult.Foreground = BrushOf(res.Ok ? "#1F6E47" : "#B33232");
+                plannerTestResult.Foreground = res.Ok ? UiTokens.Get("SemanticFg_Ok", "#181816") : UiTokens.Get("SemanticFg_Error", "#181816");
                 plannerTestResult.Text = testedRoute + Environment.NewLine + I18n.T(res.MessageKey ?? "model_connection.connection_failed");
             }
             catch
@@ -1263,7 +1235,7 @@ namespace OpenComputerUseDesktop
                     ResetPlannerTestStatus();
                     return;
                 }
-                plannerTestResult.Foreground = BrushOf("#B33232");
+                plannerTestResult.Foreground = UiTokens.Get("SemanticFg_Error", "#181816");
                 plannerTestResult.Text = testedRoute + Environment.NewLine + I18n.T("bar.failed");
             }
             finally
@@ -1532,7 +1504,7 @@ namespace OpenComputerUseDesktop
                 var btn = guideColorSwatches[i];
                 string tag = Convert.ToString(btn.Tag);
                 bool active = string.Equals(tag, cur, StringComparison.OrdinalIgnoreCase);
-                btn.BorderBrush = BrushOf(active ? "#25483A" : "#D8DDD0");
+                btn.BorderBrush = active ? UiTokens.Get("Accent", "#181816") : UiTokens.Get("Line", "#E9E9E3");
                 btn.BorderThickness = new Thickness(active ? 3 : 1);
             }
         }

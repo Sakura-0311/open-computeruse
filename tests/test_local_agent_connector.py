@@ -140,7 +140,8 @@ class Harness {
         string origJson = "{\n  \"customTop\": 42,\n  \"mcpServers\": {\n    \"zeta\": {\n      \"command\": \"z\"\n    },\n    \"alpha\": {\n      \"command\": \"a\"\n    }\n  }\n}\n";
         File.WriteAllText(agCfgPath, origJson);
         var agAgents = LocalAgentConnector.DetectInstalledAgents(agHome, agHome, agHome, "");
-        Assert(agAgents.Count == 1 && agAgents[0].Id == "antigravity", "Expected antigravity");
+        Assert(agAgents.Count == 1 && agAgents[0].IsProfileBound &&
+            agAgents[0].Id == "antigravity-" + LocalAgentConnector.ProfileHash(agHome), "Expected bound antigravity");
         var agOn = LocalAgentConnector.EnableAgent(agAgents[0], LocalAgentTransport.Stdio, fakeUvx, null, null, bakDir);
         Assert(agOn.Ok, "AG enable failed: " + agOn.Message);
         string agAfterOn = File.ReadAllText(agCfgPath);
@@ -152,7 +153,8 @@ class Harness {
         var agHttpOn = LocalAgentConnector.EnableAgent(agAgents[0], LocalAgentTransport.LocalHttp, null, tok1, httpUrl, bakDir);
         Assert(agHttpOn.Ok, "AG HTTP enable failed: " + agHttpOn.Message);
         string agHttpText = File.ReadAllText(agCfgPath);
-        Assert(agHttpText.Contains("\"serverUrl\"") && agHttpText.Contains("Bearer " + tok1), "AG HTTP entry missing: " + agHttpText);
+        Assert(agHttpText.Contains("\"serverUrl\"") && !agHttpText.Contains(tok1) &&
+            agHttpText.Contains("Bearer gcu-fal.ag1." + agAgents[0].ProfileFingerprint + "."), "AG HTTP binding missing");
         LocalAgentConnector.RefreshAgentConfigState(agAgents[0]);
         Assert(agAgents[0].DetectedTransport == LocalAgentTransport.LocalHttp, "Expected AG detected transport LocalHttp");
 

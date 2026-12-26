@@ -49,6 +49,15 @@ namespace OpenComputerUseDesktop
 
     internal sealed class LocalAgentDescriptor
     {
+        internal LocalAgentDescriptor() { }
+        internal LocalAgentDescriptor(AntigravityProfile profile) { Profile = profile; }
+        internal readonly AntigravityProfile Profile;
+        public string ProfileFingerprint { get { return Profile == null ? null : Profile.Fingerprint; } }
+        public string ProfileHome { get { return Profile == null ? null : Profile.Home; } }
+        public string UserDataDir { get { return Profile == null ? null : Profile.UserDataDir; } }
+        public bool IsRunning { get { return Profile != null && Profile.Running; } }
+        public bool ProcessStateKnown { get { return IsRunning || (Profile != null && Profile.ProcessStateKnown); } }
+        public bool IsProfileBound { get { return Profile != null && Profile.Home != null; } }
         public LocalAgentKind Kind;
         public string Id;
         public string DisplayName;
@@ -110,22 +119,25 @@ namespace OpenComputerUseDesktop
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            bool processStateKnown;
+            var commands = AntigravityCommandLines(out processStateKnown);
             return DetectInstalledAgents(home, localAppData, appData, Environment.GetEnvironmentVariable("PATH"),
-                Environment.GetEnvironmentVariable("DSH_HOME"), Environment.GetEnvironmentVariable("KIMI_CODE_HOME"));
+                Environment.GetEnvironmentVariable("DSH_HOME"), Environment.GetEnvironmentVariable("KIMI_CODE_HOME"),
+                commands, ProfilePaths("OCU_ANTIGRAVITY_HOMES"), ProfilePaths("OCU_ANTIGRAVITY_ROOTS"),
+                Path.Combine(AppPaths.GetUserDataDir(), "antigravity-profiles"), processStateKnown);
         }
 
         internal static List<LocalAgentDescriptor> DetectInstalledAgents(
-            string home, string localAppData, string appData, string pathEnv, string dshHome = null, string kimiHome = null)
+            string home, string localAppData, string appData, string pathEnv, string dshHome = null, string kimiHome = null,
+            IEnumerable<string> antigravityCommands = null, IEnumerable<string> profileHomes = null,
+            IEnumerable<string> profileRoots = null, string profileStore = null, bool processStateKnown = true)
         {
             var result = new List<LocalAgentDescriptor>();
             if (string.IsNullOrEmpty(home))
                 return result;
 
-            string agConfig = Path.Combine(home, ".gemini", "config", "mcp_config.json");
-            string agDir = Path.Combine(home, ".gemini", "antigravity");
-            string agApp = string.IsNullOrEmpty(localAppData) ? "" : Path.Combine(localAppData, "Programs", "Antigravity");
-            if (File.Exists(agConfig) || Directory.Exists(agDir) || (!string.IsNullOrEmpty(agApp) && Directory.Exists(agApp)))
-                result.Add(InspectAgent(LocalAgentKind.Antigravity, "antigravity", "Antigravity", agConfig, agConfig, null, false, false));
+            result.AddRange(DetectAntigravityProfiles(home, localAppData, appData, antigravityCommands,
+                profileHomes, profileRoots, profileStore, processStateKnown));
 
             string codexConfig = Path.Combine(home, ".codex", "config.toml");
             string codexDir = Path.Combine(home, ".codex");
@@ -177,6 +189,13 @@ namespace OpenComputerUseDesktop
         {
             if (desc == null)
                 return;
+            if (desc.Profile != null && !desc.IsProfileBound)
+            {
+                desc.State = LocalAgentConfigState.ConfigError;
+                desc.Detail = I18n.T("agent.profile_mismatch");
+                desc.VerifiedConnected = false;
+                return;
+            }
             if (desc.Kind == LocalAgentKind.Dsh || string.IsNullOrEmpty(desc.ConfigPath) || !File.Exists(desc.ConfigPath))
             {
                 desc.State = LocalAgentConfigState.NotConfigured;
@@ -186,7 +205,9 @@ namespace OpenComputerUseDesktop
             }
             try
             {
-                string content = File.ReadAllText(desc.ConfigPath, Encoding.UTF8);
+                string content;
+                using (var guard = desc.IsProfileBound ? new ProfileGuard(desc, desc.ConfigPath, false) : null)
+                    content = File.ReadAllText(desc.ConfigPath, Encoding.UTF8);
                 LocalAgentTransport transport;
                 bool hasEntry = InspectConfig(desc, content, out transport);
 
@@ -314,8 +335,11 @@ namespace OpenComputerUseDesktop
             if (desc == null || desc.Kind == LocalAgentKind.Dsh)
                 return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.err_invalid_entry") };
 
+            try { VerifyProfilePath(desc, desc.ConfigPath); }
+            catch (Exception ex) { return new LocalAgentOpResult { Ok = false, Message = ex.Message }; }
             if (transport == LocalAgentTransport.LocalHttp)
-                return EnableAgentHttp(desc, localHttpToken, string.IsNullOrEmpty(httpUrl) ? DefaultHttpUrl : httpUrl.Trim(), backupDir);
+                return EnableAgentHttp(desc, AntigravityHttpToken(desc, localHttpToken),
+                    string.IsNullOrEmpty(httpUrl) ? DefaultHttpUrl : httpUrl.Trim(), backupDir);
 
             string stdioCommand;
             string[] stdioArgs;
@@ -371,6 +395,8 @@ namespace OpenComputerUseDesktop
             if (desc == null || desc.Kind == LocalAgentKind.Dsh)
                 return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.err_invalid_entry") };
 
+            try { VerifyProfilePath(desc, desc.ConfigPath); }
+            catch (Exception ex) { return new LocalAgentOpResult { Ok = false, Message = ex.Message }; }
             if (desc.UsesClaudeCli)
                 return RunClaudeCliRemove(desc);
 
@@ -476,6 +502,7 @@ namespace OpenComputerUseDesktop
                 if (upper.EndsWith("_API_KEY") || upper.EndsWith("_API_TOKEN") ||
                     upper == "ANTHROPIC_AUTH_TOKEN" || upper == "OPENAI_ACCESS_TOKEN" ||
                     upper == "GEMINI_MCP_LOCAL_TOKEN" || upper == "GEMINI_MCP_TOKEN" || upper == "OCU_TOKEN" ||
+                    upper == "OCU_AG_CREDENTIAL" || upper == "OCU_AG_PROFILE" || upper == "GEMINI_MCP_COORDINATION_DB" ||
                     upper == "GOOGLE_APPLICATION_CREDENTIALS" ||
                     upper == "AWS_SECRET_ACCESS_KEY" || upper == "AWS_ACCESS_KEY_ID" || upper == "AWS_SESSION_TOKEN")
                     keys.Add(key);
@@ -577,7 +604,8 @@ namespace OpenComputerUseDesktop
             Func<string, string> transform, bool expectPresentAfter)
         {
             string targetPath = desc.ConfigPath;
-            bool existedBefore = File.Exists(targetPath);
+            bool existedBefore = false;
+            ProfileGuard guard = null;
             byte[] originalBytes = null;
             string originalText = "";
             string backupPath = null;
@@ -587,6 +615,8 @@ namespace OpenComputerUseDesktop
 
             try
             {
+                guard = new ProfileGuard(desc, targetPath, expectPresentAfter);
+                existedBefore = File.Exists(targetPath);
                 if (existedBefore)
                 {
                     originalBytes = File.ReadAllBytes(targetPath);
@@ -606,10 +636,13 @@ namespace OpenComputerUseDesktop
                 if (InspectConfig(desc, updated, out actual) != expectPresentAfter ||
                     (expectPresentAfter && (actual == LocalAgentTransport.LocalHttp) != tightenAcl))
                     throw new InvalidOperationException(I18n.T("agent.err_config_verify_failed"));
+                // Profile stdio entries contain a private per-instance credential as well.
+                bool privateConfig = tightenAcl || (desc.IsProfileBound && expectPresentAfter);
                 if (originalText == updated && !tightenAcl)
                     return new LocalAgentOpResult { Ok = true, Message = "", BackupPath = backupPath };
 
                 string parent = Path.GetDirectoryName(targetPath);
+                guard.Check();
                 if (!string.IsNullOrEmpty(parent))
                     Directory.CreateDirectory(parent);
 
@@ -618,6 +651,7 @@ namespace OpenComputerUseDesktop
                 {
                     WritePrivateFile(tmpPath, new UTF8Encoding(hadUtf8Bom).GetPreamble());
                     File.AppendAllText(tmpPath, updated, Utf8NoBom);
+                    guard.Check();
                     if (existedBefore)
                     {
                         if (!System.Linq.Enumerable.SequenceEqual(originalBytes, File.ReadAllBytes(targetPath)))
@@ -628,15 +662,17 @@ namespace OpenComputerUseDesktop
                             return new LocalAgentOpResult { Ok = true, Message = "", BackupPath = backupPath };
                         }
                         // File.Replace inherits the destination ACL. Restrict it before any token lands.
-                        if (tightenAcl)
+                        if (privateConfig)
                         {
                             originalAcl = File.GetAccessControl(targetPath);
                             TightenFileAclToCurrentUser(targetPath);
                         }
+                        guard.Check();
                         File.Replace(tmpPath, targetPath, null);
                     }
                     else File.Move(tmpPath, targetPath);
                     replaced = true;
+                    guard.Check();
                     if (File.ReadAllText(targetPath, Encoding.UTF8) != updated)
                         throw new IOException(I18n.T("agent.config_changed"));
                 }
@@ -650,6 +686,7 @@ namespace OpenComputerUseDesktop
             {
                 try
                 {
+                    if (replaced || originalAcl != null) guard.Check();
                     if (replaced && existedBefore)
                     {
                         string rollback = targetPath + ".restore-" + Guid.NewGuid().ToString("N");
@@ -669,6 +706,7 @@ namespace OpenComputerUseDesktop
                 }
                 return new LocalAgentOpResult { Ok = false, Message = ex.Message, BackupPath = backupPath };
             }
+            finally { if (guard != null) guard.Dispose(); }
         }
 
         // ---------------- Real MCP connection probes (stdio & local HTTP) ----------------
@@ -729,7 +767,7 @@ namespace OpenComputerUseDesktop
                 if (string.IsNullOrEmpty(bearerToken))
                     return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.T("agent.http_token_missing"), sw);
 
-                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.3.0\"}}}";
+                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.4.0\"}}}";
                 int code;
                 string sessionId;
                 string initResp = PostJsonRpc(url, initBody, bearerToken, null, out code, out sessionId, RemainingBudgetMs(sw, budgetMs, cancellationToken), cancellationToken);
@@ -876,7 +914,8 @@ namespace OpenComputerUseDesktop
             return ProbeStdio(command, args, null, ProbeBudgetMs, CancellationToken.None);
         }
 
-        internal static LocalAgentOpResult ProbeStdio(string command, string[] args, string agentId, long budgetMs, CancellationToken cancellationToken)
+        internal static LocalAgentOpResult ProbeStdio(string command, string[] args, string agentId, long budgetMs,
+            CancellationToken cancellationToken, Dictionary<string, object> profileEnvironment = null)
         {
             var result = new LocalAgentOpResult { Category = LocalAgentTestCategory.None };
             var sw = Stopwatch.StartNew();
@@ -910,6 +949,8 @@ namespace OpenComputerUseDesktop
             catch (Exception) { }
             psi.EnvironmentVariables["PYTHONUTF8"] = "1";
             psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+            if (profileEnvironment != null)
+                foreach (var pair in profileEnvironment) psi.EnvironmentVariables[pair.Key] = (string)pair.Value;
             ApplyLocalAgentUvProbeEnvironment(psi, command, effectiveArgs, agentId);
 
             var stderrLines = new List<string>();
@@ -943,7 +984,7 @@ namespace OpenComputerUseDesktop
                 proc.BeginErrorReadLine();
                 LogAgentTest(agentId, "stdio-started", "pid=" + proc.Id + " command=" + command + " args=" + SanitizeLogText(psi.Arguments));
 
-                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.3.0\"}}}";
+                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.4.0\"}}}";
                 try { proc.StandardInput.WriteLine(initBody); proc.StandardInput.Flush(); }
                 catch (Exception writeEx)
                 {

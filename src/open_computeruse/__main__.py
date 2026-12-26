@@ -271,6 +271,22 @@ def show_full_access_credential(activation: FullAccess) -> bool:
     return message(None, text, f"{BRAND_NAME} 本机凭据", ok_cancel_default_cancel | topmost_information) == 1
 
 
+def _full_access_interrupt_confirmed(server: uvicorn.Server) -> bool:
+    """Accept Uvicorn's replayed Ctrl+C only after a complete graceful shutdown."""
+    lifespan = getattr(server, "lifespan", None)
+    state = getattr(server, "server_state", None)
+    listeners = getattr(server, "servers", None)
+    finished = getattr(lifespan, "shutdown_event", None)
+    return (
+        server.started is True and server.should_exit is True and server.force_exit is False
+        and finished is not None and finished.is_set() is True
+        and getattr(lifespan, "shutdown_failed", None) is False
+        and getattr(lifespan, "error_occurred", None) is False
+        and bool(listeners) and all(listener.is_serving() is False for listener in listeners)
+        and getattr(state, "connections", None) == set() and getattr(state, "tasks", None) == set()
+    )
+
+
 def serve_full_access(settings_path: Path | None) -> int:
     if not operator_token_accepted():
         raise _FullAccessStartupError(
@@ -324,6 +340,7 @@ def serve_full_access(settings_path: Path | None) -> int:
     hub_local_token = secrets.token_urlsafe(32)
     runtime_path = default_hub_runtime_path()
     shutdown_confirmed = True
+    server_stop_confirmed = True
     try:
         from .full_access_tokens import FullAccessTokenStore, TokenStorageError
 
@@ -378,7 +395,13 @@ def serve_full_access(settings_path: Path | None) -> int:
                 app, host=ENDPOINT.bind_host, port=actual_port, proxy_headers=False, access_log=False,
                 server_header=False, timeout_keep_alive=75, timeout_graceful_shutdown=8,
             ))
-            server.run(sockets=[listener])
+            try:
+                server.run(sockets=[listener])
+                server_stop_confirmed = server.force_exit is not True
+            except KeyboardInterrupt:
+                # Uvicorn replays SIGINT after it restores the original handler.
+                # A forced or incomplete stop must still block automatic restart.
+                server_stop_confirmed = _full_access_interrupt_confirmed(server)
     finally:
         try:
             clear_hub_runtime(runtime_path, pid=os.getpid(), local_token=hub_local_token)
@@ -387,7 +410,7 @@ def serve_full_access(settings_path: Path | None) -> int:
             # recorded. Inspect stop state only after admission is closed.
             shutdown_confirmed = _close_full_access_hotkey(controls, hotkey)
             controls.shutdown()
-    return 0 if shutdown_confirmed else EMERGENCY_STOP_SHUTDOWN_UNCONFIRMED_EXIT
+    return 0 if shutdown_confirmed and server_stop_confirmed else EMERGENCY_STOP_SHUTDOWN_UNCONFIRMED_EXIT
 
 
 def _env_truthy(name: str) -> bool:

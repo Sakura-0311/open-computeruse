@@ -345,7 +345,7 @@ namespace OpenComputerUseDesktop
             store = new AuthorizationPreferencesStore(root);
             buttonStyle = (Style)owner.FindResource("PlainButton");
             var page = new StackPanel { Margin = new Thickness(23, 19, 23, 18) };
-            var grants = Action(I18n.T("bar.remember"), UiTokens.Get("DsPrimaryBg", "#277452"), Ink, new Thickness(0, 0, 0, 12));
+            var grants = Action(I18n.T("bar.remember"), DesktopTheme.Brush("Accent"), DesktopTheme.Brush("AccentInk"), new Thickness(0, 0, 0, 12));
             grants.Click += delegate { new GrantsWindow(this, root).ShowDialog(); };
             page.Children.Add(grants);
             page.Children.Add(Text(I18n.T("auth_dlg.validity_heading"), 18, Ink, new Thickness(0, 0, 0, 12), true));
@@ -423,7 +423,7 @@ namespace OpenComputerUseDesktop
             var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
             var cancel = Action(I18n.T("auth_dlg.close"), Paper, Ink, new Thickness(0, 0, 8, 0));
             cancel.IsCancel = true;
-            var save = Action(I18n.T("auth_dlg.save"), UiTokens.Get("DsPrimaryBg", "#277452"), Ink, new Thickness());
+            var save = Action(I18n.T("auth_dlg.save"), DesktopTheme.Brush("Accent"), DesktopTheme.Brush("AccentInk"), new Thickness());
             save.IsDefault = true;
             actions.Children.Add(cancel);
             actions.Children.Add(save);

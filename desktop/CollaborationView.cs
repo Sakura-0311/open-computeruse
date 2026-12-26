@@ -650,8 +650,8 @@ namespace OpenComputerUseDesktop
                     HorizontalContentAlignment = HorizontalAlignment.Stretch,
                     Padding = new Thickness(8, 7, 8, 7),
                     Margin = new Thickness(0, 0, 0, 6),
-                    Background = isSelected ? new SolidColorBrush(Color.FromArgb(65, 99, 231, 158)) : (window.TryFindResource("Surface") as Brush ?? Brushes.Transparent),
-                    BorderBrush = isSelected ? SemanticBorder(SemanticTone.Ok) : (window.TryFindResource("Line") as Brush ?? Brushes.Gray),
+                    Background = DesktopTheme.Brush(isSelected ? "Accent" : "Surface"),
+                    BorderBrush = DesktopTheme.Brush(isSelected ? "Accent" : "Line"),
                     BorderThickness = new Thickness(1)
                 };
                 var sp = new StackPanel();
@@ -661,7 +661,7 @@ namespace OpenComputerUseDesktop
                     Text = SessionDisplayTitle(c),
                     FontSize = 12,
                     FontWeight = isSelected ? FontWeights.Bold : FontWeights.SemiBold,
-                    Foreground = CollabInk,
+                    Foreground = isSelected ? DesktopTheme.Brush("AccentInk") : CollabInk,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     MaxWidth = 135
                 };
@@ -671,11 +671,11 @@ namespace OpenComputerUseDesktop
                 {
                     var badge = new Border
                     {
-                        Background = new SolidColorBrush(Color.FromRgb(220, 68, 68)),
-                        CornerRadius = new CornerRadius(8),
+                        Background = DesktopTheme.Brush(isSelected ? "AccentInk" : "Accent"),
+                        CornerRadius = DesktopTheme.Radius("InsetRadius"),
                         Padding = new Thickness(5, 0, 5, 0),
                         VerticalAlignment = VerticalAlignment.Center,
-                        Child = new TextBlock { Text = unread.ToString(CultureInfo.InvariantCulture), FontSize = 10, Foreground = Brushes.White }
+                        Child = new TextBlock { Text = unread.ToString(CultureInfo.InvariantCulture), FontSize = 10, Foreground = DesktopTheme.Brush(isSelected ? "Accent" : "AccentInk") }
                     };
                     DockPanel.SetDock(badge, Dock.Right);
                     topRow.Children.Add(badge);
@@ -685,7 +685,7 @@ namespace OpenComputerUseDesktop
                 {
                     Text = statusLabel + (partNames.Count > 0 ? (" · " + string.Join(", ", partNames.ToArray())) : ""),
                     FontSize = 10,
-                    Foreground = SemanticFg(tone),
+                    Foreground = isSelected ? DesktopTheme.Brush("AccentInk") : SemanticFg(tone),
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     Margin = new Thickness(0, 2, 0, 0)
                 });
@@ -695,7 +695,7 @@ namespace OpenComputerUseDesktop
                     {
                         Text = lastSum,
                         FontSize = 10,
-                        Foreground = Muted,
+                        Foreground = isSelected ? DesktopTheme.Brush("AccentInk") : Muted,
                         TextTrimming = TextTrimming.CharacterEllipsis,
                         Margin = new Thickness(0, 2, 0, 0)
                     });
@@ -1132,7 +1132,7 @@ namespace OpenComputerUseDesktop
                     var bd = bubble as Border;
                     if (bd != null)
                     {
-                        bd.BorderBrush = new SolidColorBrush(Color.FromRgb(114, 196, 255));
+                        bd.BorderBrush = DesktopTheme.Brush("Accent");
                         bd.BorderThickness = new Thickness(2);
                     }
                     highlightedEl = bubble as FrameworkElement;
@@ -1170,23 +1170,15 @@ namespace OpenComputerUseDesktop
             var resultSummary = JsonString(m, "result_summary") ?? "";
             var note = JsonString(m, "status_note") ?? "";
 
-            Brush bg = isUser
-                ? new SolidColorBrush(Color.FromArgb(48, 59, 130, 246))
-                : isBlocked
-                    ? new SolidColorBrush(Color.FromArgb(44, 239, 68, 68))
-                    : new SolidColorBrush(Color.FromArgb(24, 255, 255, 255));
-            Brush border = isUser
-                ? new SolidColorBrush(Color.FromArgb(140, 96, 165, 250))
-                : isBlocked
-                    ? new SolidColorBrush(Color.FromArgb(150, 248, 113, 113))
-                    : (window.TryFindResource("Line") as Brush ?? Brushes.Gray);
+            Brush bg = DesktopTheme.Brush(isUser ? "Inset" : "Paper");
+            Brush border = DesktopTheme.Brush(isBlocked ? "LineStrong" : "Line");
 
             var card = new Border
             {
                 Background = bg,
                 BorderBrush = border,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
+                CornerRadius = DesktopTheme.Radius("InsetRadius"),
                 Padding = new Thickness(12, 9, 12, 9),
                 Margin = new Thickness(0, 0, 0, 7)
             };
@@ -1199,18 +1191,18 @@ namespace OpenComputerUseDesktop
             {
                 routePanel.Children.Add(new Border
                 {
-                    Background = new SolidColorBrush(Color.FromArgb(90, 59, 130, 246)),
+                    Background = DesktopTheme.Brush("Accent"),
                     CornerRadius = new CornerRadius(4),
                     Padding = new Thickness(6, 1, 6, 1),
                     Margin = new Thickness(0, 0, 6, 0),
-                    Child = new TextBlock { Text = I18n.T("collab.badge_user_source"), FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White }
+                    Child = new TextBlock { Text = I18n.T("collab.badge_user_source"), FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = DesktopTheme.Brush("AccentInk") }
                 });
             }
             else
             {
                 routePanel.Children.Add(new Border
                 {
-                    Background = new SolidColorBrush(Color.FromArgb(50, 245, 158, 11)),
+                    Background = DesktopTheme.Brush("Inset"),
                     CornerRadius = new CornerRadius(4),
                     Padding = new Thickness(6, 1, 6, 1),
                     Margin = new Thickness(0, 0, 6, 0),
@@ -1344,7 +1336,7 @@ namespace OpenComputerUseDesktop
                 bool warn = evType.StartsWith("blocked") || evType == "rejected_spoof" || evType == "emergency_stop_break";
                 var rowBorder = new Border
                 {
-                    Background = new SolidColorBrush(Color.FromArgb(warn ? (byte)36 : (byte)16, warn ? (byte)239 : (byte)255, warn ? (byte)68 : (byte)255, warn ? (byte)68 : (byte)255)),
+                    Background = DesktopTheme.Brush(warn ? "Hover" : "Inset"),
                     CornerRadius = new CornerRadius(6),
                     Padding = new Thickness(10, 6, 10, 6),
                     Margin = new Thickness(0, 0, 0, 5)

@@ -1,6 +1,25 @@
 """Optional visual theme for the native dialog. It cannot approve or cancel anything."""
 import ctypes as c
 from ctypes import wintypes as w
+import os
+from pathlib import Path
+
+
+def _prefer_dark():
+    # Visual preferences must never trigger migration or create a state folder.
+    try:
+        custom = os.environ.get("GEMINI_MCP_STATE_DIR", "").strip()
+        root = Path(custom) if custom else Path(os.environ["LOCALAPPDATA"]) / "OpenComputerUse"
+        with (root / "ui-theme.txt").open("rb") as stream:
+            preference = stream.read(32).decode("utf-8-sig").strip()
+        if preference == "system":
+            import winreg
+            key = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+                return winreg.QueryValueEx(handle, "AppsUseLightTheme")[0] == 0
+        return preference == "dark"
+    except (KeyError, OSError, UnicodeError, ImportError):
+        return False
 
 
 class _HighContrast(c.Structure):
@@ -55,15 +74,13 @@ class ApprovalDialogTheme:
             if risk is None:
                 risk = next((line.removeprefix("风险级别　") for line in summary.split("\r\n")
                              if line.startswith("风险级别　")), "")
-            risk_colors = {
-                "L0": ("E8F2EA", "23533D"),
-                "L1": ("E8F2EA", "23533D"),
-                "L2": ("FFF1D6", "704711"),
-                "L3": ("FCE9E3", "812F22"),
-            }
-            self.risk_bg, self.risk_ink = risk_colors.get(risk, ("EAF0EE", "305247"))
-            self.base = "F5F8F5"
-            for color in (self.base, "FFFFFF", self.risk_bg):
+            dark = _prefer_dark()
+            self.base, self.paper, self.ink = (
+                ("151516", "212123", "F5F5F2") if dark else ("F7F7F5", "FFFFFF", "1A1A18")
+            )
+            # Risk remains explicit in the bold native label, independent of color.
+            self.risk_bg, self.risk_ink = self.paper, self.ink
+            for color in (self.base, self.paper):
                 if color not in self.brushes:
                     brush = g.CreateSolidBrush(_rgb(color))
                     if not brush:
@@ -95,13 +112,11 @@ class ApprovalDialogTheme:
             if message not in (0x138, 0x135):  # STATIC / BUTTON; read-only edit is STATIC
                 return None
             cid = self.user.GetDlgCtrlID(child)
-            bg, ink = self.base, "294A3C"
+            bg, ink = self.base, self.ink
             if cid == 105:
                 bg, ink = self.risk_bg, self.risk_ink
             elif cid == 102:
-                bg, ink = "FFFFFF", "24382F"
-            elif cid == 101:
-                ink = "5A4B35"
+                bg, ink = self.paper, self.ink
             self.gdi.SetTextColor(hdc, _rgb(ink))
             self.gdi.SetBkColor(hdc, _rgb(bg))
             return self.brushes[bg]

@@ -5,7 +5,7 @@
   },
   "install": {
     "title": "Installer opencomputeruse",
-    "download": "Télécharger Sakura-0311/open-computeruse v4.3.0 officiel ({asset}) ? Téléchargement gratuit ; coûts du modèle/système séparés. Destination : {target}. Indisponible avant publication. Aucune installation ou permission existante ne sera modifiée. Vous pouvez annuler maintenant ou après vérification ; aucun bouton d'annulation pendant le téléchargement.",
+    "download": "Télécharger Sakura-0311/open-computeruse v4.4.0 officiel ({asset}) ? Téléchargement gratuit ; coûts du modèle/système séparés. Destination : {target}. Indisponible avant publication. Aucune installation ou permission existante ne sera modifiée. Vous pouvez annuler maintenant ou après vérification ; aucun bouton d'annulation pendant le téléchargement.",
     "launch": "Sommes et version vérifiées. Ouvrir la console officielle depuis {target} ? La configuration initiale reste guidée par OCU. Sans élévation ni accès complet automatique.",
     "already_installed": "Une installation ou le dossier cible existe. Aucun changement.",
     "launch_failed": "Installation vérifiée enregistrée dans {target}, mais la console ne s’est pas ouverte. Ouvrez opencomputeruse.exe manuellement ; aucune réinstallation ne l’écrasera.",
@@ -18,6 +18,6 @@
     "size_limit": "Limite de taille dépassée.",
     "checksum_invalid": "Somme ou fichier de contrôle invalide.",
     "unsafe_zip": "Archive non sûre refusée.",
-    "version_invalid": "La version de l’exécutable n’est pas 4.3.0."
+    "version_invalid": "La version de l’exécutable n’est pas 4.4.0."
   }
 }

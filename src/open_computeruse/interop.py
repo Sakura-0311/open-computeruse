@@ -26,6 +26,8 @@ from typing import Any, Callable
 import unicodedata
 from urllib.parse import unquote
 
+from . import antigravity
+
 LEVEL_OFF = "off"
 LEVEL_MESSAGE = "message"
 LEVEL_DELEGATE = "delegate"
@@ -87,7 +89,8 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "ocu_credential",
         re.compile(
-            r"(?:gcu-(?:fal|fap|oa|rt)\.[A-Za-z0-9_-]{16,}|"
+            r"(?:gcu-fal\.ag1\.[0-9a-f]{64}\.[0-9a-f]{64}|"
+            r"gcu-(?:fal|fap|oa|rt)\.[A-Za-z0-9_-]{16,}|"
             r"gcu-secret-[A-Za-z0-9_-]{16,}|"
             r"ocu_[A-Za-z0-9_-]{16,})"
         ),
@@ -935,6 +938,10 @@ class AgentInteropBus:
         st = status if status in {"idle", "busy", "waiting_approval", "error", "offline"} else "idle"
         ing = "remote" if ingress_scope == "remote" else "local"
         ctype = (client_type or "other").strip().lower()[:32]
+        if auth_scope_summary.startswith(antigravity.SCOPE):
+            profile = auth_scope_summary.removeprefix(antigravity.SCOPE)
+            display_name = antigravity.profile_name(self.db_path.parent, profile)
+            ctype = "antigravity"
         with self._tx():
             existing = self._conn.execute(
                 "SELECT * FROM interop_nodes WHERE fingerprint = ?", (fingerprint,)
@@ -980,7 +987,8 @@ class AgentInteropBus:
             "display_name": row["display_name"],
             "client_type": row["client_type"],
             "status": row["status"],
-            "auth_scope_summary": row["auth_scope_summary"],
+            "auth_scope_summary": ("antigravity" if row["auth_scope_summary"].startswith(antigravity.SCOPE)
+                                   else row["auth_scope_summary"]),
             "ingress_scope": row["ingress_scope"],
             "supports_push_wake": bool(row["supports_push_wake"]),
             "last_seen": row["last_seen"],
@@ -2885,7 +2893,12 @@ class AgentInteropBus:
         serialized_tl = [self._serialize_timeline(r) for r in tl_rows]
 
         # Build enriched sessions list first so nodes can link directly to their latest active session.
-        raw_node_names = {r["fingerprint"]: r["display_name"] for r in node_rows}
+        raw_node_names = {
+            r["fingerprint"]: (
+                antigravity.profile_name(self.db_path.parent, r["auth_scope_summary"].removeprefix(antigravity.SCOPE))
+                if r["auth_scope_summary"].startswith(antigravity.SCOPE) else r["display_name"]
+            ) for r in node_rows
+        }
         global_ctx_rounds = int(cfg.get("default_context_rounds", DEFAULT_CONTEXT_ROUNDS))
         global_paused = bool(cfg.get("global_paused"))
         msgs_by_chain: dict[str, list[dict[str, Any]]] = {}
@@ -2975,6 +2988,7 @@ class AgentInteropBus:
         for r in node_rows:
             n = self._serialize_node(r)
             fp = n["fingerprint"]
+            n["display_name"] = raw_node_names[fp]
             last_read = float(r["last_read_ts"] or 0.0) if "last_read_ts" in r.keys() else 0.0
             involving = [
                 m for m in serialized_msgs

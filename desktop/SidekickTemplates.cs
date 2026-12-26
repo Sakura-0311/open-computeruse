@@ -241,47 +241,19 @@ namespace OpenComputerUseDesktop
         internal event Action<TaskTemplate> RunTemplateRequested;
 
         private static string T(string key) { return I18n.T("sidekick." + key); }
-        private static Brush RawBrush(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
-        private static Brush BrushOf(string hex)
-        {
-            if (SystemParameters.HighContrast) return RawBrush(hex);
-            switch (hex.ToUpperInvariant())
-            {
-                case "#D8DDD0": return UiTokens.Get("Line", "#25483A");
-                case "#D6DDD0": return UiTokens.Get("Line", "#25483A");
-                case "#DCE1D5": return UiTokens.Get("Line", "#25483A");
-                case "#C6DC7B": return UiTokens.Get("PrimaryBg", "#277452");
-                case "#AFCB5D": return UiTokens.Get("PrimaryBg", "#277452");
-                case "#FCFCF7": return UiTokens.Get("Paper", "#132B21");
-                case "#F7F8F1": return UiTokens.Get("Inset", "#0E231A");
-                case "#F2F4EB": return UiTokens.Get("Inset", "#0E231A");
-                case "#EFF2EA": return UiTokens.Get("Inset", "#0E231A");
-                case "#EAEFE2": return UiTokens.Get("SecondaryBg", "#1A3B2D");
-                case "#E0F2A3": return UiTokens.Get("PrimaryBg", "#277452");
-                case "#182A23": return UiTokens.Get("Ink", "#EBF4EE");
-                case "#182C22": return UiTokens.Get("Ink", "#EBF4EE");
-                case "#44574E": return UiTokens.Get("Muted", "#9DBBA9");
-                case "#5F7067": return UiTokens.Get("Muted", "#9DBBA9");
-                case "#B33232": return UiTokens.Get("SemanticFg_Error", "#FF898F");
-                case "#1F6E47": return UiTokens.Get("SemanticFg_Ok", "#63E79E");
-                case "#1E5EA8": return UiTokens.Get("SemanticFg_Progress", "#72C4FF");
-                case "#101412": return UiTokens.Get("Canvas", "#0B1D16");
-                default: return RawBrush(hex);
-            }
-        }
 
         internal TemplatesSectionView()
         {
-            CornerRadius = new CornerRadius(16);
-            Padding = new Thickness(20, 16, 20, 16);
-            Margin = new Thickness(0, 0, 0, 12);
-            BorderBrush = BrushOf("#D8DDD0");
+            CornerRadius = UiTokens.CardRadius;
+            Padding = UiTokens.CardPadding;
+            Margin = new Thickness(0, 0, 0, 16);
+            BorderBrush = UiTokens.Get("Line", "#E9E9E3");
             BorderThickness = new Thickness(1);
-            Background = BrushOf("#FCFCF7");
+            Background = UiTokens.Get("Paper", "#FFFFFF");
 
-            titleText.Foreground = BrushOf("#182A23");
-            hintText.Foreground = BrushOf("#44574E");
-            editorError.Foreground = BrushOf("#B33232");
+            titleText.Foreground = UiTokens.Get("Ink", "#181816");
+            hintText.Foreground = UiTokens.Get("Muted", "#656560");
+            editorError.Foreground = UiTokens.Get("SemanticFg_Error", "#181816");
 
             StyleBtn(newBtn, false);
             StyleBtn(saveBtn, true);
@@ -302,8 +274,8 @@ namespace OpenComputerUseDesktop
             var editorBorder = new Border
             {
                 CornerRadius = new CornerRadius(10),
-                Background = BrushOf("#F2F4EB"),
-                BorderBrush = BrushOf("#D8DDD0"),
+                Background = UiTokens.Get("Inset", "#F7F7F5"),
+                BorderBrush = UiTokens.Get("Line", "#E9E9E3"),
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(12, 10, 12, 10),
                 Child = BuildEditorBody()
@@ -343,9 +315,9 @@ namespace OpenComputerUseDesktop
             btn.FontSize = 12;
             btn.FontWeight = FontWeights.SemiBold;
             btn.BorderThickness = new Thickness(1);
-            btn.Background = BrushOf(primary ? "#E0F2A3" : "#EAEFE2");
-            btn.BorderBrush = BrushOf(primary ? "#C6DC7B" : "#D6DDD0");
-            btn.Foreground = BrushOf("#182C22");
+            btn.Background = primary ? UiTokens.Get("Accent", "#181816") : UiTokens.Get("Paper", "#FFFFFF");
+            btn.BorderBrush = primary ? UiTokens.Get("Accent", "#181816") : UiTokens.Get("Line", "#E9E9E3");
+            btn.Foreground = primary ? UiTokens.Get("AccentInk", "#FFFFFF") : UiTokens.Get("Ink", "#181816");
             btn.Margin = new Thickness(0, 0, 6, 0);
         }
 
@@ -400,7 +372,7 @@ namespace OpenComputerUseDesktop
             var items = SidekickTemplateStore.LoadAll(I18n.CurrentLocale);
             if (items.Count == 0)
             {
-                listPanel.Children.Add(new TextBlock { Text = T("tpl_empty"), FontSize = 12, Foreground = BrushOf("#5F7067") });
+                listPanel.Children.Add(new TextBlock { Text = T("tpl_empty"), FontSize = 12, Foreground = UiTokens.Get("Muted", "#656560") });
                 return;
             }
             for (int i = 0; i < items.Count; i++)
@@ -409,8 +381,8 @@ namespace OpenComputerUseDesktop
                 var card = new Border
                 {
                     CornerRadius = new CornerRadius(10),
-                    Background = BrushOf("#F7F8F1"),
-                    BorderBrush = BrushOf("#D8DDD0"),
+                    Background = UiTokens.Get("Inset", "#F7F7F5"),
+                    BorderBrush = UiTokens.Get("Line", "#E9E9E3"),
                     BorderThickness = new Thickness(1),
                     Padding = new Thickness(12, 9, 12, 9),
                     Margin = new Thickness(0, 0, 0, 6)
@@ -440,7 +412,7 @@ namespace OpenComputerUseDesktop
                 {
                     var delBtn = new Button { Content = T("tpl_delete") };
                     StyleBtn(delBtn, false);
-                    delBtn.Foreground = BrushOf("#B33232");
+                    delBtn.Foreground = UiTokens.Get("SemanticFg_Error", "#181816");
                     delBtn.Click += delegate {
                         SidekickTemplateStore.DeleteTemplate(tpl.Id, I18n.CurrentLocale);
                         RefreshList();
@@ -451,9 +423,9 @@ namespace OpenComputerUseDesktop
                 dock.Children.Add(actions);
 
                 var info = new StackPanel { Margin = new Thickness(0, 0, 10, 0) };
-                info.Children.Add(new TextBlock { Text = tpl.Name, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = BrushOf("#182A23") });
+                info.Children.Add(new TextBlock { Text = tpl.Name, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = UiTokens.Get("Ink", "#181816") });
                 if (!string.IsNullOrWhiteSpace(tpl.Description))
-                    info.Children.Add(new TextBlock { Text = tpl.Description, FontSize = 12, Foreground = BrushOf("#44574E"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+                    info.Children.Add(new TextBlock { Text = tpl.Description, FontSize = 12, Foreground = UiTokens.Get("Muted", "#656560"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
                 dock.Children.Add(info);
                 card.Child = dock;
                 listPanel.Children.Add(card);
