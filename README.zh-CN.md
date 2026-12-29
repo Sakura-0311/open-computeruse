@@ -33,6 +33,10 @@ Windows v4.2.1 是针对协同模式与端口诊断的安全与稳定性补丁�
 
 Windows v4.3.0 是针对更新器、多 Agent 安全门禁、急停回执与首次安装 `uv` 引导的热修版：修复桌面端更新器在正常响应路径遇到 `304 Not Modified` 的异常，并与 `updater.py` 对齐 `update-state.json`（补齐 `tag_name`、`release_source`）；将 `hub_lock` 纳入统一蜂群与急停门禁，`hub_task` 的 `claim_next` 与 `update assigned_to` 按单向批准矩阵过滤校验，并在 `require_swarm_gate` 中拦截全局暂停；补齐 `hub_task` 全文本入参敏感信息扫描，将密钥形态检测升级为 NFKC 归一化、剔除全部 `Cf`/`Cc` 不可见字符、循环 URL 解码、Base64/Hex 复扫，覆盖驼峰与中文键名、强密码字符集、数据库 URI、常见厂商前缀及分组六位码；保留 `fp_`、`full-access-`、`local_user` 审计来源与脱敏后的明细，移除急停互通落盘的静默吞错并在失败时降级回执支持重试，同时在 `user_interject` 增加急停拦截；修复 `start-public.py` 代理路径过滤误将 `\r`/`\n` 写成双字符的问题，并改进缺少 `uv` 时的引导，动态读取注册表 `PATH` 与 `WinGet\Links\uv.exe`，提供「复制命令 / 重新检测」按钮。
 
+Windows v4.6.1 是针对 v4.6.0 真机实测问题的热修版：
+- **Antigravity 与 OpenCode 额度直读和显示修复**：我更新了 Antigravity 本地 LS 发现逻辑（按存活 PID 优先、优先使用 `application/json` 调用 `RetrieveUserQuotaSummary`、解析嵌套 `response.groups[].buckets[]`），并将原始 `3p` / `gemini` 窗口名显示为友好的 `Claude / GPT` 与 `Gemini` 标签；同时修好了安全/完全模式下的默认 CLI 主目录发现、双窗口按最低剩余百分比取值、隐藏无绑定实例的空池，并适配 OpenCode `session_v2` 的 `time_updated`/`time_created` 时间列与简洁模型名。
+- **完全模式地址、急停键解耦、滚轮与插件开关修复**：我兼容了从 v4.5.0 stdio 进程升级时的旧 `Esc` 互斥量，修好了连接页完全模式切换、公网与 OAuth 地址展示及真实端口显示；将急停键改键拆为独立小弹窗不再混入高级设置；将本机群聊收发与正常退出流程从桌面急停解耦（主动桌面急停时远程调用仍按 fail-closed 拦截）；修复了嵌套滚动区的鼠标滚轮下滑；让完全模式下的“插件完全模式”开关可直接点击并弹窗确认；将 EgoLite 实验支持放宽为签名校验通过的 `0.6.5.39+`；补齐了群聊空态收起房表按钮、主题化发送按钮与复选框修复，并同步对齐全部 9 份桌面语言包（各 **2061 键**）。
+
 Windows v4.6.0 是覆盖伴行、多接口隔离、多 Agent 群聊、额度监控与全局桌面 UI 统一的大版本升级：
 - **伴行截图知情授权、全桌面直控、本地流式语音与断点恢复**：我为伴行新增了明确告知接收方地址的截图授权弹窗（仅直连本机或白名单 HTTPS 规划模型可开启截图，选“否”切回纯 UIA 无图观察；主观察与只读 `_peek` 追问遇到密码/凭据或受保护窗口均整窗跳过）；新增主动启用的全桌面直控范围（仅本次会话 / 永久直到撤销，支付、删除、提交等 L3 拦截保留）；新增可选的离线 sherpa-onnx 流式语音包（约 492 MB，SHA-256 校验、音频不落盘）用于按住说话实时字幕与任务中本地喊停；新增 DPAPI 加密预写检查点，异常中断后展示恢复卡片且不自动重试。
 - **多接口实例扩展与可解锁委派档**：我将多实例隔离、身份指纹与实例凭据扩展至 Codex、Claude Code、Antigravity、Cursor、OpenCode、Continue、Cline、Roo Code 等客户端（详见[多接口升级说明](docs/multi-interface-upgrade-notes.md)）；补齐矩阵局部范围预设（`selected_nodes`、`clear_subset`）与离线旧节点清理；批准矩阵仍默认全关、委派档默认锁定，但现在支持用户经风险确认后主动解锁委派档（`unlock`）并随时锁定降级（`lock`）或一键全关（`disable-all`）。
@@ -75,17 +79,17 @@ Windows v3.8.0 重做伴行胶囊框、支持共享规划模型连接及默认�
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.0/Open-Computer-Use-v4.6.0-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.0/Open-Computer-Use-v4.6.0-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
-| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.0/Open-Computer-Use-v4.6.0-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
-| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.0/Open-Computer-Use-v4.6.0-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.0/Open-Computer-Use-v4.6.0-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.0/Open-Computer-Use-v4.6.0-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.0/Open-Computer-Use-v4.6.0-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.0/Open-Computer-Use-v4.6.0-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.0/Open-Computer-Use-v4.6.0-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
-| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.0/Open-Computer-Use-v4.6.0-win64.zip) | — |
-| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.0/Open-Computer-Use-v4.6.0-macOS-Beta.zip) | — |
+| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
+| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
+| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
+| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64.zip) | — |
+| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-macOS-Beta.zip) | — |
 
 **macOS Beta 架构：** macOS ZIP 必须包含同时具备 Apple Silicon（arm64）和 Intel（x86_64）两个 Mach-O 架构的通用 Swift 启动器，目标系统为 macOS 13.0 及以上。任一架构无法用 SDK 交叉构建时，发版打包将失败，不以通用包名称发布单架构文件。Python 后端通过 uv 按本机架构安装；架构及构建校验不等于两种架构均完成实体 Mac 真机验收，也不代表所有功能在两种架构完全一致。
 

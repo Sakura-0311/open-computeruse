@@ -727,3 +727,176 @@ def test_cloud_quota_queries_disabled_by_default(env, tmp_path, monkeypatch):
     _seed_instance_pool(bus, "inst:claude-code:c1", "claude-code", "qpool_c1", home_path=str(claude_home))
     res = bus.get_quota_monitor().collect_now(enforce_throttle=False)
     assert res["ok"] is True and res["cloud_api_enabled"] is False
+
+
+def test_quota_default_state_dir_and_antigravity_discovery(tmp_path, monkeypatch):
+    from open_computeruse.core import Controls
+    from open_computeruse.room_bus import RoomBus
+    from open_computeruse.state import LocalState
+
+    # Simulate production safe-mode .state dir under a repo root (outside pytest guard).
+    proj = tmp_path / "repo"
+    state_dir = proj / ".state"
+    state_dir.mkdir(parents=True)
+    (proj / "pyproject.toml").write_text('[project]\nname = "open-computeruse"\n', encoding="utf-8")
+
+    # Simulate Full Access state dir.
+    fa_root = tmp_path / "OpenComputerUse-FullAccess"
+    fa_inst = fa_root / ("a" * 32)
+    fa_inst.mkdir(parents=True)
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    st = LocalState(state_dir)
+    st.initialize()
+    ctl = Controls(st)
+    bus = RoomBus(ctl, st, start_daemon=False)
+    try:
+        qm = bus.get_quota_monitor()
+        assert qm._is_default_user_state_dir() is True
+    finally:
+        bus.close()
+        ctl.shutdown()
+
+    st_fa = LocalState(fa_inst)
+    st_fa.initialize()
+    ctl_fa = Controls(st_fa)
+    bus_fa = RoomBus(ctl_fa, st_fa, start_daemon=False)
+    try:
+        qm_fa = bus_fa.get_quota_monitor()
+        assert qm_fa._is_default_user_state_dir() is True
+    finally:
+        bus_fa.close()
+        ctl_fa.shutdown()
+
+
+def test_antigravity_nested_response_groups_and_json_rpc_fallback(tmp_path, monkeypatch):
+    import io
+    import json
+    import urllib.error
+    import urllib.request
+    from open_computeruse.quota_collectors import AntigravityLsCollector
+
+    daemon_dir = tmp_path / ".gemini" / "antigravity" / "daemon"
+    daemon_dir.mkdir(parents=True)
+    # Write a stale newest hub descriptor and a working older descriptor.
+    older = daemon_dir / "hub_50001.json"
+    newer = daemon_dir / "hub_50002.json"
+    older.write_text(json.dumps({"pid": 999999, "httpPort": 50001, "csrfToken": "tok-old"}), encoding="utf-8")
+    newer.write_text(json.dumps({"pid": 999998, "httpPort": 50002, "csrfToken": "tok-new"}), encoding="utf-8")
+    import os
+    os.utime(older, (1000.0, 1000.0))
+    os.utime(newer, (2000.0, 2000.0))
+
+    live_payload = {
+        "response": {
+            "groups": [
+                {
+                    "displayName": "Gemini Models",
+                    "buckets": [
+                        {
+                            "bucketId": "gemini-weekly",
+                            "displayName": "Weekly Limit Remaining",
+                            "window": "weekly",
+                            "remainingFraction": 0.529568,
+                            "resetTime": "2027-01-03T12:23:47Z",
+                        },
+                        {
+                            "bucketId": "gemini-5h",
+                            "displayName": "Five Hour Limit Remaining",
+                            "window": "5h",
+                            "remainingFraction": 1,
+                            "resetTime": "2026-12-29T16:12:06Z",
+                        },
+                    ],
+                },
+                {
+                    "displayName": "Claude and GPT models",
+                    "buckets": [
+                        {
+                            "bucketId": "3p-weekly",
+                            "displayName": "Weekly Limit Remaining",
+                            "window": "weekly",
+                            "remainingFraction": 0.31042624,
+                            "resetTime": "2027-01-04T10:13:38Z",
+                        },
+                    ],
+                },
+            ]
+        }
+    }
+
+    seen_calls = []
+
+    class _FakeResp:
+        def __init__(self, body: bytes):
+            self._body = body
+
+        def read(self, n=-1):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def _fake_urlopen(req, timeout=2.0):
+        ct = req.get_header("Content-type") or ""
+        seen_calls.append((req.full_url, ct))
+        if ":50002/" in req.full_url:
+            raise urllib.error.URLError("connection refused")
+        if ct != "application/json":
+            raise urllib.error.HTTPError(req.full_url, 415, "Unsupported Media Type", {}, io.BytesIO(b""))
+        return _FakeResp(json.dumps(live_payload).encode("utf-8"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(AntigravityLsCollector, "_is_pid_alive", staticmethod(lambda pid: False))
+
+    collector = AntigravityLsCollector()
+    res = collector.collect(member_key="inst:antigravity:test", home_path=str(tmp_path), salt=b"test-salt")
+    assert res["collect_status"] == "ok"
+    assert seen_calls[0][1] == "application/json"
+    assert any(":50001/" in u for u, _ in seen_calls)
+    by_key = {w["window_key"]: w for w in res["windows"]}
+    assert abs(by_key["gemini-weekly:weekly"]["remaining_pct"] - 52.9568) < 1e-3
+    assert abs(by_key["gemini-5h:5h"]["remaining_pct"] - 100.0) < 1e-3
+    assert abs(by_key["3p-weekly:weekly"]["remaining_pct"] - 31.042624) < 1e-3
+    assert by_key["gemini-weekly:weekly"]["meta"]["group"] == "Gemini Models"
+    assert by_key["3p-weekly:weekly"]["meta"]["group"] == "Claude and GPT models"
+
+
+def test_opencode_time_updated_and_json_model_id_cleanup(tmp_path):
+    import json
+    import sqlite3
+    from open_computeruse.quota_collectors import OpenCodeDbCollector
+
+    db_dir = tmp_path / ".local" / "share" / "opencode"
+    db_dir.mkdir(parents=True)
+    db_file = db_dir / "opencode.db"
+    con = sqlite3.connect(str(db_file))
+    try:
+        con.execute(
+            "CREATE TABLE session_v2 ("
+            "id TEXT, tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER, "
+            "tokens_cache_read INTEGER, tokens_cache_write INTEGER, cost REAL, model TEXT, time_updated INTEGER)"
+        )
+        # Two distinct UTC days in epoch milliseconds.
+        con.execute(
+            "INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("s1", 100, 20, 5, 0, 0, 0.0, json.dumps({"id": "hy4-flash-free", "providerID": "opencode"}), 1798329600000),
+        )
+        con.execute(
+            "INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("s2", 50, 10, 0, 0, 0, 0.0, json.dumps({"id": "gpt-5-mini", "providerID": "openai"}), 1798416000000),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+    res = OpenCodeDbCollector().collect(member_key="inst:opencode:default", home_path=str(db_dir), salt=b"test-salt")
+    assert res["collect_status"] == "ok"
+    models = {r["model"] for r in res["daily_usage"]}
+    days = {r["day"] for r in res["daily_usage"]}
+    assert "hy4-flash-free" in models
+    assert "openai/gpt-5-mini" in models
+    assert len(days) == 2

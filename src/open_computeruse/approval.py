@@ -377,6 +377,12 @@ class _Message(ctypes.Structure):
     ]
 
 
+def _system_default_broadcast_path() -> Path:
+    local_app_data = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+    base = Path(local_app_data) if local_app_data else (Path.home() / "AppData" / "Local")
+    return (base / "OpenComputerUse" / "esc-stop-broadcast.json").resolve(strict=False)
+
+
 def _default_broadcast_path() -> Path:
     override = os.environ.get(_HOTKEY_BROADCAST_ENV, "").strip()
     if override:
@@ -386,9 +392,7 @@ def _default_broadcast_path() -> Path:
         # Unified cross-process broadcast anchor so LocalState/proxy instances under
         # different LOCALAPPDATA views still share one Esc signal file and mutex.
         return (Path(state_dir).expanduser() / "esc-stop-broadcast.json").resolve(strict=False)
-    local_app_data = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
-    base = Path(local_app_data) if local_app_data else (Path.home() / "AppData" / "Local")
-    return (base / "OpenComputerUse" / "esc-stop-broadcast.json").resolve(strict=False)
+    return _system_default_broadcast_path()
 
 
 class StopHotkey:
@@ -425,6 +429,16 @@ class StopHotkey:
         key = str(self._broadcast_path.resolve(strict=False)).lower().encode("utf-8", "replace")
         return f"{_OWNER_MUTEX_PREFIX}_{hashlib.sha256(key).hexdigest()[:16]}"
 
+    def _owner_mutex_names(self) -> tuple[str, ...]:
+        names = [self._owner_mutex_name()]
+        if (
+            self._virtual_key == 0x1B
+            and self._modifiers == 0x4000
+            and self._broadcast_path.resolve(strict=False) == _system_default_broadcast_path()
+        ):
+            names.append(_OWNER_MUTEX_PREFIX)
+        return tuple(names)
+
     def _acquire_owner_mutex(self, kernel32) -> int | None:
         try:
             kernel32.CreateMutexW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
@@ -451,10 +465,11 @@ class StopHotkey:
             kernel32.OpenMutexW.restype = wintypes.HANDLE
             kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
             kernel32.CloseHandle.restype = wintypes.BOOL
-            handle = kernel32.OpenMutexW(_MUTEX_SYNCHRONIZE, False, self._owner_mutex_name())
-            if handle:
-                kernel32.CloseHandle(handle)
-                return True
+            for name in self._owner_mutex_names():
+                handle = kernel32.OpenMutexW(_MUTEX_SYNCHRONIZE, False, name)
+                if handle:
+                    kernel32.CloseHandle(handle)
+                    return True
             return False
         except Exception:
             return False

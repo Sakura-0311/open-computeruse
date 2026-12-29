@@ -626,11 +626,15 @@ namespace OpenComputerUseDesktop
             roomSearchBox.LostKeyboardFocus += delegate(object s, KeyboardFocusChangedEventArgs e) { UpdateGroupChatSearchHint(); };
             leftTop.Children.Add(searchHost);
 
-            var newRoomBtn = GcFlatButton(G.NewRoom, 0, GcBrush("#4F6BFF"), Brushes.White, GcBrush("#4F6BFF"));
-            newRoomBtn.Height = 34;
-            newRoomBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
-            newRoomBtn.FontWeight = FontWeights.SemiBold;
-            newRoomBtn.FontSize = 13;
+            var newRoomBtn = new Button
+            {
+                Content = G.NewRoom,
+                Height = 34,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 13
+            };
+            SetDynamicStyle(newRoomBtn, "DsPrimaryButton");
             newRoomBtn.Click += delegate(object s, RoutedEventArgs e) { OpenGroupChatCreateDialog(); };
             leftTop.Children.Add(newRoomBtn);
             MountQuotaSidebarEntry(leftTop);
@@ -713,12 +717,16 @@ namespace OpenComputerUseDesktop
             body.Margin = new Thickness(0, 12, 0, 24);
             stack.Children.Add(body);
 
-            var btn = GcFlatButton(G.NewRoom, 0, GcBrush("#4F6BFF"), Brushes.White, GcBrush("#4F6BFF"));
-            btn.Width = 200;
-            btn.Height = 42;
-            btn.FontSize = 14;
-            btn.FontWeight = FontWeights.SemiBold;
-            btn.HorizontalAlignment = HorizontalAlignment.Center;
+            var btn = new Button
+            {
+                Content = G.NewRoom,
+                Width = 200,
+                Height = 42,
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            SetDynamicStyle(btn, "DsPrimaryButton");
             btn.Click += delegate(object s, RoutedEventArgs e) { OpenGroupChatCreateDialog(); };
             stack.Children.Add(btn);
 
@@ -1034,13 +1042,18 @@ namespace OpenComputerUseDesktop
             };
             inputRowGrid.Children.Add(inputBoxHost);
 
-            roomSendButton = GcFlatButton(G.Send, 0, GcBrush("#4F6BFF"), Brushes.White, GcBrush("#4F6BFF"));
-            roomSendButton.Width = 84;
-            roomSendButton.MinHeight = 44;
-            roomSendButton.Height = 44;
-            roomSendButton.FontSize = 13.5;
-            roomSendButton.FontWeight = FontWeights.SemiBold;
-            roomSendButton.Margin = new Thickness(10, 0, 0, 0);
+            roomSendButton = new Button
+            {
+                Content = G.Send,
+                Width = 84,
+                MinHeight = 44,
+                Height = 44,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(10, 0, 0, 0),
+                Cursor = Cursors.Hand
+            };
+            SetDynamicStyle(roomSendButton, "DsPrimaryButton");
             RegisterGroupChatName("roomSendButton", roomSendButton);
             roomSendButton.Click += delegate(object s, RoutedEventArgs e) { SendGroupChatMessage(); };
             inputRowGrid.Children.Add(roomSendButton);

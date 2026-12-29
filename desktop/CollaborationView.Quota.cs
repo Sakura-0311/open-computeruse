@@ -67,6 +67,7 @@ namespace OpenComputerUseDesktop
         private long quotaFetchSeq;
         private bool quotaSuppressEvents;
         private bool quotaHasLoadedOnce;
+        private bool quotaHubOffline;
         private bool quotaCloudApiEnabled;
         private double quotaServerTime;
         private int quotaOverviewDays = 7;
@@ -304,9 +305,9 @@ namespace OpenComputerUseDesktop
             if (rightHost == null) return;
             quotaOverviewHost = new Grid
             {
-                Background = GcBrush("#F5F6FA"),
                 Visibility = Visibility.Collapsed
             };
+            quotaOverviewHost.SetResourceReference(Panel.BackgroundProperty, "Canvas");
             quotaOverviewHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(60, GridUnitType.Pixel) });
             quotaOverviewHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             RegisterGroupChatName("quotaOverviewHost", quotaOverviewHost);
@@ -314,26 +315,36 @@ namespace OpenComputerUseDesktop
             // 顶部标题栏。
             var header = new Border
             {
-                Background = Brushes.White,
-                BorderBrush = GcBrush("#E5E7EB"),
                 BorderThickness = new Thickness(0, 0, 0, 1),
                 Padding = new Thickness(18, 10, 16, 10)
             };
+            header.SetResourceReference(Border.BackgroundProperty, "CardBg");
+            header.SetResourceReference(Border.BorderBrushProperty, "Line");
             Grid.SetRow(header, 0);
             var hGrid = new Grid();
             hGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             hGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            titleStack.Children.Add(GcInlineText(Q.SidebarTitle, 16, GcBrush("#111827"), FontWeights.Bold));
+            var overviewTitle = GcInlineText(Q.SidebarTitle, 16, GcBrush("#111827"), FontWeights.Bold);
+            overviewTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            titleStack.Children.Add(overviewTitle);
             quotaOverviewUpdatedText = GcInlineText(UiStr("quota.waiting_first_load", "等待首次加载"), 11, GcBrush("#6B7280"), FontWeights.Normal);
+            quotaOverviewUpdatedText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             quotaOverviewUpdatedText.Margin = new Thickness(0, 2, 0, 0);
             titleStack.Children.Add(quotaOverviewUpdatedText);
             hGrid.Children.Add(titleStack);
 
             var hBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            quotaRefreshNowButton = GcFlatButton(Q.RefreshNow, 0, GcBrush("#4F6BFF"), Brushes.White, GcBrush("#4F6BFF"));
-            quotaRefreshNowButton.Margin = new Thickness(0, 0, 8, 0);
+            quotaRefreshNowButton = new Button
+            {
+                Content = Q.RefreshNow,
+                FontSize = 12,
+                MinHeight = 30,
+                Padding = new Thickness(14, 4, 14, 4),
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            SetDynamicStyle(quotaRefreshNowButton, "DsPrimaryButton");
             quotaRefreshNowButton.Click += delegate(object s, RoutedEventArgs e)
             {
                 InvokeQuotaAction("collect_now", new Dictionary<string, object>());
@@ -341,7 +352,14 @@ namespace OpenComputerUseDesktop
             RegisterGroupChatName("quotaRefreshNowButton", quotaRefreshNowButton);
             hBtns.Children.Add(quotaRefreshNowButton);
 
-            var backBtn = GcFlatButton(Q.BackToChat, 0, Brushes.White, GcBrush("#374151"), GcBrush("#D1D5DB"));
+            var backBtn = new Button
+            {
+                Content = Q.BackToChat,
+                FontSize = 12,
+                MinHeight = 30,
+                Padding = new Thickness(12, 4, 12, 4)
+            };
+            SetDynamicStyle(backBtn, "DsButtonBase");
             backBtn.Click += delegate(object s, RoutedEventArgs e)
             {
                 SetQuotaOverviewVisible(false);
@@ -358,7 +376,10 @@ namespace OpenComputerUseDesktop
             var scroll = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Focusable = false,
+                FocusVisualStyle = null,
+                Background = Brushes.Transparent
             };
             Grid.SetRow(scroll, 1);
 
@@ -387,9 +408,9 @@ namespace OpenComputerUseDesktop
                 IsChecked = false,
                 FontSize = 12.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = GcBrush("#1F2937"),
                 Margin = new Thickness(0, 2, 0, 6)
             };
+            SetDynamicStyle(quotaCloudToggleBox, "DsToggleSwitch");
             quotaCloudToggleBox.Checked += delegate(object s, RoutedEventArgs e)
             {
                 if (quotaSuppressEvents) return;
@@ -434,27 +455,32 @@ namespace OpenComputerUseDesktop
             // 卡片 5：每日消耗历史。
             var dailyCard = new Border
             {
-                Background = Brushes.White,
-                BorderBrush = GcBrush("#E5E7EB"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = GcCorners(10),
                 Padding = new Thickness(14, 12, 14, 12),
                 Margin = new Thickness(0, 0, 0, 12)
             };
+            dailyCard.SetResourceReference(Border.BackgroundProperty, "CardBg");
+            dailyCard.SetResourceReference(Border.BorderBrushProperty, "Line");
             var dailyStack = new StackPanel();
             var dailyHead = new Grid { Margin = new Thickness(0, 0, 0, 8) };
             dailyHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             dailyHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var dailyTitle = GcInlineText(Q.DailySectionTitle, 13.5, GcBrush("#111827"), FontWeights.Bold);
+            dailyTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             dailyTitle.VerticalAlignment = VerticalAlignment.Center;
             dailyHead.Children.Add(dailyTitle);
 
             var daysBtns = new StackPanel { Orientation = Orientation.Horizontal };
-            quotaDays7Button = GcFlatButton(Q.Days7, 0, GcBrush("#EEF2FF"), GcBrush("#4338CA"), GcBrush("#C7D2FE"));
-            quotaDays7Button.MinHeight = 24;
-            quotaDays7Button.Padding = new Thickness(8, 2, 8, 2);
-            quotaDays7Button.FontSize = 11;
-            quotaDays7Button.Margin = new Thickness(0, 0, 6, 0);
+            quotaDays7Button = new Button
+            {
+                Content = Q.Days7,
+                MinHeight = 24,
+                Padding = new Thickness(10, 2, 10, 2),
+                FontSize = 11,
+                Margin = new Thickness(0, 0, 6, 0)
+            };
+            SetDynamicStyle(quotaDays7Button, "DsPrimaryButton");
             quotaDays7Button.Click += delegate(object s, RoutedEventArgs e)
             {
                 quotaOverviewDays = 7;
@@ -463,10 +489,14 @@ namespace OpenComputerUseDesktop
             };
             daysBtns.Children.Add(quotaDays7Button);
 
-            quotaDays30Button = GcFlatButton(Q.Days30, 0, Brushes.White, GcBrush("#4B5563"), GcBrush("#D1D5DB"));
-            quotaDays30Button.MinHeight = 24;
-            quotaDays30Button.Padding = new Thickness(8, 2, 8, 2);
-            quotaDays30Button.FontSize = 11;
+            quotaDays30Button = new Button
+            {
+                Content = Q.Days30,
+                MinHeight = 24,
+                Padding = new Thickness(10, 2, 10, 2),
+                FontSize = 11
+            };
+            SetDynamicStyle(quotaDays30Button, "DsGhostButton");
             quotaDays30Button.Click += delegate(object s, RoutedEventArgs e)
             {
                 quotaOverviewDays = 30;
@@ -498,15 +528,16 @@ namespace OpenComputerUseDesktop
         {
             var card = new Border
             {
-                Background = Brushes.White,
-                BorderBrush = GcBrush("#E5E7EB"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = GcCorners(10),
                 Padding = new Thickness(14, 12, 14, 12),
                 Margin = new Thickness(0, 0, 0, 12)
             };
+            card.SetResourceReference(Border.BackgroundProperty, "CardBg");
+            card.SetResourceReference(Border.BorderBrushProperty, "Line");
             var stack = new StackPanel();
             var tb = GcInlineText(title, 13.5, GcBrush("#111827"), FontWeights.Bold);
+            tb.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             tb.Margin = new Thickness(0, 0, 0, 8);
             stack.Children.Add(tb);
             card.Child = stack;
@@ -516,19 +547,9 @@ namespace OpenComputerUseDesktop
         private void UpdateQuotaDaysButtonStyles()
         {
             if (quotaDays7Button != null)
-            {
-                bool active7 = quotaOverviewDays <= 7;
-                quotaDays7Button.Background = active7 ? GcBrush("#EEF2FF") : Brushes.White;
-                quotaDays7Button.Foreground = active7 ? GcBrush("#4338CA") : GcBrush("#4B5563");
-                quotaDays7Button.BorderBrush = active7 ? GcBrush("#C7D2FE") : GcBrush("#D1D5DB");
-            }
+                SetDynamicStyle(quotaDays7Button, quotaOverviewDays <= 7 ? "DsPrimaryButton" : "DsGhostButton");
             if (quotaDays30Button != null)
-            {
-                bool active30 = quotaOverviewDays > 7;
-                quotaDays30Button.Background = active30 ? GcBrush("#EEF2FF") : Brushes.White;
-                quotaDays30Button.Foreground = active30 ? GcBrush("#4338CA") : GcBrush("#4B5563");
-                quotaDays30Button.BorderBrush = active30 ? GcBrush("#C7D2FE") : GcBrush("#D1D5DB");
-            }
+                SetDynamicStyle(quotaDays30Button, quotaOverviewDays > 7 ? "DsPrimaryButton" : "DsGhostButton");
         }
 
         private void EnsureQuotaCollections()
@@ -577,6 +598,7 @@ namespace OpenComputerUseDesktop
                 RenderQuotaOverview();
                 RefreshQuotaOverview(true);
             }
+            SyncUnifiedGroupChatHeaderState();
         }
 
         // ==================================================================
@@ -612,9 +634,22 @@ namespace OpenComputerUseDesktop
                 Action applyUi = delegate
                 {
                     quotaFetchInProgress = false;
-                    if (ok && resp != null && mySeq == quotaFetchSeq)
+                    if (mySeq == quotaFetchSeq)
                     {
-                        ApplyQuotaOverviewPayload(resp);
+                        if (ok && resp != null)
+                        {
+                            quotaHubOffline = false;
+                            ShowQuotaActionFeedback("", false);
+                            ApplyQuotaOverviewPayload(resp);
+                        }
+                        else if (!ok)
+                        {
+                            quotaHubOffline = true;
+                            if (quotaOverviewUpdatedText != null)
+                                quotaOverviewUpdatedText.Text = UiStr("quota.hub_not_running", "MCP 服务未运行");
+                            if (quotaOverviewVisible)
+                                RenderQuotaOverview();
+                        }
                     }
                     if (quotaPendingForceRefresh)
                     {
@@ -674,7 +709,7 @@ namespace OpenComputerUseDesktop
             {
                 quotaOverviewUpdatedText.Text = UiFmt("quota.updated_fmt", "上次刷新：{0} · 账户池 {1} · 实例 {2}",
                     DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
-                    pools.Count,
+                    GetVisibleQuotaPools().Count,
                     instances.Count);
             }
 
@@ -718,7 +753,10 @@ namespace OpenComputerUseDesktop
 
                     if (!ok)
                     {
-                        ShowQuotaActionFeedback(RespGroupChatError(resp, UiStr("quota.action_failed", "额度操作失败。")), true);
+                        string fallbackErr = resp == null
+                            ? UiStr("quota.hub_offline_action", "MCP 服务未运行，请先在「连接」页启动服务后再操作。")
+                            : UiStr("quota.action_failed", "额度操作失败。");
+                        ShowQuotaActionFeedback(RespGroupChatError(resp, fallbackErr), true);
                         if (action == "toggle_cloud_api") SyncQuotaCloudToggleFromCache();
                         return;
                     }
@@ -1273,16 +1311,67 @@ namespace OpenComputerUseDesktop
             }
         }
 
+        private List<Dictionary<string, object>> GetVisibleQuotaPools()
+        {
+            var result = new List<Dictionary<string, object>>();
+            if (quotaPoolsList == null || quotaPoolsList.Count == 0) return result;
+            bool hasInstances = quotaInstancesList != null && quotaInstancesList.Count > 0;
+            if (!hasInstances) return new List<Dictionary<string, object>>(quotaPoolsList);
+
+            var boundPoolKeys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var inst in quotaInstancesList)
+            {
+                string ipk = GroupChatJsonStr(inst, "pool_key", "");
+                if (!string.IsNullOrEmpty(ipk)) boundPoolKeys.Add(ipk);
+            }
+
+            foreach (var pool in quotaPoolsList)
+            {
+                string pk = GroupChatJsonStr(pool, "pool_key", "");
+                bool isBound = !string.IsNullOrEmpty(pk) && boundPoolKeys.Contains(pk);
+                var wins = GroupChatJsonDictList(pool, "windows");
+                long tokToday = JsonLong(pool, "today_tokens");
+                long callsToday = JsonLong(pool, "today_calls");
+                bool manualDisabled = GroupChatJsonBool(pool, "manual_disabled", false);
+                if (isBound || wins.Count > 0 || tokToday > 0 || callsToday > 0 || manualDisabled)
+                {
+                    result.Add(pool);
+                }
+            }
+            return result.Count > 0 ? result : new List<Dictionary<string, object>>(quotaPoolsList);
+        }
+
         private void RenderQuotaOverviewPools()
         {
             quotaOverviewPoolsList.Children.Clear();
             if (quotaPoolsList == null || quotaPoolsList.Count == 0)
             {
+                if (quotaHubOffline && !quotaHasLoadedOnce)
+                {
+                    var offlineRow = new StackPanel { Orientation = Orientation.Vertical };
+                    var offlineMsg = GcText(UiStr("quota.hub_offline_hint", "MCP 服务未运行，暂无法读取实时额度；请先在「连接」页启动服务后再刷新。"), 12, GcBrush("#6B7280"), FontWeights.Normal);
+                    offlineMsg.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                    offlineMsg.Margin = new Thickness(0, 0, 0, 8);
+                    offlineRow.Children.Add(offlineMsg);
+                    var goHomeBtn = new Button
+                    {
+                        Content = UiStr("quota.go_connection", "前往连接页"),
+                        FontSize = 12,
+                        MinHeight = 28,
+                        Padding = new Thickness(12, 3, 12, 3),
+                        HorizontalAlignment = HorizontalAlignment.Left
+                    };
+                    SetDynamicStyle(goHomeBtn, "DsButtonBase");
+                    goHomeBtn.Click += delegate { NavigateUnifiedRoute("Home", null); };
+                    offlineRow.Children.Add(goHomeBtn);
+                    quotaOverviewPoolsList.Children.Add(offlineRow);
+                    return;
+                }
                 quotaOverviewPoolsList.Children.Add(GcText(quotaHasLoadedOnce ? Q.PoolsEmpty : UiStr("quota.loading_data", "正在加载额度数据…"), 12, GcBrush("#6B7280"), FontWeights.Normal));
                 return;
             }
 
-            foreach (var pool in quotaPoolsList)
+            foreach (var pool in GetVisibleQuotaPools())
             {
                 quotaOverviewPoolsList.Children.Add(BuildQuotaPoolCard(pool));
             }
@@ -1433,9 +1522,48 @@ namespace OpenComputerUseDesktop
             return card;
         }
 
+        private static string FormatQuotaWindowDisplayName(Dictionary<string, object> w)
+        {
+            string wk = GroupChatJsonStr(w, "window_key", "");
+            string low = wk.ToLowerInvariant();
+            string group = "";
+            object metaObj;
+            if (w != null && w.TryGetValue("meta", out metaObj))
+            {
+                var meta = metaObj as Dictionary<string, object>;
+                if (meta != null)
+                    group = GroupChatJsonStr(meta, "group", "").ToLowerInvariant();
+            }
+
+            string win5h = UiStr("quota.win_5h_full", "5 小时窗口");
+            string winWeek = UiStr("quota.win_weekly_full", "周窗口");
+            bool is5h = low.IndexOf("5h", StringComparison.Ordinal) >= 0 || low.IndexOf("five_hour", StringComparison.Ordinal) >= 0 || low.IndexOf("primary", StringComparison.Ordinal) >= 0;
+            bool isWeek = low.IndexOf("week", StringComparison.Ordinal) >= 0 || low.IndexOf("7d", StringComparison.Ordinal) >= 0 || low.IndexOf("secondary", StringComparison.Ordinal) >= 0;
+
+            if (low.StartsWith("3p-", StringComparison.Ordinal) || low.StartsWith("3p:", StringComparison.Ordinal) ||
+                group.IndexOf("claude", StringComparison.Ordinal) >= 0 || group.IndexOf("gpt", StringComparison.Ordinal) >= 0)
+            {
+                if (is5h) return "Claude / GPT · " + win5h;
+                if (isWeek) return "Claude / GPT · " + winWeek;
+            }
+            if (low.StartsWith("gemini-", StringComparison.Ordinal) || low.StartsWith("gemini:", StringComparison.Ordinal) ||
+                group.IndexOf("gemini", StringComparison.Ordinal) >= 0)
+            {
+                if (is5h) return "Gemini · " + win5h;
+                if (isWeek) return "Gemini · " + winWeek;
+            }
+            if (low.StartsWith("codex:", StringComparison.Ordinal))
+            {
+                if (is5h) return "Codex · " + win5h;
+                if (isWeek) return "Codex · " + winWeek;
+            }
+            return wk;
+        }
+
         private static UIElement BuildQuotaWindowRow(Dictionary<string, object> w, bool allNotLoggedIn)
         {
             string wk = GroupChatJsonStr(w, "window_key", "");
+            string displayWk = FormatQuotaWindowDisplayName(w);
             double? pct = QuotaJsonNullableDouble(w, "remaining_pct");
             bool isEst = GroupChatJsonBool(w, "is_estimated", false);
             bool stale = GroupChatJsonBool(w, "stale", false);
@@ -1443,11 +1571,11 @@ namespace OpenComputerUseDesktop
             string src = GroupChatJsonStr(w, "source", "");
 
             var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160, GridUnitType.Pixel) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190, GridUnitType.Pixel) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var nameTb = GcInlineText(wk, 11.5, GcBrush("#374151"), FontWeights.SemiBold);
+            var nameTb = GcInlineText(displayWk, 11.5, GcBrush("#374151"), FontWeights.SemiBold);
             nameTb.VerticalAlignment = VerticalAlignment.Center;
             nameTb.TextTrimming = TextTrimming.CharacterEllipsis;
             nameTb.ToolTip = wk + " (" + src + ")";

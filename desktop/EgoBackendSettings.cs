@@ -87,7 +87,7 @@ namespace OpenComputerUseDesktop
                     if (highest == null || version.CompareTo(highest) > 0) { highest = version; highestExe = Path.Combine(dir, "ego-browser.exe"); }
                 }
                 if (highest == null) return "missing";
-                if (!new Version(0, 6, 5, 39).Equals(highest)) return "version_unverified";
+                if (highest.CompareTo(new Version(0, 6, 5, 39)) < 0 || highest.Major != 0 || highest.Minor != 6) return "version_unverified";
                 if (checkEmbeddedSigner)
                 {
                     for (string path = highestExe; !String.IsNullOrEmpty(path); path = Path.GetDirectoryName(path))

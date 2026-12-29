@@ -536,10 +536,17 @@ class RoomBus:
         self._ensure_native_tables()
         self._init_schema_and_watermark()
 
-        conn = self._conn()
-        row = conn.execute("SELECT emergency_stopped_at FROM room_control_state WHERE id=1").fetchone()
-        if row is not None and row["emergency_stopped_at"] is not None:
-            self._room_emergency_latched = True
+        # Group chat sending is decoupled from desktop control emergency stop.
+        # Clear any stale latch left behind by older builds on startup.
+        try:
+            with self._tx() as conn:
+                conn.execute(
+                    "UPDATE room_control_state SET emergency_stopped_at=NULL, emergency_reason='' "
+                    "WHERE id=1 AND emergency_stopped_at IS NOT NULL"
+                )
+        except Exception:
+            pass
+        self._room_emergency_latched = False
 
         self._daemon_thread: threading.Thread | None = None
         if start_daemon:
@@ -886,16 +893,10 @@ class RoomBus:
             (wm,),
         ).fetchall()
         if new_ev:
+            # Advance the emergency watermark without latching group chat;
+            # desktop emergency stop only controls desktop execution, not room messaging.
             last_seq = float(new_ev[-1]["seq"])
-            last_ts = float(new_ev[-1]["ts"] or now)
             conn.execute("UPDATE room_rate_buckets SET tokens=?, updated_at=? WHERE bucket_key='sys:emergency_watermark'", (last_seq, now))
-            conn.execute(
-                "UPDATE room_control_state SET emergency_stopped_at=?, emergency_epoch=emergency_epoch+1, emergency_reason='interop_emergency_stop_break', updated_at=? WHERE id=1",
-                (last_ts, now),
-            )
-            self._bump_wake(conn, "", now)
-            if catch_emergency:
-                self._room_emergency_latched = True
 
         mrow = conn.execute("SELECT tokens FROM room_rate_buckets WHERE bucket_key='sys:matrix_disable_watermark'").fetchone()
         mwm = float(mrow["tokens"]) if mrow is not None else 0.0
@@ -940,43 +941,19 @@ class RoomBus:
         self._bump_wake(conn, "", now)
 
     def _precheck_emergency_gate(self) -> None:
-        """Commit watermark/DB emergency latch in its own short transaction BEFORE raising.
+        """Keep timeline watermarks (such as matrix_disable_all) up to date.
 
-        This guarantees cross-process visibility of the consumed interop_timeline
-        watermark even though the subsequent RoomError must never write business rows.
+        Group chat messaging is decoupled from desktop emergency stop, so this
+        gate no longer raises EMERGENCY_STOPPED for normal room operations.
         """
-        if self._room_emergency_latched or self._stopped_by_controls():
-            self._room_emergency_latched = True
-            raise RoomError(EMERGENCY_STOPPED, "群聊已因急停锁定，请在本机控制台处理。", status_code=503)
         with self._tx() as conn:
-            self._consume_timeline_events_tx(conn, catch_emergency=True)
-            row = conn.execute("SELECT emergency_stopped_at FROM room_control_state WHERE id=1").fetchone()
-            stopped_in_db = bool(row is not None and row["emergency_stopped_at"] is not None)
-        if stopped_in_db:
-            self._room_emergency_latched = True
-            raise RoomError(EMERGENCY_STOPPED, "检测到跨进程急停，群聊已停止服务。", status_code=503)
+            self._consume_timeline_events_tx(conn, catch_emergency=False)
 
     def _check_emergency(self, conn: sqlite3.Connection) -> None:
-        if self._stopped_by_controls():
-            self._room_emergency_latched = True
-        if self._room_emergency_latched:
-            raise RoomError(EMERGENCY_STOPPED, "群聊已因急停锁定，请在本机控制台处理。", status_code=503)
-        self._consume_timeline_events_tx(conn, catch_emergency=True)
-        row = conn.execute("SELECT emergency_stopped_at FROM room_control_state WHERE id=1").fetchone()
-        if row is not None and row["emergency_stopped_at"] is not None:
-            self._room_emergency_latched = True
-            raise RoomError(EMERGENCY_STOPPED, "检测到跨进程急停，群聊已停止服务。", status_code=503)
+        self._consume_timeline_events_tx(conn, catch_emergency=False)
 
     def is_emergency_active(self) -> bool:
-        if self._room_emergency_latched or self._stopped_by_controls():
-            return True
-        try:
-            with self._tx() as conn:
-                self._consume_timeline_events_tx(conn, catch_emergency=False)
-                row = conn.execute("SELECT emergency_stopped_at FROM room_control_state WHERE id=1").fetchone()
-                return bool(row is not None and row["emergency_stopped_at"] is not None)
-        except Exception:
-            return self._room_emergency_latched
+        return False
 
     def is_matrix_disabled_all(self) -> bool:
         try:

@@ -36,6 +36,9 @@ namespace OpenComputerUseDesktop
         private TextBlock connLocalUrlText;
         private Button connLocalUrlCopyBtn;
         private TextBlock connPortStatusText;
+        private Border connHeroAlertBanner;
+        private TextBlock connHeroAlertText;
+        private Button connHeroSettingsBtn;
         private Button connActionBtn;
         private TextBlock connActionLabel;
         private Button connRestartBtn;
@@ -182,14 +185,16 @@ namespace OpenComputerUseDesktop
 
             var modeTrack = new Border
             {
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(2),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(3),
+                BorderThickness = new Thickness(1),
                 VerticalAlignment = VerticalAlignment.Center
             };
             modeTrack.SetResourceReference(Border.BackgroundProperty, "ModeTrack");
+            modeTrack.SetResourceReference(Border.BorderBrushProperty, "Line");
             var modeRow = new StackPanel { Orientation = Orientation.Horizontal };
-            connSafeModeBtn = new Button { Content = UiStr("conn.mode_safe_short", "安全"), FontSize = 11.5, MinHeight = 24, Padding = new Thickness(9, 1, 9, 1), Margin = new Thickness(0, 0, 2, 0) };
-            connFullModeBtn = new Button { Content = UiStr("conn.mode_full_short", "完全"), FontSize = 11.5, MinHeight = 24, Padding = new Thickness(9, 1, 9, 1) };
+            connSafeModeBtn = new Button { Content = UiStr("conn.mode_safe_short", "安全"), FontSize = 11.5, MinHeight = 24, MinWidth = 48, Padding = new Thickness(10, 1, 10, 1), Margin = new Thickness(0, 0, 4, 0) };
+            connFullModeBtn = new Button { Content = UiStr("conn.mode_full_short", "完全"), FontSize = 11.5, MinHeight = 24, MinWidth = 48, Padding = new Thickness(10, 1, 10, 1) };
             connSafeModeBtn.Click += delegate { TrySwitchConnectionMode("safe"); };
             connFullModeBtn.Click += delegate { TrySwitchConnectionMode("full"); };
             modeRow.Children.Add(connSafeModeBtn);
@@ -215,7 +220,7 @@ namespace OpenComputerUseDesktop
             var localInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             connLocalUrlText = new TextBlock
             {
-                Text = "http://127.0.0.1:18790/mcp",
+                Text = "http://127.0.0.1:--/mcp",
                 FontFamily = new FontFamily("Cascadia Mono, Consolas, Courier New"),
                 FontSize = 12.5,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -257,6 +262,45 @@ namespace OpenComputerUseDesktop
             addrLine.Children.Add(portChip);
 
             left.Children.Add(addrLine);
+
+            // Inline fault / mode-switch warning banner with direct Settings jump for hotkey conflicts
+            connHeroAlertBanner = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 7, 12, 7),
+                Margin = new Thickness(0, 10, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            connHeroAlertBanner.SetResourceReference(Border.BackgroundProperty, "StatusWarnBg");
+            connHeroAlertBanner.SetResourceReference(Border.BorderBrushProperty, "StatusWarnBorder");
+            var alertRow = new DockPanel();
+            connHeroSettingsBtn = new Button
+            {
+                Content = UiStr("conn.go_settings_hotkey", "前往设置改键"),
+                FontSize = 11.5,
+                MinHeight = 24,
+                Padding = new Thickness(10, 2, 10, 2),
+                Margin = new Thickness(10, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed
+            };
+            SetDynamicStyle(connHeroSettingsBtn, "DsButtonBase");
+            connHeroSettingsBtn.Click += delegate { NavigateUnifiedRoute("Settings", "Overview"); };
+            DockPanel.SetDock(connHeroSettingsBtn, Dock.Right);
+            alertRow.Children.Add(connHeroSettingsBtn);
+            connHeroAlertText = new TextBlock
+            {
+                Text = "",
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            connHeroAlertText.SetResourceReference(TextBlock.ForegroundProperty, "StatusWarnInk");
+            alertRow.Children.Add(connHeroAlertText);
+            connHeroAlertBanner.Child = alertRow;
+            left.Children.Add(connHeroAlertBanner);
+
             Grid.SetColumn(left, 0);
             grid.Children.Add(left);
 
@@ -331,7 +375,7 @@ namespace OpenComputerUseDesktop
             routeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             routeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var nLocal = BuildRouteNodePill(UiFmt("conn.node_local_fmt", "本机 :{0}", "18790"), out connNodeLocal, out connNodeLocalLabel);
+            var nLocal = BuildRouteNodePill(UiFmt("conn.node_local_fmt", "本机 :{0}", "--"), out connNodeLocal, out connNodeLocalLabel);
             Grid.SetColumn(nLocal, 0);
             routeGrid.Children.Add(nLocal);
 
@@ -645,18 +689,7 @@ namespace OpenComputerUseDesktop
             connPluginFullToggle.Click += delegate
             {
                 if (connSyncingPluginToggle) return;
-                var origFull = Find<CheckBox>("TabFullEnabled");
-                if (origFull != null && origFull.IsEnabled)
-                {
-                    origFull.IsChecked = connPluginFullToggle.IsChecked;
-                    ChangeTabSwitches(true);
-                }
-                else
-                {
-                    connSyncingPluginToggle = true;
-                    connPluginFullToggle.IsChecked = origFull != null && origFull.IsChecked == true;
-                    connSyncingPluginToggle = false;
-                }
+                HandleUnifiedPluginFullToggle(connPluginFullToggle.IsChecked == true);
             };
             DockPanel.SetDock(connPluginFullToggle, Dock.Right);
             switchDock.Children.Add(connPluginFullToggle);
@@ -799,9 +832,9 @@ namespace OpenComputerUseDesktop
             try
             {
                 if (string.Equals(mode, "full", StringComparison.Ordinal) && !FullAccess)
-                    SelectMode("full");
+                    SelectMode(ConsoleModeStore.FullAccessMode);
                 else if (string.Equals(mode, "safe", StringComparison.Ordinal) && FullAccess)
-                    SelectMode("safe");
+                    SelectMode(ConsoleModeStore.SafeMode);
                 RefreshConnectionHomeUi();
             }
             catch { }
@@ -837,30 +870,73 @@ namespace OpenComputerUseDesktop
             }
         }
 
+        private string ResolveEndpointFromConfigFile()
+        {
+            try
+            {
+                string[] dirs = new string[]
+                {
+                    runtime != null ? runtime.Root : null,
+                    AppPaths.GetUserDataDir()
+                };
+                for (int i = 0; i < dirs.Length; i++)
+                {
+                    if (string.IsNullOrEmpty(dirs[i])) continue;
+                    string epPath = System.IO.Path.Combine(dirs[i], "mcp-endpoint.json");
+                    if (!File.Exists(epPath)) continue;
+                    var dict = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(epPath)) as Dictionary<string, object>;
+                    if (dict == null) continue;
+                    string host = GroupChatJsonStr(dict, "bind_host", "127.0.0.1");
+                    long port = JsonLong(dict, "bind_port");
+                    string path = GroupChatJsonStr(dict, "path", "/mcp");
+                    if (string.IsNullOrEmpty(path)) path = "/mcp";
+                    if (!path.StartsWith("/", StringComparison.Ordinal)) path = "/" + path;
+                    if (!string.IsNullOrEmpty(host) && port > 0 && port <= 65535)
+                        return "http://" + host + ":" + port.ToString(CultureInfo.InvariantCulture) + path;
+                }
+            }
+            catch { }
+            return null;
+        }
+
         private string ResolveCurrentLocalUrlRaw()
         {
             try
             {
                 var localTb = Find<TextBlock>("LocalAddress");
-                if (localTb != null && !string.IsNullOrEmpty(localTb.Text) && localTb.Text.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                if (localTb != null && !string.IsNullOrEmpty(localTb.Text) && localTb.Text.IndexOf(':') >= 0)
                     return localTb.Text;
-                if (fullAccess != null && !string.IsNullOrEmpty(fullAccess.LocalAddress))
+                if (fullAccess != null && !string.IsNullOrEmpty(fullAccess.LocalAddress) && fullAccess.LocalAddress.IndexOf(':') >= 0)
                     return fullAccess.LocalAddress;
+                string fromCfg = ResolveEndpointFromConfigFile();
+                if (!string.IsNullOrEmpty(fromCfg))
+                    return fromCfg;
             }
             catch { }
-            return "http://127.0.0.1:18790/mcp";
+            return "http://127.0.0.1:--/mcp";
         }
 
         private string ResolveCurrentPublicUrlRaw()
         {
             try
             {
+                if (CustomDomainActive)
+                    return customDomainConfig.url;
                 if (FullAccess)
                 {
-                    if (fullAccessTunnelStatus == FullAccessTunnelState.Connected && !string.IsNullOrEmpty(fullAccessPublicAddress))
+                    if (!string.IsNullOrEmpty(fullAccessPublicAddress))
                         return fullAccessPublicAddress;
                     if (fullAccess != null && !string.IsNullOrEmpty(fullAccess.TunnelPublicUrl))
                         return fullAccess.TunnelPublicUrl;
+                    if (runtime != null)
+                    {
+                        try
+                        {
+                            string u = runtime.ReadPublicUrl();
+                            if (!string.IsNullOrEmpty(u)) return u;
+                        }
+                        catch { }
+                    }
                 }
                 else if (runtime != null)
                 {
@@ -1002,13 +1078,16 @@ namespace OpenComputerUseDesktop
             {
                 SetDynamicStyle(connSafeModeBtn, !full ? "DsPrimaryButton" : "DsGhostButton");
                 SetDynamicStyle(connFullModeBtn, full ? "DsDangerButton" : "DsGhostButton");
+                connSafeModeBtn.BorderThickness = new Thickness(!full ? 1 : 0);
+                connFullModeBtn.BorderThickness = new Thickness(full ? 1 : 0);
             }
 
             string localUrl = ResolveCurrentLocalUrlRaw();
             if (connLocalUrlText != null) connLocalUrlText.Text = localUrl;
-            string portPart = "18790";
+            string portPart = "--";
+            string parseUrl = (localUrl.IndexOf("://", StringComparison.Ordinal) >= 0) ? localUrl : ("http://" + localUrl);
             Uri localUri;
-            if (Uri.TryCreate(localUrl, UriKind.Absolute, out localUri) && localUri.Port > 0)
+            if (Uri.TryCreate(parseUrl, UriKind.Absolute, out localUri) && localUri.Port > 0)
                 portPart = localUri.Port.ToString(CultureInfo.InvariantCulture);
             if (connPortStatusText != null)
                 connPortStatusText.Text = running
@@ -1016,6 +1095,36 @@ namespace OpenComputerUseDesktop
                     : UiFmt("conn.port_not_listening_fmt", "端口 {0} · 未监听", portPart);
             if (connNodeLocalLabel != null)
                 connNodeLocalLabel.Text = UiFmt("conn.node_local_fmt", "本机 :{0}", portPart);
+
+            if (connHeroAlertBanner != null && connHeroAlertText != null)
+            {
+                var modeStatusTb = Find<TextBlock>("ModeStatus");
+                var heroExplainTb = Find<TextBlock>("HeroExplain");
+                string modeMsg = (modeStatusTb != null && !string.IsNullOrEmpty(modeStatusTb.Text)) ? modeStatusTb.Text.Trim() : "";
+                string explainMsg = (heroExplainTb != null && !string.IsNullOrEmpty(heroExplainTb.Text)) ? heroExplainTb.Text.Trim() : "";
+                string failureReason = full
+                    ? (fullAccess != null ? (fullAccess.Reason ?? "") : "")
+                    : (runtime != null ? (runtime.Reason ?? "") : "");
+                bool isHotkeyFault = string.Equals(failureReason, "emergency-hotkey-unavailable", StringComparison.OrdinalIgnoreCase);
+                string alertText = "";
+                if (!string.IsNullOrEmpty(modeMsg))
+                    alertText = modeMsg;
+                else if (!running && (isHotkeyFault || !string.IsNullOrEmpty(explainMsg)))
+                    alertText = explainMsg;
+                if (!string.IsNullOrEmpty(alertText))
+                {
+                    connHeroAlertText.Text = alertText;
+                    connHeroAlertBanner.Visibility = Visibility.Visible;
+                    if (connHeroSettingsBtn != null)
+                        connHeroSettingsBtn.Visibility = isHotkeyFault ? Visibility.Visible : Visibility.Collapsed;
+                }
+                else
+                {
+                    connHeroAlertBanner.Visibility = Visibility.Collapsed;
+                    if (connHeroSettingsBtn != null)
+                        connHeroSettingsBtn.Visibility = Visibility.Collapsed;
+                }
+            }
 
             var actLbl = Find<TextBlock>("ActionLabel");
             if (connActionLabel != null && actLbl != null && !string.IsNullOrEmpty(actLbl.Text))
@@ -1035,9 +1144,17 @@ namespace OpenComputerUseDesktop
             bool tunnelBusy = false;
             if (full)
             {
-                tunnelOk = fullAccessTunnelStatus == FullAccessTunnelState.Connected;
-                tunnelBusy = fullAccessTunnelStatus == FullAccessTunnelState.Checking ||
-                             fullAccessTunnelStatus == FullAccessTunnelState.Reconnecting;
+                if (CustomDomainActive)
+                {
+                    tunnelOk = customDomainProbe != null && customDomainProbe.TunnelConnected;
+                    tunnelBusy = customDomainProbeInProgress != 0;
+                }
+                else
+                {
+                    tunnelOk = fullAccessTunnelStatus == FullAccessTunnelState.Connected;
+                    tunnelBusy = fullAccessTunnelStatus == FullAccessTunnelState.Checking ||
+                                 fullAccessTunnelStatus == FullAccessTunnelState.Reconnecting;
+                }
             }
             else if (tailscaleExtensionActive)
             {
@@ -1157,14 +1274,21 @@ namespace OpenComputerUseDesktop
                 connPluginSummaryText.Text = UiFmt("conn.plugin_summary_fmt", "{0} · 白名单 {1} 个域名",
                     pluginConnected ? UiStr("conn.plugin_bridge_ready", "桥接正常") : UiStr("conn.plugin_bridge_unready", "桥接未就绪"),
                     domainCount);
-            var origFullCheck = Find<CheckBox>("TabFullEnabled");
             if (connPluginFullToggle != null)
             {
+                if (runtime != null && tabSiteDraft != null && !updatingTabStatusUi && tabChecks == null && !tabBusy && !tabAutoReadRequested)
+                {
+                    tabAutoReadRequested = true;
+                    try { LoadTabs("read"); } catch { }
+                }
                 connSyncingPluginToggle = true;
                 try
                 {
-                    connPluginFullToggle.IsChecked = origFullCheck != null && origFullCheck.IsChecked == true;
-                    connPluginFullToggle.IsEnabled = origFullCheck != null && origFullCheck.IsEnabled;
+                    connPluginFullToggle.IsChecked = TabFlag(tabChecks, "full_access_enabled");
+                    connPluginFullToggle.IsEnabled = CanToggleUnifiedPluginFullAccess();
+                    connPluginFullToggle.ToolTip = FullAccess
+                        ? null
+                        : UiStr("conn.plugin_full_need_full_mode", "请先切换至完全访问模式后再开启");
                 }
                 finally { connSyncingPluginToggle = false; }
             }

@@ -693,18 +693,10 @@ def agent_wait(
                 if now_mono >= deadline_mono and clamped_wait == 0.0:
                     return _base_envelope("timeout", last)
 
-                # Check controls/membership/pause/emergency before returning any pulled batch.
+                # Check controls/membership/pause before returning any pulled batch.
+                # Group chat long-polling is decoupled from desktop control emergency stop.
                 try:
                     conn = bus.connection()
-                    if bus._stopped_by_controls() or bus._room_emergency_latched:
-                        return _base_envelope("emergency_stop", last)
-                    cs = conn.execute("SELECT emergency_stopped_at FROM room_control_state WHERE id=1").fetchone()
-                    if cs is not None and cs["emergency_stopped_at"] is not None:
-                        bus._room_emergency_latched = True
-                        return _base_envelope("emergency_stop", last)
-                    if _tl_max_seq(conn) > start_tl_seq:
-                        bus._room_emergency_latched = True
-                        return _base_envelope("emergency_stop", last)
 
                     if is_remote:
                         if not bus.is_remote_interop_enabled(conn):

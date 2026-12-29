@@ -175,7 +175,7 @@ def make_room_remote_tool_guard(
 
         # Restricted remote candidate handling.
         if method == "tools/list":
-            if bus_inst.is_emergency_active():
+            if bus_inst._stopped_by_controls() or bus_inst.is_emergency_active():
                 return {"tools": []}
             # Only expose the 5 whitelisted room tools (REMOTE_ALLOWED_TOOL_NAMES) for restricted remote callers.
             res = await call_next(ctx)
@@ -187,8 +187,8 @@ def make_room_remote_tool_guard(
         # method == "tools/call" for restricted remote candidate
         name = _tool_call_name(ctx)
 
-        # 1. Kill switch: emergency stop always wins.
-        if bus_inst.is_emergency_active():
+        # 1. Kill switch: emergency stop always wins for remote callers.
+        if bus_inst._stopped_by_controls() or bus_inst.is_emergency_active():
             return _wire_error(_err(EMERGENCY_STOPPED, "急停已激活，远程群聊调用已被总闸拒绝。"))
 
         # 2. Non-whitelisted tools (including call_extended_tool pass-through) are rejected BEFORE handler execution.

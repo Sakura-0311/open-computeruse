@@ -15,6 +15,8 @@ namespace OpenComputerUseDesktop
         private int tabRead;
         private Dictionary<string, object> tabChecks;
         private bool updatingTabControls;
+        private bool updatingTabStatusUi;
+        private bool tabAutoReadRequested;
         private bool tabBusy;
         private bool tabRefreshPending;
         private bool tabSetupPending;
@@ -61,6 +63,71 @@ namespace OpenComputerUseDesktop
             return result != null && result.TryGetValue(name, out value) && value is bool && (bool)value;
         }
 
+        private static bool IsTabConfigInvalid(Dictionary<string, object> state)
+        {
+            object configError;
+            return state != null && state.TryGetValue("config_error", out configError) &&
+                !String.IsNullOrEmpty(configError as string);
+        }
+
+        private bool CanToggleUnifiedPluginFullAccess()
+        {
+            return FullAccess && tabChecks != null && tabChecks.ContainsKey("enabled") &&
+                (!IsTabConfigInvalid(tabChecks) || TabFlag(tabChecks, "full_access_enabled"));
+        }
+
+        private void HandleUnifiedPluginFullToggle(bool desiredFull)
+        {
+            if (updatingTabControls) return;
+            if (tabChecks == null)
+            {
+                if (!tabBusy) LoadTabs("read");
+                UpdateTabStatus();
+                return;
+            }
+            if (!FullAccess)
+            {
+                UpdateTabStatus();
+                return;
+            }
+            var confirmCombo = Find<ComboBox>("TabConfirmation");
+            string method = (confirmCombo != null && confirmCombo.SelectedIndex == 1) ? "deny" : "local";
+            if (desiredFull)
+            {
+                bool alreadyFull = TabFlag(tabChecks, "full_access_enabled");
+                bool confirmed = alreadyFull ||
+                    MessageBox.Show(window, I18n.T("tabs.full_warning"), I18n.T("tabs.full"),
+                        MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+                if (!confirmed)
+                {
+                    UpdateTabStatus();
+                    return;
+                }
+                var masterBox = Find<CheckBox>("TabEnabled");
+                var fullBox = Find<CheckBox>("TabFullEnabled");
+                updatingTabControls = true;
+                try
+                {
+                    if (masterBox != null) masterBox.IsChecked = true;
+                    if (fullBox != null) fullBox.IsChecked = true;
+                }
+                finally { updatingTabControls = false; }
+                LoadTabs("set_switches", true, true, true, method);
+            }
+            else
+            {
+                bool keepEnabled = TabFlag(tabChecks, "enabled");
+                var fullBox = Find<CheckBox>("TabFullEnabled");
+                updatingTabControls = true;
+                try
+                {
+                    if (fullBox != null) fullBox.IsChecked = false;
+                }
+                finally { updatingTabControls = false; }
+                LoadTabs("set_switches", keepEnabled, false, false, method);
+            }
+        }
+
         private void ChangeTabSwitches(bool fromFullSwitch)
         {
             if (updatingTabControls || tabChecks == null) return;
@@ -95,7 +162,7 @@ namespace OpenComputerUseDesktop
 
         private async void LoadTabs(string action, bool enabled = false, bool fullEnabled = false, bool confirmed = false, string method = "local")
         {
-            if (closing) return;
+            if (closing || runtime == null || tabSiteDraft == null) return;
             if (tabBusy)
             {
                 if (action == "setup") tabSetupPending = true;
@@ -345,6 +412,16 @@ namespace OpenComputerUseDesktop
             Find<Button>("TabRegister").IsEnabled = !(bool)state["host"] || !live || !TabFlag(state, "extension_present");
             Find<Button>("TabDisable").IsEnabled = !configInvalid && ((bool)state["profile"] || (bool)state["origins"]);
             Find<Button>("TabSave").IsEnabled = !configInvalid && !(bool)state["override"];
+            if (!updatingTabStatusUi)
+            {
+                updatingTabStatusUi = true;
+                try
+                {
+                    try { RefreshConnectionHomeUi(); } catch { }
+                    try { RefreshUnifiedSettingsOverview(); } catch { }
+                }
+                finally { updatingTabStatusUi = false; }
+            }
         }
     }
 }

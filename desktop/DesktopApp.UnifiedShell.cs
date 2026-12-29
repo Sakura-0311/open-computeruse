@@ -141,6 +141,7 @@ namespace OpenComputerUseDesktop
             EnhanceGroupChatForUnifiedShell();
             MountUnifiedInstancesView();
             BuildUnifiedSettingsOverview();
+            if (stopHotkeyCard != null) stopHotkeyCard.Visibility = Visibility.Collapsed;
 
             // Clean padding for Sidekick host without touching any Sidekick source file.
             var sidekickHost = Find<ContentControl>("SidekickPageHost");
@@ -375,6 +376,8 @@ namespace OpenComputerUseDesktop
             rootGrid.Children.Remove(bodyScroll);
             Grid.SetRow(bodyScroll, 0);
             Grid.SetColumn(bodyScroll, 1);
+            bodyScroll.Background = Brushes.Transparent;
+            bodyScroll.PreviewMouseWheel += OnUnifiedBodyPreviewMouseWheel;
             unifiedMainSplit.Children.Add(bodyScroll);
 
             var page = Find<Grid>("Page");
@@ -437,7 +440,12 @@ namespace OpenComputerUseDesktop
             row.Children.Add(kbIcon);
             row.Children.Add(unifiedBottomHintText);
             unifiedBottomHintBtn.Content = row;
-            unifiedBottomHintBtn.Click += delegate { NavigateUnifiedRoute("Settings", "Advanced"); };
+            unifiedBottomHintBtn.Click += delegate
+            {
+                OpenStopHotkeyDialog();
+                UpdateUnifiedBottomHintText();
+                RefreshUnifiedSettingsOverview();
+            };
 
             unifiedBottomBar.Child = unifiedBottomHintBtn;
             Grid.SetRow(unifiedBottomBar, 4);
@@ -479,13 +487,13 @@ namespace OpenComputerUseDesktop
                 false);
             hostStack.Children.Add(unifiedPluginHeaderBar);
 
-            // Settings sub-tab bar: 总览 (2x2) / 高级与急停 / 远程与隧道 / 环境与模型
+            // Settings sub-tab bar: 总览 (2x2) / 高级 / 远程与隧道 / 环境与模型
             unifiedSettingsHeaderBar = BuildSubTabHeaderCard(
                 UiStr("settings.page_title", "设置"),
                 new string[] { "Overview", "Advanced", "Remote", "Connection", "About" },
                 new string[] {
                     UiStr("settings_ui.tab_overview", "总览"),
-                    UiStr("settings_ui.tab_advanced", "高级与急停"),
+                    UiStr("settings_ui.tab_advanced", "高级"),
                     UiStr("settings_ui.tab_remote", "远程与隧道"),
                     UiStr("settings_ui.tab_connection", "环境与模型"),
                     UiStr("settings_ui.tab_about", "关于")
@@ -772,6 +780,7 @@ namespace OpenComputerUseDesktop
                 {
                     NavigateSettings(unifiedSettingsSubTab);
                     HideLegacyShellChrome();
+                    if (stopHotkeyCard != null) stopHotkeyCard.Visibility = Visibility.Collapsed;
                 }
             }
 
@@ -1016,7 +1025,7 @@ namespace OpenComputerUseDesktop
                     if (unifiedPluginTabButtons.ContainsKey("Tabs")) unifiedPluginTabButtons["Tabs"].Content = UiStr("plugin.subtab_tabs", "浏览器插件");
                     if (unifiedPluginTabButtons.ContainsKey("Isolated")) unifiedPluginTabButtons["Isolated"].Content = UiStr("plugin.subtab_isolated", "隔离浏览器");
                     if (unifiedSettingsTabButtons.ContainsKey("Overview")) unifiedSettingsTabButtons["Overview"].Content = UiStr("settings_ui.tab_overview", "总览");
-                    if (unifiedSettingsTabButtons.ContainsKey("Advanced")) unifiedSettingsTabButtons["Advanced"].Content = UiStr("settings_ui.tab_advanced", "高级与急停");
+                    if (unifiedSettingsTabButtons.ContainsKey("Advanced")) unifiedSettingsTabButtons["Advanced"].Content = UiStr("settings_ui.tab_advanced", "高级");
                     if (unifiedSettingsTabButtons.ContainsKey("Remote")) unifiedSettingsTabButtons["Remote"].Content = UiStr("settings_ui.tab_remote", "远程与隧道");
                     if (unifiedSettingsTabButtons.ContainsKey("Connection")) unifiedSettingsTabButtons["Connection"].Content = UiStr("settings_ui.tab_connection", "环境与模型");
                     if (unifiedSettingsTabButtons.ContainsKey("About")) unifiedSettingsTabButtons["About"].Content = UiStr("settings_ui.tab_about", "关于");
@@ -1030,6 +1039,52 @@ namespace OpenComputerUseDesktop
                 }));
             }
             catch { }
+        }
+
+        private static void OnUnifiedBodyPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            var bodyScroll = sender as ScrollViewer;
+            if (bodyScroll == null || e == null || e.Delta == 0) return;
+
+            var inner = FindEnclosingScrollViewer(e.OriginalSource as DependencyObject, bodyScroll);
+            if (inner != null && inner != bodyScroll)
+            {
+                bool canInnerScroll = inner.ScrollableHeight > 0.5 &&
+                    ((e.Delta > 0 && inner.VerticalOffset > 0.5) ||
+                     (e.Delta < 0 && inner.VerticalOffset < inner.ScrollableHeight - 0.5));
+                if (canInnerScroll)
+                    return;
+            }
+
+            if (bodyScroll.ScrollableHeight > 0.5)
+            {
+                double step = -e.Delta * 0.45;
+                double target = Math.Max(0.0, Math.Min(bodyScroll.ScrollableHeight, bodyScroll.VerticalOffset + step));
+                bodyScroll.ScrollToVerticalOffset(target);
+                e.Handled = true;
+            }
+        }
+
+        private static ScrollViewer FindEnclosingScrollViewer(DependencyObject start, ScrollViewer boundary)
+        {
+            DependencyObject cur = start;
+            while (cur != null && cur != boundary)
+            {
+                var sv = cur as ScrollViewer;
+                if (sv != null)
+                {
+                    // Skip TextBox/PasswordBox internal ScrollViewers that don't actually scroll vertically.
+                    if (sv.ScrollableHeight > 0.5)
+                        return sv;
+                }
+                DependencyObject parent = null;
+                if (cur is Visual || cur is System.Windows.Media.Media3D.Visual3D)
+                    parent = VisualTreeHelper.GetParent(cur);
+                if (parent == null)
+                    parent = LogicalTreeHelper.GetParent(cur);
+                cur = parent;
+            }
+            return null;
         }
 
         private void EnrichUnifiedTrayMenu()

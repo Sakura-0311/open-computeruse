@@ -280,7 +280,12 @@ namespace OpenComputerUseDesktop
             var hkBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var editHkBtn = new Button { Content = UiStr("settings_ui.change_key", "改键"), FontSize = 12, MinHeight = 30, Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(0, 0, 6, 0) };
             SetDynamicStyle(editHkBtn, "DsButtonBase");
-            editHkBtn.Click += delegate { NavigateUnifiedRoute("Settings", "Advanced"); };
+            editHkBtn.Click += delegate
+            {
+                OpenStopHotkeyDialog();
+                UpdateUnifiedBottomHintText();
+                RefreshUnifiedSettingsOverview();
+            };
 
             var resetHkBtn = new Button { Content = UiStr("settings_ui.reset_key", "重置"), FontSize = 12, MinHeight = 30, Padding = new Thickness(10, 3, 10, 3) };
             SetDynamicStyle(resetHkBtn, "DsGhostButton");
@@ -347,18 +352,7 @@ namespace OpenComputerUseDesktop
             settingsPluginFullToggle.Click += delegate
             {
                 if (settingsSyncingPluginFull) return;
-                var origFull = Find<CheckBox>("TabFullEnabled");
-                if (origFull != null && origFull.IsEnabled)
-                {
-                    origFull.IsChecked = settingsPluginFullToggle.IsChecked;
-                    ChangeTabSwitches(true);
-                }
-                else
-                {
-                    settingsSyncingPluginFull = true;
-                    settingsPluginFullToggle.IsChecked = origFull != null && origFull.IsChecked == true;
-                    settingsSyncingPluginFull = false;
-                }
+                HandleUnifiedPluginFullToggle(settingsPluginFullToggle.IsChecked == true);
             };
             DockPanel.SetDock(settingsPluginFullToggle, Dock.Right);
             pDock.Children.Add(settingsPluginFullToggle);
@@ -561,14 +555,21 @@ namespace OpenComputerUseDesktop
                 settingsStopKeyText.Text = ReadSavedStopHotkeyLabel();
 
             // Plugin Full Mode toggle
-            var origFull = Find<CheckBox>("TabFullEnabled");
             if (settingsPluginFullToggle != null)
             {
+                if (runtime != null && tabSiteDraft != null && !updatingTabStatusUi && tabChecks == null && !tabBusy && !tabAutoReadRequested)
+                {
+                    tabAutoReadRequested = true;
+                    try { LoadTabs("read"); } catch { }
+                }
                 settingsSyncingPluginFull = true;
                 try
                 {
-                    settingsPluginFullToggle.IsChecked = origFull != null && origFull.IsChecked == true;
-                    settingsPluginFullToggle.IsEnabled = origFull != null && origFull.IsEnabled;
+                    settingsPluginFullToggle.IsChecked = TabFlag(tabChecks, "full_access_enabled");
+                    settingsPluginFullToggle.IsEnabled = CanToggleUnifiedPluginFullAccess();
+                    settingsPluginFullToggle.ToolTip = FullAccess
+                        ? null
+                        : UiStr("conn.plugin_full_need_full_mode", "请先切换至完全访问模式后再开启");
                 }
                 finally { settingsSyncingPluginFull = false; }
             }

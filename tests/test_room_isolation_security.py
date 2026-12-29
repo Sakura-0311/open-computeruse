@@ -426,7 +426,8 @@ def test_cross_process_emergency_stop_blocks_and_latches(tmp_path, monkeypatch):
 
         p2 = _spawn()
         try:
-            # P1 (native AgentInteropBus real API) triggers emergency_stop_break into interop_timeline.
+            # Desktop emergency stop emits emergency_stop_break into interop_timeline.
+            # Group chat sending and syncing must remain decoupled and NOT lock.
             ctl.interop.on_emergency_stop()
 
             c0 = sqlite3.connect(str(db_path))
@@ -435,31 +436,28 @@ def test_cross_process_emergency_stop_blocks_and_latches(tmp_path, monkeypatch):
             finally:
                 c0.close()
 
-            t0 = time.monotonic()
             r_send = _cmd(p2, "SEND1")
-            dt = time.monotonic() - t0
-            assert r_send.get("code") == "EMERGENCY_STOPPED", f"expected EMERGENCY_STOPPED on P2 send, got {r_send}"
-            assert dt <= 1.0, f"emergency stop propagation in P2 took {dt:.3f}s (> 1s)"
+            assert r_send.get("ok") is True, f"group chat send must not be locked by desktop emergency stop, got {r_send}"
             r_sync = _cmd(p2, "SYNC")
-            assert r_sync.get("code") == "EMERGENCY_STOPPED", f"expected EMERGENCY_STOPPED on P2 sync, got {r_sync}"
+            assert r_sync.get("ok") is True, f"group chat sync must not be locked by desktop emergency stop, got {r_sync}"
 
             c1 = sqlite3.connect(str(db_path))
             try:
                 cnt_after = c1.execute("SELECT COUNT(*) FROM room_messages WHERE room_id=?", (rid,)).fetchone()[0]
             finally:
                 c1.close()
-            assert cnt_after == cnt_before, "emergency-stopped room_send wrote business rows!"
+            assert cnt_after == cnt_before + 1, "expected group chat message to persist normally"
 
-            # Clear room_control_state.emergency_stopped_at externally, but P2 process is NOT restarted -> still latched in memory.
-            c_clr = sqlite3.connect(str(db_path), timeout=15.0)
+            # Stale emergency_stopped_at in DB from older builds must also clear on fresh RoomBus startup.
+            c_set = sqlite3.connect(str(db_path), timeout=15.0)
             try:
-                c_clr.execute("UPDATE room_control_state SET emergency_stopped_at=NULL WHERE id=1")
-                c_clr.commit()
+                c_set.execute("UPDATE room_control_state SET emergency_stopped_at=? WHERE id=1", (time.time(),))
+                c_set.commit()
             finally:
-                c_clr.close()
+                c_set.close()
 
-            r_latched = _cmd(p2, "SEND2_STILL_LATCHED")
-            assert r_latched.get("code") == "EMERGENCY_STOPPED", f"P2 revived after DB clear without restart! got {r_latched}"
+            r_still_open = _cmd(p2, "SEND2_DECOUPLED")
+            assert r_still_open.get("ok") is True, f"P2 must stay unlocked for group chat messaging, got {r_still_open}"
         finally:
             try:
                 _cmd(p2, "QUIT")
@@ -467,11 +465,17 @@ def test_cross_process_emergency_stop_blocks_and_latches(tmp_path, monkeypatch):
             except Exception:
                 p2.kill()
 
-        # Brand new P3 process (no in-memory latch) while room_control_state.emergency_stopped_at is cleared can send/receive normally.
+        # Brand new P3 process clears stale room_control_state.emergency_stopped_at and sends normally.
         p3 = _spawn()
         try:
             r_p3 = _cmd(p3, "SEND3_P3_FRESH")
-            assert r_p3.get("ok") is True, f"P3 fresh process after external clear failed: {r_p3}"
+            assert r_p3.get("ok") is True, f"P3 fresh process failed after stale latch cleanup: {r_p3}"
+            c_chk = sqlite3.connect(str(db_path))
+            try:
+                stale_val = c_chk.execute("SELECT emergency_stopped_at FROM room_control_state WHERE id=1").fetchone()[0]
+            finally:
+                c_chk.close()
+            assert stale_val is None, f"expected stale emergency_stopped_at cleared on startup, got {stale_val}"
         finally:
             try:
                 _cmd(p3, "QUIT")

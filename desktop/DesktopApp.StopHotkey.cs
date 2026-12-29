@@ -50,6 +50,7 @@ namespace OpenComputerUseDesktop
         private TextBlock stopHotkeyStatusText;
         private bool stopHotkeyCapturing;
         private bool stopHotkeyInitialized;
+        private int stopHotkeyDialogOpenCount;
         private uint stopHotkeyPendingMods = ShDefaultMods;
         private uint stopHotkeyPendingVk = ShDefaultVk;
         private string stopHotkeyPendingLabel = ShDefaultLabel;
@@ -601,6 +602,297 @@ namespace OpenComputerUseDesktop
             {
                 message = UiStr("stop_hotkey.reset_failed", "恢复默认停止键失败：无法删除配置文件，原有设置保持不变。");
                 return false;
+            }
+        }
+
+        private void OpenStopHotkeyDialog()
+        {
+            uint dlgMods;
+            uint dlgVk;
+            string dlgLabel;
+            LoadStopHotkeyConfig(out dlgMods, out dlgVk, out dlgLabel);
+            bool dlgCapturing = false;
+
+            var dlg = new Window
+            {
+                Title = UiStr("stop_hotkey.dialog_title", "急停快捷键设置"),
+                Width = 460,
+                SizeToContent = SizeToContent.Height,
+                ResizeMode = ResizeMode.NoResize,
+                WindowStartupLocation = (window != null && window.IsVisible)
+                    ? WindowStartupLocation.CenterOwner
+                    : WindowStartupLocation.CenterScreen
+            };
+            if (window != null && window.IsVisible)
+            {
+                dlg.Owner = window;
+            }
+            dlg.SetResourceReference(Window.BackgroundProperty, "Canvas");
+            try { DesktopTheme.Attach(dlg); } catch { }
+
+            var root = new StackPanel { Margin = new Thickness(20, 18, 20, 18) };
+
+            var heading = new TextBlock
+            {
+                Text = UiStr("stop_hotkey.heading", "紧急停止快捷键（默认 Esc）"),
+                FontSize = 15,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            heading.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            root.Children.Add(heading);
+
+            var currentText = new TextBlock
+            {
+                Text = UiFmt("stop_hotkey.current_fmt", "当前已保存停止键：{0}（修改后重启服务生效）", dlgLabel),
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 14)
+            };
+            currentText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            root.Children.Add(currentText);
+
+            var pickerRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
+            var presetCombo = new ComboBox
+            {
+                MinWidth = 180,
+                MinHeight = 34,
+                Margin = new Thickness(0, 0, 8, 6)
+            };
+            for (int i = 0; i < ShPresets.Length; i++)
+                presetCombo.Items.Add(ShPresets[i]);
+
+            Action<string> selectPreset = delegate(string lbl)
+            {
+                for (int i = 0; i < presetCombo.Items.Count; i++)
+                {
+                    if (string.Equals(Convert.ToString(presetCombo.Items[i]), lbl, StringComparison.OrdinalIgnoreCase))
+                    {
+                        presetCombo.SelectedIndex = i;
+                        return;
+                    }
+                }
+                if (!string.IsNullOrEmpty(lbl))
+                {
+                    presetCombo.Items.Add(lbl);
+                    presetCombo.SelectedItem = lbl;
+                }
+            };
+            selectPreset(dlgLabel);
+
+            var captureBtn = new Button
+            {
+                Content = UiStr("stop_hotkey.record_btn", "按下录制新键"),
+                MinHeight = 34,
+                Padding = new Thickness(12, 4, 12, 4),
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            SetDynamicStyle(captureBtn, "DsButtonBase");
+
+            var bannerText = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+            var banner = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 8, 10, 8),
+                Margin = new Thickness(0, 0, 0, 14),
+                Visibility = Visibility.Collapsed,
+                Child = bannerText
+            };
+
+            var forceBtn = new Button
+            {
+                Content = UiStr("stop_hotkey.force_btn", "仍要强行修改"),
+                MinHeight = 32,
+                Padding = new Thickness(12, 4, 12, 4),
+                Margin = new Thickness(0, 0, 8, 0),
+                Visibility = Visibility.Collapsed
+            };
+            SetDynamicStyle(forceBtn, "DsDangerButton");
+
+            Action<string, string, string> showBanner = delegate(string msg, string fgHex, string bgHex)
+            {
+                bannerText.Text = msg ?? "";
+                bannerText.Foreground = TryResBrush("_unused_fg", fgHex);
+                banner.Background = TryResBrush("_unused_bg", bgHex);
+                banner.BorderBrush = TryResBrush("_unused_bd", bgHex);
+                banner.Visibility = string.IsNullOrEmpty(msg) ? Visibility.Collapsed : Visibility.Visible;
+            };
+
+            Action refreshPreview = delegate
+            {
+                bool conflict;
+                string msg;
+                ProbeStopHotkeyConflict(dlgMods, dlgVk, dlgLabel, out conflict, out msg);
+                if (conflict)
+                {
+                    forceBtn.Visibility = Visibility.Visible;
+                    showBanner(msg, "#9A3412", "#FFEDD5");
+                }
+                else
+                {
+                    forceBtn.Visibility = Visibility.Collapsed;
+                    showBanner(msg, "#166534", "#DCFCE7");
+                }
+            };
+
+            presetCombo.SelectionChanged += delegate
+            {
+                if (presetCombo.SelectedItem == null) return;
+                uint pm;
+                uint pv;
+                string pl;
+                if (TryParseStopHotkey(Convert.ToString(presetCombo.SelectedItem), out pm, out pv, out pl))
+                {
+                    dlgMods = pm;
+                    dlgVk = pv;
+                    dlgLabel = pl;
+                    refreshPreview();
+                }
+            };
+
+            captureBtn.Click += delegate
+            {
+                dlgCapturing = !dlgCapturing;
+                captureBtn.Content = dlgCapturing
+                    ? UiStr("stop_hotkey.recording_btn", "请按键…")
+                    : UiStr("stop_hotkey.record_btn", "按下录制新键");
+                if (dlgCapturing) dlg.Focus();
+            };
+
+            dlg.PreviewKeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (!dlgCapturing || e == null) return;
+                Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+                if (key == Key.LeftCtrl || key == Key.RightCtrl ||
+                    key == Key.LeftAlt || key == Key.RightAlt ||
+                    key == Key.LeftShift || key == Key.RightShift ||
+                    key == Key.LWin || key == Key.RWin)
+                    return;
+
+                e.Handled = true;
+                dlgCapturing = false;
+                captureBtn.Content = UiStr("stop_hotkey.record_btn", "按下录制新键");
+
+                uint mods = ShModNoRepeat;
+                if ((Keyboard.Modifiers & ModifierKeys.Control) != 0) mods |= ShModControl;
+                if ((Keyboard.Modifiers & ModifierKeys.Alt) != 0) mods |= ShModAlt;
+                if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) mods |= ShModShift;
+                if ((Keyboard.Modifiers & ModifierKeys.Windows) != 0) mods |= ShModWin;
+                uint vk = (uint)KeyInterop.VirtualKeyFromKey(key);
+                if (vk == 0) return;
+
+                dlgMods = mods;
+                dlgVk = vk;
+                dlgLabel = FormatStopHotkeyLabel(mods, vk);
+                selectPreset(dlgLabel);
+                refreshPreview();
+            };
+
+            pickerRow.Children.Add(presetCombo);
+            pickerRow.Children.Add(captureBtn);
+            root.Children.Add(pickerRow);
+            root.Children.Add(banner);
+
+            var footer = new DockPanel { LastChildFill = false };
+            var resetBtn = new Button
+            {
+                Content = UiStr("stop_hotkey.reset_btn", "恢复默认 Esc"),
+                MinHeight = 32,
+                Padding = new Thickness(12, 4, 12, 4)
+            };
+            SetDynamicStyle(resetBtn, "DsGhostButton");
+            resetBtn.Click += delegate
+            {
+                string rMsg;
+                if (ResetStopHotkeyCore(out rMsg))
+                {
+                    dlgMods = ShDefaultMods;
+                    dlgVk = ShDefaultVk;
+                    dlgLabel = ShDefaultLabel;
+                    stopHotkeyPendingMods = ShDefaultMods;
+                    stopHotkeyPendingVk = ShDefaultVk;
+                    stopHotkeyPendingLabel = ShDefaultLabel;
+                    selectPreset(dlgLabel);
+                    if (stopHotkeyCurrentText != null)
+                        stopHotkeyCurrentText.Text = UiFmt("stop_hotkey.current_fmt", "当前已保存停止键：{0}（修改后重启服务生效）", dlgLabel);
+                    currentText.Text = UiFmt("stop_hotkey.current_fmt", "当前已保存停止键：{0}（修改后重启服务生效）", dlgLabel);
+                    forceBtn.Visibility = Visibility.Collapsed;
+                    showBanner(rMsg, "#166534", "#DCFCE7");
+                    NotifyStopHotkeyConfigSaved(dlgLabel);
+                }
+                else
+                {
+                    showBanner(rMsg, "#991B1B", "#FEE2E2");
+                }
+            };
+            DockPanel.SetDock(resetBtn, Dock.Left);
+            footer.Children.Add(resetBtn);
+
+            var rightBtns = new StackPanel { Orientation = Orientation.Horizontal };
+            Action<bool> doSave = delegate(bool force)
+            {
+                string sMsg;
+                bool conflict;
+                bool needsConfirm;
+                bool ok = SaveStopHotkeyCore(dlgMods, dlgVk, dlgLabel, force, out sMsg, out conflict, out needsConfirm);
+                if (ok)
+                {
+                    stopHotkeyPendingMods = dlgMods;
+                    stopHotkeyPendingVk = dlgVk;
+                    stopHotkeyPendingLabel = dlgLabel;
+                    if (stopHotkeyCurrentText != null)
+                        stopHotkeyCurrentText.Text = UiFmt("stop_hotkey.current_fmt", "当前已保存停止键：{0}（修改后重启服务生效）", dlgLabel);
+                    currentText.Text = UiFmt("stop_hotkey.current_fmt", "当前已保存停止键：{0}（修改后重启服务生效）", dlgLabel);
+                    forceBtn.Visibility = Visibility.Collapsed;
+                    showBanner(sMsg, conflict ? "#92400E" : "#166534", conflict ? "#FEF3C7" : "#DCFCE7");
+                    NotifyStopHotkeyConfigSaved(dlgLabel);
+                }
+                else if (needsConfirm)
+                {
+                    forceBtn.Visibility = Visibility.Visible;
+                    showBanner(sMsg, "#9A3412", "#FFEDD5");
+                }
+                else
+                {
+                    showBanner(sMsg, "#991B1B", "#FEE2E2");
+                }
+            };
+            forceBtn.Click += delegate { doSave(true); };
+
+            var saveBtn = new Button
+            {
+                Content = UiStr("stop_hotkey.save_btn", "保存停止键"),
+                MinHeight = 32,
+                Padding = new Thickness(14, 4, 14, 4),
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            SetDynamicStyle(saveBtn, "DsPrimaryButton");
+            saveBtn.Click += delegate { doSave(false); };
+
+            var closeBtn = new Button
+            {
+                Content = UiStr("common.close", "关闭"),
+                MinHeight = 32,
+                Padding = new Thickness(12, 4, 12, 4)
+            };
+            SetDynamicStyle(closeBtn, "DsButtonBase");
+            closeBtn.Click += delegate { dlg.Close(); };
+
+            rightBtns.Children.Add(forceBtn);
+            rightBtns.Children.Add(saveBtn);
+            rightBtns.Children.Add(closeBtn);
+            DockPanel.SetDock(rightBtns, Dock.Right);
+            footer.Children.Add(rightBtns);
+            root.Children.Add(footer);
+
+            dlg.Content = root;
+            refreshPreview();
+            stopHotkeyDialogOpenCount++;
+            if (window != null && window.IsVisible)
+            {
+                try { dlg.ShowDialog(); }
+                catch { }
             }
         }
     }

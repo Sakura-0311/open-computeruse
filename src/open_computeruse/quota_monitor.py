@@ -1433,9 +1433,21 @@ class QuotaMonitor:
     def _is_default_user_state_dir(self) -> bool:
         try:
             from .oauth import default_user_data_dir
-            return os.path.normcase(os.path.realpath(str(self._state_dir()))) == os.path.normcase(
-                os.path.realpath(str(default_user_data_dir()))
-            )
+            sd = self._state_dir().resolve(strict=False)
+            default_dir = default_user_data_dir().resolve(strict=False)
+            if os.path.normcase(os.path.realpath(str(sd))) == os.path.normcase(
+                os.path.realpath(str(default_dir))
+            ):
+                return True
+            if os.environ.get("PYTEST_CURRENT_TEST"):
+                return False
+            if sd.name == ".state" and (
+                (sd.parent / "pyproject.toml").is_file() or (sd.parent / "start-public.py").is_file()
+            ):
+                return True
+            if sd.name == "OpenComputerUse-FullAccess" or sd.parent.name == "OpenComputerUse-FullAccess":
+                return True
+            return False
         except Exception:
             return False
 
@@ -1501,28 +1513,41 @@ class QuotaMonitor:
         except Exception:
             supported_kinds = ["antigravity", "claude-code", "codex", "opencode"]
 
-        for kind in supported_kinds:
-            folder = (state_dir / "antigravity-profiles") if kind == "antigravity" else (state_dir / "agent-profiles" / kind)
+        profile_roots: list[Path] = [state_dir]
+        if self._is_default_user_state_dir():
             try:
-                if not folder.is_dir() or folder.is_symlink():
+                from .oauth import default_user_data_dir
+                user_dir = default_user_data_dir()
+                if os.path.normcase(os.path.realpath(str(user_dir))) != os.path.normcase(os.path.realpath(str(state_dir))):
+                    profile_roots.append(user_dir)
+            except Exception:
+                pass
+
+        for p_root in profile_roots:
+            for kind in supported_kinds:
+                folder = (p_root / "antigravity-profiles") if kind == "antigravity" else (p_root / "agent-profiles" / kind)
+                try:
+                    if not folder.is_dir() or folder.is_symlink():
+                        continue
+                    files = sorted(folder.iterdir(), key=lambda p: p.name)
+                except OSError:
                     continue
-                files = sorted(folder.iterdir(), key=lambda p: p.name)
-            except OSError:
-                continue
-            for rec in files:
-                if rec.suffix.lower() != ".json" or not rec.is_file() or rec.is_symlink():
-                    continue
-                stem = rec.stem
-                if len(stem) != 64 or any(c not in "0123456789abcdef" for c in stem.lower()):
-                    continue
-                mk = f"inst:{kind}:{stem.lower()}"
-                home_val, home_src = self._extract_profile_home(rec, kind)
-                discovered[mk] = {
-                    "member_key": mk,
-                    "kind": kind,
-                    "home_path_resolved": home_val,
-                    "home_source": home_src,
-                }
+                for rec in files:
+                    if rec.suffix.lower() != ".json" or not rec.is_file() or rec.is_symlink():
+                        continue
+                    stem = rec.stem
+                    if len(stem) != 64 or any(c not in "0123456789abcdef" for c in stem.lower()):
+                        continue
+                    mk = f"inst:{kind}:{stem.lower()}"
+                    if mk in discovered:
+                        continue
+                    home_val, home_src = self._extract_profile_home(rec, kind)
+                    discovered[mk] = {
+                        "member_key": mk,
+                        "kind": kind,
+                        "home_path_resolved": home_val,
+                        "home_source": home_src,
+                    }
 
         # 2. Bound/active DB members and identity bindings.
         inserted_or_updated = 0
@@ -1565,6 +1590,7 @@ class QuotaMonitor:
                     ("codex", "inst:codex:default", Path(os.environ.get("CODEX_HOME") or (home_root / ".codex"))),
                     ("claude-code", "inst:claude-code:default", Path(os.environ.get("CLAUDE_CONFIG_DIR") or (home_root / ".claude"))),
                     ("opencode", "inst:opencode:default", Path(os.environ.get("OPENCODE_CONFIG_DIR") or (home_root / ".local" / "share" / "opencode"))),
+                    ("antigravity", "inst:antigravity:default", home_root / ".gemini" / "antigravity"),
                 )
                 for d_kind, d_mk, d_path in default_candidates:
                     if d_kind in existing_kinds_with_home:

@@ -65,7 +65,7 @@ def signed_vendor_cli() -> Path:
     if not candidates:
         raise BrowserError("Install EgoLite from its official vendor first.", code="ego_unavailable")
     version, exe = max(candidates)
-    if version != (0, 6, 5, 39):
+    if version < (0, 6, 5, 39) or version[:2] != (0, 6):
         raise BrowserError("The installed EgoLite runtime version is not verified for the fixed probe.", code="ego_unavailable")
     ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     modules = ps.parent / "Modules"

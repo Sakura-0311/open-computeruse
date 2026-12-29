@@ -883,8 +883,6 @@ def share_from_full_access(
         raise RoomError(PERMISSION_DENIED, "文件访问需要本机已激活完全访问实例。", details={"reason": "full_access_required"}, status_code=403)
     if not getattr(ff, "roots", None):
         raise RoomError(PERMISSION_DENIED, "未配置 data_roots 数据范围。", details={"reason": "data_roots_not_configured"}, status_code=403)
-    if bus._stopped_by_controls() or bus._room_emergency_latched:
-        raise RoomError(EMERGENCY_STOPPED, "当前实例处于急停状态。", status_code=409)
     if not isinstance(path, str) or not path.strip():
         raise RoomError(INVALID_ARGUMENT, "full_access 来源必须提供绝对路径 path。", status_code=400)
 
@@ -1438,6 +1436,7 @@ def room_file_action(
     **extra: Any,
 ) -> dict[str, Any] | list[Any]:
     act = str(action or "info").strip().lower()
+    # Keep matrix_disable_all watermark synced without locking room files on desktop emergency stop.
     bus._precheck_emergency_gate()
     with bus._tx(write=False) as conn:
         ident = bus._resolve_caller(

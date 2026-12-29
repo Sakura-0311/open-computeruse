@@ -698,9 +698,10 @@ class Controls:
                                     self.dispatcher.stop_all(reason="shutdown")
                                 finally:
                                     try:
-                                        self.hub.set_emergency_stopped(True)
-                                        with suppress(Exception):
-                                            self.interop.on_emergency_stop()
+                                        if self.stopped.is_set():
+                                            self.hub.set_emergency_stopped(True)
+                                            with suppress(Exception):
+                                                self.interop.on_emergency_stop()
                                     finally:
                                         self.hub.close()
                                         with suppress(Exception):

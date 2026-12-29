@@ -238,3 +238,26 @@ class VendorSignatureTests(TestCase):
                 with self.assertRaisesRegex(BrowserError, "signature was not verified"):
                     signed_vendor_cli()
                 self.assertEqual(run.call_count, 2)  # no fallback validation
+
+    @skipUnless(os.name == "nt", "Windows version gate")
+    def test_accepts_0_6_5_39_plus_in_0_6_series_and_rejects_older(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            newer = root / "Citro Labs" / "ego lite" / "Application" / "0.6.6.28" / "ego-browser.exe"
+            newer.parent.mkdir(parents=True)
+            newer.touch()
+            with patch.dict(os.environ, {"ProgramW6432": str(root)}), \
+                 patch("open_computeruse.ego_backend.subprocess.run") as run:
+                run.return_value.returncode = 0
+                self.assertEqual(signed_vendor_cli(), newer)
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            older = root / "Citro Labs" / "ego lite" / "Application" / "0.6.5.38" / "ego-browser.exe"
+            older.parent.mkdir(parents=True)
+            older.touch()
+            with patch.dict(os.environ, {"ProgramW6432": str(root)}), \
+                 patch("open_computeruse.ego_backend.subprocess.run") as run:
+                with self.assertRaisesRegex(BrowserError, "not verified"):
+                    signed_vendor_cli()
+                run.assert_not_called()

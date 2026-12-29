@@ -74,6 +74,36 @@ def test_stage2_csharp5_syntax_and_zero_drift_contracts():
     assert gc_text.count("InitializeUnifiedShell();") == 1
 
 
+def test_v461_hotfix_ui_contracts():
+    home_text = (DESKTOP / "DesktopApp.ConnectionHome.cs").read_text(encoding="utf-8-sig")
+    # 1. Mode switch uses ConsoleModeStore constants, never raw "full"/"safe".
+    assert "SelectMode(ConsoleModeStore.FullAccessMode)" in home_text
+    assert "SelectMode(ConsoleModeStore.SafeMode)" in home_text
+    assert 'SelectMode("full")' not in home_text and 'SelectMode("safe")' not in home_text
+    # 2. No hardcoded preview port 18790 fallback; reads mcp-endpoint.json.
+    assert "18790" not in home_text
+    assert "ResolveEndpointFromConfigFile()" in home_text
+    # 3. Inline fault alert & Settings hotkey jump button.
+    assert "connHeroAlertBanner" in home_text and "conn.go_settings_hotkey" in home_text
+
+    # 4. Implicit CheckBox template centers Box/Tick/Ring with CornerRadius='7'.
+    ds_text = (DESKTOP / "DesignSystem.cs").read_text(encoding="utf-8-sig")
+    assert "Grid Width='24' Height='24' VerticalAlignment='Center'" in ds_text
+    assert "CornerRadius='7'" in ds_text
+
+    # 5. Quota cloud toggle uses DsToggleSwitch + offline hint & theme styling.
+    quota_text = (DESKTOP / "CollaborationView.Quota.cs").read_text(encoding="utf-8-sig")
+    assert 'SetDynamicStyle(quotaCloudToggleBox, "DsToggleSwitch")' in quota_text
+    assert "quotaHubOffline" in quota_text and "quota.hub_offline_hint" in quota_text
+    assert "quota.hub_offline_action" in quota_text
+
+    # 6. GroupChat room list collapsible even in empty state + floating expand button.
+    gc_uni = (DESKTOP / "CollaborationView.GroupChat.Unified.cs").read_text(encoding="utf-8-sig")
+    assert "UnifiedRoomListPanelCollapseButton" in gc_uni
+    assert "UnifiedRoomListFloatingExpandButton" in gc_uni
+    assert "gc.collapse_room_list_short" in gc_uni and "gc.expand_room_list_short" in gc_uni
+
+
 @pytest.fixture(scope="module")
 def shell_desktop_exe(tmp_path_factory):
     root_exe = ROOT / "opencomputeruse.exe"
@@ -297,8 +327,12 @@ static class UnifiedShellRuntimeFixture
             Check(bottomHint.Text == "操控进行时按 Esc 退出（新键 F12 重启服务后生效）", "pending restart bottom hint (zh-CN): " + bottomHint.Text);
             applyEk.Invoke(view, new object[] { "Ctrl+Shift+Esc", null });
             Check(bottomHint.Text == "操控进行时按 Ctrl+Shift+Esc 退出（可在设置改键）", "active backend hotkey bottom hint: " + bottomHint.Text);
+            int beforeStopDlg = (int)GetF(view, "stopHotkeyDialogOpenCount");
             ((Button)GetF(view, "unifiedBottomHintBtn")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check((string)GetF(view, "unifiedRoute") == "Settings", "bottom hint click jumps to Settings");
+            Check((int)GetF(view, "stopHotkeyDialogOpenCount") == beforeStopDlg + 1, "bottom hint click opens dedicated stop-hotkey dialog");
+            navMethod.Invoke(view, new object[] { "Settings", "Advanced" });
+            var stopCard = (Border)GetF(view, "stopHotkeyCard");
+            Check(stopCard == null || stopCard.Visibility == Visibility.Collapsed, "stopHotkeyCard stays hidden inside Settings Advanced");
 
             // 5. Connection Home cards + instance quota badges + OAuth chips.
             navMethod.Invoke(view, new object[] { "Home", null });

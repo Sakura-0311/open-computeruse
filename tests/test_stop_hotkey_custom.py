@@ -221,3 +221,27 @@ static class StopHotkeyHarness
     assert "PASS StopHotkey WPF runtime checks" in run.stdout
     saved = json.loads(cfg_file.read_text(encoding="utf-8"))
     assert saved["label"] == "Alt+F12" and saved["force"] is True
+
+
+def test_legacy_v450_esc_owner_mutex_fallback_on_default_path_only(tmp_path):
+    from open_computeruse import approval
+
+    sys_default = approval._system_default_broadcast_path()
+    hk_default = approval.StopHotkey(lambda: None, broadcast_path=sys_default)
+    names_default = hk_default._owner_mutex_names()
+    assert names_default[0] == hk_default._owner_mutex_name()
+    assert approval._OWNER_MUTEX_PREFIX in names_default
+
+    # Custom broadcast path (isolated test/state dir) must NOT fall back to legacy global mutex.
+    hk_custom = approval.StopHotkey(lambda: None, broadcast_path=tmp_path / "isolated-esc.json")
+    assert hk_custom._owner_mutex_names() == (hk_custom._owner_mutex_name(),)
+
+    # Custom hotkey (non-Esc) must NOT fall back to legacy Esc mutex either.
+    hk_rebound = approval.StopHotkey(
+        lambda: None,
+        modifiers=0x4002,
+        virtual_key=0x7B,
+        label="Ctrl+F12",
+        broadcast_path=sys_default,
+    )
+    assert hk_rebound._owner_mutex_names() == (hk_rebound._owner_mutex_name(),)

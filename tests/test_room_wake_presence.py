@@ -356,12 +356,14 @@ def test_wait_cross_process_emergency_stop_under_1s(env):
     _drain(bus, mk_r, fp_r, rid)
     th, done, box = _start_thread(lambda: agent_wait(bus, member_key=mk_r, node_fp=fp_r, room_id=rid, wait_s=5.0))
     assert _wait_until(lambda: get_room_wake_hub(bus).active_count >= 1, 2.0), ("waiter not parked", done.is_set(), box.get("res"), box.get("exc"), get_room_wake_hub(bus).active_count, _thread_stack(th))
-    t_stop = time.monotonic()
+    # Desktop emergency stop must NOT abort or lock group chat long-polling.
     ctl.interop.on_emergency_stop()
-    assert done.wait(1.0), "emergency stop did not wake agent_wait within 1s"
-    dt = time.monotonic() - t_stop
+    time.sleep(0.15)
+    assert not done.is_set(), f"desktop emergency stop unexpectedly broke group chat wait: {box}"
+    bus.send(member_key=mk_s, node_fp=fp_s, room_id=rid, text="still-alive-after-desktop-estop", client_msg_id="estop-decoupled-1")
+    assert done.wait(1.5), "group chat message did not wake waiter after desktop emergency stop"
     assert "exc" not in box, box.get("exc")
-    assert box["res"]["reason"] == "emergency_stop" and box["res"]["messages"] == [] and dt < 1.0
+    assert box["res"]["reason"] == "message" and len(box["res"]["messages"]) == 1
 
 
 def test_capacity_supersede_and_close_release(env):

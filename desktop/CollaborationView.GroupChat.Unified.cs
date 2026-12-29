@@ -15,6 +15,8 @@ namespace OpenComputerUseDesktop
         private bool unifiedGroupChatEnhanced;
         private bool unifiedRoomListCollapsed;
         private Button roomListCollapseBtn;
+        private Button roomListPanelCollapseBtn;
+        private Button roomListFloatingExpandBtn;
         private Button roomTasksBtn;
         private Button roomSummariesBtn;
         private Button roomPauseToggleBtn;
@@ -32,6 +34,67 @@ namespace OpenComputerUseDesktop
             var legacyChat = Find<UIElement>("CollabChatPanel");
             if (legacyChat != null) legacyChat.Visibility = Visibility.Collapsed;
             if (roomLegacyBar != null) roomLegacyBar.Visibility = Visibility.Collapsed;
+
+            // 1b. Add always-visible collapse header on the left room list panel (works in empty state too).
+            if (roomSearchBox != null)
+            {
+                var searchHost = roomSearchBox.Parent as Grid;
+                var leftTop = searchHost != null ? searchHost.Parent as StackPanel : null;
+                if (leftTop != null)
+                {
+                    var panelHdr = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+                    roomListPanelCollapseBtn = new Button
+                    {
+                        Content = "« " + UiStr("gc.collapse_room_list_short", "收起"),
+                        FontSize = 11.5,
+                        MinHeight = 24,
+                        Padding = new Thickness(8, 1, 8, 1),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        ToolTip = UiStr("gc.toggle_room_list", "收起/展开房间列表")
+                    };
+                    SetDynamicStyle(roomListPanelCollapseBtn, "DsGhostButton");
+                    AutomationProperties.SetName(roomListPanelCollapseBtn, UiStr("gc.toggle_room_list", "收起/展开房间列表"));
+                    roomListPanelCollapseBtn.Click += delegate { ToggleGroupChatRoomListCollapsed(); };
+                    RegisterUnifiedName("UnifiedRoomListPanelCollapseButton", roomListPanelCollapseBtn);
+                    DockPanel.SetDock(roomListPanelCollapseBtn, Dock.Right);
+                    panelHdr.Children.Add(roomListPanelCollapseBtn);
+
+                    var panelTitle = new TextBlock
+                    {
+                        Text = UiStr("gc.tab_title", "群聊"),
+                        FontSize = 13.5,
+                        FontWeight = FontWeights.SemiBold,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    panelTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+                    panelHdr.Children.Add(panelTitle);
+
+                    leftTop.Children.Insert(0, panelHdr);
+                }
+            }
+
+            // 1c. Floating expand button shown on empty state when the room list is collapsed.
+            if (roomRightHost != null)
+            {
+                roomListFloatingExpandBtn = new Button
+                {
+                    Content = "» " + UiStr("gc.expand_room_list_short", "展开列表"),
+                    FontSize = 11.5,
+                    MinHeight = 28,
+                    Padding = new Thickness(10, 3, 10, 3),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(12, 12, 0, 0),
+                    Visibility = Visibility.Collapsed,
+                    ToolTip = UiStr("gc.expand_room_list", "展开房间列表")
+                };
+                SetDynamicStyle(roomListFloatingExpandBtn, "DsButtonBase");
+                AutomationProperties.SetName(roomListFloatingExpandBtn, UiStr("gc.expand_room_list", "展开房间列表"));
+                roomListFloatingExpandBtn.Click += delegate { ToggleGroupChatRoomListCollapsed(); };
+                Panel.SetZIndex(roomListFloatingExpandBtn, 60);
+                RegisterUnifiedName("UnifiedRoomListFloatingExpandButton", roomListFloatingExpandBtn);
+                roomRightHost.Children.Add(roomListFloatingExpandBtn);
+            }
 
             // 2. Add collapsible room list toggle button at start of chat header title row.
             if (roomHeaderTitleText != null)
@@ -174,6 +237,7 @@ namespace OpenComputerUseDesktop
             {
                 SetGroupChatLeftListCollapsedForQuota(collapsed);
             }
+            SyncUnifiedGroupChatHeaderState();
         }
 
         private void ApplyUnifiedGroupChatTheme()
@@ -213,6 +277,11 @@ namespace OpenComputerUseDesktop
             if (roomTasksBtn != null) roomTasksBtn.IsEnabled = hasRoom;
             if (roomSummariesBtn != null) roomSummariesBtn.IsEnabled = hasRoom;
             if (roomRevokeBtn != null) roomRevokeBtn.IsEnabled = hasRoom;
+            if (roomListFloatingExpandBtn != null)
+            {
+                bool showFloat = unifiedRoomListCollapsed && unifiedRoute == "GroupChat" && !quotaOverviewVisible && string.IsNullOrEmpty(currentRoomId);
+                roomListFloatingExpandBtn.Visibility = showFloat ? Visibility.Visible : Visibility.Collapsed;
+            }
 
             if (roomDrawerRemoteToggle != null || roomDrawerSharedFilesToggle != null)
             {

@@ -11,6 +11,26 @@ namespace OpenComputerUseDesktop
     {
         private Border quotaGovernanceCard;
 
+        private static bool ShouldReplaceDualWindowCandidate(Dictionary<string, object> existing, Dictionary<string, object> candidate)
+        {
+            if (candidate == null) return false;
+            if (existing == null) return true;
+
+            bool exStale = GroupChatJsonBool(existing, "stale", false);
+            bool caStale = GroupChatJsonBool(candidate, "stale", false);
+            if (exStale != caStale) return !caStale;
+
+            bool exEst = GroupChatJsonBool(existing, "is_estimated", false);
+            bool caEst = GroupChatJsonBool(candidate, "is_estimated", false);
+            if (exEst != caEst) return !caEst;
+
+            double? exPct = QuotaJsonNullableDouble(existing, "remaining_pct");
+            double? caPct = QuotaJsonNullableDouble(candidate, "remaining_pct");
+            if (caPct.HasValue && (!exPct.HasValue || caPct.Value < exPct.Value))
+                return true;
+            return false;
+        }
+
         private static void ExtractDualWindows(Dictionary<string, object> pool, out Dictionary<string, object> win5h, out Dictionary<string, object> winWeekly)
         {
             win5h = null;
@@ -26,7 +46,7 @@ namespace OpenComputerUseDesktop
                     wk.IndexOf("7d", StringComparison.Ordinal) >= 0 ||
                     wk.IndexOf("secondary", StringComparison.Ordinal) >= 0)
                 {
-                    if (winWeekly == null || !GroupChatJsonBool(w, "is_estimated", false))
+                    if (ShouldReplaceDualWindowCandidate(winWeekly, w))
                         winWeekly = w;
                 }
                 else if (wk.IndexOf("5h", StringComparison.Ordinal) >= 0 ||
@@ -34,10 +54,10 @@ namespace OpenComputerUseDesktop
                          wk.IndexOf("primary", StringComparison.Ordinal) >= 0 ||
                          wk.IndexOf("session", StringComparison.Ordinal) >= 0)
                 {
-                    if (win5h == null || !GroupChatJsonBool(w, "is_estimated", false))
+                    if (ShouldReplaceDualWindowCandidate(win5h, w))
                         win5h = w;
                 }
-                else if (win5h == null)
+                else if (ShouldReplaceDualWindowCandidate(win5h, w))
                 {
                     win5h = w;
                 }

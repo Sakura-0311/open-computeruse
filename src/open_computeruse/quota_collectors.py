@@ -624,19 +624,58 @@ class ClaudeLocalCollector:
 class AntigravityLsCollector:
     """Collect Antigravity quota from local LS Connect RPC and obsidian-prism rollup cache."""
 
-    def _discover_hub_descriptor(self, home_path: str) -> dict[str, Any] | None:
+    @staticmethod
+    def _is_pid_alive(pid: int) -> bool:
+        if pid <= 0:
+            return False
+        if os.name == "nt":
+            try:
+                import ctypes
+                from ctypes import wintypes
+
+                kernel32 = ctypes.windll.kernel32
+                handle = kernel32.OpenProcess(0x1000, False, int(pid))
+                if not handle:
+                    return False
+                try:
+                    code = wintypes.DWORD(0)
+                    if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                        return int(code.value) == 259  # STILL_ACTIVE
+                    return True
+                finally:
+                    kernel32.CloseHandle(handle)
+            except Exception:
+                return False
+        try:
+            os.kill(int(pid), 0)
+            return True
+        except OSError:
+            return False
+
+    def _discover_hub_descriptors(self, home_path: str) -> list[dict[str, Any]]:
         daemon_dir = Path(home_path) / ".gemini" / "antigravity" / "daemon"
         if not daemon_dir.is_dir():
-            return None
-        files = sorted(daemon_dir.glob("hub_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:10]
+            return []
+        files = sorted(daemon_dir.glob("hub_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:15]
+        alive: list[dict[str, Any]] = []
+        others: list[dict[str, Any]] = []
         for fp in files:
             try:
                 obj = json.loads(fp.read_text(encoding="utf-8", errors="replace"))
                 if isinstance(obj, dict) and obj.get("httpPort") and obj.get("csrfToken"):
-                    return obj
+                    pid_raw = obj.get("pid")
+                    pid = int(pid_raw) if isinstance(pid_raw, (int, float)) else 0
+                    if pid > 0 and self._is_pid_alive(pid):
+                        alive.append(obj)
+                    else:
+                        others.append(obj)
             except (OSError, ValueError):
                 continue
-        return None
+        return alive + others
+
+    def _discover_hub_descriptor(self, home_path: str) -> dict[str, Any] | None:
+        descs = self._discover_hub_descriptors(home_path)
+        return descs[0] if descs else None
 
     def _default_rpc_call(self, desc: dict[str, Any]) -> dict[str, Any] | None:
         port = int(desc.get("httpPort") or 0)
@@ -649,25 +688,28 @@ class AntigravityLsCollector:
             "/exa.language_server_pb.LanguageServerService/RetrieveUserQuota",
         ):
             url = f"http://127.0.0.1:{port}{endpoint}"
-            req = urllib.request.Request(
-                url,
-                data=b"{}",
-                headers={
-                    "Content-Type": "application/connect+json",
-                    "Connect-Protocol-Version": "1",
-                    "x-codeium-csrf-token": csrf,
-                },
-                method="POST",
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=2.0) as resp:
-                    return json.loads(resp.read(65536).decode("utf-8", errors="replace"))
-            except urllib.error.HTTPError as exc:
-                if exc.code in (404, 501):
-                    continue
-                return None
-            except Exception:
-                return None
+            for content_type in ("application/json", "application/connect+json"):
+                req = urllib.request.Request(
+                    url,
+                    data=b"{}",
+                    headers={
+                        "Content-Type": content_type,
+                        "Connect-Protocol-Version": "1",
+                        "x-codeium-csrf-token": csrf,
+                    },
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=2.0) as resp:
+                        return json.loads(resp.read(65536).decode("utf-8", errors="replace"))
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 415 and content_type == "application/json":
+                        continue
+                    if exc.code in (404, 501):
+                        break
+                    return None
+                except Exception:
+                    return None
         return None
 
     def _read_prism_cache(self, home_path: str) -> list[dict[str, Any]]:
@@ -749,14 +791,19 @@ class AntigravityLsCollector:
         pool_key = compute_pool_key(salt, "antigravity", home_path)
         daily_usage = self._read_prism_cache(home_path)
 
-        desc = self._discover_hub_descriptor(home_path)
+        descs = self._discover_hub_descriptors(home_path)
         rpc_data: dict[str, Any] | None = None
         if rpc_fetcher is not None:
+            desc = descs[0] if descs else None
             if ls_probe is None or (desc is not None and ls_probe(desc)):
                 rpc_data = rpc_fetcher(desc or {})
-        elif desc is not None:
-            if ls_probe is None or ls_probe(desc):
+        else:
+            for desc in descs:
+                if ls_probe is not None and not ls_probe(desc):
+                    continue
                 rpc_data = self._default_rpc_call(desc)
+                if isinstance(rpc_data, dict):
+                    break
 
         if rpc_data is None:
             # Hard rule: ls_not_running is "unable to observe", NEVER exhausted.
@@ -776,10 +823,35 @@ class AntigravityLsCollector:
                 "cursors": [],
             }
 
-        buckets = rpc_data.get("buckets") or rpc_data.get("quota_buckets") or []
+        bucket_items: list[tuple[dict[str, Any], str]] = []
+        payload_roots: list[dict[str, Any]] = [rpc_data]
+        nested_resp = rpc_data.get("response")
+        if isinstance(nested_resp, dict):
+            payload_roots.insert(0, nested_resp)
+        for root in payload_roots:
+            for key in ("buckets", "quota_buckets"):
+                raw_b = root.get(key)
+                if isinstance(raw_b, list):
+                    for item in raw_b:
+                        if isinstance(item, dict):
+                            bucket_items.append((item, ""))
+            groups = root.get("groups")
+            if isinstance(groups, list):
+                for grp in groups:
+                    if not isinstance(grp, dict):
+                        continue
+                    gname = str(grp.get("displayName") or grp.get("display_name") or "")
+                    gb = grp.get("buckets") or grp.get("quota_buckets")
+                    if isinstance(gb, list):
+                        for item in gb:
+                            if isinstance(item, dict):
+                                bucket_items.append((item, gname))
+            if bucket_items:
+                break
+
         windows: list[dict[str, Any]] = []
-        for b in buckets:
-            if not isinstance(b, dict) or b.get("disabled") is True:
+        for b, group_name in bucket_items:
+            if b.get("disabled") is True:
                 continue
             rem_frac = b.get("remaining_fraction")
             if rem_frac is None:
@@ -792,6 +864,16 @@ class AntigravityLsCollector:
             wkey = f"{bid}:{win}"
             reset_raw = b.get("reset_time") if b.get("reset_time") is not None else b.get("resetTime")
             resets_at = _parse_ts(reset_raw, ts) if reset_raw is not None else None
+            meta_obj: dict[str, Any] = {
+                "bucket_id": bid,
+                "model_id": str(b.get("model_id") or b.get("modelId") or ""),
+                "window": win,
+            }
+            if group_name:
+                meta_obj["group"] = group_name
+            disp_name = b.get("displayName") or b.get("display_name")
+            if disp_name:
+                meta_obj["display_name"] = str(disp_name)
             windows.append({
                 "window_key": wkey,
                 "remaining_pct": rem_pct,
@@ -804,11 +886,7 @@ class AntigravityLsCollector:
                 "sampled_at": ts,
                 "stale": 0,
                 "exhausted": 1 if (rem_pct is not None and rem_pct <= 0.0) else 0,
-                "meta": {
-                    "bucket_id": bid,
-                    "model_id": str(b.get("model_id") or b.get("modelId") or ""),
-                    "window": win,
-                },
+                "meta": meta_obj,
             })
 
         return {
@@ -883,7 +961,10 @@ class OpenCodeDbCollector:
             try:
                 cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(session_v2)").fetchall()}
                 if cols:
-                    ts_col = "updated_at" if "updated_at" in cols else ("created_at" if "created_at" in cols else None)
+                    ts_col = next(
+                        (c for c in ("time_updated", "updated_at", "time_created", "created_at") if c in cols),
+                        None,
+                    )
                     model_col = "model" if "model" in cols else None
                     sel = [
                         "COALESCE(tokens_input, 0)" if "tokens_input" in cols else "0",
@@ -898,7 +979,18 @@ class OpenCodeDbCollector:
                     for r in conn.execute(f"SELECT {', '.join(sel)} FROM session_v2").fetchall():
                         inp, out, reas, cr, cw = int(r[0]), int(r[1]), int(r[2]), int(r[3]), int(r[4])
                         cost_v = float(r[5]) if r[5] is not None else None
-                        model_v = str(r[6] or "unknown")
+                        model_raw = str(r[6] or "unknown").strip()
+                        model_v = model_raw or "unknown"
+                        if model_v.startswith("{"):
+                            try:
+                                m_obj = json.loads(model_v)
+                                if isinstance(m_obj, dict):
+                                    mid = str(m_obj.get("id") or m_obj.get("model") or m_obj.get("name") or "").strip()
+                                    prov = str(m_obj.get("providerID") or m_obj.get("provider") or "").strip()
+                                    if mid:
+                                        model_v = f"{prov}/{mid}" if (prov and prov.lower() != "opencode") else mid
+                            except (ValueError, TypeError):
+                                pass
                         row_ts = _parse_ts(r[7], ts) if r[7] is not None else ts
                         if row_ts > 1e12:
                             row_ts /= 1000.0
