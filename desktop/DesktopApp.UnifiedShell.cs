@@ -76,6 +76,10 @@ namespace OpenComputerUseDesktop
         private readonly Dictionary<string, Button> unifiedSettingsTabButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
 
         private DispatcherTimer unifiedSyncTimer;
+        private ScrollViewer smoothScrollViewer;
+        private double smoothScrollTarget;
+        private bool smoothScrollActive;
+        private EventHandler smoothScrollRenderHandler;
 
         private WinForms.ToolStripMenuItem trayStatusHeaderItem;
         private WinForms.ToolStripMenuItem trayGroupChatItem;
@@ -157,6 +161,7 @@ namespace OpenComputerUseDesktop
 
             window.Closed += delegate
             {
+                StopSmoothScroll();
                 try { if (unifiedSyncTimer != null) unifiedSyncTimer.Stop(); } catch { }
                 try { DesktopTheme.Changed -= OnUnifiedShellThemeChanged; } catch { }
                 try { I18n.Changed -= OnUnifiedShellLanguageChanged; } catch { }
@@ -378,6 +383,7 @@ namespace OpenComputerUseDesktop
             Grid.SetColumn(bodyScroll, 1);
             bodyScroll.Background = Brushes.Transparent;
             bodyScroll.PreviewMouseWheel += OnUnifiedBodyPreviewMouseWheel;
+            bodyScroll.PreviewMouseDown += delegate { StopSmoothScroll(); };
             unifiedMainSplit.Children.Add(bodyScroll);
 
             var page = Find<Grid>("Page");
@@ -646,6 +652,7 @@ namespace OpenComputerUseDesktop
         private void NavigateUnifiedRoute(string routeKey, string subTab)
         {
             if (!unifiedShellInitialized) return;
+            StopSmoothScroll();
             if (Array.IndexOf(UnifiedRouteKeys, routeKey) < 0) routeKey = "Home";
             unifiedRoute = routeKey;
 
@@ -973,7 +980,7 @@ namespace OpenComputerUseDesktop
             UpdateUnifiedControlPauseUi();
             if (unifiedRoute == "Home") RefreshConnectionHomeUi();
             else if (unifiedRoute == "GroupChat") SyncUnifiedGroupChatHeaderState();
-            else if (unifiedRoute == "Instances") RenderUnifiedInstancesPage();
+            else if (unifiedRoute == "Instances") RenderUnifiedInstancesPage(false);
             else if (unifiedRoute == "Settings" && unifiedSettingsSubTab == "Overview") RefreshUnifiedSettingsOverview();
             RefreshUnifiedTrayStatus();
         }
@@ -985,7 +992,7 @@ namespace OpenComputerUseDesktop
             {
                 ApplyUnifiedGroupChatTheme();
                 if (unifiedRoute == "Home") RefreshConnectionHomeUi();
-                else if (unifiedRoute == "Instances") RenderUnifiedInstancesPage();
+                else if (unifiedRoute == "Instances") RenderUnifiedInstancesPage(false);
                 else if (unifiedRoute == "Settings") RefreshUnifiedSettingsOverview();
                 RefreshUnifiedTrayStatus();
             }
@@ -1041,7 +1048,36 @@ namespace OpenComputerUseDesktop
             catch { }
         }
 
-        private static void OnUnifiedBodyPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+        private void StopSmoothScroll()
+        {
+            if (smoothScrollActive && smoothScrollRenderHandler != null)
+            {
+                try { CompositionTarget.Rendering -= smoothScrollRenderHandler; } catch { }
+            }
+            smoothScrollActive = false;
+            smoothScrollViewer = null;
+        }
+
+        private void OnSmoothScrollRendering(object sender, EventArgs e)
+        {
+            if (closing || !smoothScrollActive || smoothScrollViewer == null)
+            {
+                StopSmoothScroll();
+                return;
+            }
+            double cur = smoothScrollViewer.VerticalOffset;
+            double target = Math.Max(0.0, Math.Min(smoothScrollViewer.ScrollableHeight, smoothScrollTarget));
+            double diff = target - cur;
+            if (Math.Abs(diff) < 0.75)
+            {
+                smoothScrollViewer.ScrollToVerticalOffset(target);
+                StopSmoothScroll();
+                return;
+            }
+            smoothScrollViewer.ScrollToVerticalOffset(cur + diff * 0.34);
+        }
+
+        private void OnUnifiedBodyPreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
             var bodyScroll = sender as ScrollViewer;
             if (bodyScroll == null || e == null || e.Delta == 0) return;
@@ -1058,9 +1094,19 @@ namespace OpenComputerUseDesktop
 
             if (bodyScroll.ScrollableHeight > 0.5)
             {
-                double step = -e.Delta * 0.45;
-                double target = Math.Max(0.0, Math.Min(bodyScroll.ScrollableHeight, bodyScroll.VerticalOffset + step));
-                bodyScroll.ScrollToVerticalOffset(target);
+                double baseOffset = (smoothScrollActive && smoothScrollViewer == bodyScroll)
+                    ? smoothScrollTarget
+                    : bodyScroll.VerticalOffset;
+                double step = -e.Delta * 0.85;
+                smoothScrollTarget = Math.Max(0.0, Math.Min(bodyScroll.ScrollableHeight, baseOffset + step));
+                smoothScrollViewer = bodyScroll;
+                if (!smoothScrollActive)
+                {
+                    if (smoothScrollRenderHandler == null)
+                        smoothScrollRenderHandler = new EventHandler(OnSmoothScrollRendering);
+                    smoothScrollActive = true;
+                    CompositionTarget.Rendering += smoothScrollRenderHandler;
+                }
                 e.Handled = true;
             }
         }

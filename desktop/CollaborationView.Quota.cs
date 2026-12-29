@@ -947,11 +947,57 @@ namespace OpenComputerUseDesktop
         private void RefreshQuotaCapsulesInHeader()
         {
             if (roomHeaderMembersPanel == null || roomCurrentMembers == null || roomCurrentMembers.Count == 0) return;
-            roomHeaderMembersPanel.Children.Clear();
-            foreach (var m in roomCurrentMembers)
+            RenderGroupChatHeaderMembers();
+        }
+
+        private bool TryGetMemberQuotaRingInfo(
+            string memberKey,
+            bool isRemote,
+            out double? pct,
+            out string badgeText,
+            out string ringColorHex,
+            out string tipDetail)
+        {
+            pct = null;
+            badgeText = isRemote ? UiStr("webmcp.inst.quota_unknown", "未知") : G.QuotaPlaceholder;
+            ringColorHex = "#CBD5E1";
+            tipDetail = isRemote ? Q.RemoteTip : G.QuotaPlaceholderTip;
+            if (isRemote || string.IsNullOrEmpty(memberKey))
+                return false;
+
+            string bgHex;
+            string fgHex;
+            string borderHex;
+            bool bold;
+            bool matched = ResolveMemberQuotaDisplay(memberKey, out badgeText, out bgHex, out fgHex, out borderHex, out bold, out tipDetail);
+            if (!matched)
+                return false;
+
+            Dictionary<string, object> inst;
+            if (quotaInstancesByMemberKey != null && quotaInstancesByMemberKey.TryGetValue(memberKey, out inst) && inst != null)
             {
-                roomHeaderMembersPanel.Children.Add(BuildGroupChatMemberCapsule(m));
+                string cs = GroupChatJsonStr(inst, "collect_status", "");
+                if (cs != "not_logged_in" && cs != "ls_not_running" && cs != "unavailable")
+                {
+                    double? wp = QuotaJsonNullableDouble(inst, "remaining_pct_worst");
+                    if (!wp.HasValue)
+                    {
+                        string pk = GroupChatJsonStr(inst, "pool_key", "");
+                        Dictionary<string, object> pool;
+                        if (!string.IsNullOrEmpty(pk) && quotaPoolsByKey != null && quotaPoolsByKey.TryGetValue(pk, out pool) && pool != null)
+                            wp = QuotaJsonNullableDouble(pool, "remaining_pct_worst");
+                    }
+                    if (wp.HasValue)
+                    {
+                        double clamped = Math.Max(0.0, Math.Min(100.0, wp.Value));
+                        pct = clamped;
+                        if (clamped >= 40.0) ringColorHex = "#16A34A";
+                        else if (clamped >= 15.0) ringColorHex = "#D97706";
+                        else ringColorHex = "#DC2626";
+                    }
+                }
             }
+            return true;
         }
 
         // ==================================================================

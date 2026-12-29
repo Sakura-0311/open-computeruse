@@ -592,11 +592,11 @@ def test_remote_member_summary_strictly_from_join_and_strips_local_paths(env):
     cfg = SummaryConfig(keep_recent=40, seg_span=200, min_backlog=160)
     _flush_summaries(bus, rid, cfg=cfg)
 
-    # Bind and invite remote member (with node_fp bound so invite enforces member_kind='remote' & from_join).
+    # Bind and invite remote member (canonical 2A key oc:<client_id>, enforces member_kind='remote' & from_join).
     client_id = "oc-client-sum-remote-1"
     bus.upsert_active_remote_principal(client_id, client_name="Muse", alias="Muse")
     fp_rem = fingerprint_from_credential_material(f"oauth-principal:{client_id}")
-    mk_rem = f"cred:{fp_rem}"
+    mk_rem = f"oc:{client_id}"
     bus.http_remote_principal_bind({"oauth_client_id": client_id, "node_fp": fp_rem, "alias": "Muse", "action": "bind"})
     bus.manage(_local_user_actor=True, action="invite", room_id=rid, member_ref=mk_rem, alias="Muse")
     _bind_fp(bus, mk_rem, fp_rem, member_kind="remote")

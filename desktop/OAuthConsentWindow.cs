@@ -38,6 +38,17 @@ namespace OpenComputerUseDesktop
         private readonly TextBlock titleText;
         private readonly TextBlock introText;
         private readonly TextBlock detailsText;
+        private readonly Border webScopePanel;
+        private readonly TextBlock webScopeTitleText;
+        private readonly RadioButton scopeRoomMemberRadio;
+        private readonly RadioButton scopeNormalClientRadio;
+        private readonly TextBlock callbackLockedText;
+        private readonly StackPanel webMemberFieldsPanel;
+        private readonly TextBlock webPlatformLabel;
+        private readonly ComboBox webPlatformCombo;
+        private readonly TextBlock webAliasLabel;
+        private readonly TextBox webAliasInput;
+        private readonly TextBlock webCodeStepsText;
         private readonly Button denyButton;
         private readonly TextBlock codeCaption;
         private readonly TextBlock codeText;
@@ -60,6 +71,11 @@ namespace OpenComputerUseDesktop
         private string currentNonce;
         private string currentClientName;
         private string currentClientId, currentRedirect, currentIssuer, currentResource, currentSource, currentMode;
+        private bool currentWebMcpEnabled;
+        private bool currentIsPublicRequest;
+        private bool currentCallbackLocked;
+        private bool webAliasUserEdited;
+        private bool syncingWebScope;
         private bool approved;
         private long currentExpiresAt;
         private string statusKey;
@@ -97,6 +113,76 @@ namespace OpenComputerUseDesktop
             page.Children.Add(new ScrollViewer { Content = detailsText, MaxHeight = 118,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
 
+            // Web MCP member scope panel (shown only for public_tunnel or known web AI callbacks)
+            webScopePanel = new Border
+            {
+                Background = Inset,
+                BorderBrush = Line,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 8, 10, 8),
+                Margin = new Thickness(0, 4, 0, 8),
+                Visibility = Visibility.Collapsed
+            };
+            var wsStack = new StackPanel();
+            webScopeTitleText = Text(I18n.T("webmcp.consent.scope_panel_title"), 11, Ink, new Thickness(0, 0, 0, 4), true);
+            wsStack.Children.Add(webScopeTitleText);
+
+            scopeRoomMemberRadio = new RadioButton
+            {
+                Content = I18n.T("webmcp.consent.scope_room_member"),
+                Foreground = Ink,
+                FontSize = 11,
+                Margin = new Thickness(0, 2, 0, 2),
+                IsChecked = true,
+                GroupName = "OAuthWebScope"
+            };
+            scopeNormalClientRadio = new RadioButton
+            {
+                Content = I18n.T("webmcp.consent.scope_normal_client"),
+                Foreground = Muted,
+                FontSize = 11,
+                Margin = new Thickness(0, 2, 0, 2),
+                GroupName = "OAuthWebScope"
+            };
+            scopeRoomMemberRadio.Checked += delegate { if (!syncingWebScope) SyncWebScopeFields(); };
+            scopeNormalClientRadio.Checked += delegate { if (!syncingWebScope) SyncWebScopeFields(); };
+            wsStack.Children.Add(scopeRoomMemberRadio);
+            wsStack.Children.Add(scopeNormalClientRadio);
+
+            callbackLockedText = Text(I18n.T("webmcp.consent.callback_locked_hint"), 10.5, PendingInk, new Thickness(0, 2, 0, 4), false);
+            callbackLockedText.TextWrapping = TextWrapping.Wrap;
+            callbackLockedText.Visibility = Visibility.Collapsed;
+            wsStack.Children.Add(callbackLockedText);
+
+            webMemberFieldsPanel = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+            webPlatformLabel = Text(I18n.T("webmcp.consent.platform_label"), 10.5, Muted, new Thickness(0, 2, 0, 2), false);
+            webPlatformCombo = new ComboBox { FontSize = 11, MinHeight = 26, Margin = new Thickness(0, 0, 0, 4) };
+            webPlatformCombo.Items.Add(new ComboBoxItem { Tag = WebMcpGuideContent.PlatformGeminiWeb, Content = I18n.T("webmcp.conn.tab_gemini") });
+            webPlatformCombo.Items.Add(new ComboBoxItem { Tag = WebMcpGuideContent.PlatformClaudeWeb, Content = I18n.T("webmcp.conn.tab_claude") });
+            webPlatformCombo.Items.Add(new ComboBoxItem { Tag = WebMcpGuideContent.PlatformMetaMuse, Content = I18n.T("webmcp.conn.tab_muse") });
+            webPlatformCombo.SelectedIndex = 2;
+            webPlatformCombo.SelectionChanged += delegate
+            {
+                if (!syncingWebScope && !webAliasUserEdited)
+                    webAliasInput.Text = WebMcpGuideContent.DefaultAliasForPlatform(SelectedWebPlatform);
+            };
+            webMemberFieldsPanel.Children.Add(webPlatformLabel);
+            webMemberFieldsPanel.Children.Add(webPlatformCombo);
+
+            webAliasLabel = Text(I18n.T("webmcp.consent.alias_label"), 10.5, Muted, new Thickness(0, 2, 0, 2), false);
+            webAliasInput = new TextBox { FontSize = 11.5, MinHeight = 26, MaxLength = 40, Padding = new Thickness(6, 2, 6, 2) };
+            webAliasInput.TextChanged += delegate
+            {
+                if (!syncingWebScope) webAliasUserEdited = true;
+            };
+            webMemberFieldsPanel.Children.Add(webAliasLabel);
+            webMemberFieldsPanel.Children.Add(webAliasInput);
+
+            wsStack.Children.Add(webMemberFieldsPanel);
+            webScopePanel.Child = wsStack;
+            page.Children.Add(webScopePanel);
+
             codeCaption = Text(I18n.T("oauth.popup.code_label"), 11, Muted, new Thickness(0, 0, 0, 5), false);
             page.Children.Add(codeCaption);
 
@@ -130,6 +216,11 @@ namespace OpenComputerUseDesktop
             countdownText.TextWrapping = TextWrapping.Wrap;
             AutomationProperties.SetLiveSetting(countdownText, AutomationLiveSetting.Polite);
             page.Children.Add(countdownText);
+
+            webCodeStepsText = Text("", 10.5, Muted, new Thickness(0, 2, 0, 2), false);
+            webCodeStepsText.TextWrapping = TextWrapping.Wrap;
+            webCodeStepsText.Visibility = Visibility.Collapsed;
+            page.Children.Add(webCodeStepsText);
 
             stateText = Text("", 12, Ink, new Thickness(0, 2, 0, 0), true);
             stateText.TextWrapping = TextWrapping.Wrap;
@@ -250,9 +341,38 @@ namespace OpenComputerUseDesktop
         /// Renders a server-issued pending authorization and its exact binding. A new
         /// request never inherits a previous request's code or local approval.
         /// </summary>
+        internal bool SelectedAsRoomMember
+        {
+            get { return currentIsPublicRequest && scopeRoomMemberRadio != null && scopeRoomMemberRadio.IsChecked == true; }
+        }
+
+        internal string SelectedWebPlatform
+        {
+            get
+            {
+                var item = webPlatformCombo != null ? webPlatformCombo.SelectedItem as ComboBoxItem : null;
+                string tag = item != null && item.Tag != null ? Convert.ToString(item.Tag, CultureInfo.InvariantCulture) : null;
+                return string.IsNullOrEmpty(tag) ? WebMcpGuideContent.PlatformMetaMuse : tag;
+            }
+        }
+
+        internal string EnteredAlias
+        {
+            get { return webAliasInput != null ? (webAliasInput.Text ?? "").Trim() : ""; }
+        }
+
         internal void ApplyConsent(string requestId, string clientName, string nonce,
             string clientId, string redirect, string issuer, string resource, string source,
             string accessMode, bool locallyApproved, long expiresAt, long now)
+        {
+            ApplyConsent(requestId, clientName, nonce, clientId, redirect, issuer, resource, source,
+                accessMode, locallyApproved, expiresAt, now, false, null);
+        }
+
+        internal void ApplyConsent(string requestId, string clientName, string nonce,
+            string clientId, string redirect, string issuer, string resource, string source,
+            string accessMode, bool locallyApproved, long expiresAt, long now,
+            bool webMcpEnabled, string preferredWebPlatform)
         {
             closeTimer.Stop();
             terminal = false;
@@ -261,6 +381,7 @@ namespace OpenComputerUseDesktop
             {
                 currentCode = null;
                 revealed = false;
+                webAliasUserEdited = false;
                 stateText.Visibility = Visibility.Collapsed;
                 stateText.Text = "";
                 statusKey = null;
@@ -275,6 +396,37 @@ namespace OpenComputerUseDesktop
             currentSource = DisplayField(source);
             currentMode = DisplayField(accessMode);
             currentExpiresAt = expiresAt;
+            currentWebMcpEnabled = webMcpEnabled;
+            bool isKnownWebCb = WebMcpGuideContent.IsKnownWebCallback(redirect);
+            currentCallbackLocked = false;
+            currentIsPublicRequest = isKnownWebCb ||
+                (source != null && source.IndexOf("public_tunnel", StringComparison.OrdinalIgnoreCase) >= 0);
+
+            if (replaced)
+            {
+                syncingWebScope = true;
+                try
+                {
+                    if (currentIsPublicRequest)
+                    {
+                        string matchedByCb = WebMcpGuideContent.MatchPlatformByRedirectUri(redirect);
+                        string prePlat = !string.IsNullOrEmpty(matchedByCb)
+                            ? matchedByCb
+                            : (!string.IsNullOrEmpty(preferredWebPlatform)
+                                ? preferredWebPlatform
+                                : WebMcpGuideContent.GuessPlatform(redirect, clientName));
+                        SelectWebPlatformTag(prePlat);
+                        if (!webAliasUserEdited)
+                            webAliasInput.Text = WebMcpGuideContent.DefaultAliasForPlatform(prePlat);
+                        bool defaultRoomOnly = webMcpEnabled;
+                        scopeRoomMemberRadio.IsChecked = defaultRoomOnly;
+                        scopeNormalClientRadio.IsChecked = !defaultRoomOnly;
+                    }
+                }
+                finally { syncingWebScope = false; }
+            }
+            SyncWebScopeFields();
+
             approved = locallyApproved || !string.IsNullOrEmpty(currentCode);
             codeText.FontSize = 34;
             codeText.Foreground = UiTokens.Get("CodeInk", "#8CF5B4");
@@ -289,6 +441,41 @@ namespace OpenComputerUseDesktop
             if (captureLost) SetStatus("oauth.popup.capture_unavailable", ErrorInk);
             SyncRevealLabel();
             UpdateCountdown(now);
+        }
+
+        private void SelectWebPlatformTag(string platform)
+        {
+            if (webPlatformCombo == null) return;
+            for (int i = 0; i < webPlatformCombo.Items.Count; i++)
+            {
+                var item = webPlatformCombo.Items[i] as ComboBoxItem;
+                if (item != null && string.Equals(Convert.ToString(item.Tag, CultureInfo.InvariantCulture), platform, StringComparison.OrdinalIgnoreCase))
+                {
+                    webPlatformCombo.SelectedIndex = i;
+                    return;
+                }
+            }
+            if (webPlatformCombo.Items.Count > 2) webPlatformCombo.SelectedIndex = 2;
+        }
+
+        private void SyncWebScopeFields()
+        {
+            if (webScopePanel == null) return;
+            if (!currentIsPublicRequest)
+            {
+                webScopePanel.Visibility = Visibility.Collapsed;
+                webCodeStepsText.Visibility = Visibility.Collapsed;
+                return;
+            }
+            webScopePanel.Visibility = Visibility.Visible;
+            scopeNormalClientRadio.IsEnabled = !approved;
+            scopeNormalClientRadio.Visibility = Visibility.Visible;
+            callbackLockedText.Visibility = Visibility.Collapsed;
+            scopeRoomMemberRadio.IsEnabled = !approved;
+            bool roomMode = scopeRoomMemberRadio.IsChecked == true;
+            webMemberFieldsPanel.Visibility = roomMode ? Visibility.Visible : Visibility.Collapsed;
+            webPlatformCombo.IsEnabled = !approved && roomMode;
+            webAliasInput.IsEnabled = !approved && roomMode;
         }
 
         internal static string DisplayField(string value)
@@ -390,6 +577,18 @@ namespace OpenComputerUseDesktop
             SyncRevealLabel();
             denyButton.Content = I18n.T("oauth.popup.deny_action");
             RenderDetails();
+            webScopeTitleText.Text = I18n.T("webmcp.consent.scope_panel_title");
+            scopeRoomMemberRadio.Content = I18n.T("webmcp.consent.scope_room_member");
+            scopeNormalClientRadio.Content = I18n.T("webmcp.consent.scope_normal_client");
+            callbackLockedText.Text = I18n.T("webmcp.consent.callback_locked_hint");
+            webPlatformLabel.Text = I18n.T("webmcp.consent.platform_label");
+            webAliasLabel.Text = I18n.T("webmcp.consent.alias_label");
+            if (webPlatformCombo.Items.Count >= 3)
+            {
+                ((ComboBoxItem)webPlatformCombo.Items[0]).Content = I18n.T("webmcp.conn.tab_gemini");
+                ((ComboBoxItem)webPlatformCombo.Items[1]).Content = I18n.T("webmcp.conn.tab_claude");
+                ((ComboBoxItem)webPlatformCombo.Items[2]).Content = I18n.T("webmcp.conn.tab_muse");
+            }
             if (!string.IsNullOrEmpty(statusKey))
             {
                 stateText.Foreground = statusBrush;
@@ -426,7 +625,16 @@ namespace OpenComputerUseDesktop
                 return;
             }
             countdownText.Text = I18n.F("oauth.popup.countdown", remaining);
-            countdownText.Foreground = PendingInk;
+            countdownText.Foreground = remaining <= 60 ? ErrorInk : PendingInk;
+            if (currentIsPublicRequest && approved && !string.IsNullOrEmpty(currentCode))
+            {
+                webCodeStepsText.Text = I18n.F("webmcp.consent.code_steps", remaining);
+                webCodeStepsText.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                webCodeStepsText.Visibility = Visibility.Collapsed;
+            }
         }
 
         private void SyncRevealLabel()
@@ -469,10 +677,30 @@ namespace OpenComputerUseDesktop
             if (terminal || currentExpiresAt <= NowEpoch() || !CaptureProtected()) return;
             if (!approved)
             {
-                string obtained;
-                if (!DesktopView.ResolveOAuthConsent(currentRequestId, currentNonce, "approve", out obtained))
+                bool asRoom = SelectedAsRoomMember;
+                string errMsg = null;
+                if (asRoom && !currentWebMcpEnabled)
                 {
-                    SetStatus("oauth.popup.approve_failed", ErrorInk);
+                    stateText.Text = I18n.T("webmcp.consent.err_exp_disabled");
+                    stateText.Foreground = ErrorInk;
+                    stateText.Visibility = Visibility.Visible;
+                    return;
+                }
+                string obtained;
+                bool ok = currentIsPublicRequest
+                    ? DesktopView.ResolveOAuthConsent(currentRequestId, currentNonce, "approve", asRoom,
+                        asRoom ? SelectedWebPlatform : null, asRoom ? EnteredAlias : null, out obtained, out errMsg)
+                    : DesktopView.ResolveOAuthConsent(currentRequestId, currentNonce, "approve", out obtained);
+                if (!ok)
+                {
+                    if (!currentIsPublicRequest)
+                        SetStatus("oauth.popup.approve_failed", ErrorInk);
+                    else
+                    {
+                        stateText.Text = !string.IsNullOrEmpty(errMsg) ? errMsg : I18n.T("oauth.popup.approve_failed");
+                        stateText.Foreground = ErrorInk;
+                        stateText.Visibility = Visibility.Visible;
+                    }
                     return;
                 }
                 currentCode = obtained;
@@ -481,6 +709,8 @@ namespace OpenComputerUseDesktop
                 revealed = true;
                 copyButton.IsEnabled = true;
                 stateText.Visibility = Visibility.Collapsed;
+                SyncWebScopeFields();
+                UpdateCountdown(NowEpoch());
             }
             else if (!string.IsNullOrEmpty(currentCode)) revealed = !revealed;
             codeText.Text = revealed && !string.IsNullOrEmpty(currentCode) ? currentCode : MaskedCode;

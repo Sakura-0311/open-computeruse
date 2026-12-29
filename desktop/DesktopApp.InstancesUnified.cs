@@ -22,6 +22,11 @@ namespace OpenComputerUseDesktop
         private TextBlock unifiedInstancesPresetStatusText;
         private string unifiedInstancesSelectedKind = "";
         private bool unifiedInstancesSyncingFilter;
+        private List<WebMcpMemberItem> cachedWebMcpMembers = new List<WebMcpMemberItem>();
+        private bool webMcpMembersFetchBusy;
+        private DateTime webMcpMembersLastFetchUtc = DateTime.MinValue;
+        private bool webMcpShowRevokedSection;
+        private string lastInstancesRenderSig;
 
         private void MountUnifiedInstancesView()
         {
@@ -365,9 +370,81 @@ namespace OpenComputerUseDesktop
 
         private void RenderUnifiedInstancesPage()
         {
+            RenderUnifiedInstancesPage(true);
+        }
+
+        private string BuildInstancesRenderSignature(List<LocalAgentDescriptor> agents)
+        {
+            var sb = new System.Text.StringBuilder(256);
+            sb.Append(I18n.CurrentLocale ?? "").Append('|')
+              .Append(DesktopTheme.SkinId ?? "").Append('|')
+              .Append(DesktopTheme.Effective ?? "").Append('|')
+              .Append(unifiedInstancesSelectedKind ?? "").Append('|')
+              .Append(webMcpShowRevokedSection ? '1' : '0').Append('|');
+            for (int i = 0; i < agents.Count; i++)
+            {
+                var a = agents[i];
+                if (a == null) continue;
+                sb.Append(a.Id ?? "").Append(':')
+                  .Append(a.DisplayName ?? "").Append(':')
+                  .Append(a.IsRunning ? '1' : '0').Append(':')
+                  .Append(ResolveAgentKindSlugForHome(a)).Append(';');
+            }
+            sb.Append('|');
+            var qList = quotaInstancesList;
+            if (qList != null)
+            {
+                sb.Append(qList.Count).Append(':');
+                for (int i = 0; i < qList.Count; i++)
+                {
+                    var qi = qList[i];
+                    if (qi == null) continue;
+                    sb.Append(JsonString(qi, "member_key") ?? "").Append(',')
+                      .Append(JsonString(qi, "remaining_pct_worst") ?? "").Append(',')
+                      .Append(JsonString(qi, "collect_status") ?? "").Append(',')
+                      .Append(JsonString(qi, "quota_state") ?? "").Append(';');
+                }
+            }
+            sb.Append('|');
+            var pList = quotaPoolsList;
+            sb.Append(pList != null ? pList.Count : 0).Append('|');
+            bool anyActiveConnectedWeb = false;
+            for (int w = 0; w < cachedWebMcpMembers.Count; w++)
+            {
+                var wm = cachedWebMcpMembers[w];
+                if (wm == null) continue;
+                bool activeConn = !string.Equals(wm.Status, "revoked", StringComparison.OrdinalIgnoreCase) && wm.HasNodeFp;
+                if (activeConn) anyActiveConnectedWeb = true;
+                sb.Append(wm.PrincipalKey ?? "").Append(',')
+                  .Append(wm.Status ?? "").Append(',')
+                  .Append(wm.StatusCode ?? "").Append(',')
+                  .Append(wm.Alias ?? "").Append(',')
+                  .Append(wm.HasNodeFp ? '1' : '0').Append(',')
+                  .Append(wm.Rooms != null ? wm.Rooms.Count : 0).Append(',')
+                  .Append(wm.PendingRooms != null ? wm.PendingRooms.Count : 0).Append(',')
+                  .Append(wm.TargetedUnackedCount).Append(',')
+                  .Append((long)(wm.LastSeenAt / 30.0)).Append(';');
+            }
+            if (anyActiveConnectedWeb)
+                sb.Append('|').Append(NowEpoch() / 30);
+            return sb.ToString();
+        }
+
+        private void RenderUnifiedInstancesPage(bool force)
+        {
             if (!unifiedInstancesMounted || unifiedInstancesCardsWrap == null) return;
+            if (cachedWebMcpMembers == null)
+                cachedWebMcpMembers = new List<WebMcpMemberItem>();
 
             var agents = detectedAgents ?? new List<LocalAgentDescriptor>();
+            string sig = BuildInstancesRenderSignature(agents);
+            if (!force && string.Equals(sig, lastInstancesRenderSig, StringComparison.Ordinal))
+            {
+                if ((DateTime.UtcNow - webMcpMembersLastFetchUtc).TotalSeconds >= 5.0)
+                    RefreshUnifiedWebMemberCardsAsync(false);
+                return;
+            }
+            lastInstancesRenderSig = sig;
             int onlineCount = 0;
             var kinds = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < agents.Count; i++)
@@ -405,6 +482,21 @@ namespace OpenComputerUseDesktop
                             selIdx = idx;
                         idx++;
                     }
+                    // Append web AI member filter options without altering local kind items
+                    string[] webSlugs = new string[] { WebMcpGuideContent.SlugGeminiWeb, WebMcpGuideContent.SlugClaudeWeb, WebMcpGuideContent.SlugMuseWeb };
+                    string[] webLabels = new string[] {
+                        UiStr("webmcp.inst.filter_gemini", "网页 · Gemini"),
+                        UiStr("webmcp.inst.filter_claude", "网页 · Claude"),
+                        UiStr("webmcp.inst.filter_muse", "网页 · Muse")
+                    };
+                    for (int wi = 0; wi < webSlugs.Length; wi++)
+                    {
+                        var wit = new ComboBoxItem { Tag = webSlugs[wi], Content = webLabels[wi] };
+                        unifiedInstancesAppFilter.Items.Add(wit);
+                        if (string.Equals(webSlugs[wi], unifiedInstancesSelectedKind, StringComparison.OrdinalIgnoreCase))
+                            selIdx = idx;
+                        idx++;
+                    }
                     unifiedInstancesAppFilter.SelectedIndex = selIdx;
                 }
                 finally { unifiedInstancesSyncingFilter = false; }
@@ -423,6 +515,55 @@ namespace OpenComputerUseDesktop
                     continue;
                 unifiedInstancesCardsWrap.Children.Add(BuildUnifiedInstanceCard(agent, slug));
             }
+
+            // Dual-source merge: render active web AI member cards alongside local instances (never mixing local registry).
+            if (cachedWebMcpMembers == null)
+                cachedWebMcpMembers = new List<WebMcpMemberItem>();
+            var revokedWebMembers = new List<WebMcpMemberItem>();
+            for (int w = 0; w < cachedWebMcpMembers.Count; w++)
+            {
+                var wm = cachedWebMcpMembers[w];
+                if (wm == null) continue;
+                if (!string.IsNullOrEmpty(unifiedInstancesSelectedKind) &&
+                    !string.Equals(wm.Slug, unifiedInstancesSelectedKind, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (string.Equals(wm.Status, "revoked", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Skip auto-archived never-connected OAuth ghosts so the revoked section stays clean.
+                    if (wm.HasNodeFp || (wm.Rooms != null && wm.Rooms.Count > 0) || (wm.PendingRooms != null && wm.PendingRooms.Count > 0))
+                        revokedWebMembers.Add(wm);
+                }
+                else
+                    unifiedInstancesCardsWrap.Children.Add(BuildUnifiedWebMemberCard(wm));
+            }
+
+            if (revokedWebMembers.Count > 0)
+            {
+                var revToggle = new Button
+                {
+                    Content = (webMcpShowRevokedSection ? "▾ " : "▸ ") + string.Format(CultureInfo.InvariantCulture, UiStr("webmcp.inst.revoked_section_fmt", "已撤销网页成员（{0}）"), revokedWebMembers.Count),
+                    FontSize = 11.5,
+                    MinHeight = 28,
+                    Padding = new Thickness(12, 3, 12, 3),
+                    Margin = new Thickness(0, 0, 14, 14),
+                    VerticalAlignment = VerticalAlignment.Top
+                };
+                SetDynamicStyle(revToggle, "DsGhostButton");
+                revToggle.Click += delegate
+                {
+                    webMcpShowRevokedSection = !webMcpShowRevokedSection;
+                    RenderUnifiedInstancesPage();
+                };
+                unifiedInstancesCardsWrap.Children.Add(revToggle);
+                if (webMcpShowRevokedSection)
+                {
+                    for (int r = 0; r < revokedWebMembers.Count; r++)
+                        unifiedInstancesCardsWrap.Children.Add(BuildUnifiedWebMemberCard(revokedWebMembers[r]));
+                }
+            }
+
+            if ((DateTime.UtcNow - webMcpMembersLastFetchUtc).TotalSeconds >= 5.0)
+                RefreshUnifiedWebMemberCardsAsync(false);
 
             // Dashed "+ 手动添加实例" card at the end of the grid.
             var dashed = new Border
@@ -759,6 +900,399 @@ namespace OpenComputerUseDesktop
             lblTb.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             row.Children.Add(lblTb);
             return row;
+        }
+
+        private void RefreshUnifiedWebMemberCardsAsync(bool force)
+        {
+            if (webMcpMembersFetchBusy) return;
+            if (!force && (DateTime.UtcNow - webMcpMembersLastFetchUtc).TotalSeconds < 4.0) return;
+            webMcpMembersFetchBusy = true;
+            webMcpMembersLastFetchUtc = DateTime.UtcNow;
+            Task.Run(delegate
+            {
+                int st;
+                string err;
+                var resp = WebMcpAdminRequest("GET", "members", null, out st, out err);
+                if (window == null) { webMcpMembersFetchBusy = false; return; }
+                window.Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    webMcpMembersFetchBusy = false;
+                    if (resp != null && st == 200 && JsonBool(resp, "ok"))
+                    {
+                        cachedWebMcpMembers = WebMcpGuideContent.ParseMembersResponse(resp);
+                        cachedWebMcpEnabled = JsonBool(resp, "web_mcp_members_enabled");
+                        int ac = 0;
+                        for (int i = 0; i < cachedWebMcpMembers.Count; i++)
+                            if (cachedWebMcpMembers[i].Status == "active") ac++;
+                        cachedWebMcpActiveCount = ac;
+                        if (unifiedInstancesMounted) RenderUnifiedInstancesPage();
+                    }
+                }));
+            });
+        }
+
+        private string FormatWebMcpStatusLabel(WebMcpMemberItem m)
+        {
+            string code = m != null ? (m.StatusCode ?? "offline_long") : "offline_long";
+            string key = "webmcp.status." + code;
+            string txt = I18n.T(key);
+            if (string.IsNullOrEmpty(txt) || string.Equals(txt, key, StringComparison.Ordinal))
+                txt = UiStr("webmcp.status.offline_long", "未在轮询，消息已离线保存");
+            return txt;
+        }
+
+        private string WebMcpStatusTonePrefix(string code)
+        {
+            if (code == "online_waiting" || code == "online_syncing") return "Ok";
+            if (code == "idle_recent" || code == "pending_join_only" || code == "room_gate_closed") return "Warn";
+            if (code == "emergency_stopped" || code == "full_remote_switch_off" || code == "full_remote_switch_expired" || code == "subject_revoked" || code == "tunnel_offline" || code == "recent_timeout_error") return "Danger";
+            return "Muted";
+        }
+
+        private Border BuildUnifiedWebMemberCard(WebMcpMemberItem member)
+        {
+            bool isRevoked = string.Equals(member.Status, "revoked", StringComparison.OrdinalIgnoreCase);
+            var card = NewDsCard(new Thickness(14, 13, 14, 13));
+            card.Width = 286;
+            card.MinHeight = 196;
+            card.Margin = new Thickness(0, 0, 14, 14);
+            card.Tag = "web_member_card:" + (member.PrincipalKey ?? member.MemberKey);
+
+            var stack = new StackPanel();
+
+            // Header: icon + alias + "网页" badge
+            var hdr = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 6) };
+            TextBlock badgeTb;
+            var badgePill = NewPillBadge(isRevoked ? UiStr("webmcp.inst.revoked_badge", "已撤销") : UiStr("webmcp.inst.badge_web", "网页"), out badgeTb);
+            if (isRevoked) SetBadgeTone(badgePill, badgeTb, "StatusDangerBg", "StatusDangerBorder", "StatusDangerInk");
+            else SetBadgeTone(badgePill, badgeTb, "StatusInfoBg", "StatusInfoBorder", "StatusInfoInk");
+            DockPanel.SetDock(badgePill, Dock.Right);
+            hdr.Children.Add(badgePill);
+
+            var leftHdr = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            try
+            {
+                var icon = GetAgentBrandIcon(member.Slug);
+                if (icon != null)
+                    leftHdr.Children.Add(new Image { Source = icon, Width = 22, Height = 22, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
+            }
+            catch { }
+
+            var nameStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            string titleStr = !string.IsNullOrEmpty(member.Alias) ? member.Alias : WebMcpGuideContent.DefaultAliasForPlatform(member.Platform);
+            var nameTb = new TextBlock { Text = titleStr, FontSize = 13.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 152 };
+            nameTb.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            nameStack.Children.Add(nameTb);
+            string idSub = WebMcpGuideContent.PlatformDisplayName(member.Platform) + " · #" + (string.IsNullOrEmpty(member.OAuthClientIdTail) ? "web" : member.OAuthClientIdTail);
+            var subTb = new TextBlock { Text = idSub, FontSize = 10.5, FontFamily = new FontFamily("Cascadia Mono, Consolas, Courier New") };
+            subTb.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            nameStack.Children.Add(subTb);
+            leftHdr.Children.Add(nameStack);
+            hdr.Children.Add(leftHdr);
+            stack.Children.Add(hdr);
+
+            // Status row with live recent activity display
+            string tone = WebMcpStatusTonePrefix(member.StatusCode);
+            string statusLabel = FormatWebMcpStatusLabel(member);
+            if (!isRevoked && member.HasNodeFp && member.LastSeenAt > 0)
+            {
+                long ageSec = Math.Max(0, NowEpoch() - (long)member.LastSeenAt);
+                string ageTxt;
+                if (ageSec < 60)
+                    ageTxt = "刚刚活跃";
+                else if (ageSec < 3600)
+                    ageTxt = string.Format(CultureInfo.InvariantCulture, "{0} 分钟前活跃", ageSec / 60);
+                else if (ageSec < 86400)
+                    ageTxt = string.Format(CultureInfo.InvariantCulture, "{0} 小时前活跃", ageSec / 3600);
+                else
+                    ageTxt = string.Format(CultureInfo.InvariantCulture, "{0} 天前活跃", ageSec / 86400);
+                if (ageSec < 300)
+                {
+                    tone = "Ok";
+                    statusLabel = "已连入 · " + ageTxt;
+                }
+                else
+                {
+                    statusLabel = "已连入 · 最近 " + ageTxt;
+                }
+            }
+            else if (!isRevoked && !member.HasNodeFp && member.LastSeenAt <= 0 &&
+                     (member.StatusCode == "offline_long" || string.IsNullOrEmpty(member.StatusCode)))
+            {
+                statusLabel = "已批准 · 等待首次连入";
+            }
+            var statusRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+            var sDot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 1, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+            sDot.SetResourceReference(Shape.FillProperty, tone == "Ok" ? "StatusOk" : (tone == "Warn" ? "StatusWarn" : (tone == "Danger" ? "StatusDanger" : "Faint")));
+            var sTb = new TextBlock { Text = statusLabel, FontSize = 11, TextWrapping = TextWrapping.Wrap, MaxWidth = 238 };
+            sTb.SetResourceReference(TextBlock.ForegroundProperty, tone == "Danger" ? "StatusDangerInk" : (tone == "Warn" ? "StatusWarnInk" : (tone == "Ok" ? "StatusOkInk" : "Muted")));
+            statusRow.Children.Add(sDot);
+            statusRow.Children.Add(sTb);
+            stack.Children.Add(statusRow);
+
+            // Rooms & pending rooms
+            var roomNames = new List<string>();
+            for (int i = 0; i < member.Rooms.Count; i++)
+                roomNames.Add(string.IsNullOrEmpty(member.Rooms[i].Title) ? member.Rooms[i].RoomId : member.Rooms[i].Title);
+            string roomSummary = roomNames.Count > 0
+                ? string.Format(CultureInfo.InvariantCulture, UiStr("webmcp.inst.rooms_in", "已在 {0} 个房间：{1}"), roomNames.Count, string.Join("、", roomNames.ToArray()))
+                : UiStr("webmcp.inst.rooms_none", "尚未加入任何群聊房间");
+            var roomTb = new TextBlock { Text = roomSummary, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = roomSummary, Margin = new Thickness(0, 0, 0, 2) };
+            roomTb.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            stack.Children.Add(roomTb);
+
+            if (member.PendingRooms.Count > 0)
+            {
+                var pNames = new List<string>();
+                for (int i = 0; i < member.PendingRooms.Count; i++)
+                    pNames.Add(string.IsNullOrEmpty(member.PendingRooms[i].Title) ? member.PendingRooms[i].RoomId : member.PendingRooms[i].Title);
+                var pTb = new TextBlock { Text = string.Format(CultureInfo.InvariantCulture, UiStr("webmcp.inst.rooms_pending", "待拉入：{0}（首次同步自动入群）"), string.Join("、", pNames.ToArray())), FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 2) };
+                pTb.SetResourceReference(TextBlock.ForegroundProperty, "StatusWarnInk");
+                stack.Children.Add(pTb);
+            }
+
+            if (member.TargetedUnackedCount >= 150)
+            {
+                var blTb = new TextBlock { Text = string.Format(CultureInfo.InvariantCulture, UiStr("webmcp.group.backlog_warn", "未读定向消息积压较多（{0}/200），建议先唤醒它同步。"), member.TargetedUnackedCount), FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 2) };
+                blTb.SetResourceReference(TextBlock.ForegroundProperty, "StatusWarnInk");
+                stack.Children.Add(blTb);
+            }
+
+            var permTb = new TextBlock { Text = UiStr("webmcp.inst.perm_only_room", "桌面操控 + 群聊全工具"), FontSize = 10.5, Margin = new Thickness(0, 0, 0, 6) };
+            permTb.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            stack.Children.Add(permTb);
+
+            // Unknown quota box (never fake 100%, never borrow CLI collector)
+            var qBox = new Border { CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1), Padding = new Thickness(9, 6, 9, 6), Margin = new Thickness(0, 0, 0, 9) };
+            qBox.SetResourceReference(Border.BackgroundProperty, "Inset");
+            qBox.SetResourceReference(Border.BorderBrushProperty, "Line");
+            var qStack = new StackPanel();
+            string unk = UiStr("webmcp.inst.quota_unknown", "未知");
+            qStack.Children.Add(BuildUnknownQuotaRow(UiStr("webmcp.inst.quota_label_1", "平台会话额度"), unk));
+            qStack.Children.Add(BuildUnknownQuotaRow(UiStr("webmcp.inst.quota_label_2", "订阅 / 剩余配额"), unk));
+            var qNote = new TextBlock { Text = UiStr("webmcp.inst.quota_unknown_note", "网页端不开放额度查询接口，我不显示估算值。"), FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
+            qNote.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            qStack.Children.Add(qNote);
+            qBox.Child = qStack;
+            stack.Children.Add(qBox);
+
+            // Action buttons
+            WebMcpMemberItem capM = member;
+            if (!isRevoked)
+            {
+                var actions = new UniformGrid { Columns = 3 };
+                var pullBtn = new Button { Content = UiStr("webmcp.inst.btn_pull_room", "拉入房间"), FontSize = 11.5, MinHeight = 28, Padding = new Thickness(4, 2, 4, 2), Margin = new Thickness(0, 0, 6, 0) };
+                SetDynamicStyle(pullBtn, "DsButtonBase");
+                pullBtn.Click += delegate { OpenWebMemberPullRoomDialog(capM); };
+
+                var promptBtn = new Button { Content = UiStr("webmcp.inst.btn_prompt", "提示词"), FontSize = 11.5, MinHeight = 28, Padding = new Thickness(4, 2, 4, 2), Margin = new Thickness(0, 0, 6, 0) };
+                SetDynamicStyle(promptBtn, "DsButtonBase");
+                promptBtn.Click += delegate { OpenWebMemberPromptDialog(capM); };
+
+                var revokeBtn = new Button { Content = UiStr("webmcp.inst.btn_revoke", "撤销"), FontSize = 11.5, MinHeight = 28, Padding = new Thickness(4, 2, 4, 2) };
+                SetDynamicStyle(revokeBtn, "DsButtonBase");
+                revokeBtn.SetResourceReference(Control.ForegroundProperty, "StatusDangerInk");
+                revokeBtn.Click += delegate { ConfirmAndRevokeWebMember(capM); };
+
+                actions.Children.Add(pullBtn);
+                actions.Children.Add(promptBtn);
+                actions.Children.Add(revokeBtn);
+                stack.Children.Add(actions);
+            }
+            else
+            {
+                var gotoConn = new Button { Content = UiStr("webmcp.inst.btn_goto_oauth_revoke", "去连接页吊销 OAuth"), FontSize = 11.5, MinHeight = 28, Padding = new Thickness(8, 2, 8, 2) };
+                SetDynamicStyle(gotoConn, "DsButtonBase");
+                gotoConn.Click += delegate { NavigateUnifiedRoute("Connection", null); };
+                stack.Children.Add(gotoConn);
+            }
+
+            card.Child = stack;
+            return card;
+        }
+
+        private static DockPanel BuildUnknownQuotaRow(string label, string unknownText)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 1, 0, 1) };
+            var valTb = new TextBlock { Text = unknownText, FontSize = 11.5, FontWeight = FontWeights.SemiBold };
+            valTb.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            DockPanel.SetDock(valTb, Dock.Right);
+            row.Children.Add(valTb);
+            var lblTb = new TextBlock { Text = label, FontSize = 11.5 };
+            lblTb.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            row.Children.Add(lblTb);
+            return row;
+        }
+
+        private void ConfirmAndRevokeWebMember(WebMcpMemberItem member)
+        {
+            if (member == null) return;
+            var res = MessageBox.Show(
+                window,
+                UiStr("webmcp.inst.revoke_confirm", "撤销后，我会立即把这个网页成员移出所有房间、关闭它的消息矩阵边，并取消未生效的拉入预约。它的 OAuth 授权令牌会保留（它将无法再通过任何群聊工具收发消息）。如果你还想彻底作废它的登录令牌，可以到连接页的 OAuth 已授权客户端列表中单独吊销。确定撤销吗？"),
+                UiStr("webmcp.inst.btn_revoke", "撤销"),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (res != MessageBoxResult.Yes) return;
+            Task.Run(delegate
+            {
+                int st;
+                string err;
+                var body = new Dictionary<string, object>
+                {
+                    { "principal_key", member.PrincipalKey ?? "" },
+                    { "oauth_client_id", member.OAuthClientId ?? "" },
+                    { "member_key", member.MemberKey ?? "" }
+                };
+                var resp = WebMcpAdminRequest("POST", "revoke", body, out st, out err);
+                bool ok = resp != null && st == 200 && JsonBool(resp, "ok");
+                if (window == null) return;
+                window.Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (!ok)
+                        MessageBox.Show(window, err ?? "revoke_failed", UiStr("webmcp.inst.btn_revoke", "撤销"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                    RefreshUnifiedWebMemberCardsAsync(true);
+                }));
+            });
+        }
+
+        private void OpenWebMemberPromptDialog(WebMcpMemberItem member)
+        {
+            if (member == null) return;
+            string roomId = "";
+            string roomTitle = "";
+            if (member.Rooms.Count > 0)
+            {
+                roomId = member.Rooms[0].RoomId;
+                roomTitle = member.Rooms[0].Title;
+            }
+            else if (member.PendingRooms.Count > 0)
+            {
+                roomId = member.PendingRooms[0].RoomId;
+                roomTitle = member.PendingRooms[0].Title;
+            }
+            else
+            {
+                MessageBox.Show(window, UiStr("webmcp.inst.prompt_need_room", "请先把这个网页成员拉入一个群聊房间，再复制上岗提示词。"), UiStr("webmcp.group.prompt_window_title", "上岗提示词"), MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            string promptText = WebMcpGuideContent.BuildOnboardingPrompt(roomId, roomTitle);
+            var dlg = new Window { Owner = window, Title = UiStr("webmcp.group.prompt_window_title", "上岗提示词"), Width = 560, Height = 430, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = UiTokens.Get("Canvas", "#0B1D16") };
+            var sp = new DockPanel { Margin = new Thickness(16), LastChildFill = true };
+            var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+            var copyBtn = new Button { Content = UiStr("conn.copy", "复制"), MinHeight = 30, Padding = new Thickness(16, 4, 16, 4), Margin = new Thickness(0, 0, 8, 0) };
+            SetDynamicStyle(copyBtn, "DsPrimaryButton");
+            copyBtn.Click += delegate { CopyTextWithFlash(promptText, copyBtn, UiStr("conn.copy", "复制")); };
+            var closeBtn = new Button { Content = UiStr("gc.close_btn", "关闭"), MinHeight = 30, Padding = new Thickness(14, 4, 14, 4) };
+            SetDynamicStyle(closeBtn, "DsButtonBase");
+            closeBtn.Click += delegate { dlg.Close(); };
+            btnRow.Children.Add(copyBtn);
+            btnRow.Children.Add(closeBtn);
+            DockPanel.SetDock(btnRow, Dock.Bottom);
+            sp.Children.Add(btnRow);
+            var tb = new TextBox { Text = promptText, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontSize = 12, Padding = new Thickness(10) };
+            sp.Children.Add(tb);
+            dlg.Content = sp;
+            DesignSystem.Apply(dlg);
+            dlg.ShowDialog();
+        }
+
+        private void OpenWebMemberPullRoomDialog(WebMcpMemberItem member)
+        {
+            if (member == null) return;
+            Task.Run(delegate
+            {
+                Dictionary<string, object> listResp = null;
+                bool ok = PostGroupChatRoute("room/list", new Dictionary<string, object>(), out listResp);
+                if (window == null) return;
+                window.Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (!ok || listResp == null) return;
+                    var rooms = GroupChatJsonDictList(listResp, "rooms");
+                    if (rooms.Count == 0)
+                    {
+                        MessageBox.Show(window, UiStr("webmcp.inst.no_rooms", "目前没有可用的群聊房间，请先在群聊页创建一个房间。"), UiStr("webmcp.inst.btn_pick_room_title", "选择要拉入的房间"), MessageBoxButton.OK, MessageBoxImage.Information);
+                        return;
+                    }
+                    var dlg = new Window { Owner = window, Title = UiStr("webmcp.inst.btn_pick_room_title", "选择要拉入的房间"), Width = 420, MaxHeight = 460, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = UiTokens.Get("Canvas", "#0B1D16") };
+                    var outer = new StackPanel { Margin = new Thickness(16) };
+                    for (int i = 0; i < rooms.Count; i++)
+                    {
+                        var r = rooms[i];
+                        string rid = GroupChatJsonStr(r, "room_id", "");
+                        string rtitle = GroupChatJsonStr(r, "title", rid);
+                        bool allowRem = GroupChatJsonBool(r, "allow_remote_members", false);
+                        var btn = new Button
+                        {
+                            Content = rtitle + (allowRem ? "" : (" " + UiStr("webmcp.inst.pick_room_closed_flag", "（需先开启远程准入）"))),
+                            HorizontalContentAlignment = HorizontalAlignment.Left,
+                            MinHeight = 32,
+                            Padding = new Thickness(12, 5, 12, 5),
+                            Margin = new Thickness(0, 0, 0, 6)
+                        };
+                        SetDynamicStyle(btn, "DsButtonBase");
+                        string capRid = rid;
+                        bool capAllow = allowRem;
+                        btn.Click += delegate
+                        {
+                            if (!capAllow)
+                            {
+                                var cf = MessageBox.Show(dlg, G.RemoteAllowConfirmBody, G.RemoteAllowConfirmTitle, MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                                if (cf != MessageBoxResult.Yes) return;
+                            }
+                            dlg.Close();
+                            PullWebMemberIntoRoom(member, capRid, !capAllow);
+                        };
+                        outer.Children.Add(btn);
+                    }
+                    dlg.Content = new ScrollViewer { Content = outer, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+                    DesignSystem.Apply(dlg);
+                    dlg.ShowDialog();
+                }));
+            });
+        }
+
+        private void PullWebMemberIntoRoom(WebMcpMemberItem member, string roomId, bool enableRoomRemoteFirst)
+        {
+            Task.Run(delegate
+            {
+                if (enableRoomRemoteFirst)
+                {
+                    Dictionary<string, object> raResp = null;
+                    bool raOk = PostGroupChatRoute("room/remote-allow", new Dictionary<string, object>
+                    {
+                        { "room_id", roomId },
+                        { "enabled", true },
+                        { "confirm_remote_context_export", true }
+                    }, out raResp);
+                    if (!raOk)
+                    {
+                        if (window != null)
+                            window.Dispatcher.BeginInvoke(new Action(delegate
+                            {
+                                MessageBox.Show(window, RespGroupChatError(raResp, UiStr("gc.remote_toggle_failed", "修改远程准入开关失败。")), UiStr("webmcp.inst.btn_pull_room", "拉入房间"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                            }));
+                        return;
+                    }
+                }
+                Dictionary<string, object> resp = null;
+                bool ok = PostGroupChatRoute("room/invite", new Dictionary<string, object>
+                {
+                    { "room_id", roomId },
+                    { "member_key", member.MemberKey ?? member.PrincipalKey }
+                }, out resp);
+                if (window == null) return;
+                window.Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (!ok)
+                        MessageBox.Show(window, RespGroupChatError(resp, UiStr("gc.pull_remote_failed", "拉入远程主体失败。")), UiStr("webmcp.inst.btn_pull_room", "拉入房间"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                    else if (resp != null && GroupChatJsonBool(resp, "scheduled", false))
+                        ShowCollabFeedback(UiStr("webmcp.inst.pull_scheduled_ok", "已预约拉入，该网页成员首次同步群消息时将自动入群。"), SemanticTone.Ok);
+                    else
+                        ShowCollabFeedback(UiStr("gc.pull_remote_ok", "已拉入远程主体。"), SemanticTone.Ok);
+                    RefreshUnifiedWebMemberCardsAsync(true);
+                }));
+            });
         }
     }
 }

@@ -4016,7 +4016,8 @@ namespace OpenComputerUseDesktop
                 EnsureOAuthConsentWindow();
                 oauthPopup.ApplyConsent(pending.ReqId, pending.ClientName, pending.Nonce,
                     pending.ClientId, pending.RedirectUri, pending.Issuer, pending.Resource,
-                    pending.Source, pending.AccessMode, pending.Approved, pending.ExpiresAt, now);
+                    pending.Source, pending.AccessMode, pending.Approved, pending.ExpiresAt, now,
+                    cachedWebMcpEnabled, GetActivePreferredWebPlatform());
                 return;
             }
             if (string.Equals(stage, "token_exchanged", StringComparison.Ordinal) ||
@@ -4274,7 +4275,8 @@ namespace OpenComputerUseDesktop
             EnsureOAuthConsentWindow();
             oauthPopup.ApplyConsent(pending.ReqId, pending.ClientName, pending.Nonce,
                 pending.ClientId, pending.RedirectUri, pending.Issuer, pending.Resource,
-                pending.Source, pending.AccessMode, pending.Approved, pending.ExpiresAt, NowEpoch());
+                pending.Source, pending.AccessMode, pending.Approved, pending.ExpiresAt, NowEpoch(),
+                cachedWebMcpEnabled, GetActivePreferredWebPlatform());
             oauthPopup.BringToFrontForUser();
         }
 
@@ -4473,16 +4475,137 @@ namespace OpenComputerUseDesktop
                     }
                 }
             }
+            catch (WebException wex)
+            {
+                try
+                {
+                    var errResp = wex.Response as HttpWebResponse;
+                    if (errResp != null && errResp.ContentLength <= 32768)
+                    {
+                        using (var stream = errResp.GetResponseStream())
+                        using (var reader = new System.IO.StreamReader(stream, Encoding.UTF8))
+                        {
+                            char[] chars = new char[32769];
+                            int count = reader.ReadBlock(chars, 0, chars.Length);
+                            if (count > 0 && count < chars.Length)
+                                return new JavaScriptSerializer().DeserializeObject(new string(chars, 0, count)) as Dictionary<string, object>;
+                        }
+                    }
+                }
+                catch { }
+                try { System.Diagnostics.Debug.WriteLine("UI request failed: " + wex.GetType().Name); } catch { }
+                return null;
+            }
             catch (Exception ex) { try { System.Diagnostics.Debug.WriteLine("UI request failed: " + ex.GetType().Name); } catch { } return null; }
+        }
+
+        internal static Dictionary<string, object> WebMcpAdminRequest(string method, string subPath, Dictionary<string, object> command, out int statusCode, out string errorMsg)
+        {
+            statusCode = 0;
+            errorMsg = null;
+            try
+            {
+                int port;
+                string token;
+                if (!TryReadHubEndpoint(out port, out token) || port > 65535)
+                {
+                    errorMsg = "hub_endpoint_unavailable";
+                    return null;
+                }
+                var request = (HttpWebRequest)WebRequest.Create(string.Format(CultureInfo.InvariantCulture,
+                    "http://127.0.0.1:{0}/_hub/admin/web-mcp/{1}", port, subPath.TrimStart('/')));
+                request.Method = method;
+                request.Proxy = null;
+                request.AllowAutoRedirect = false;
+                request.Timeout = 4000;
+                request.ReadWriteTimeout = 4000;
+                request.Headers["Authorization"] = "Bearer " + token;
+                request.Accept = "application/json";
+                if (command != null)
+                {
+                    var payload = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(command));
+                    request.ContentType = "application/json";
+                    request.ContentLength = payload.Length;
+                    using (var stream = request.GetRequestStream()) stream.Write(payload, 0, payload.Length);
+                }
+                using (var response = (HttpWebResponse)request.GetResponse())
+                {
+                    statusCode = (int)response.StatusCode;
+                    using (var stream = response.GetResponseStream())
+                    using (var reader = new System.IO.StreamReader(stream, Encoding.UTF8))
+                    {
+                        string text = reader.ReadToEnd();
+                        if (string.IsNullOrEmpty(text)) return null;
+                        return new JavaScriptSerializer().DeserializeObject(text) as Dictionary<string, object>;
+                    }
+                }
+            }
+            catch (WebException wex)
+            {
+                try
+                {
+                    var errResp = wex.Response as HttpWebResponse;
+                    if (errResp != null)
+                    {
+                        statusCode = (int)errResp.StatusCode;
+                        using (var stream = errResp.GetResponseStream())
+                        using (var reader = new System.IO.StreamReader(stream, Encoding.UTF8))
+                        {
+                            string text = reader.ReadToEnd();
+                            var d = new JavaScriptSerializer().DeserializeObject(text) as Dictionary<string, object>;
+                            if (d != null)
+                            {
+                                errorMsg = JsonString(d, "message");
+                                if (string.IsNullOrEmpty(errorMsg)) errorMsg = JsonString(d, "error");
+                                return d;
+                            }
+                        }
+                    }
+                }
+                catch { }
+                if (string.IsNullOrEmpty(errorMsg)) errorMsg = wex.Message;
+                return null;
+            }
+            catch (Exception ex)
+            {
+                errorMsg = ex.GetType().Name;
+                return null;
+            }
         }
 
         internal static bool ResolveOAuthConsent(string reqId, string nonce, string action, out string code)
         {
+            string unusedErr;
+            return ResolveOAuthConsent(reqId, nonce, action, false, null, null, out code, out unusedErr);
+        }
+
+        internal static bool ResolveOAuthConsent(string reqId, string nonce, string action,
+            bool asRoomMember, string platform, string alias, out string code, out string errorMsg)
+        {
             code = null;
+            errorMsg = null;
             if (string.IsNullOrEmpty(reqId) || string.IsNullOrEmpty(nonce) || (action != "approve" && action != "deny")) return false;
-            var data = OAuthConsentRequest("POST", new Dictionary<string, object> {
-                {"req_id", reqId}, {"nonce", nonce}, {"action", action} });
-            if (data == null || !JsonBool(data, "ok")) return false;
+            var body = new Dictionary<string, object> {
+                {"req_id", reqId}, {"nonce", nonce}, {"action", action} };
+            if (action == "approve")
+            {
+                body["as_room_member"] = asRoomMember;
+                if (asRoomMember)
+                {
+                    if (!string.IsNullOrEmpty(platform)) body["platform"] = platform;
+                    if (!string.IsNullOrEmpty(alias)) body["alias"] = alias;
+                }
+            }
+            var data = OAuthConsentRequest("POST", body);
+            if (data == null || !JsonBool(data, "ok"))
+            {
+                if (data != null)
+                {
+                    errorMsg = JsonString(data, "message");
+                    if (string.IsNullOrEmpty(errorMsg)) errorMsg = JsonString(data, "error");
+                }
+                return false;
+            }
             if (action == "deny") return true;
             code = JsonString(data, "local_code");
             if (code.Length != 6) return false;

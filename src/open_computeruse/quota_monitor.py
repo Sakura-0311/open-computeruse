@@ -2216,9 +2216,17 @@ class QuotaMonitor:
         with self.bus._tx(write=True) as conn:
             ensure_quota_schema(conn)
             recompute_all_pools_exhaustion_tx(conn, now=ts)
+            remote_mks: set[str] = set()
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_members'").fetchone() is not None:
+                remote_mks = {
+                    str(rr[0])
+                    for rr in conn.execute("SELECT DISTINCT member_key FROM room_members WHERE member_kind='remote'").fetchall()
+                }
+            from .web_member_profiles import WEB_MEMBER_SLUGS
             pools = [
                 _pool_state_snapshot(conn, r, ts)
                 for r in conn.execute("SELECT * FROM quota_pools ORDER BY kind ASC, pool_key ASC").fetchall()
+                if str(r["kind"] or "").lower() not in WEB_MEMBER_SLUGS
             ]
             instances = [
                 {
@@ -2236,6 +2244,9 @@ class QuotaMonitor:
                     "collect_message": str(r["collect_message"]),
                 }
                 for r in conn.execute("SELECT * FROM instance_quota ORDER BY kind ASC, member_key ASC").fetchall()
+                if str(r["member_key"]) not in remote_mks
+                and not str(r["member_key"]).startswith("oc:")
+                and str(r["kind"] or "").lower() not in WEB_MEMBER_SLUGS
             ]
             alerts = [
                 {
@@ -2279,11 +2290,21 @@ class QuotaMonitor:
                     str(r[0])
                     for r in conn.execute("SELECT member_key FROM room_members WHERE room_id=? AND active=1", (room_id,)).fetchall()
                 }
+            remote_mks: set[str] = set()
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_members'").fetchone() is not None:
+                remote_mks = {
+                    str(rr[0])
+                    for rr in conn.execute("SELECT DISTINCT member_key FROM room_members WHERE member_kind='remote'").fetchall()
+                }
+            from .web_member_profiles import WEB_MEMBER_SLUGS
             inst_rows = conn.execute("SELECT * FROM instance_quota ORDER BY kind ASC, member_key ASC").fetchall()
             instances_out: list[dict[str, Any]] = []
             pool_keys_seen: set[str] = set()
             for r in inst_rows:
                 mk = str(r["member_key"])
+                rk_kind = str(r["kind"] or "").lower()
+                if mk in remote_mks or mk.startswith("oc:") or rk_kind in WEB_MEMBER_SLUGS:
+                    continue
                 if allowed_mks is not None and mk not in allowed_mks:
                     continue
                 pk = str(r["pool_key"] or "")

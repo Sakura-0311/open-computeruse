@@ -204,30 +204,61 @@ class QuotaWpfE2EFixture
         var cc = root as ContentControl;
         if (cc != null) { CollectButtons(cc.Content as DependencyObject, outBtns); return; }
     }
-    static string FindCapsuleTextForAlias(StackPanel headerPanel, string aliasPrefix, out TextBlock badgeTb, out Border capsuleOuter)
+    static FrameworkElement FindHeaderElementByTag(StackPanel headerPanel, string tag)
+    {
+        foreach (UIElement child in headerPanel.Children)
+        {
+            var fe = child as FrameworkElement;
+            if (fe != null && fe.Tag as string == tag) return fe;
+        }
+        return null;
+    }
+    static string FindCapsuleTextForAlias(object view, StackPanel headerPanel, List<Dictionary<string, object>> members, string aliasPrefix, out TextBlock badgeTb, out Border capsuleOuter)
     {
         badgeTb = null;
         capsuleOuter = null;
-        foreach (UIElement child in headerPanel.Children)
+        Dictionary<string, object> target = null;
+        foreach (var m in members)
         {
-            var outer = child as Border;
-            if (outer == null) continue;
-            var texts = new List<string>();
-            CollectTexts(outer, texts);
-            bool matchAlias = false;
-            foreach (string t in texts) if (t.StartsWith(aliasPrefix)) matchAlias = true;
-            if (!matchAlias) continue;
-            capsuleOuter = outer;
-            var row = outer.Child as StackPanel;
-            if (row != null && row.Children.Count > 0)
-            {
-                UIElement last = row.Children[row.Children.Count - 1];
-                if (last is Border) badgeTb = ((Border)last).Child as TextBlock;
-                else if (last is TextBlock) badgeTb = (TextBlock)last;
-            }
-            return badgeTb != null ? badgeTb.Text : "";
+            string al = m.ContainsKey("alias") ? (m["alias"] as string ?? "") : "";
+            if (al.StartsWith(aliasPrefix)) { target = m; break; }
         }
-        throw new Exception("capsule not found for alias: " + aliasPrefix);
+        if (target == null) throw new Exception("member not found for alias: " + aliasPrefix);
+
+        string mk = target["member_key"] as string ?? "";
+        string kind = (string)view.GetType().GetMethod("ResolveGroupChatMemberKind", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new object[] {
+            mk,
+            target["alias"] as string ?? "",
+            target["member_kind"] as string ?? ""
+        });
+        var single = FindHeaderElementByTag(headerPanel, "gc_header_member:" + mk);
+        var stack = FindHeaderElementByTag(headerPanel, "gc_header_stack:" + kind);
+        Check(single != null || stack != null, "header representation missing for alias: " + aliasPrefix + " (mk=" + mk + ", kind=" + kind + ")");
+        if (single != null)
+        {
+            string tip = single.ToolTip as string ?? "";
+            Check(tip.Contains(aliasPrefix), "single ring tooltip missing alias: " + aliasPrefix + " got " + tip);
+            var singleTexts = new List<string>();
+            CollectTexts(single, singleTexts);
+            Check(!string.Join(" ", singleTexts.ToArray()).Contains(aliasPrefix), "compact single ring should not render inline alias text: " + aliasPrefix);
+        }
+        else if (stack != null)
+        {
+            var stackTexts = new List<string>();
+            CollectTexts(stack, stackTexts);
+            string stackInline = string.Join(" ", stackTexts.ToArray());
+            Check(!stackInline.Contains("%"), "stacked header group must hide quota inline until clicked: " + stackInline);
+        }
+
+        capsuleOuter = (Border)view.GetType().GetMethod("BuildGroupChatMemberCapsule", F).Invoke(view, new object[] { target });
+        var row = capsuleOuter != null ? capsuleOuter.Child as StackPanel : null;
+        if (row != null && row.Children.Count > 0)
+        {
+            UIElement last = row.Children[row.Children.Count - 1];
+            if (last is Border) badgeTb = ((Border)last).Child as TextBlock;
+            else if (last is TextBlock) badgeTb = (TextBlock)last;
+        }
+        return badgeTb != null ? badgeTb.Text : "";
     }
 
     static object CreateDesktopView(Assembly asm, out Window win)
@@ -314,20 +345,24 @@ class QuotaWpfE2EFixture
                 viewType.GetMethod("ApplyGroupChatMembers", F).Invoke(view, new object[] { members });
                 viewType.GetMethod("ApplyQuotaOverviewPayload", F).Invoke(view, new object[] { payload });
 
+                Check(FindHeaderElementByTag(headerPanel, "gc_header_stack:codex") != null, "real_payload multi-instance codex must render as stacked group");
+                Check(FindHeaderElementByTag(headerPanel, "gc_header_member:inst:claude-code:nologin") != null, "real_payload claude single ring missing");
+                Check(FindHeaderElementByTag(headerPanel, "gc_header_member:inst:antigravity:lsdown") != null, "real_payload antigravity single ring missing");
+
                 TextBlock tb; Border co;
-                string tWarn = FindCapsuleTextForAlias(headerPanel, "Codex警告", out tb, out co);
+                string tWarn = FindCapsuleTextForAlias(view, headerPanel, members, "Codex警告", out tb, out co);
                 Check(tWarn == "18%", "real_payload Codex warn expected 18%, got " + tWarn);
                 Check(ColorHex(tb.Foreground) == "#B45309", "real_payload Codex warn color expected #B45309, got " + ColorHex(tb.Foreground));
 
-                string tNoLogin = FindCapsuleTextForAlias(headerPanel, "Claude未登", out tb, out co);
+                string tNoLogin = FindCapsuleTextForAlias(view, headerPanel, members, "Claude未登", out tb, out co);
                 Check(tNoLogin == "未登录", "real_payload Claude expected 未登录, got " + tNoLogin);
                 Check(!tNoLogin.Contains("100%"), "real_payload Claude must never show 100%");
 
-                string tLsDown = FindCapsuleTextForAlias(headerPanel, "AG未启动", out tb, out co);
+                string tLsDown = FindCapsuleTextForAlias(view, headerPanel, members, "AG未启动", out tb, out co);
                 Check(tLsDown == "LS未运行", "real_payload AG expected LS未运行, got " + tLsDown);
                 Check(tLsDown != "已耗尽", "real_payload AG ls_not_running must not be 已耗尽");
 
-                string tEstZero = FindCapsuleTextForAlias(headerPanel, "Codex估零", out tb, out co);
+                string tEstZero = FindCapsuleTextForAlias(view, headerPanel, members, "Codex估零", out tb, out co);
                 Check(tEstZero.Contains("估算") && tEstZero.Contains("0%"), "real_payload est zero expected ~0% 估算, got " + tEstZero);
                 Check(tEstZero != "已耗尽", "real_payload est zero must not be 已耗尽");
 
@@ -355,33 +390,43 @@ class QuotaWpfE2EFixture
             }, 5000, "initial quota overview fetch");
             PumpFor(win.Dispatcher, 150);
 
+            var codexStack = FindHeaderElementByTag(headerPanel, "gc_header_stack:codex");
+            Check(codexStack != null, "e2e multi-instance codex must render as stacked group");
+            var stackTextsE2E = new List<string>();
+            CollectTexts(codexStack, stackTextsE2E);
+            string stackTextJoined = string.Join(" ", stackTextsE2E.ToArray());
+            Check(stackTextJoined.Contains("×6") && !stackTextJoined.Contains("%"), "e2e codex stack expected ×6 without inline quota %, got: " + stackTextJoined);
+            Check(FindHeaderElementByTag(headerPanel, "gc_header_member:inst:claude-code:nologin") != null, "e2e claude single ring missing");
+            Check(FindHeaderElementByTag(headerPanel, "gc_header_member:inst:antigravity:lsdown") != null, "e2e antigravity single ring missing");
+            Check(FindHeaderElementByTag(headerPanel, "gc_header_member:oc:remote1") != null, "e2e remote single ring missing");
+
             TextBlock badge; Border outer;
-            string sOk = FindCapsuleTextForAlias(headerPanel, "C健康", out badge, out outer);
+            string sOk = FindCapsuleTextForAlias(view, headerPanel, membersE2E, "C健康", out badge, out outer);
             Check(sOk == "65%" && ColorHex(badge.Foreground) == "#15803D", "ok65 mismatch: " + sOk + " " + ColorHex(badge.Foreground));
 
-            string sWarn = FindCapsuleTextForAlias(headerPanel, "C告警", out badge, out outer);
+            string sWarn = FindCapsuleTextForAlias(view, headerPanel, membersE2E, "C告警", out badge, out outer);
             Check(sWarn == "18%" && ColorHex(badge.Foreground) == "#B45309", "warn18 mismatch: " + sWarn + " " + ColorHex(badge.Foreground));
 
-            string sCrit = FindCapsuleTextForAlias(headerPanel, "C严重", out badge, out outer);
+            string sCrit = FindCapsuleTextForAlias(view, headerPanel, membersE2E, "C严重", out badge, out outer);
             Check(sCrit == "8%" && ColorHex(badge.Foreground) == "#C2410C" && badge.FontWeight == FontWeights.Bold,
                   "crit8 mismatch: " + sCrit + " " + ColorHex(badge.Foreground));
 
-            string sExh = FindCapsuleTextForAlias(headerPanel, "C耗尽", out badge, out outer);
+            string sExh = FindCapsuleTextForAlias(view, headerPanel, membersE2E, "C耗尽", out badge, out outer);
             Check(sExh == "已耗尽" && ColorHex(badge.Foreground) == "#B91C1C", "exh0 mismatch: " + sExh);
 
-            string sNoLogin = FindCapsuleTextForAlias(headerPanel, "Claude空", out badge, out outer);
+            string sNoLogin = FindCapsuleTextForAlias(view, headerPanel, membersE2E, "Claude空", out badge, out outer);
             Check(sNoLogin == "未登录" && !sNoLogin.Contains("100%"), "nologin mismatch: " + sNoLogin);
 
-            string sEst42 = FindCapsuleTextForAlias(headerPanel, "C估算42", out badge, out outer);
+            string sEst42 = FindCapsuleTextForAlias(view, headerPanel, membersE2E, "C估算42", out badge, out outer);
             Check(sEst42 == "~42% 估算", "est42 mismatch: " + sEst42);
 
-            string sEst0 = FindCapsuleTextForAlias(headerPanel, "C估算0", out badge, out outer);
+            string sEst0 = FindCapsuleTextForAlias(view, headerPanel, membersE2E, "C估算0", out badge, out outer);
             Check(sEst0 == "~0% 估算" && sEst0 != "已耗尽", "est0 mismatch: " + sEst0);
 
-            string sLs = FindCapsuleTextForAlias(headerPanel, "AG离线", out badge, out outer);
+            string sLs = FindCapsuleTextForAlias(view, headerPanel, membersE2E, "AG离线", out badge, out outer);
             Check(sLs == "LS未运行" && sLs != "已耗尽", "lsdown mismatch: " + sLs);
 
-            string sRem = FindCapsuleTextForAlias(headerPanel, "Muse远", out badge, out outer);
+            string sRem = FindCapsuleTextForAlias(view, headerPanel, membersE2E, "Muse远", out badge, out outer);
             Check(sRem == "—", "remote mismatch: " + sRem);
 
             // Check alert banner visible and ack it.
@@ -452,9 +497,9 @@ class QuotaWpfE2EFixture
             // Verify en-US localization switches quota capsule badges cleanly.
             setLocale.Invoke(null, new object[] { "en-US", false });
             viewType.GetMethod("RefreshQuotaCapsulesInHeader", F).Invoke(view, null);
-            string sNoLoginEn = FindCapsuleTextForAlias(headerPanel, "Claude空", out badge, out outer);
+            string sNoLoginEn = FindCapsuleTextForAlias(view, headerPanel, membersE2E, "Claude空", out badge, out outer);
             Check(sNoLoginEn == "Not logged in", "en-US not_logged_in expected 'Not logged in', got " + sNoLoginEn);
-            string sExhEn = FindCapsuleTextForAlias(headerPanel, "C耗尽", out badge, out outer);
+            string sExhEn = FindCapsuleTextForAlias(view, headerPanel, membersE2E, "C耗尽", out badge, out outer);
             Check(sExhEn == "Exhausted", "en-US exhausted expected 'Exhausted', got " + sExhEn);
             setLocale.Invoke(null, new object[] { "zh-CN", false });
 

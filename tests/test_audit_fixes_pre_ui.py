@@ -565,15 +565,17 @@ def test_b07_remote_principal_invite_and_connect_migration(tmp_path):
         inv = bus.manage(_local_user_actor=True, action="invite", room_id=rid, member_ref=item["invite_ref"])
         assert inv["ok"] is True
 
-        # Remote client connects later with a node_fp -> pre-invited oc:<cid> migrates to cred:<fp>.
+        # Locked decision 2A: remote member_key stays canonical oc:<cid>, decoupled from node_fp.
         fp_r = fingerprint_from_credential_material("remote-b07-fp")
         ident = bus.resolve_identity(
             fp_r, f"oauth:{cid}", ingress_scope="remote", oauth_client_id=cid, record_binding=True
         )
-        assert ident.member_key == f"cred:{fp_r}"
+        assert ident.member_key == f"oc:{cid}"
         with bus._tx(write=False) as conn:
-            rm = conn.execute("SELECT member_key, active FROM room_members WHERE room_id=? AND member_key=?", (rid, f"cred:{fp_r}")).fetchone()
+            rm = conn.execute("SELECT member_key, active FROM room_members WHERE room_id=? AND member_key=?", (rid, f"oc:{cid}")).fetchone()
+            rp = conn.execute("SELECT node_fp FROM room_remote_principals WHERE oauth_client_id=?", (cid,)).fetchone()
         assert rm is not None and int(rm["active"]) == 1
+        assert rp is not None and rp["node_fp"] == fp_r
     finally:
         _cleanup(ctl, bus)
 

@@ -20,6 +20,7 @@ from .room_bus import (
     RoomBus,
     get_room_bus,
 )
+from .web_member_profiles import is_web_member_platform
 
 REMOTE_ALLOWED_TOOL_NAMES = frozenset({"agent_sync", "room_send", "room_manage", "agent_wait", "room_file"})
 
@@ -157,15 +158,35 @@ def make_room_remote_tool_guard(
 
         onboarding_restricted = bool(onboarding_active and (is_remote_ingress or bool(oauth_client_id)))
 
-        # Only bound/registered remote principals, or onboarding-window remote candidates, are restricted.
+        # Only bound/registered remote principals (active OR revoked — never dropping restriction on
+        # revoke or experimental toggle close), or onboarding-window remote candidates, are restricted.
         # Everything else behaves as a local caller (with folded-only tools hidden from tools/list).
         restricted = (p_status is not None) or onboarding_restricted
+        plat_fn = getattr(bus_inst, "get_remote_principal_platform", None)
+        principal_platform = (
+            plat_fn(oauth_client_id=oauth_client_id or None, node_fp=fp or None)
+            if callable(plat_fn) and p_status is not None
+            else None
+        )
+        is_web_member = is_web_member_platform(principal_platform)
+        if is_web_member:
+            # User policy: web AI members (Gemini/Claude/Muse) receive full MCP tool permissions
+            # (desktop control + browser + group chat, governed by OCU's safe/full mode & emergency stop).
+            if bus_inst._stopped_by_controls() or bus_inst.is_emergency_active():
+                if method == "tools/list":
+                    return {"tools": []}
+                return _wire_error(_err(EMERGENCY_STOPPED, "急停已激活，远程调用已被总闸拒绝。"))
+            if oauth_client_id and p_status == "active":
+                touch_fn = getattr(bus_inst, "touch_remote_principal_seen", None)
+                if callable(touch_fn):
+                    touch_fn(oauth_client_id=oauth_client_id, node_fp=fp or "")
+            restricted = False
 
         if not restricted:
             if method == "tools/list":
                 res = await call_next(ctx)
                 names_to_hide = set(folded_ref) if folded_ref else set()
-                if names_to_hide and isinstance(res, dict) and isinstance(res.get("tools"), list):
+                if not is_web_member and names_to_hide and isinstance(res, dict) and isinstance(res.get("tools"), list):
                     filtered = [t for t in res["tools"] if _tool_item_name(t) not in names_to_hide]
                     return {**res, "tools": filtered}
                 return res

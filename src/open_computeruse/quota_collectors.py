@@ -1308,6 +1308,28 @@ def collect_instance_quota(
     home_path = str(inst.get("home_path_resolved") or "").strip()
     overrides = collector_overrides or {}
 
+    # Hard guard: web AI room members never fall into local CLI quota collectors or fake 100%.
+    from .web_member_profiles import WEB_MEMBER_SLUGS
+    if kind in WEB_MEMBER_SLUGS or mk.startswith("oc:"):
+        return {
+            "member_key": mk,
+            "kind": kind,
+            "pool_key": "",
+            "home_path_resolved": "",
+            "home_source": "",
+            "identity_basis": "web_remote_unknown",
+            "collector_kind": "web_remote_unknown",
+            "capability": "unsupported_kind",
+            "collect_status": "unavailable",
+            "collect_message": "网页端平台不开放额度查询接口，额度未知。",
+            "note": "web_platform_quota_unknown",
+            "remaining_pct": None,
+            "windows": [],
+            "daily_usage": [],
+            "minute_buckets": [],
+            "cursors": [],
+        }
+
     if kind in ("codex", "claude-code", "claude", "antigravity", "opencode") and not home_path:
         if not (kind == "antigravity" and overrides.get("ag_rpc_fetcher") is not None):
             return {

@@ -31,12 +31,19 @@ if (Test-Path -LiteralPath $localesDir) {
         "/resource:$($_.FullName),OpenComputerUseDesktop.locales.$($_.Name)"
     }
 }
+$assetResources = @()
+$assetsDir = Join-Path $PSScriptRoot 'assets'
+if (Test-Path -LiteralPath $assetsDir) {
+    $assetResources = Get-ChildItem -LiteralPath $assetsDir -Filter '*.png' -File | ForEach-Object {
+        "/resource:$($_.FullName),OpenComputerUseDesktop.assets.$($_.Name)"
+    }
+}
 $options = @(
     '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/langversion:5', '/codepage:65001', '/utf8output',
     "/out:$output", "/win32manifest:$manifest", "/win32icon:$icon",
     "/resource:$view,OpenComputerUseDesktop.View.xaml", "/resource:$icon,OpenComputerUseDesktop.App.ico",
     "/resource:$(Join-Path $PSScriptRoot '../src/open_computeruse/update-worker.ps1'),OpenComputerUseDesktop.update-worker.ps1"
-) + $localeResources
+) + $localeResources + $assetResources
 & $csc @options @references @sources
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Get-Item -LiteralPath $output

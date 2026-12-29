@@ -15,9 +15,16 @@ from .room_bus import (
     FEATURE_NOT_IN_PHASE,
     INVALID_ARGUMENT,
     PERMISSION_DENIED,
+    REMOTE_INTEROP_DISABLED,
     RoomBus,
     RoomError,
     get_room_bus,
+)
+from .web_member_profiles import (
+    GENERIC_REMOTE_PLATFORM,
+    get_web_mcp_members_enabled,
+    is_web_member_platform,
+    normalize_remote_platform,
 )
 
 _OAUTH_OVERRIDE: Any = None
@@ -74,12 +81,17 @@ def _err_payload(code: str, message: str) -> dict[str, Any]:
     return {"ok": False, "code": code, "error_code": code, "error": code, "message": message}
 
 
-def _handle_oauth_consent(body: dict[str, Any], bus: RoomBus, oauth_obj: Any) -> tuple[int, dict[str, Any]]:
+def _handle_oauth_consent(body: dict[str, Any], bus: RoomBus, oauth_obj: Any, *, state: Any = None) -> tuple[int, dict[str, Any]]:
     req_id = str(body.get("req_id") or body.get("request_id") or "").strip()
     nonce = str(body.get("nonce") or body.get("local_nonce") or "").strip()
     action = str(body.get("action") or "approve").strip().lower()
-    as_remote_member = bool(body.get("as_remote_member", body.get("remote_member", False)))
+    as_remote_member = bool(body.get("as_remote_member", body.get("remote_member", body.get("as_room_member", False))))
     alias = str(body.get("alias") or "").strip()[:64]
+    raw_platform = body.get("platform")
+    try:
+        platform = normalize_remote_platform(str(raw_platform) if raw_platform is not None else None, default=GENERIC_REMOTE_PLATFORM)
+    except ValueError as exc:
+        return 400, _err_payload(INVALID_ARGUMENT, str(exc))
 
     if action not in ("approve", "deny"):
         return 400, _err_payload(INVALID_ARGUMENT, "action 必须是 approve 或 deny。")
@@ -113,9 +125,11 @@ def _handle_oauth_consent(body: dict[str, Any], bus: RoomBus, oauth_obj: Any) ->
     if action == "approve" and as_remote_member:
         if not client_id:
             return 400, _err_payload("OAUTH_PENDING_MISMATCH", "待审批请求缺少 client_id。")
+        if is_web_member_platform(platform) and not get_web_mcp_members_enabled(state):
+            return 403, _err_payload("WEB_MCP_MEMBERS_DISABLED", "网页 AI 接入群聊实验开关已关闭，请先在设置中开启。")
         # Step 1: persist active remote principal in its own transaction and COMMIT first.
         p_alias = alias or client_name or "远程成员"
-        bus.upsert_active_remote_principal(client_id, client_name=client_name, alias=p_alias)
+        bus.upsert_active_remote_principal(client_id, client_name=client_name, alias=p_alias, platform=platform)
         bound_principal = True
         # Open short onboarding window so early pre-bind traffic is still treated as restricted.
         bus.open_remote_onboarding_window(900.0)
@@ -130,6 +144,8 @@ def _handle_oauth_consent(body: dict[str, Any], bus: RoomBus, oauth_obj: Any) ->
     payload["as_remote_member"] = bool(bound_principal)
     if bound_principal:
         payload["principal_key"] = f"oc:{client_id}"
+        payload["member_key"] = f"oc:{client_id}"
+        payload["platform"] = platform
         payload["remote_principal_status"] = "active"
     return status_code, payload
 
@@ -252,7 +268,7 @@ def room_admin_dispatch(
             return 200, bus.http_control(body)
         if route == "room/remote-oauth-consent":
             oauth_obj = _resolve_oauth(oauth, controls, state)
-            return _handle_oauth_consent(body, bus, oauth_obj)
+            return _handle_oauth_consent(body, bus, oauth_obj, state=state)
         if route == "room/remote-principals":
             return 200, bus.http_remote_principals(body)
         if route == "room/remote-principal/bind":

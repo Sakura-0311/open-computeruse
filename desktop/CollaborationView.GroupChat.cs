@@ -1940,13 +1940,9 @@ namespace OpenComputerUseDesktop
                 roomKindTotalMap[kv.Key] = kv.Value.Count;
             }
 
-            // 头部成员胶囊。
+            // 头部成员紧凑圆环 / 同 Agent 叠加头像。
             if (roomHeaderMembersPanel != null)
-            {
-                roomHeaderMembersPanel.Children.Clear();
-                foreach (var m in roomCurrentMembers)
-                    roomHeaderMembersPanel.Children.Add(BuildGroupChatMemberCapsule(m));
-            }
+                RenderGroupChatHeaderMembers();
 
             // 头部计数与底部状态栏。
             if (roomHeaderSubText != null) roomHeaderSubText.Text = UiFmt("gc.header_sub_fmt", "{0} 位成员 · {1} 个在线", activeCount, onlineCnt);
@@ -1983,6 +1979,300 @@ namespace OpenComputerUseDesktop
                     catch { }
                 }));
             });
+        }
+
+        private void RenderGroupChatHeaderMembers()
+        {
+            if (roomHeaderMembersPanel == null) return;
+            roomHeaderMembersPanel.Children.Clear();
+            if (roomCurrentMembers == null || roomCurrentMembers.Count == 0) return;
+
+            var order = new List<string>();
+            var groups = new Dictionary<string, List<Dictionary<string, object>>>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < roomCurrentMembers.Count; i++)
+            {
+                var m = roomCurrentMembers[i];
+                if (m == null) continue;
+                string mk = GroupChatJsonStr(m, "member_key", "");
+                string alias = GroupChatJsonStr(m, "alias", mk);
+                string mkind = GroupChatJsonStr(m, "member_kind", "");
+                string kind = ResolveGroupChatMemberKind(mk, alias, mkind);
+                List<Dictionary<string, object>> list;
+                if (!groups.TryGetValue(kind, out list))
+                {
+                    list = new List<Dictionary<string, object>>();
+                    groups[kind] = list;
+                    order.Add(kind);
+                }
+                list.Add(m);
+            }
+
+            for (int i = 0; i < order.Count; i++)
+            {
+                string kind = order[i];
+                var grp = groups[kind];
+                if (grp.Count == 1)
+                    roomHeaderMembersPanel.Children.Add(BuildHeaderSingleMemberRing(grp[0], kind));
+                else
+                    roomHeaderMembersPanel.Children.Add(BuildHeaderStackedGroup(kind, grp));
+            }
+        }
+
+        private static System.Windows.Shapes.Path BuildQuotaArcPath(double size, double stroke, double pct, string colorHex)
+        {
+            double clamped = Math.Max(0.0, Math.Min(100.0, pct));
+            double r = (size - stroke) / 2.0;
+            double cx = size / 2.0;
+            double cy = size / 2.0;
+            var path = new System.Windows.Shapes.Path
+            {
+                Stroke = GcBrush(colorHex),
+                StrokeThickness = stroke,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                Width = size,
+                Height = size,
+                IsHitTestVisible = false
+            };
+            if (clamped <= 0.1) return path;
+            if (clamped >= 99.9)
+            {
+                var el = new EllipseGeometry(new Point(cx, cy), r, r);
+                path.Data = el;
+                return path;
+            }
+            double angleRad = (clamped / 100.0) * Math.PI * 2.0;
+            double startX = cx;
+            double startY = cy - r;
+            double endX = cx + r * Math.Sin(angleRad);
+            double endY = cy - r * Math.Cos(angleRad);
+            var seg = new ArcSegment(
+                new Point(endX, endY),
+                new Size(r, r),
+                0.0,
+                clamped > 50.0,
+                SweepDirection.Clockwise,
+                true);
+            var fig = new PathFigure { StartPoint = new Point(startX, startY), IsClosed = false };
+            fig.Segments.Add(seg);
+            var geo = new PathGeometry();
+            geo.Figures.Add(fig);
+            path.Data = geo;
+            return path;
+        }
+
+        private UIElement BuildHeaderSingleMemberRing(Dictionary<string, object> m, string kind)
+        {
+            string mk = GroupChatJsonStr(m, "member_key", "");
+            string alias = GroupChatJsonStr(m, "alias", mk);
+            string mkind = GroupChatJsonStr(m, "member_kind", "");
+            string ps = GroupChatJsonStr(m, "presence_state", "offline");
+            bool isRemote = mkind == "remote" || mkind == "remote_agent";
+
+            double? pct;
+            string badgeText;
+            string ringColor;
+            string tipDetail;
+            TryGetMemberQuotaRingInfo(mk, isRemote, out pct, out badgeText, out ringColor, out tipDetail);
+
+            double size = 38.0;
+            var host = new Grid
+            {
+                Width = size,
+                Height = size,
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                Tag = "gc_header_member:" + mk,
+                Background = Brushes.Transparent,
+                ToolTip = alias + " · " + ps + " · " + badgeText + (string.IsNullOrEmpty(tipDetail) ? "" : ("\n" + tipDetail))
+            };
+
+            // 背景轨道圆环 + 剩余额度进度圆弧
+            host.Children.Add(new System.Windows.Shapes.Ellipse
+            {
+                Width = size,
+                Height = size,
+                Stroke = GcBrush("#E5E7EB"),
+                StrokeThickness = 2.6,
+                IsHitTestVisible = false
+            });
+            if (pct.HasValue)
+            {
+                host.Children.Add(BuildQuotaArcPath(size, 2.6, pct.Value, ringColor));
+            }
+            else if (!isRemote)
+            {
+                host.Children.Add(new System.Windows.Shapes.Ellipse
+                {
+                    Width = size,
+                    Height = size,
+                    Stroke = GcBrush("#CBD5E1"),
+                    StrokeThickness = 2.2,
+                    StrokeDashArray = new DoubleCollection { 2.0, 2.0 },
+                    IsHitTestVisible = false
+                });
+            }
+
+            // 居中圆形品牌图标
+            var av = new Border
+            {
+                Width = 26,
+                Height = 26,
+                CornerRadius = new CornerRadius(13),
+                Background = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                ClipToBounds = true
+            };
+            av.Clip = new EllipseGeometry(new Point(13, 13), 13, 13);
+            var img = new Image
+            {
+                Source = GetAgentBrandIcon(kind),
+                Width = 24,
+                Height = 24,
+                Stretch = Stretch.UniformToFill,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            av.Child = img;
+            host.Children.Add(av);
+
+            // 右下角在线状态圆点
+            host.Children.Add(new System.Windows.Shapes.Ellipse
+            {
+                Width = 9,
+                Height = 9,
+                Fill = GroupChatStatusColor(ps),
+                Stroke = Brushes.White,
+                StrokeThickness = 1.5,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 1, 1)
+            });
+
+            string capAlias = alias;
+            string capPs = ps;
+            string capBadge = badgeText;
+            host.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                var cm = new ContextMenu();
+                cm.Items.Add(new MenuItem
+                {
+                    Header = capAlias + " · " + capPs + " · " + UiStr("quota.remaining_label", "额度") + ": " + capBadge,
+                    IsEnabled = false
+                });
+                if (!isRemote)
+                {
+                    var qItem = new MenuItem { Header = UiStr("quota.open_overview", "打开额度总览") };
+                    qItem.Click += delegate { NavigateUnifiedRoute("Quota", null); };
+                    cm.Items.Add(qItem);
+                }
+                cm.PlacementTarget = host;
+                cm.Placement = PlacementMode.Bottom;
+                cm.IsOpen = true;
+            };
+            return host;
+        }
+
+        private UIElement BuildHeaderStackedGroup(string kind, List<Dictionary<string, object>> grp)
+        {
+            var outer = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                Tag = "gc_header_stack:" + kind,
+                Background = Brushes.Transparent,
+                ToolTip = string.Format(CultureInfo.InvariantCulture, "{0} ×{1}（点击查看各实例与额度）", kind, grp.Count)
+            };
+
+            var stackGrid = new Grid { Height = 36, VerticalAlignment = VerticalAlignment.Center };
+            int show = Math.Min(3, grp.Count);
+            double totalW = 32.0 + (show - 1) * 18.0;
+            stackGrid.Width = totalW + 8.0;
+            for (int i = 0; i < show; i++)
+            {
+                var av = new Border
+                {
+                    Width = 32,
+                    Height = 32,
+                    CornerRadius = new CornerRadius(16),
+                    Background = Brushes.White,
+                    BorderBrush = Brushes.White,
+                    BorderThickness = new Thickness(2),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(i * 18.0, 0, 0, 0),
+                    ClipToBounds = true
+                };
+                var imgHost = new Grid { Width = 28, Height = 28, Clip = new EllipseGeometry(new Point(14, 14), 14, 14) };
+                var img = new Image
+                {
+                    Source = GetAgentBrandIcon(kind),
+                    Width = 28,
+                    Height = 28,
+                    Stretch = Stretch.UniformToFill
+                };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                imgHost.Children.Add(img);
+                av.Child = imgHost;
+                Panel.SetZIndex(av, show - i);
+                stackGrid.Children.Add(av);
+            }
+
+            var cntBadge = new Border
+            {
+                Background = GcBrush("#1F2937"),
+                BorderBrush = Brushes.White,
+                BorderThickness = new Thickness(1.5),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(4, 0, 4, 0),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 0, 1)
+            };
+            cntBadge.Child = GcInlineText("×" + grp.Count.ToString(CultureInfo.InvariantCulture), 9.5, Brushes.White, FontWeights.Bold);
+            Panel.SetZIndex(cntBadge, 20);
+            stackGrid.Children.Add(cntBadge);
+            outer.Children.Add(stackGrid);
+
+            List<Dictionary<string, object>> capGrp = new List<Dictionary<string, object>>(grp);
+            outer.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                var cm = new ContextMenu();
+                for (int i = 0; i < capGrp.Count; i++)
+                {
+                    var gm = capGrp[i];
+                    string gmk = GroupChatJsonStr(gm, "member_key", "");
+                    string gal = GroupChatJsonStr(gm, "alias", gmk);
+                    string gps = GroupChatJsonStr(gm, "presence_state", "offline");
+                    string gmkind = GroupChatJsonStr(gm, "member_kind", "");
+                    bool gisRemote = gmkind == "remote" || gmkind == "remote_agent";
+                    double? gpct;
+                    string gbadge;
+                    string gring;
+                    string gtip;
+                    TryGetMemberQuotaRingInfo(gmk, gisRemote, out gpct, out gbadge, out gring, out gtip);
+                    cm.Items.Add(new MenuItem
+                    {
+                        Header = gal + " · " + gps + " · " + gbadge,
+                        IsEnabled = false
+                    });
+                }
+                cm.Items.Add(new Separator());
+                var qItem = new MenuItem { Header = UiStr("quota.open_overview", "打开额度总览") };
+                qItem.Click += delegate { NavigateUnifiedRoute("Quota", null); };
+                cm.Items.Add(qItem);
+                cm.PlacementTarget = outer;
+                cm.Placement = PlacementMode.Bottom;
+                cm.IsOpen = true;
+            };
+            return outer;
         }
 
         private UIElement BuildGroupChatMemberCapsule(Dictionary<string, object> m)
@@ -2057,14 +2347,15 @@ namespace OpenComputerUseDesktop
                 if (colon > 0) return rest.Substring(0, colon);
             }
             string al = (alias ?? "").ToLowerInvariant();
-            if (al.Contains("claude")) return "claude-code";
+            if (al.Contains("gemini")) return memberKind == "remote" ? "gemini-web" : "gemini";
+            if (al.Contains("claude")) return memberKind == "remote" ? "claude-web" : "claude-code";
             if (al.Contains("codex")) return "codex";
             if (al.Contains("antigravity") || al.StartsWith("ag ") || al.StartsWith("ag-") || al.StartsWith("ag_") || al == "ag" || al.Contains("agy")) return "antigravity";
             if (al.Contains("cursor")) return "cursor";
             if (al.Contains("windsurf")) return "windsurf";
             if (al.Contains("trae")) return "trae";
-            if (al.Contains("muse")) return "muse";
-            if (memberKind == "remote") return "muse";
+            if (al.Contains("muse")) return "muse-web";
+            if (memberKind == "remote") return "muse-web";
             return "ocu";
         }
 
@@ -2075,6 +2366,8 @@ namespace OpenComputerUseDesktop
         private static ImageSource GetAgentBrandIcon(string kind)
         {
             string key = string.IsNullOrEmpty(kind) ? "ocu" : kind.Trim().ToLowerInvariant();
+            if (key == "gemini-web") key = "gemini";
+            else if (key == "muse-web") key = "muse";
             lock (roomBrandIconLock)
             {
                 ImageSource cached;
@@ -2084,15 +2377,33 @@ namespace OpenComputerUseDesktop
             ImageSource result = null;
             try
             {
-                var candidates = CollectGroupChatBrandExeCandidates(key);
-                foreach (string p in candidates)
+                string resName = "OpenComputerUseDesktop.assets." + key + ".png";
+                using (var rs = Assembly.GetExecutingAssembly().GetManifestResourceStream(resName))
                 {
-                    if (string.IsNullOrEmpty(p) || !File.Exists(p)) continue;
-                    result = TryExtractGroupChatIconFromExe(p);
-                    if (result != null) break;
+                    if (rs != null)
+                    {
+                        var frame = BitmapFrame.Create(rs, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                        frame.Freeze();
+                        result = frame;
+                    }
                 }
             }
             catch { }
+
+            if (result == null)
+            {
+                try
+                {
+                    var candidates = CollectGroupChatBrandExeCandidates(key);
+                    foreach (string p in candidates)
+                    {
+                        if (string.IsNullOrEmpty(p) || !File.Exists(p)) continue;
+                        result = TryExtractGroupChatIconFromExe(p);
+                        if (result != null) break;
+                    }
+                }
+                catch { }
+            }
 
             if (result == null)
             {
@@ -2193,7 +2504,7 @@ namespace OpenComputerUseDesktop
             string[] cmdNames = { kind };
             if (kind == "claude-code" || kind == "claude") cmdNames = new string[] { "claude" };
             else if (kind == "antigravity") cmdNames = new string[] { "antigravity", "agy" };
-            else if (kind == "muse" || kind == "ocu") cmdNames = new string[0];
+            else if (kind == "muse" || kind == "ocu" || kind == "gemini-web" || kind == "claude-web" || kind == "muse-web") cmdNames = new string[0];
 
             if (kind == "antigravity")
             {
@@ -2459,10 +2770,7 @@ namespace OpenComputerUseDesktop
                 roomKindTotalMap[kv.Key] = kv.Value.Count;
             }
             if (roomHeaderMembersPanel != null)
-            {
-                roomHeaderMembersPanel.Children.Clear();
-                foreach (var m in roomCurrentMembers) roomHeaderMembersPanel.Children.Add(BuildGroupChatMemberCapsule(m));
-            }
+                RenderGroupChatHeaderMembers();
             if (roomHeaderSubText != null)
                 roomHeaderSubText.Text = UiFmt("gc.header_sub_fmt", "{0} 位成员 · {1} 个在线", activeCount, onlineCnt);
             if (roomStatusBarText != null)
@@ -4333,7 +4641,7 @@ namespace OpenComputerUseDesktop
 
                 var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 sp.Children.Add(GcInlineText(alias, 12, GcBrush("#1F2937"), FontWeights.SemiBold));
-                string roleLabel = isRemote ? G.RemoteRole : (role == "owner" || role == "admin" ? G.AdminRole : G.MemberRole);
+                string roleLabel = isRemote ? UiStr("webmcp.group.member_web_tag", "网页 · 全工具") : (role == "owner" || role == "admin" ? G.AdminRole : G.MemberRole);
                 sp.Children.Add(GcInlineText(roleLabel + " · " + ps, 10, GcBrush("#6B7280"), FontWeights.Normal));
                 g.Children.Add(sp);
                 Grid.SetColumn(sp, 1);
@@ -4538,10 +4846,15 @@ namespace OpenComputerUseDesktop
                             if (string.IsNullOrEmpty(inviteRef)) inviteRef = pk;
                             string alias = GroupChatJsonStr(p, "alias", GroupChatJsonStr(p, "client_name", pk));
                             if (string.IsNullOrEmpty(inviteRef)) continue;
+                            string plat = GroupChatJsonStr(p, "platform", "generic_remote");
+                            string prefix = UiStr("gc.cloud_prefix", "云端：");
+                            if (plat == "gemini_web") prefix = UiStr("webmcp.group.drawer_prefix_gemini", "Gemini 网页：");
+                            else if (plat == "claude_web") prefix = UiStr("webmcp.group.drawer_prefix_claude", "Claude 网页：");
+                            else if (plat == "meta_muse") prefix = UiStr("webmcp.group.drawer_prefix_muse", "Muse 云端：");
                             var row = new Grid { Margin = new Thickness(0, 4, 0, 0) };
                             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                            row.Children.Add(GcInlineText(UiStr("gc.cloud_prefix", "云端：") + alias, 10.5, GcBrush("#4338CA"), FontWeights.Normal));
+                            row.Children.Add(GcInlineText(prefix + alias, 10.5, GcBrush("#4338CA"), FontWeights.Normal));
                             var pullBtn = GcFlatButton(G.PullPrincipalIn, 0, GcBrush("#EEF2FF"), GcBrush("#4338CA"), GcBrush("#E0E7FF"));
                             pullBtn.Padding = new Thickness(5, 1, 5, 1);
                             pullBtn.FontSize = 10;
@@ -4572,6 +4885,7 @@ namespace OpenComputerUseDesktop
                     window.Dispatcher.BeginInvoke(new Action(delegate
                     {
                         if (!ok) ShowGroupChatInputError(RespGroupChatError(resp, UiStr("gc.pull_remote_failed", "拉入远程主体失败（需先开启本群远程准入）。")));
+                        else if (resp != null && GroupChatJsonBool(resp, "scheduled", false)) ShowCollabFeedback(UiStr("webmcp.inst.pull_scheduled_ok", "已预约拉入，该网页成员首次同步群消息时将自动入群。"), SemanticTone.Ok);
                         else ShowCollabFeedback(UiStr("gc.pull_remote_ok", "已拉入远程主体。"), SemanticTone.Ok);
                         RefreshGroupChatMembersOnly();
                     }));
@@ -4730,10 +5044,15 @@ namespace OpenComputerUseDesktop
                                 if (string.IsNullOrEmpty(inviteRef)) inviteRef = pk;
                                 string al = GroupChatJsonStr(p, "alias", GroupChatJsonStr(p, "client_name", pk));
                                 string st = GroupChatJsonStr(p, "status", "");
+                                string plat = GroupChatJsonStr(p, "platform", "generic_remote");
+                                string prefix = UiStr("gc.cloud_prefix", "云端：");
+                                if (plat == "gemini_web") prefix = UiStr("webmcp.group.drawer_prefix_gemini", "Gemini 网页：");
+                                else if (plat == "claude_web") prefix = UiStr("webmcp.group.drawer_prefix_claude", "Claude 网页：");
+                                else if (plat == "meta_muse") prefix = UiStr("webmcp.group.drawer_prefix_muse", "Muse 云端：");
                                 var rgrid = new Grid { Margin = new Thickness(0, 2, 0, 2) };
                                 rgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                                 rgrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                                rgrid.Children.Add(GcInlineText(al + " [" + st + "]", 11, GcBrush("#374151"), FontWeights.Normal));
+                                rgrid.Children.Add(GcInlineText(prefix + al + " [" + st + "]", 11, GcBrush("#374151"), FontWeights.Normal));
                                 if (st == "active" && !string.IsNullOrEmpty(inviteRef))
                                 {
                                     var b = GcFlatButton(G.PullPrincipalIn, 0, GcBrush("#EEF2FF"), GcBrush("#4338CA"), GcBrush("#E0E7FF"));

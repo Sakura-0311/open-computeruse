@@ -27,6 +27,8 @@ namespace OpenComputerUseDesktop
         private TextBlock settingsStopConflictText;
         private CheckBox settingsPluginFullToggle;
         private bool settingsSyncingPluginFull;
+        private CheckBox settingsWebMcpToggle;
+        private bool settingsSyncingWebMcp;
         private TextBlock settingsWhitelistSummaryText;
         private TextBlock settingsAuditPreviewText;
         private TextBlock settingsVersionText;
@@ -403,6 +405,42 @@ namespace OpenComputerUseDesktop
             wDock.Children.Add(wLeft);
             stack.Children.Add(wDock);
 
+            var webSep = new Border { Height = 1, Margin = new Thickness(0, 14, 0, 14) };
+            webSep.SetResourceReference(Border.BackgroundProperty, "Line");
+            stack.Children.Add(webSep);
+
+            // Web AI MCP group chat experimental toggle (拍板 3.B)
+            var wmDock = new DockPanel();
+            settingsWebMcpToggle = new CheckBox { VerticalAlignment = VerticalAlignment.Center, Content = null };
+            SetDynamicStyle(settingsWebMcpToggle, "DsToggleSwitch");
+            settingsWebMcpToggle.Click += delegate
+            {
+                if (settingsSyncingWebMcp) return;
+                HandleUnifiedWebMcpToggle(settingsWebMcpToggle.IsChecked == true);
+            };
+            RegisterUnifiedName("SettingsWebMcpToggle", settingsWebMcpToggle);
+            DockPanel.SetDock(settingsWebMcpToggle, Dock.Right);
+            wmDock.Children.Add(settingsWebMcpToggle);
+
+            var wmLeft = new StackPanel();
+            var wmTitle = new TextBlock { Text = UiStr("webmcp.settings.title", "网页 AI 接入群聊（实验）"), FontSize = 13, FontWeight = FontWeights.SemiBold };
+            wmTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            var wmSub = new TextBlock { Text = UiStr("webmcp.settings.toggle", "允许批准新的网页成员加入群聊"), FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0) };
+            wmSub.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            var wmDesc = new TextBlock
+            {
+                Text = UiStr("webmcp.settings.desc", "默认关闭。开启后，我可以把 Gemini 网页版、Claude 网页版和 Muse 批准为仅群聊成员。我只向它们开放 5 个群聊工具，不开放电脑操控、Sidekick 和本地文件分享。关闭此开关后，我不再批准新的网页成员接入，已经接入且未被撤销的网页成员可以继续使用，我可以在实例页逐个撤销它们。额度读不到时，我一律显示为未知。"),
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 3, 12, 0)
+            };
+            wmDesc.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            wmLeft.Children.Add(wmTitle);
+            wmLeft.Children.Add(wmSub);
+            wmLeft.Children.Add(wmDesc);
+            wmDock.Children.Add(wmLeft);
+            stack.Children.Add(wmDock);
+
             card.Child = stack;
             return card;
         }
@@ -593,7 +631,70 @@ namespace OpenComputerUseDesktop
                 finally { settingsSyncingAutoUpdate = false; }
             }
 
+            RefreshWebMcpSettingsAsync();
             RefreshAuditPreviewAsync();
+        }
+
+        private void RefreshWebMcpSettingsAsync()
+        {
+            Task.Run(delegate
+            {
+                int st;
+                string err;
+                var resp = WebMcpAdminRequest("GET", "settings", null, out st, out err);
+                bool enabled = resp != null && JsonBool(resp, "web_mcp_members_enabled");
+                bool ok = resp != null && st == 200;
+                if (window == null) return;
+                window.Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (ok) cachedWebMcpEnabled = enabled;
+                    if (settingsWebMcpToggle != null)
+                    {
+                        settingsSyncingWebMcp = true;
+                        try
+                        {
+                            settingsWebMcpToggle.IsChecked = cachedWebMcpEnabled;
+                            settingsWebMcpToggle.IsEnabled = ok;
+                        }
+                        finally { settingsSyncingWebMcp = false; }
+                    }
+                    RefreshConnectionWebMcpGuideUi();
+                }));
+            });
+        }
+
+        private void HandleUnifiedWebMcpToggle(bool targetEnabled)
+        {
+            if (settingsWebMcpToggle != null) settingsWebMcpToggle.IsEnabled = false;
+            Task.Run(delegate
+            {
+                int st;
+                string err;
+                var body = new Dictionary<string, object> { { "web_mcp_members_enabled", targetEnabled } };
+                var resp = WebMcpAdminRequest("POST", "settings", body, out st, out err);
+                bool ok = resp != null && st == 200 && JsonBool(resp, "ok");
+                bool finalVal = ok ? JsonBool(resp, "web_mcp_members_enabled") : cachedWebMcpEnabled;
+                if (window == null) return;
+                window.Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    cachedWebMcpEnabled = finalVal;
+                    if (settingsWebMcpToggle != null)
+                    {
+                        settingsSyncingWebMcp = true;
+                        try
+                        {
+                            settingsWebMcpToggle.IsChecked = finalVal;
+                            settingsWebMcpToggle.IsEnabled = true;
+                        }
+                        finally { settingsSyncingWebMcp = false; }
+                    }
+                    if (!ok && !string.IsNullOrEmpty(err))
+                    {
+                        MessageBox.Show(window, err, UiStr("webmcp.settings.title", "网页 AI 接入群聊（实验）"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+                    RefreshConnectionWebMcpGuideUi();
+                }));
+            });
         }
 
         private int CountTrustedApplications()

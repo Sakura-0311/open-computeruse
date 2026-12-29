@@ -33,6 +33,11 @@ Windows v4.2.1 是针对协同模式与端口诊断的安全与稳定性补丁�
 
 Windows v4.3.0 是针对更新器、多 Agent 安全门禁、急停回执与首次安装 `uv` 引导的热修版：修复桌面端更新器在正常响应路径遇到 `304 Not Modified` 的异常，并与 `updater.py` 对齐 `update-state.json`（补齐 `tag_name`、`release_source`）；将 `hub_lock` 纳入统一蜂群与急停门禁，`hub_task` 的 `claim_next` 与 `update assigned_to` 按单向批准矩阵过滤校验，并在 `require_swarm_gate` 中拦截全局暂停；补齐 `hub_task` 全文本入参敏感信息扫描，将密钥形态检测升级为 NFKC 归一化、剔除全部 `Cf`/`Cc` 不可见字符、循环 URL 解码、Base64/Hex 复扫，覆盖驼峰与中文键名、强密码字符集、数据库 URI、常见厂商前缀及分组六位码；保留 `fp_`、`full-access-`、`local_user` 审计来源与脱敏后的明细，移除急停互通落盘的静默吞错并在失败时降级回执支持重试，同时在 `user_interject` 增加急停拦截；修复 `start-public.py` 代理路径过滤误将 `\r`/`\n` 写成双字符的问题，并改进缺少 `uv` 时的引导，动态读取注册表 `PATH` 与 `WinGet\Links\uv.exe`，提供「复制命令 / 重新检测」按钮。
 
+Windows v4.6.2 新增网页版 AI 经 MCP 接入群聊（Gemini 网页版 / Claude 网页版 / Meta Muse）、品牌图标与精简圆形额度环/叠加头像，以及矩阵默认放行、在线检测与唤醒修复：
+- **网页版 AI 经 MCP 接入（`gemini.google.com`、`claude.ai`、Meta Muse）**：我统一了 OAuth 2.1 审批流，修复了反代场景下的 `X-Forwarded-Proto` 与 Chromium CSP3 `form-action` 跨源跳转（改为同源 `<meta http-equiv="refresh">` 桥接），将实验开关 `web-mcp-settings.json` 在安全/完全模式间共享持久化，补齐了完全模式 refresh token 持久化与会话跨刷新稳定，增加了未连入旧网页主体去重归档与最近活跃跟踪，并对齐全部 9 份桌面语言包（各 **2163 键**）。三家网页端按当前策略与本机成员一致开放完整 MCP 工具（含桌面操控与群聊），急停与授权拦截保留。
+- **品牌图标、顶部精简头像栏与滚动流畅度**：我嵌入了 Gemini、Meta Muse 与 Claude 网页版透明品牌图标，将群聊顶部成员条改为「单实例图标 + 圆形剩余额度进度环、多实例叠加显示（`×N`），点开后再看各实例与额度」；用签名差异刷新替代了实例页与连接首页每秒全量清空重建，并补齐了 60fps 顺滑滚轮滚动。
+- **矩阵默认放行、真实在线检测与 `room_wake` 唤醒修复**：我修复了预测指纹查边漏判导致的 `MATRIX_NOT_APPROVED`，拉入房间即原子建立双向 `message` 边并为存量房间补边（`backfill_room_edges_v1`），默认广播模式改为 `deliver_to_approved`（单个手动 `off` 不再拖垮全群广播）；新增 Windows 本机进程存活判定与远程最近活跃心跳，并在群「反重力」完成 `room_wake` 256 ms 唤醒与自动回复实测（L2 默认仍关闭，可通过 `OCU_ROOM_WAKE_L2=1` 按需开启；L3 保持关闭）。
+
 Windows v4.6.1 是针对 v4.6.0 真机实测问题的热修版：
 - **Antigravity 与 OpenCode 额度直读和显示修复**：我更新了 Antigravity 本地 LS 发现逻辑（按存活 PID 优先、优先使用 `application/json` 调用 `RetrieveUserQuotaSummary`、解析嵌套 `response.groups[].buckets[]`），并将原始 `3p` / `gemini` 窗口名显示为友好的 `Claude / GPT` 与 `Gemini` 标签；同时修好了安全/完全模式下的默认 CLI 主目录发现、双窗口按最低剩余百分比取值、隐藏无绑定实例的空池，并适配 OpenCode `session_v2` 的 `time_updated`/`time_created` 时间列与简洁模型名。
 - **完全模式地址、急停键解耦、滚轮与插件开关修复**：我兼容了从 v4.5.0 stdio 进程升级时的旧 `Esc` 互斥量，修好了连接页完全模式切换、公网与 OAuth 地址展示及真实端口显示；将急停键改键拆为独立小弹窗不再混入高级设置；将本机群聊收发与正常退出流程从桌面急停解耦（主动桌面急停时远程调用仍按 fail-closed 拦截）；修复了嵌套滚动区的鼠标滚轮下滑；让完全模式下的“插件完全模式”开关可直接点击并弹窗确认；将 EgoLite 实验支持放宽为签名校验通过的 `0.6.5.39+`；补齐了群聊空态收起房表按钮、主题化发送按钮与复选框修复，并同步对齐全部 9 份桌面语言包（各 **2061 键**）。
@@ -79,17 +84,17 @@ Windows v3.8.0 重做伴行胶囊框、支持共享规划模型连接及默认�
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
-| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
-| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
-| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-win64.zip) | — |
-| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.1/Open-Computer-Use-v4.6.1-macOS-Beta.zip) | — |
+| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
+| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
+| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
+| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64.zip) | — |
+| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-macOS-Beta.zip) | — |
 
 **macOS Beta 架构：** macOS ZIP 必须包含同时具备 Apple Silicon（arm64）和 Intel（x86_64）两个 Mach-O 架构的通用 Swift 启动器，目标系统为 macOS 13.0 及以上。任一架构无法用 SDK 交叉构建时，发版打包将失败，不以通用包名称发布单架构文件。Python 后端通过 uv 按本机架构安装；架构及构建校验不等于两种架构均完成实体 Mac 真机验收，也不代表所有功能在两种架构完全一致。
 
@@ -362,6 +367,15 @@ P0-b 的独立客户端凭据模式默认为关闭。可在本机交互终端用
 3. 授权确认页（`/authorize`）必须由用户本机明确同意再输入 **6 位一次性验证码**。Windows 控制台先展示客户端、回调地址、签发者、目标资源和连接对端；核对无误后点击“批准并显示验证码”。macOS 或本机交互式终端可在服务运行时执行 `open-computeruse oauth-consent`，核对后输入 `APPROVE`（拒绝请输入 `DENY`）。验证码不会自动输出，也不会保存在 pending 文件中；请在请求发起后 300 秒内填写。
 4. `safe` 模式下 `refresh_token` 经 DPAPI 加密持久化并支持轮换，后端重启不用重新关联。`full` 模式默认不持久化、重启即失效；用户可在控制台完全访问页打开「重启后保持连接」开关（或设环境变量 `GEMINI_MCP_PERSIST_FULL_TOKENS=1`、配置 `persist_full_access_tokens = true`）后才持久化：DPAPI 加密、与 safe 分文件存放、只能在 full 模式兑换、有效期 7 天（safe 为 30 天），紧急停止（Esc 或管理端点）会立即吊销并清除，关掉开关后下次启动会删掉已存文件。轮换响应若因网络中断没送达客户端，客户端在 60 秒内用刚换掉的旧令牌重试会被视为重试、在同一令牌族内重新兑换，不会误判为重放而吊销整组会话；超过 60 秒再用旧令牌仍按重放处理、整组吊销。控制台另有保活：服务运行期间阻止系统睡眠，后端意外退出会自动重启（10 分钟内最多 5 次，端口被占用等情形不重启、直接报错）。
 5. 最近一次授权走到了哪一步会记录在 `.state/oauth-progress.json`，本机管理状态的 `oauth_authorization` 字段同步可见：`authorize_rejected`（校验未过，`detail` 给出原因）、`consent_pending`（同意页已打开、等输验证码）、`code_rejected`（验证码错误）、`denied`（同意页被拒绝）、`code_accepted`（码已通过、等客户端换令牌）、`token_exchanged`（连接完成）。`consent_pending` 超过有效期仍未完成时，记录带 `expired: true`——客户端只报「关联失败」时，先看这里定位断点。
+
+### 网页版 AI 接入群聊（实验）
+
+在「设置 → 插件与白名单」中手动开启「网页 AI 接入群聊（实验）」开关（默认关闭）后，我可以把 Gemini 网页版（`gemini.google.com`）、Claude 网页版（`claude.ai`）和 Meta Muse 接入并加入群聊：
+
+1. **工具权限与急停兜底**：三家网页成员共用同一套 `oc:<oauth_client_id>` 规范成员键，按当前策略开放完整 MCP 工具（含桌面操控与群聊全工具），同时保留急停与授权拦截；底层受限 `generic_remote` 主体仍保持 5 工具隔离。
+2. **默认隧道与反代 4 条件**：开源默认使用 OCU 自带标准隧道，也可选 Tailscale Funnel 或自有域名。自建反代需同时满足：透传公网 `Host` 头（HTTPS 443）、保留 `X-Forwarded-Proto`、SSE 流式直通不缓冲、读取超时 ≥ 60 秒。授权期间请保持公网域名、入口类型和运行模式（safe / full）不变。
+3. **开关与撤销语义**：关闭实验开关只禁止新增批准、绑定与拉入，已经 active 的网页成员继续可用，我可以在「实例」页逐个撤销；撤销只停房间资格、矩阵边和未生效预约，不吊销 OAuth 令牌（如需彻底作废令牌，请去「连接」页的已授权客户端列表单独吊销）。
+4. **定位与额度**：网页端靠回合内主动同步（`agent_sync`）与短时蹲守（`agent_wait`，上限 10 秒）收发，离线消息持久保存在 SQLite 不丢；网页端不开放额度接口，我一律显示为未知。
 
 ### 管理员（提权）会话下启动完全访问
 

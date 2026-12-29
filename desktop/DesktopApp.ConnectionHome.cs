@@ -88,6 +88,95 @@ namespace OpenComputerUseDesktop
         private Button connQuickGroupBtn;
         private UniformGrid connInstancesGrid;
 
+        // Web MCP Guide Card state & controls
+        private bool cachedWebMcpEnabled;
+        private bool cachedWebMcpAllowInterop;
+        private bool cachedWebMcpRemoteAllowed = true;
+        private string cachedWebMcpRemoteReason = "";
+        private double cachedWebMcpRemoteExpiresAt;
+        private double cachedWebMcpAutoCloseHours = 8.0;
+        private int cachedWebMcpActiveCount;
+        private string preferredWebMcpPlatform;
+        private DateTime preferredWebMcpPlatformAtUtc = DateTime.MinValue;
+        private bool connWebMcpExpanded;
+        private string connWebMcpActiveTab = WebMcpGuideContent.PlatformGeminiWeb;
+        private Border connWebMcpGuideCard;
+        private Border connWebMcpHeaderBadge;
+        private TextBlock connWebMcpHeaderBadgeText;
+        private Button connWebMcpExpandBtn;
+        private StackPanel connWebMcpBodyPanel;
+        private Border connWebMcpLightExpDot;
+        private TextBlock connWebMcpLightExpText;
+        private Button connWebMcpGoSettingsBtn;
+        private Border connWebMcpLightTunnelDot;
+        private TextBlock connWebMcpLightTunnelText;
+        private TextBlock connWebMcpModeChipText;
+        private Border connWebMcpPortWarnBox;
+        private Border connWebMcpLightInteropDot;
+        private TextBlock connWebMcpLightInteropText;
+        private Button connWebMcpOpenInteropBtn;
+        private DockPanel connWebMcpFullSwitchRow;
+        private Border connWebMcpLightFullSwDot;
+        private TextBlock connWebMcpLightFullSwText;
+        private Button connWebMcpEnableFullSwBtn;
+        private Border connWebMcpFullPersistRow;
+        private CheckBox connWebMcpFullPersistCheck;
+        private bool connSyncingWebMcpPersist;
+        private TextBlock connWebMcpFullPersistHint;
+        private Button connWebMcpFullRestartBtn;
+        private TextBlock connWebMcpMcpUrlText;
+        private Button connWebMcpCopyUrlBtn;
+        private Border connWebMcpCountdownBar;
+        private TextBlock connWebMcpCountdownText;
+        private TextBlock connWebMcpConflictText;
+        private StackPanel connWebMcpTabContent;
+        private Dictionary<string, Button> connWebMcpTabBtns = new Dictionary<string, Button>(StringComparer.Ordinal);
+        private DispatcherTimer connWebMcpUiTimer;
+        private DateTime connWebMcpLastFetchUtc = DateTime.MinValue;
+        private bool connWebMcpFetchBusy;
+        private string lastConnOAuthClientsSig;
+        private string lastConnInstancePillsSig;
+        private bool? cachedConnPersistFullTokens;
+
+        private string GetActivePreferredWebPlatform()
+        {
+            if (string.IsNullOrEmpty(preferredWebMcpPlatform)) return null;
+            if ((DateTime.UtcNow - preferredWebMcpPlatformAtUtc).TotalMinutes > 15.0)
+            {
+                preferredWebMcpPlatform = null;
+                return null;
+            }
+            return preferredWebMcpPlatform;
+        }
+
+        private static string WebMcpGuideExpandPrefPath()
+        {
+            return System.IO.Path.Combine(AppPaths.GetUserDataDir(), "webmcp-guide-expanded.txt");
+        }
+
+        private static bool ReadWebMcpGuideExpanded()
+        {
+            try
+            {
+                string p = WebMcpGuideExpandPrefPath();
+                if (File.Exists(p)) return File.ReadAllText(p).Trim() == "1";
+            }
+            catch { }
+            return false;
+        }
+
+        private static void SaveWebMcpGuideExpanded(bool expanded)
+        {
+            try
+            {
+                string p = WebMcpGuideExpandPrefPath();
+                string dir = System.IO.Path.GetDirectoryName(p);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(p, expanded ? "1" : "0");
+            }
+            catch { }
+        }
+
         private void BuildConnectionHomeView()
         {
             var consolePage = Find<Grid>("ConsolePage");
@@ -97,6 +186,7 @@ namespace OpenComputerUseDesktop
             {
                 Margin = new Thickness(0, 0, 0, 4)
             };
+            unifiedConnectionHome.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             unifiedConnectionHome.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             unifiedConnectionHome.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             unifiedConnectionHome.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -124,7 +214,13 @@ namespace OpenComputerUseDesktop
             Grid.SetRow(midGrid, 1);
             unifiedConnectionHome.Children.Add(midGrid);
 
-            // Row 2: Browser Plugin + Connected Instances
+            // Row 2: Collapsible Web AI MCP Onboarding Guide Card
+            connWebMcpExpanded = ReadWebMcpGuideExpanded();
+            connWebMcpGuideCard = BuildConnectionWebMcpGuideCard();
+            Grid.SetRow(connWebMcpGuideCard, 2);
+            unifiedConnectionHome.Children.Add(connWebMcpGuideCard);
+
+            // Row 3: Browser Plugin + Connected Instances
             var botGrid = new Grid { Margin = new Thickness(0, 16, 0, 0) };
             botGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
             botGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16, GridUnitType.Pixel) });
@@ -138,11 +234,565 @@ namespace OpenComputerUseDesktop
             Grid.SetColumn(instancesCard, 2);
             botGrid.Children.Add(instancesCard);
 
-            Grid.SetRow(botGrid, 2);
+            Grid.SetRow(botGrid, 3);
             unifiedConnectionHome.Children.Add(botGrid);
 
             consolePage.Children.Add(unifiedConnectionHome);
+            InitWebMcpTimer();
             RefreshConnectionHomeUi();
+            RefreshWebMcpStateForGuideAsync(true);
+        }
+
+        private void InitWebMcpTimer()
+        {
+            if (connWebMcpUiTimer != null) return;
+            connWebMcpUiTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            connWebMcpUiTimer.Tick += delegate
+            {
+                if (unifiedConnectionHome == null || unifiedConnectionHome.Visibility != Visibility.Visible || !unifiedConnectionHome.IsVisible)
+                    return;
+                UpdateWebMcpCountdownBar();
+                if (connWebMcpExpanded && (DateTime.UtcNow - connWebMcpLastFetchUtc).TotalSeconds >= 4.0)
+                    RefreshWebMcpStateForGuideAsync(false);
+            };
+            connWebMcpUiTimer.Start();
+        }
+
+        private Border BuildConnectionWebMcpGuideCard()
+        {
+            if (connWebMcpTabBtns == null)
+                connWebMcpTabBtns = new Dictionary<string, Button>(StringComparer.Ordinal);
+            if (string.IsNullOrEmpty(connWebMcpActiveTab))
+                connWebMcpActiveTab = WebMcpGuideContent.PlatformGeminiWeb;
+            var card = NewDsCard(new Thickness(20, 14, 20, 14));
+            card.Margin = new Thickness(0, 16, 0, 0);
+            RegisterUnifiedName("ConnWebMcpGuideCard", card);
+
+            var root = new StackPanel();
+            var hdr = new DockPanel { LastChildFill = true };
+
+            connWebMcpExpandBtn = new Button
+            {
+                Content = connWebMcpExpanded ? UiStr("webmcp.conn.collapse", "收起") : UiStr("webmcp.conn.expand", "展开引导"),
+                FontSize = 11.5,
+                MinHeight = 28,
+                Padding = new Thickness(12, 3, 12, 3)
+            };
+            SetDynamicStyle(connWebMcpExpandBtn, "DsButtonBase");
+            connWebMcpExpandBtn.Click += delegate
+            {
+                connWebMcpExpanded = !connWebMcpExpanded;
+                SaveWebMcpGuideExpanded(connWebMcpExpanded);
+                if (connWebMcpExpanded) RefreshWebMcpStateForGuideAsync(true);
+                RefreshConnectionWebMcpGuideUi();
+            };
+            DockPanel.SetDock(connWebMcpExpandBtn, Dock.Right);
+            hdr.Children.Add(connWebMcpExpandBtn);
+
+            var titleWrap = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var title = new TextBlock
+            {
+                Text = UiStr("webmcp.conn.card_title", "网页版 AI 接入群聊引导（实验）"),
+                FontSize = 14.5,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 10, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            title.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            titleWrap.Children.Add(title);
+            connWebMcpHeaderBadge = NewPillBadge(UiStr("webmcp.conn.card_badge_off", "实验开关未开启"), out connWebMcpHeaderBadgeText);
+            titleWrap.Children.Add(connWebMcpHeaderBadge);
+            hdr.Children.Add(titleWrap);
+            root.Children.Add(hdr);
+
+            connWebMcpBodyPanel = new StackPanel { Margin = new Thickness(0, 14, 0, 0), Visibility = connWebMcpExpanded ? Visibility.Visible : Visibility.Collapsed };
+
+            // 1. Pre-flight status lights
+            var lightsCard = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            lightsCard.SetResourceReference(Border.BackgroundProperty, "Inset");
+            lightsCard.SetResourceReference(Border.BorderBrushProperty, "Line");
+            var lightsStack = new StackPanel();
+
+            lightsStack.Children.Add(BuildWebMcpLightRow(out connWebMcpLightExpDot, out connWebMcpLightExpText, out connWebMcpGoSettingsBtn, UiStr("webmcp.conn.btn_go_settings", "去设置开启"), delegate
+            {
+                NavigateUnifiedRoute("Settings", null);
+            }));
+
+            var tunnelRow = new DockPanel { Margin = new Thickness(0, 5, 0, 0) };
+            connWebMcpModeChipText = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+            connWebMcpModeChipText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            DockPanel.SetDock(connWebMcpModeChipText, Dock.Right);
+            tunnelRow.Children.Add(connWebMcpModeChipText);
+            var tunnelLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            connWebMcpLightTunnelDot = new Border { Width = 9, Height = 9, CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            connWebMcpLightTunnelText = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+            connWebMcpLightTunnelText.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            tunnelLeft.Children.Add(connWebMcpLightTunnelDot);
+            tunnelLeft.Children.Add(connWebMcpLightTunnelText);
+            tunnelRow.Children.Add(tunnelLeft);
+            lightsStack.Children.Add(tunnelRow);
+
+            connWebMcpPortWarnBox = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(9, 5, 9, 5),
+                Margin = new Thickness(0, 5, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            connWebMcpPortWarnBox.SetResourceReference(Border.BackgroundProperty, "StatusWarnBg");
+            connWebMcpPortWarnBox.SetResourceReference(Border.BorderBrushProperty, "StatusWarnBorder");
+            var portWarnTb = new TextBlock { Text = UiStr("webmcp.conn.port_443_warn", "当前公网地址带非标准端口，Claude 自定义连接器要求 443 端口，请在反代或隧道入口改用 443。"), FontSize = 11, TextWrapping = TextWrapping.Wrap };
+            portWarnTb.SetResourceReference(TextBlock.ForegroundProperty, "StatusWarnInk");
+            connWebMcpPortWarnBox.Child = portWarnTb;
+            lightsStack.Children.Add(connWebMcpPortWarnBox);
+
+            lightsStack.Children.Add(BuildWebMcpLightRow(out connWebMcpLightInteropDot, out connWebMcpLightInteropText, out connWebMcpOpenInteropBtn, UiStr("webmcp.conn.btn_open_interop", "开启远程互通"), delegate
+            {
+                EnableRemoteInteropFromWebMcpGuide();
+            }));
+
+            connWebMcpFullSwitchRow = BuildWebMcpLightRow(out connWebMcpLightFullSwDot, out connWebMcpLightFullSwText, out connWebMcpEnableFullSwBtn, UiStr("webmcp.conn.btn_enable_remote_sw", "开启远程访问"), delegate
+            {
+                EnableFullRemoteSwitchFromWebMcpGuide();
+            });
+            lightsStack.Children.Add(connWebMcpFullSwitchRow);
+
+            // Full-mode PersistFullTokens checkbox (reuses ConsoleSettingsStore)
+            connWebMcpFullPersistRow = new Border { Margin = new Thickness(0, 8, 0, 0), Padding = new Thickness(0, 6, 0, 0), BorderThickness = new Thickness(0, 1, 0, 0), Visibility = Visibility.Collapsed };
+            connWebMcpFullPersistRow.SetResourceReference(Border.BorderBrushProperty, "Line");
+            var fpStack = new StackPanel();
+            var fpDock = new DockPanel();
+            connWebMcpFullRestartBtn = new Button { Content = UiStr("webmcp.conn.btn_restart_apply", "重启服务生效"), FontSize = 11, MinHeight = 24, Padding = new Thickness(10, 2, 10, 2), Visibility = Visibility.Collapsed };
+            SetDynamicStyle(connWebMcpFullRestartBtn, "DsButtonBase");
+            connWebMcpFullRestartBtn.Click += delegate { HandleUnifiedRestartServiceAsync(); };
+            DockPanel.SetDock(connWebMcpFullRestartBtn, Dock.Right);
+            fpDock.Children.Add(connWebMcpFullRestartBtn);
+            connWebMcpFullPersistCheck = new CheckBox { Content = UiStr("webmcp.conn.full_persist_label", "重启后保持授权连接（完全模式）"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
+            connWebMcpFullPersistCheck.SetResourceReference(Control.ForegroundProperty, "Ink");
+            connWebMcpFullPersistCheck.Click += delegate
+            {
+                if (connSyncingWebMcpPersist) return;
+                bool en = connWebMcpFullPersistCheck.IsChecked == true;
+                cachedConnPersistFullTokens = en;
+                try
+                {
+                    if (fullAccess != null) fullAccess.PersistFullTokens = en;
+                    if (runtime != null) new ConsoleSettingsStore(runtime.Root).SavePersistFullTokens(en);
+                    if (persistFullTokensToggle != null) persistFullTokensToggle.IsChecked = en;
+                }
+                catch { }
+                if (connWebMcpFullPersistHint != null)
+                {
+                    connWebMcpFullPersistHint.Text = UiStr("webmcp.conn.full_persist_restart_hint", "已保存，将在下次重启 MCP 服务后生效。紧急停止仍会立即清除并吊销。");
+                }
+                if (connWebMcpFullRestartBtn != null && fullAccess != null && fullAccess.IsRunning)
+                    connWebMcpFullRestartBtn.Visibility = Visibility.Visible;
+            };
+            fpDock.Children.Add(connWebMcpFullPersistCheck);
+            fpStack.Children.Add(fpDock);
+            connWebMcpFullPersistHint = new TextBlock { Text = UiStr("webmcp.conn.full_switch_guide", "完全模式下默认 8 小时自动关闭远程总开关；到期后重新开启即可恢复（无需重输 6 位码）。"), FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) };
+            connWebMcpFullPersistHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            fpStack.Children.Add(connWebMcpFullPersistHint);
+            connWebMcpFullPersistRow.Child = fpStack;
+            lightsStack.Children.Add(connWebMcpFullPersistRow);
+
+            lightsCard.Child = lightsStack;
+            connWebMcpBodyPanel.Children.Add(lightsCard);
+
+            // 2. Public MCP URL Copy Row
+            var urlBox = new Border { CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1), Padding = new Thickness(12, 7, 8, 7), Margin = new Thickness(0, 0, 0, 6) };
+            urlBox.SetResourceReference(Border.BackgroundProperty, "Inset");
+            urlBox.SetResourceReference(Border.BorderBrushProperty, "Line");
+            var uDock = new DockPanel();
+            connWebMcpCopyUrlBtn = new Button { Content = UiStr("webmcp.conn.copy_mcp_url", "复制 MCP 地址"), FontSize = 11.5, MinHeight = 26, Padding = new Thickness(12, 2, 12, 2) };
+            SetDynamicStyle(connWebMcpCopyUrlBtn, "DsPrimaryButton");
+            connWebMcpCopyUrlBtn.Click += delegate
+            {
+                string raw = ResolveCurrentPublicUrlRaw();
+                if (!string.IsNullOrEmpty(raw))
+                    CopyTextWithFlash(raw, connWebMcpCopyUrlBtn, UiStr("webmcp.conn.copy_mcp_url", "复制 MCP 地址"));
+            };
+            DockPanel.SetDock(connWebMcpCopyUrlBtn, Dock.Right);
+            uDock.Children.Add(connWebMcpCopyUrlBtn);
+            connWebMcpMcpUrlText = new TextBlock { Text = "https://<your-public-domain>/mcp", FontFamily = new FontFamily("Cascadia Mono, Consolas, Courier New"), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            connWebMcpMcpUrlText.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            uDock.Children.Add(connWebMcpMcpUrlText);
+            urlBox.Child = uDock;
+            connWebMcpBodyPanel.Children.Add(urlBox);
+
+            var urlHint = new TextBlock { Text = UiStr("webmcp.conn.mcp_url_hint", "三家统一填这个 MCP 地址；不要填上方 OAuth 展示框里的地址。"), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
+            urlHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            connWebMcpBodyPanel.Children.Add(urlHint);
+
+            var fixedHint = new TextBlock { Text = UiStr("webmcp.conn.fixed_issuer_hint", "授权期间请保持公网入口域名、入口类型和运行模式（安全/完全）不变；自有域名反代需透传公网 Host、保留 X-Forwarded-Proto、SSE 不缓冲且超时不少于 60 秒。"), FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
+            fixedHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            connWebMcpBodyPanel.Children.Add(fixedHint);
+
+            // 3. 300s OAuth Countdown Bar
+            connWebMcpCountdownBar = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 0, 10) };
+            connWebMcpCountdownBar.SetResourceReference(Border.BackgroundProperty, "Inset");
+            connWebMcpCountdownBar.SetResourceReference(Border.BorderBrushProperty, "Line");
+            var cdStack = new StackPanel();
+            connWebMcpCountdownText = new TextBlock { Text = UiStr("webmcp.conn.countdown_none", "当前没有等待批准的授权请求。"), FontSize = 11.5, TextWrapping = TextWrapping.Wrap };
+            connWebMcpCountdownText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            cdStack.Children.Add(connWebMcpCountdownText);
+            connWebMcpConflictText = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0), Visibility = Visibility.Collapsed };
+            connWebMcpConflictText.SetResourceReference(TextBlock.ForegroundProperty, "StatusDangerInk");
+            cdStack.Children.Add(connWebMcpConflictText);
+            connWebMcpCountdownBar.Child = cdStack;
+            connWebMcpBodyPanel.Children.Add(connWebMcpCountdownBar);
+
+            // 4. Platform Tabs
+            var tabRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            connWebMcpTabBtns.Clear();
+            AddWebMcpTabButton(tabRow, WebMcpGuideContent.PlatformGeminiWeb, UiStr("webmcp.conn.tab_gemini", "Gemini 网页版"));
+            AddWebMcpTabButton(tabRow, WebMcpGuideContent.PlatformClaudeWeb, UiStr("webmcp.conn.tab_claude", "Claude 网页版"));
+            AddWebMcpTabButton(tabRow, WebMcpGuideContent.PlatformMetaMuse, UiStr("webmcp.conn.tab_muse", "Meta Muse"));
+            connWebMcpBodyPanel.Children.Add(tabRow);
+
+            connWebMcpTabContent = new StackPanel();
+            connWebMcpBodyPanel.Children.Add(connWebMcpTabContent);
+
+            root.Children.Add(connWebMcpBodyPanel);
+            card.Child = root;
+            RenderWebMcpTabContent();
+            return card;
+        }
+
+        private DockPanel BuildWebMcpLightRow(out Border dot, out TextBlock label, out Button actionBtn, string btnText, Action onClick)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 5, 0, 0) };
+            actionBtn = new Button { Content = btnText, FontSize = 11, MinHeight = 24, Padding = new Thickness(10, 2, 10, 2), Visibility = Visibility.Collapsed };
+            SetDynamicStyle(actionBtn, "DsButtonBase");
+            Action capClick = onClick;
+            actionBtn.Click += delegate { if (capClick != null) capClick(); };
+            DockPanel.SetDock(actionBtn, Dock.Right);
+            row.Children.Add(actionBtn);
+
+            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            dot = new Border { Width = 9, Height = 9, CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            dot.SetResourceReference(Border.BackgroundProperty, "Faint");
+            label = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            left.Children.Add(dot);
+            left.Children.Add(label);
+            row.Children.Add(left);
+            return row;
+        }
+
+        private void AddWebMcpTabButton(WrapPanel row, string platform, string label)
+        {
+            var btn = new Button { Content = label, FontSize = 12, MinHeight = 28, Padding = new Thickness(14, 3, 14, 3), Margin = new Thickness(0, 0, 8, 0) };
+            string capPlat = platform;
+            btn.Click += delegate
+            {
+                connWebMcpActiveTab = capPlat;
+                RenderWebMcpTabContent();
+                UpdateWebMcpCountdownBar();
+            };
+            connWebMcpTabBtns[platform] = btn;
+            row.Children.Add(btn);
+        }
+
+        private void RenderWebMcpTabContent()
+        {
+            if (connWebMcpTabContent == null) return;
+            if (string.IsNullOrEmpty(connWebMcpActiveTab))
+                connWebMcpActiveTab = WebMcpGuideContent.PlatformGeminiWeb;
+            if (connWebMcpTabBtns != null)
+            {
+                foreach (var kv in connWebMcpTabBtns)
+                    SetDynamicStyle(kv.Value, string.Equals(kv.Key, connWebMcpActiveTab, StringComparison.Ordinal) ? "DsPrimaryButton" : "DsButtonBase");
+            }
+
+            connWebMcpTabContent.Children.Clear();
+            var box = new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Padding = new Thickness(12, 10, 12, 10) };
+            box.SetResourceReference(Border.BackgroundProperty, "Inset");
+            box.SetResourceReference(Border.BorderBrushProperty, "Line");
+            var sp = new StackPanel();
+
+            string stepsKey = "webmcp.guide.muse.steps";
+            string caveatKey = "webmcp.guide.muse.caveat";
+            if (connWebMcpActiveTab == WebMcpGuideContent.PlatformGeminiWeb)
+            {
+                stepsKey = "webmcp.guide.gemini.steps";
+                caveatKey = "webmcp.guide.gemini.caveat";
+            }
+            else if (connWebMcpActiveTab == WebMcpGuideContent.PlatformClaudeWeb)
+            {
+                stepsKey = "webmcp.guide.claude.steps";
+                caveatKey = "webmcp.guide.claude.caveat";
+            }
+
+            var stepsTb = new TextBlock { Text = I18n.T(stepsKey), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
+            stepsTb.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            sp.Children.Add(stepsTb);
+
+            var cavBox = new Border { CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Padding = new Thickness(9, 6, 9, 6), Margin = new Thickness(0, 0, 0, 8) };
+            cavBox.SetResourceReference(Border.BackgroundProperty, "StatusWarnBg");
+            cavBox.SetResourceReference(Border.BorderBrushProperty, "StatusWarnBorder");
+            var cavTb = new TextBlock { Text = I18n.T(caveatKey), FontSize = 11.2, TextWrapping = TextWrapping.Wrap };
+            cavTb.SetResourceReference(TextBlock.ForegroundProperty, "StatusWarnInk");
+            cavBox.Child = cavTb;
+            sp.Children.Add(cavBox);
+
+            var btns = new WrapPanel();
+            string capPlat = connWebMcpActiveTab;
+            var prepBtn = new Button { Content = UiStr("webmcp.conn.prepare_btn", "准备接收授权"), FontSize = 11.5, MinHeight = 28, Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(0, 0, 8, 0) };
+            SetDynamicStyle(prepBtn, "DsPrimaryButton");
+            prepBtn.Click += delegate
+            {
+                long rem = oauthBarExpiresAt > 0 ? (oauthBarExpiresAt - NowEpoch()) : 0;
+                if (!string.IsNullOrEmpty(oauthBarRequestId) && rem > 0)
+                {
+                    if (connWebMcpConflictText != null)
+                    {
+                        connWebMcpConflictText.Text = UiFmt("webmcp.conn.pending_conflict_hint", "已有另一笔授权正在等待处理（剩余 {0} 秒）。请先完成或拒绝后再连下一家。", rem);
+                        connWebMcpConflictText.Visibility = Visibility.Visible;
+                    }
+                    return;
+                }
+                preferredWebMcpPlatform = capPlat;
+                preferredWebMcpPlatformAtUtc = DateTime.UtcNow;
+                FlashButtonText(prepBtn, UiStr("webmcp.conn.prepare_ready", "已就绪（15分钟内有效）"), UiStr("webmcp.conn.prepare_btn", "准备接收授权"));
+            };
+            btns.Children.Add(prepBtn);
+
+            if (connWebMcpActiveTab == WebMcpGuideContent.PlatformMetaMuse)
+            {
+                var copyMuseBtn = new Button { Content = UiStr("webmcp.guide.muse.copy_dialog_btn", "复制发给 Muse 的接入指令"), FontSize = 11.5, MinHeight = 28, Padding = new Thickness(12, 3, 12, 3) };
+                SetDynamicStyle(copyMuseBtn, "DsButtonBase");
+                copyMuseBtn.Click += delegate
+                {
+                    string txt = WebMcpGuideContent.BuildMuseDialogInstruction(ResolveCurrentPublicUrlRaw());
+                    CopyTextWithFlash(txt, copyMuseBtn, UiStr("webmcp.guide.muse.copy_dialog_btn", "复制发给 Muse 的接入指令"));
+                };
+                btns.Children.Add(copyMuseBtn);
+            }
+
+            sp.Children.Add(btns);
+            box.Child = sp;
+            connWebMcpTabContent.Children.Add(box);
+        }
+
+        private void UpdateWebMcpCountdownBar()
+        {
+            if (connWebMcpCountdownText == null || connWebMcpCountdownBar == null) return;
+            long rem = oauthBarExpiresAt > 0 ? (oauthBarExpiresAt - NowEpoch()) : 0;
+            bool hasPending = !string.IsNullOrEmpty(oauthBarRequestId) && rem > 0;
+            if (!hasPending)
+            {
+                connWebMcpCountdownText.Text = UiStr("webmcp.conn.countdown_none", "当前没有等待批准的授权请求。");
+                connWebMcpCountdownText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                connWebMcpCountdownBar.SetResourceReference(Border.BackgroundProperty, "Inset");
+                connWebMcpCountdownBar.SetResourceReference(Border.BorderBrushProperty, "Line");
+                if (connWebMcpConflictText != null) connWebMcpConflictText.Visibility = Visibility.Collapsed;
+                return;
+            }
+            long mins = rem / 60;
+            long secs = rem % 60;
+            string tpl = rem <= 60
+                ? UiStr("webmcp.conn.countdown_warn", "授权即将超时：剩余 {0}:{1}，请尽快在置顶弹窗批准并提交 6 位码。")
+                : UiStr("webmcp.conn.countdown_active", "有授权等待批准：剩余 {0}:{1}（本机批准不重置倒计时）。");
+            connWebMcpCountdownText.Text = string.Format(CultureInfo.InvariantCulture, tpl,
+                mins.ToString("00", CultureInfo.InvariantCulture),
+                secs.ToString("00", CultureInfo.InvariantCulture));
+            connWebMcpCountdownText.SetResourceReference(TextBlock.ForegroundProperty, rem <= 60 ? "StatusDangerInk" : "StatusWarnInk");
+            connWebMcpCountdownBar.SetResourceReference(Border.BackgroundProperty, rem <= 60 ? "StatusDangerBg" : "StatusWarnBg");
+            connWebMcpCountdownBar.SetResourceReference(Border.BorderBrushProperty, rem <= 60 ? "StatusDangerBorder" : "StatusWarnBorder");
+        }
+
+        private void RefreshWebMcpStateForGuideAsync(bool force)
+        {
+            if (connWebMcpFetchBusy) return;
+            if (!force && (DateTime.UtcNow - connWebMcpLastFetchUtc).TotalSeconds < 3.0) return;
+            connWebMcpFetchBusy = true;
+            connWebMcpLastFetchUtc = DateTime.UtcNow;
+            Task.Run(delegate
+            {
+                int st;
+                string err;
+                var resp = WebMcpAdminRequest("GET", "members", null, out st, out err);
+                if (window == null) { connWebMcpFetchBusy = false; return; }
+                window.Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    connWebMcpFetchBusy = false;
+                    if (resp != null && st == 200 && JsonBool(resp, "ok"))
+                    {
+                        cachedWebMcpEnabled = JsonBool(resp, "web_mcp_members_enabled");
+                        cachedWebMcpAllowInterop = JsonBool(resp, "allow_remote_interop");
+                        var items = WebMcpGuideContent.ParseMembersResponse(resp);
+                        int activeCnt = 0;
+                        for (int i = 0; i < items.Count; i++)
+                            if (items[i].Status == "active") activeCnt++;
+                        cachedWebMcpActiveCount = activeCnt;
+                        object rsObj;
+                        if (resp.TryGetValue("remote_switch", out rsObj))
+                        {
+                            var rs = rsObj as Dictionary<string, object>;
+                            if (rs != null)
+                            {
+                                cachedWebMcpRemoteAllowed = JsonBool(rs, "remote_allowed");
+                                cachedWebMcpRemoteReason = JsonString(rs, "remote_reason") ?? "";
+                                object expObj;
+                                if (rs.TryGetValue("remote_expires_at", out expObj) && expObj != null)
+                                    try { cachedWebMcpRemoteExpiresAt = Convert.ToDouble(expObj, CultureInfo.InvariantCulture); } catch { cachedWebMcpRemoteExpiresAt = 0; }
+                                else cachedWebMcpRemoteExpiresAt = 0;
+                                object achObj;
+                                if (rs.TryGetValue("auto_close_hours", out achObj) && achObj != null)
+                                    try { cachedWebMcpAutoCloseHours = Convert.ToDouble(achObj, CultureInfo.InvariantCulture); } catch { cachedWebMcpAutoCloseHours = 8.0; }
+                            }
+                        }
+                    }
+                    RefreshConnectionWebMcpGuideUi();
+                }));
+            });
+        }
+
+        private void RefreshConnectionWebMcpGuideUi()
+        {
+            if (connWebMcpGuideCard == null) return;
+            if (connWebMcpExpandBtn != null)
+                connWebMcpExpandBtn.Content = connWebMcpExpanded ? UiStr("webmcp.conn.collapse", "收起") : UiStr("webmcp.conn.expand", "展开引导");
+            if (connWebMcpBodyPanel != null)
+                connWebMcpBodyPanel.Visibility = connWebMcpExpanded ? Visibility.Visible : Visibility.Collapsed;
+            if (connWebMcpHeaderBadge != null && connWebMcpHeaderBadgeText != null)
+            {
+                connWebMcpHeaderBadgeText.Text = cachedWebMcpEnabled
+                    ? UiStr("webmcp.conn.card_badge_on", "实验开关已开启")
+                    : UiStr("webmcp.conn.card_badge_off", "实验开关未开启");
+                SetBadgeTone(connWebMcpHeaderBadge, connWebMcpHeaderBadgeText,
+                    cachedWebMcpEnabled ? "StatusOkBg" : "Inset",
+                    cachedWebMcpEnabled ? "StatusOkBorder" : "Line",
+                    cachedWebMcpEnabled ? "StatusOkInk" : "Muted");
+            }
+            if (connWebMcpLightExpDot != null && connWebMcpLightExpText != null)
+            {
+                connWebMcpLightExpDot.SetResourceReference(Border.BackgroundProperty, cachedWebMcpEnabled ? "StatusOk" : "Faint");
+                connWebMcpLightExpText.Text = UiStr("webmcp.conn.light_exp", "实验开关：") + (cachedWebMcpEnabled ? UiStr("webmcp.conn.state_on", "已开启") : UiStr("webmcp.conn.state_off", "未开启"));
+                if (connWebMcpGoSettingsBtn != null) connWebMcpGoSettingsBtn.Visibility = cachedWebMcpEnabled ? Visibility.Collapsed : Visibility.Visible;
+            }
+            string pubRaw = ResolveCurrentPublicUrlRaw();
+            bool pubReady = !string.IsNullOrEmpty(pubRaw) && pubRaw.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+            if (connWebMcpLightTunnelDot != null && connWebMcpLightTunnelText != null)
+            {
+                connWebMcpLightTunnelDot.SetResourceReference(Border.BackgroundProperty, pubReady ? "StatusOk" : "StatusDanger");
+                connWebMcpLightTunnelText.Text = UiStr("webmcp.conn.light_tunnel", "公网入口：") + (pubReady ? UiStr("webmcp.conn.state_ready", "已就绪") : UiStr("webmcp.conn.state_not_ready", "未就绪"));
+            }
+            if (connWebMcpModeChipText != null)
+                connWebMcpModeChipText.Text = FullAccess ? UiStr("mode.full", "完全访问") : UiStr("mode.safe", "安全日常");
+            if (connWebMcpPortWarnBox != null)
+                connWebMcpPortWarnBox.Visibility = WebMcpGuideContent.HasNonStandardHttpsPort(pubRaw) ? Visibility.Visible : Visibility.Collapsed;
+            if (connWebMcpMcpUrlText != null)
+                connWebMcpMcpUrlText.Text = string.IsNullOrEmpty(pubRaw) ? "https://<your-public-domain>/mcp" : pubRaw;
+            if (connWebMcpCopyUrlBtn != null)
+                connWebMcpCopyUrlBtn.IsEnabled = !string.IsNullOrEmpty(pubRaw);
+
+            if (connWebMcpLightInteropDot != null && connWebMcpLightInteropText != null)
+            {
+                connWebMcpLightInteropDot.SetResourceReference(Border.BackgroundProperty, cachedWebMcpAllowInterop ? "StatusOk" : "StatusWarn");
+                connWebMcpLightInteropText.Text = UiStr("webmcp.conn.light_interop", "全局远程互通：") + (cachedWebMcpAllowInterop ? UiStr("webmcp.conn.state_on", "已开启") : UiStr("webmcp.conn.state_off", "未开启"));
+                if (connWebMcpOpenInteropBtn != null) connWebMcpOpenInteropBtn.Visibility = cachedWebMcpAllowInterop ? Visibility.Collapsed : Visibility.Visible;
+            }
+            if (connWebMcpFullSwitchRow != null)
+            {
+                connWebMcpFullSwitchRow.Visibility = FullAccess ? Visibility.Visible : Visibility.Collapsed;
+                if (FullAccess && connWebMcpLightFullSwDot != null && connWebMcpLightFullSwText != null)
+                {
+                    if (cachedWebMcpRemoteAllowed)
+                    {
+                        connWebMcpLightFullSwDot.SetResourceReference(Border.BackgroundProperty, "StatusOk");
+                        double autoCloseHours = cachedWebMcpAutoCloseHours <= 0 ? 8.0 : cachedWebMcpAutoCloseHours;
+                        string remTxt = autoCloseHours == 0
+                            ? UiStr("webmcp.conn.full_sw_permanent", "常开")
+                            : (cachedWebMcpRemoteExpiresAt > 0
+                                ? string.Format(CultureInfo.InvariantCulture, UiStr("webmcp.conn.full_sw_left_fmt", "剩余 {0:0.0} 小时"), Math.Max(0.0, (cachedWebMcpRemoteExpiresAt - NowEpoch()) / 3600.0))
+                                : UiStr("webmcp.conn.state_on", "已开启"));
+                        connWebMcpLightFullSwText.Text = UiStr("webmcp.conn.light_full_sw", "远程访问总开关：") + remTxt;
+                    }
+                    else
+                    {
+                        connWebMcpLightFullSwDot.SetResourceReference(Border.BackgroundProperty, "StatusDanger");
+                        string reasonStr = cachedWebMcpRemoteReason ?? "";
+                        string why = string.Equals(reasonStr, "remote_access_expired", StringComparison.Ordinal)
+                            ? UiStr("webmcp.conn.full_sw_expired", "已到期自动关闭")
+                            : UiStr("webmcp.conn.state_off", "已关闭");
+                        connWebMcpLightFullSwText.Text = UiStr("webmcp.conn.light_full_sw", "远程访问总开关：") + why;
+                    }
+                    if (connWebMcpEnableFullSwBtn != null)
+                        connWebMcpEnableFullSwBtn.Visibility = cachedWebMcpRemoteAllowed ? Visibility.Collapsed : Visibility.Visible;
+                }
+            }
+            if (connWebMcpFullPersistRow != null)
+            {
+                connWebMcpFullPersistRow.Visibility = FullAccess ? Visibility.Visible : Visibility.Collapsed;
+                if (FullAccess && connWebMcpFullPersistCheck != null && runtime != null)
+                {
+                    if (!cachedConnPersistFullTokens.HasValue)
+                    {
+                        try { cachedConnPersistFullTokens = new ConsoleSettingsStore(runtime.Root).ReadPersistFullTokens(); }
+                        catch { cachedConnPersistFullTokens = false; }
+                    }
+                    connSyncingWebMcpPersist = true;
+                    try { connWebMcpFullPersistCheck.IsChecked = cachedConnPersistFullTokens.Value; }
+                    catch { }
+                    finally { connSyncingWebMcpPersist = false; }
+                }
+            }
+            UpdateWebMcpCountdownBar();
+        }
+
+        private void EnableRemoteInteropFromWebMcpGuide()
+        {
+            Task.Run(delegate
+            {
+                Dictionary<string, object> resp = null;
+                bool ok = TryPostHubAdminJson("/_hub/admin/interop/limits", new Dictionary<string, object> { { "allow_remote_interop", true } }, out resp);
+                if (window == null) return;
+                window.Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (ok) cachedWebMcpAllowInterop = true;
+                    RefreshConnectionWebMcpGuideUi();
+                    RefreshWebMcpStateForGuideAsync(true);
+                }));
+            });
+        }
+
+        private void EnableFullRemoteSwitchFromWebMcpGuide()
+        {
+            double hrs = cachedWebMcpAutoCloseHours >= 0 ? cachedWebMcpAutoCloseHours : 8.0;
+            bool confirmPerm = hrs == 0;
+            if (confirmPerm)
+            {
+                var r = MessageBox.Show(window, I18n.T("tokens.confirm_permanent_body"), I18n.T("tokens.confirm_permanent_title"), MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (r != MessageBoxResult.Yes) return;
+            }
+            Task.Run(delegate
+            {
+                try
+                {
+                    var snap = FullAccessTokenClient.SetRemoteSwitch(true, hrs, confirmPerm);
+                    if (window == null) return;
+                    window.Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (snap != null)
+                        {
+                            cachedWebMcpRemoteAllowed = snap.RemoteAllowed;
+                            cachedWebMcpRemoteReason = snap.RemoteReason ?? "";
+                        }
+                        RefreshConnectionWebMcpGuideUi();
+                        RefreshWebMcpStateForGuideAsync(true);
+                    }));
+                }
+                catch { }
+            });
         }
 
         private Border BuildConnectionHeroCard()
@@ -831,11 +1481,24 @@ namespace OpenComputerUseDesktop
         {
             try
             {
+                bool switching = (string.Equals(mode, "full", StringComparison.Ordinal) && !FullAccess)
+                    || (string.Equals(mode, "safe", StringComparison.Ordinal) && FullAccess);
+                if (switching && cachedWebMcpActiveCount > 0)
+                {
+                    var warn = MessageBox.Show(
+                        window,
+                        UiStr("webmcp.mode_switch.warn_web_tokens", "切换运行模式后，已授权的网页成员需要重新授权才能恢复收发，它们的群成员身份会保留。是否继续？"),
+                        UiStr("webmcp.conn.card_title", "网页版 AI 接入群聊引导（实验）"),
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning);
+                    if (warn != MessageBoxResult.Yes) return;
+                }
                 if (string.Equals(mode, "full", StringComparison.Ordinal) && !FullAccess)
                     SelectMode(ConsoleModeStore.FullAccessMode);
                 else if (string.Equals(mode, "safe", StringComparison.Ordinal) && FullAccess)
                     SelectMode(ConsoleModeStore.SafeMode);
                 RefreshConnectionHomeUi();
+                RefreshConnectionWebMcpGuideUi();
             }
             catch { }
         }
@@ -1253,6 +1916,7 @@ namespace OpenComputerUseDesktop
             string oauthUrlRaw = ResolveCurrentOAuthUrlRaw();
             if (connOAuthUrlText != null)
                 connOAuthUrlText.Text = string.IsNullOrEmpty(oauthUrlRaw) ? UiStr("conn.oauth_url_placeholder", "启动公网入口后生成 OAuth 链接") : (connOAuthUrlMasked ? MaskUrlDisplay(oauthUrlRaw) : oauthUrlRaw);
+            RefreshConnectionWebMcpGuideUi();
             if (connOAuthUrlEyeBtn != null) connOAuthUrlEyeBtn.Content = connOAuthUrlMasked ? UiStr("conn.show", "显示") : UiStr("conn.hide", "隐藏");
             if (connOAuthUrlCopyBtn != null) connOAuthUrlCopyBtn.IsEnabled = !string.IsNullOrEmpty(oauthUrlRaw);
 
@@ -1340,6 +2004,25 @@ namespace OpenComputerUseDesktop
         private void RenderConnectionOAuthClientChips()
         {
             if (connOAuthClientsWrap == null) return;
+            var csb = new System.Text.StringBuilder(128);
+            csb.Append(I18n.CurrentLocale ?? "").Append('|')
+               .Append(DesktopTheme.SkinId ?? "").Append('|')
+               .Append(DesktopTheme.Effective ?? "").Append('|');
+            if (connCachedOAuthClients != null)
+            {
+                int clim = Math.Min(connCachedOAuthClients.Count, 6);
+                csb.Append(connCachedOAuthClients.Count).Append(':');
+                for (int i = 0; i < clim; i++)
+                {
+                    var it = connCachedOAuthClients[i];
+                    csb.Append(JsonString(it, "client_id") ?? "").Append(',')
+                       .Append(JsonString(it, "client_name") ?? "").Append(';');
+                }
+            }
+            string csig = csb.ToString();
+            if (string.Equals(csig, lastConnOAuthClientsSig, StringComparison.Ordinal))
+                return;
+            lastConnOAuthClientsSig = csig;
             connOAuthClientsWrap.Children.Clear();
             if (connCachedOAuthClients == null || connCachedOAuthClients.Count == 0)
             {
@@ -1395,9 +2078,41 @@ namespace OpenComputerUseDesktop
         private void RenderConnectionInstancePills()
         {
             if (connInstancesGrid == null || connInstancesCountText == null) return;
+            var agents = detectedAgents ?? new List<LocalAgentDescriptor>();
+            var psb = new System.Text.StringBuilder(192);
+            psb.Append(I18n.CurrentLocale ?? "").Append('|')
+               .Append(DesktopTheme.SkinId ?? "").Append('|')
+               .Append(DesktopTheme.Effective ?? "").Append('|')
+               .Append(agents.Count).Append(':');
+            int pshown = Math.Min(agents.Count, 6);
+            for (int i = 0; i < pshown; i++)
+            {
+                var ag = agents[i];
+                if (ag == null) continue;
+                psb.Append(ag.Id ?? "").Append(',')
+                   .Append(ag.DisplayName ?? "").Append(',')
+                   .Append(ag.IsRunning ? '1' : '0').Append(';');
+            }
+            var qList = quotaInstancesList;
+            if (qList != null)
+            {
+                psb.Append('|').Append(qList.Count).Append(':');
+                for (int i = 0; i < qList.Count; i++)
+                {
+                    var qi = qList[i];
+                    if (qi == null) continue;
+                    psb.Append(JsonString(qi, "member_key") ?? "").Append(',')
+                       .Append(JsonString(qi, "remaining_pct_worst") ?? "").Append(',')
+                       .Append(JsonString(qi, "collect_status") ?? "").Append(',')
+                       .Append(JsonBool(qi, "is_estimated") ? '1' : '0').Append(';');
+                }
+            }
+            string psig = psb.ToString();
+            if (string.Equals(psig, lastConnInstancePillsSig, StringComparison.Ordinal))
+                return;
+            lastConnInstancePillsSig = psig;
             connInstancesGrid.Children.Clear();
 
-            var agents = detectedAgents ?? new List<LocalAgentDescriptor>();
             connInstancesCountText.Text = agents.Count.ToString(CultureInfo.InvariantCulture);
 
             if (agents.Count == 0)

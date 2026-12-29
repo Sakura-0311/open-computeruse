@@ -1476,6 +1476,11 @@ def room_file_action(
             )
         raise RoomError(INVALID_ARGUMENT, "source_kind 必须是 workspace 或 full_access。", status_code=400)
 
+    # 4.B: revoked remote principals consistently get 403 across all 5 room tools including room_file.
+    if is_remote_member:
+        with bus._tx(write=False) as conn:
+            bus._check_remote_principal_active_tx(conn, ident)
+
     if act == "info":
         fid = str(file_id or "").strip()
         mid = str(message_id or "").strip() if message_id else None

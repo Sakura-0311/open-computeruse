@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 import sqlite3
 import threading
 import time
@@ -208,6 +209,11 @@ class RoomWakeHub:
                             self.notify_local(None, True)
                         elif changed:
                             self.notify_local(set(changed), False)
+                            if self.l2_enabled and self._push_subscribers:
+                                first_rid = next(iter(changed))
+                                stub = [{"room_id": first_rid, "seq": room_epochs.get(first_rid, 0)}]
+                                for sub_mk, sub_sess in list(self._push_subscribers.items()):
+                                    self._send_l2_signal(sub_sess, sub_mk, stub)
                 except sqlite3.Error:
                     # Never hold the poller on a busy DB; recreate connection on next tick if needed.
                     continue
@@ -373,7 +379,7 @@ def get_room_wake_hub(bus: RoomBus) -> RoomWakeHub:
     with _HUB_GET_LOCK:
         hub = getattr(bus, "_wake_hub", None)
         if hub is None or (hub.closed and not getattr(bus, "_closed", False)):
-            hub = RoomWakeHub(bus)
+            hub = RoomWakeHub(bus, l2_enabled=(os.environ.get("OCU_ROOM_WAKE_L2") == "1"))
             bus._wake_hub = hub
         return hub
 
@@ -703,6 +709,7 @@ def agent_wait(
                             err = RoomError(REMOTE_INTEROP_DISABLED, "远程互通开关已关闭。", status_code=403).to_mcp_dict()
                             err["wait_ms_actual"] = max(0, int(round((time.monotonic() - start_mono) * 1000.0)))
                             return sanitize_for_remote(err)
+                        bus._check_remote_principal_active_tx(conn, ident)
 
                     cur_rooms = _active_room_ids(conn)
                     if room_id:

@@ -6,13 +6,17 @@ SQLite connections (WAL + busy_timeout + BEGIN IMMEDIATE). Never touches
 """
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import hmac
 import json
 import math
+import os
 import re
 import secrets
+import shutil
 import sqlite3
+import sys
 import threading
 import weakref
 import time
@@ -23,6 +27,81 @@ from typing import Any, Callable
 
 from . import instance_identity
 from .interop import InteropError, fingerprint_from_credential_material, scan_secret_morphology
+from .platform_compat import get_app_state_dir
+from .web_member_profiles import (
+    GENERIC_REMOTE_PLATFORM,
+    canonical_remote_member_key,
+    default_alias_for_platform,
+    get_web_mcp_members_enabled,
+    is_web_member_platform,
+    normalize_remote_platform,
+    slug_for_platform,
+)
+
+_PROC_TO_INSTANCE_KIND: dict[str, str] = {
+    "antigravity.exe": "antigravity",
+    "claude.exe": "claude-code",
+    "codex.exe": "codex",
+    "cursor.exe": "cursor",
+    "windsurf.exe": "windsurf",
+    "trae.exe": "trae",
+    "gemini.exe": "gemini-cli",
+}
+_PROC_CACHE_LOCK = threading.Lock()
+_PROC_CACHE_STATE: tuple[float, frozenset[str]] = (0.0, frozenset())
+
+
+def _running_local_instance_kinds() -> frozenset[str]:
+    """Fast Windows Toolhelp32 scan (cached 3s, zero subprocess) for live local agent processes."""
+    global _PROC_CACHE_STATE
+    if sys.platform != "win32":
+        return frozenset()
+    now_m = time.monotonic()
+    with _PROC_CACHE_LOCK:
+        ts, cached = _PROC_CACHE_STATE
+        if ts > 0.0 and (now_m - ts) < 3.0:
+            return cached
+    found: set[str] = set()
+    try:
+        from ctypes import wintypes
+
+        TH32CS_SNAPPROCESS = 0x00000002
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        k32 = ctypes.windll.kernel32
+        snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if snap and snap != ctypes.c_void_p(-1).value:
+            try:
+                pe = PROCESSENTRY32W()
+                pe.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+                ok = k32.Process32FirstW(snap, ctypes.byref(pe))
+                while ok:
+                    kind = _PROC_TO_INSTANCE_KIND.get(str(pe.szExeFile or "").strip().lower())
+                    if kind:
+                        found.add(kind)
+                    ok = k32.Process32NextW(snap, ctypes.byref(pe))
+            finally:
+                k32.CloseHandle(snap)
+    except Exception:
+        pass
+    res = frozenset(found)
+    with _PROC_CACHE_LOCK:
+        _PROC_CACHE_STATE = (now_m, res)
+    return res
+
 
 # ---------------------------------------------------------------------------
 # Error codes (stable public constants)
@@ -185,6 +264,7 @@ CREATE TABLE IF NOT EXISTS room_remote_principals (
     node_fp TEXT NOT NULL DEFAULT '',
     client_name TEXT NOT NULL DEFAULT '',
     alias TEXT NOT NULL DEFAULT '',
+    platform TEXT NOT NULL DEFAULT 'generic_remote',
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked')),
     bound_by TEXT NOT NULL DEFAULT 'local_user',
     created_at REAL NOT NULL,
@@ -193,6 +273,18 @@ CREATE TABLE IF NOT EXISTS room_remote_principals (
 );
 CREATE INDEX IF NOT EXISTS idx_rrp_status_client ON room_remote_principals(status, oauth_client_id);
 CREATE INDEX IF NOT EXISTS idx_rrp_status_fp ON room_remote_principals(status, node_fp);
+
+CREATE TABLE IF NOT EXISTS room_remote_join_intents (
+    room_id TEXT NOT NULL,
+    oauth_client_id TEXT NOT NULL,
+    member_key TEXT NOT NULL,
+    alias TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'cancelled')),
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (room_id, oauth_client_id)
+);
+CREATE INDEX IF NOT EXISTS idx_rrji_status_pending ON room_remote_join_intents(oauth_client_id, status);
 
 CREATE TABLE IF NOT EXISTS room_messages (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -351,6 +443,15 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         stmt = raw.strip()
         if stmt:
             conn.execute(stmt)
+    # Idempotent ALTER for legacy DBs missing room_remote_principals.platform
+    try:
+        rp_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(room_remote_principals)").fetchall()}
+        if rp_cols and "platform" not in rp_cols:
+            conn.execute(
+                "ALTER TABLE room_remote_principals ADD COLUMN platform TEXT NOT NULL DEFAULT 'generic_remote'"
+            )
+    except sqlite3.Error:
+        pass
     # B08: migrate legacy 2-column uq_room_msg_idem index to (room_id, sender_member_key, client_msg_id).
     try:
         idx_cols = [str(r[2]) for r in conn.execute("PRAGMA index_info('uq_room_msg_idem')").fetchall()]
@@ -456,11 +557,22 @@ def sanitize_for_remote(value: Any) -> Any:
     return value
 
 
-def parse_member_identity(node_fp: str, scope_summary: str | None, ingress_scope: str = "local") -> tuple[str, str]:
-    """Pure mapping of (node_fp, auth_scope_summary, ingress) -> (member_key, member_kind)."""
-    if ingress_scope == "remote":
-        return f"cred:{node_fp}", "remote"
+def parse_member_identity(
+    node_fp: str,
+    scope_summary: str | None,
+    ingress_scope: str = "local",
+    *,
+    oauth_client_id: str | None = None,
+) -> tuple[str, str]:
+    """Pure mapping of (node_fp, auth_scope_summary, ingress, oauth_client_id) -> (member_key, member_kind)."""
     scope = scope_summary or ""
+    if ingress_scope == "remote":
+        cid = str(oauth_client_id or "").strip()
+        if not cid and scope.startswith("oauth:"):
+            cid = scope[6:].strip()
+        if cid:
+            return canonical_remote_member_key(cid), "remote"
+        return f"cred:{node_fp}", "remote"
     parsed = instance_identity.parse_instance_scope(scope)
     if parsed is not None:
         kind, profile = parsed
@@ -724,6 +836,289 @@ class RoomBus:
                 raise
             finally:
                 conn.close()
+        self._migrate_legacy_remote_member_keys_if_needed()
+        self._backfill_room_matrix_edges_if_needed()
+
+    def _backfill_room_matrix_edges_if_needed(self) -> int:
+        """One-time idempotent backfill: insert missing bidirectional message edges for active room
+        members (never overriding explicit 'off' rows) and switch local-user rooms to deliver_to_approved."""
+        mig_key = "backfill_room_edges_v1"
+        try:
+            with self._tx() as conn:
+                if not self._has_table(conn, "interop_matrix") or not self._has_table(conn, "room_schema_migrations"):
+                    return 0
+                done = conn.execute("SELECT 1 FROM room_schema_migrations WHERE version=?", (mig_key,)).fetchone()
+                if done is not None:
+                    return 0
+                now = self._now()
+                rooms = conn.execute(
+                    "SELECT room_id, created_by, local_user_matrix_granted_at, broadcast_matrix_mode "
+                    "FROM room_meta WHERE archived=0"
+                ).fetchall()
+                wrote = 0
+                for rm in rooms:
+                    rid = str(rm["room_id"])
+                    if (
+                        str(rm["created_by"] or "") == "local_user"
+                        or rm["local_user_matrix_granted_at"] is not None
+                    ) and str(rm["broadcast_matrix_mode"] or "") != "deliver_to_approved":
+                        conn.execute(
+                            "UPDATE room_meta SET broadcast_matrix_mode='deliver_to_approved', updated_at=? WHERE room_id=?",
+                            (now, rid),
+                        )
+                    mkeys = [
+                        str(r["member_key"])
+                        for r in conn.execute(
+                            "SELECT member_key FROM room_members WHERE room_id=? AND active=1",
+                            (rid,),
+                        ).fetchall()
+                    ]
+                    all_fps: set[str] = set()
+                    for mk in mkeys:
+                        all_fps.update(self._candidate_node_fps_for_member(conn, mk, include_predicted=True))
+                    sorted_fps = sorted(all_fps)
+                    approved_by = f"local_user:room:{rid}"
+                    for sf in sorted_fps:
+                        for tf in sorted_fps:
+                            if sf == tf:
+                                continue
+                            ex = conn.execute(
+                                "SELECT 1 FROM interop_matrix WHERE commander_fp=? AND target_fp=?",
+                                (sf, tf),
+                            ).fetchone()
+                            if ex is None:
+                                conn.execute(
+                                    "INSERT OR IGNORE INTO interop_matrix (commander_fp, target_fp, level, risk_acknowledged, approved_at, approved_by) "
+                                    "VALUES (?, ?, 'message', 1, ?, ?)",
+                                    (sf, tf, now, approved_by),
+                                )
+                                wrote += 1
+                if wrote:
+                    self._bump_matrix_revision(conn)
+                conn.execute(
+                    "INSERT OR IGNORE INTO room_schema_migrations (version, applied_at) VALUES (?, ?)",
+                    (mig_key, now),
+                )
+                return wrote
+        except Exception:
+            return 0
+
+    def _legacy_remote_member_keys_for_row(self, oauth_client_id: str, node_fp: str) -> list[str]:
+        out: list[str] = []
+        cid = str(oauth_client_id or "").strip()
+        nf = str(node_fp or "").strip()
+        if cid:
+            cand_hash = f"cred:oc_{hashlib.sha256(cid.encode()).hexdigest()[:16]}"
+            for leg in (f"oauth:{cid}", cand_hash):
+                if leg != f"oc:{cid}" and leg not in out:
+                    out.append(leg)
+        if nf:
+            leg_fp = f"cred:{nf}"
+            if (not cid or leg_fp != f"oc:{cid}") and leg_fp not in out:
+                out.append(leg_fp)
+        return out
+
+    def _migrate_single_legacy_key_tx(
+        self,
+        conn: sqlite3.Connection,
+        legacy_mk: str,
+        canonical_mk: str,
+        now: float,
+    ) -> int:
+        if not legacy_mk or not canonical_mk or legacy_mk == canonical_mk:
+            return 0
+        changed = 0
+        # 1. room_members
+        leg_rows = conn.execute(
+            "SELECT * FROM room_members WHERE member_key=?",
+            (legacy_mk,),
+        ).fetchall()
+        for lr in leg_rows:
+            rid = lr["room_id"]
+            cur = conn.execute(
+                "SELECT * FROM room_members WHERE room_id=? AND member_key=?",
+                (rid, canonical_mk),
+            ).fetchone()
+            if cur is None:
+                conn.execute(
+                    """
+                    INSERT INTO room_members (
+                        room_id, member_key, member_kind, role, alias, joined_seq, history_floor_seq,
+                        agent_acked_seq, last_delivered_seq, ui_read_seq, membership_epoch, active,
+                        left_seq, left_at, created_at, updated_at
+                    ) VALUES (?, ?, 'remote', 'member', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        rid, canonical_mk, lr["alias"], int(lr["joined_seq"]), int(lr["history_floor_seq"]),
+                        int(lr["agent_acked_seq"]), int(lr["last_delivered_seq"]), int(lr["ui_read_seq"]),
+                        int(lr["membership_epoch"]), int(lr["active"]), lr["left_seq"], lr["left_at"],
+                        float(lr["created_at"]), now,
+                    ),
+                )
+            else:
+                new_floor = min(int(cur["history_floor_seq"]), int(lr["history_floor_seq"]))
+                new_acked = max(int(cur["agent_acked_seq"]), int(lr["agent_acked_seq"]))
+                new_del = max(int(cur["last_delivered_seq"]), int(lr["last_delivered_seq"]))
+                new_ui = max(int(cur["ui_read_seq"]), int(lr["ui_read_seq"]))
+                new_active = max(int(cur["active"]), int(lr["active"]))
+                new_alias = cur["alias"] or lr["alias"]
+                conn.execute(
+                    """
+                    UPDATE room_members SET
+                        member_kind='remote', role='member', alias=?, history_floor_seq=?,
+                        agent_acked_seq=?, last_delivered_seq=?, ui_read_seq=?,
+                        active=?, updated_at=?
+                    WHERE room_id=? AND member_key=?
+                    """,
+                    (new_alias, new_floor, new_acked, new_del, new_ui, new_active, now, rid, canonical_mk),
+                )
+            if int(lr["active"]) != 0:
+                conn.execute(
+                    "UPDATE room_members SET active=0, updated_at=? WHERE room_id=? AND member_key=?",
+                    (now, rid, legacy_mk),
+                )
+            changed += 1
+        # 2. room_message_targets
+        t_rows = conn.execute(
+            "SELECT message_id, revoked_at FROM room_message_targets WHERE member_key=?",
+            (legacy_mk,),
+        ).fetchall()
+        for tr in t_rows:
+            conn.execute(
+                "INSERT OR IGNORE INTO room_message_targets (message_id, member_key, revoked_at) VALUES (?, ?, ?)",
+                (tr["message_id"], canonical_mk, tr["revoked_at"]),
+            )
+            conn.execute(
+                "DELETE FROM room_message_targets WHERE message_id=? AND member_key=?",
+                (tr["message_id"], legacy_mk),
+            )
+            changed += 1
+        # 3. room_presence
+        lp = conn.execute("SELECT * FROM room_presence WHERE member_key=?", (legacy_mk,)).fetchone()
+        if lp is not None:
+            cp = conn.execute("SELECT * FROM room_presence WHERE member_key=?", (canonical_mk,)).fetchone()
+            if cp is None:
+                conn.execute(
+                    """
+                    INSERT INTO room_presence (
+                        member_key, presence_state, last_seen_at, last_poll_at, last_wait_seen_at,
+                        busy_until, active_node_fp, transport_kind, push_subscribed, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        canonical_mk, lp["presence_state"], float(lp["last_seen_at"] or 0),
+                        float(lp["last_poll_at"] or 0), float(lp["last_wait_seen_at"] or 0),
+                        lp["busy_until"], lp["active_node_fp"], lp["transport_kind"],
+                        int(lp["push_subscribed"] or 0), now,
+                    ),
+                )
+            elif float(lp["last_seen_at"] or 0) > float(cp["last_seen_at"] or 0):
+                conn.execute(
+                    """
+                    UPDATE room_presence SET
+                        presence_state=?, last_seen_at=?, last_poll_at=MAX(last_poll_at, ?),
+                        last_wait_seen_at=MAX(last_wait_seen_at, ?),
+                        active_node_fp=COALESCE(NULLIF(?, ''), active_node_fp), updated_at=?
+                    WHERE member_key=?
+                    """,
+                    (
+                        lp["presence_state"], float(lp["last_seen_at"] or 0),
+                        float(lp["last_poll_at"] or 0), float(lp["last_wait_seen_at"] or 0),
+                        lp["active_node_fp"], now, canonical_mk,
+                    ),
+                )
+            changed += 1
+        # 4. room_invites
+        inv_rows = conn.execute(
+            "SELECT * FROM room_invites WHERE member_key=? AND status='pending'",
+            (legacy_mk,),
+        ).fetchall()
+        for ir in inv_rows:
+            conn.execute(
+                "INSERT OR IGNORE INTO room_invites (room_id, member_key, invited_by, status, created_at, expires_at) "
+                "VALUES (?, ?, ?, 'pending', ?, ?)",
+                (ir["room_id"], canonical_mk, ir["invited_by"], float(ir["created_at"]), float(ir["expires_at"])),
+            )
+            conn.execute(
+                "UPDATE room_invites SET status='expired' WHERE room_id=? AND member_key=? AND status='pending'",
+                (ir["room_id"], legacy_mk),
+            )
+            changed += 1
+        return changed
+
+    def _migrate_legacy_remote_member_keys_if_needed(self) -> int:
+        """Idempotently migrate legacy cred:<fp> / cred:oc_<hash> / oauth:<cid> remote keys to oc:<cid>.
+
+        Creates a timestamped backup file alongside interop.db ONLY when legacy rows exist.
+        """
+        with self._write_lock:
+            probe = self._configure_conn(sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None))
+            migrations: list[tuple[str, str, str]] = []  # (cid, legacy_mk, canonical_mk)
+            binding_updates: list[tuple[str, str]] = []  # (cid, canonical_mk)
+            try:
+                rps = probe.execute(
+                    "SELECT oauth_client_id, node_fp FROM room_remote_principals WHERE oauth_client_id != ''"
+                ).fetchall()
+                for rp in rps:
+                    cid = str(rp["oauth_client_id"] or "").strip()
+                    if not cid:
+                        continue
+                    canon = canonical_remote_member_key(cid)
+                    leg_candidates = set(self._legacy_remote_member_keys_for_row(cid, str(rp["node_fp"] or "")))
+                    b_fps = probe.execute(
+                        "SELECT node_fp, member_key FROM room_identity_bindings WHERE oauth_client_id=? AND member_kind='remote'",
+                        (cid,),
+                    ).fetchall()
+                    for bf in b_fps:
+                        if bf["node_fp"]:
+                            leg_candidates.add(f"cred:{bf['node_fp']}")
+                        if bf["member_key"] and bf["member_key"] != canon:
+                            leg_candidates.add(str(bf["member_key"]))
+                            if (cid, canon) not in binding_updates:
+                                binding_updates.append((cid, canon))
+                    for lmk in sorted(leg_candidates):
+                        if lmk == canon:
+                            continue
+                        has_any = (
+                            probe.execute("SELECT 1 FROM room_members WHERE member_key=? AND active=1 LIMIT 1", (lmk,)).fetchone() is not None
+                            or probe.execute("SELECT 1 FROM room_message_targets WHERE member_key=? LIMIT 1", (lmk,)).fetchone() is not None
+                            or probe.execute("SELECT 1 FROM room_invites WHERE member_key=? AND status='pending' LIMIT 1", (lmk,)).fetchone() is not None
+                        )
+                        if has_any:
+                            migrations.append((cid, lmk, canon))
+            finally:
+                probe.close()
+
+            if not migrations and not binding_updates:
+                return 0
+
+            # Backup DB before migrating legacy rows
+            backup_path = self.db_path.with_name(f"{self.db_path.name}.pre_oc_migrate_{int(time.time())}.bak")
+            if self.db_path.is_file() and not backup_path.exists():
+                shutil.copy2(str(self.db_path), str(backup_path))
+
+            total_changed = 0
+            now = self._now()
+            conn = self._configure_conn(sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None))
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                for _cid, lmk, canon in migrations:
+                    total_changed += self._migrate_single_legacy_key_tx(conn, lmk, canon, now)
+                for cid, canon in binding_updates:
+                    cur = conn.execute(
+                        "UPDATE room_identity_bindings SET member_key=?, last_seen_at=last_seen_at "
+                        "WHERE oauth_client_id=? AND member_kind='remote' AND member_key != ?",
+                        (canon, cid, canon),
+                    )
+                    total_changed += int(cur.rowcount or 0)
+                conn.commit()
+            except Exception:
+                if conn.in_transaction:
+                    conn.rollback()
+                raise
+            finally:
+                conn.close()
+            return total_changed
 
     def add_wake_listener(self, on_change: Callable[..., Any], on_close: Callable[..., Any] | None = None) -> None:
         """Register post-commit wake callbacks without coupling RoomBus to a specific hub class."""
@@ -1144,6 +1539,126 @@ class RoomBus:
             return str(display_hint)[:64]
         return f"节点 {node_fp[-6:]}" if node_fp else (member_key[-8:] or member_key)
 
+    def _inherit_remote_matrix_edges_tx(
+        self,
+        conn: sqlite3.Connection,
+        member_key: str,
+        oauth_client_id: str,
+        new_node_fp: str,
+        now: float,
+    ) -> int:
+        """Inherit existing non-off matrix edges when an active remote member re-authorizes with a new node_fp."""
+        if not new_node_fp or not self._has_table(conn, "interop_matrix"):
+            return 0
+        old_fps = {
+            str(r["node_fp"])
+            for r in conn.execute(
+                "SELECT DISTINCT node_fp FROM room_identity_bindings "
+                "WHERE (member_key=? OR (oauth_client_id != '' AND oauth_client_id=?)) "
+                "AND node_fp != '' AND node_fp != ?",
+                (member_key, oauth_client_id or "", new_node_fp),
+            ).fetchall()
+            if r["node_fp"]
+        }
+        if not old_fps:
+            return 0
+        rooms = conn.execute(
+            "SELECT rm.room_id FROM room_members rm JOIN room_meta m ON m.room_id=rm.room_id "
+            "WHERE rm.member_key=? AND rm.active=1 AND m.archived=0",
+            (member_key,),
+        ).fetchall()
+        wrote = 0
+        for rr in rooms:
+            rid = str(rr["room_id"])
+            peers = [
+                str(pr["member_key"])
+                for pr in conn.execute(
+                    "SELECT member_key FROM room_members WHERE room_id=? AND active=1 AND member_key != ?",
+                    (rid, member_key),
+                ).fetchall()
+            ]
+            for pk in peers:
+                peer_fps = set(self._candidate_node_fps_for_member(conn, pk, include_predicted=False))
+                for pf in sorted(peer_fps):
+                    if pf == new_node_fp:
+                        continue
+                    for ofp in sorted(old_fps):
+                        out_row = conn.execute(
+                            "SELECT level FROM interop_matrix WHERE commander_fp=? AND target_fp=?",
+                            (ofp, pf),
+                        ).fetchone()
+                        if out_row is not None and str(out_row["level"]) in ("message", "delegate"):
+                            if self._upsert_matrix_edge_tx(conn, new_node_fp, pf, f"local_user:room:{rid}", now, desired_level=str(out_row["level"])):
+                                wrote += 1
+                        in_row = conn.execute(
+                            "SELECT level FROM interop_matrix WHERE commander_fp=? AND target_fp=?",
+                            (pf, ofp),
+                        ).fetchone()
+                        if in_row is not None and str(in_row["level"]) in ("message", "delegate"):
+                            if self._upsert_matrix_edge_tx(conn, pf, new_node_fp, f"local_user:room:{rid}", now, desired_level=str(in_row["level"])):
+                                wrote += 1
+        if wrote:
+            self._bump_matrix_revision(conn)
+        return wrote
+
+    def _activate_pending_join_intents_tx(
+        self,
+        conn: sqlite3.Connection,
+        ident: Identity,
+        now: float,
+    ) -> list[str]:
+        """Atomically activate pending join intents for a remote member once its node_fp is bound."""
+        cid = str(ident.oauth_client_id or "").strip()
+        if not cid or not ident.node_fp or ident.member_kind != "remote":
+            return []
+        intents = conn.execute(
+            "SELECT * FROM room_remote_join_intents WHERE oauth_client_id=? AND status='pending' ORDER BY created_at ASC",
+            (cid,),
+        ).fetchall()
+        if not intents:
+            return []
+        rp = conn.execute(
+            "SELECT * FROM room_remote_principals WHERE oauth_client_id=? ORDER BY updated_at DESC LIMIT 1",
+            (cid,),
+        ).fetchone()
+        rp_active = rp is not None and str(rp["status"]) == "active"
+        rp_plat = str(rp["platform"] if rp is not None and "platform" in rp.keys() else GENERIC_REMOTE_PLATFORM) or GENERIC_REMOTE_PLATFORM
+        global_ok = self.is_remote_interop_enabled(conn)
+        exp_ok = (not is_web_member_platform(rp_plat)) or get_web_mcp_members_enabled(self.state)
+        activated: list[str] = []
+        canon_mk = canonical_remote_member_key(cid)
+        for intent in intents:
+            rid = str(intent["room_id"])
+            meta = conn.execute("SELECT * FROM room_meta WHERE room_id=?", (rid,)).fetchone()
+            if (
+                meta is None
+                or int(meta["archived"] or 0) != 0
+                or not bool(meta["allow_remote_members"])
+                or not rp_active
+                or not global_ok
+                or not exp_ok
+            ):
+                conn.execute(
+                    "UPDATE room_remote_join_intents SET status='cancelled', updated_at=? WHERE room_id=? AND oauth_client_id=?",
+                    (now, rid, cid),
+                )
+                continue
+            al = str(intent["alias"] or (rp["alias"] if rp is not None else "") or ident.alias or "")
+            res_act = self._activate_member_tx(
+                conn, meta, canon_mk, "remote", role="member", alias=al,
+                history_visibility_override="from_join", now=now,
+            )
+            self._ensure_member_edges_with_room_tx(conn, meta, canon_mk, now, desired_level="message")
+            conn.execute(
+                "UPDATE room_remote_join_intents SET status='active', member_key=?, updated_at=? WHERE room_id=? AND oauth_client_id=?",
+                (canon_mk, now, rid, cid),
+            )
+            if not res_act.get("already_active"):
+                self._insert_system_message(conn, rid, f"{res_act.get('alias') or canon_mk} 被本机用户拉入房间", now)
+            self._bump_wake(conn, rid, now)
+            activated.append(rid)
+        return activated
+
     def _upsert_binding_and_maybe_autogrant(
         self,
         conn: sqlite3.Connection,
@@ -1183,6 +1698,10 @@ class RoomBus:
                 "UPDATE room_remote_principals SET node_fp=?, updated_at=? WHERE oauth_client_id=? AND node_fp != ? AND status='active'",
                 (ident.node_fp, now, ident.oauth_client_id, ident.node_fp),
             )
+            if record and inserted:
+                self._inherit_remote_matrix_edges_tx(conn, ident.member_key, ident.oauth_client_id, ident.node_fp, now)
+            if record:
+                self._activate_pending_join_intents_tx(conn, ident, now)
 
         if inserted and ident.member_kind in ("instance", "credential"):
             self._auto_grant_edges_for_new_node_tx(conn, ident.member_key, ident.node_fp, now)
@@ -1207,7 +1726,9 @@ class RoomBus:
             oauth_id = scope_s[6:]
 
         def _build(c: sqlite3.Connection) -> Identity:
-            member_key, member_kind = parse_member_identity(node_fp, scope_s, ingress_scope)
+            member_key, member_kind = parse_member_identity(
+                node_fp, scope_s, ingress_scope, oauth_client_id=oauth_id or None,
+            )
             ing = ingress_scope or "local"
             # Match registered remote principal (by oauth_client_id first, then canonical node_fp/principal_key)
             rp = None
@@ -1223,37 +1744,21 @@ class RoomBus:
                 ).fetchone()
             if rp is not None:
                 mkind = "remote"
-                mk = f"cred:{rp['node_fp']}" if rp["node_fp"] else (f"cred:{node_fp}" if node_fp else member_key)
-                # B07: migrate any pre-invited oc:<cid>/oauth:<cid> room membership to cred:<node_fp>.
-                eff_cid = rp["oauth_client_id"] or oauth_id
-                if eff_cid and mk.startswith("cred:"):
-                    cand_hash = f"cred:oc_{hashlib.sha256(eff_cid.encode()).hexdigest()[:16]}"
-                    for legacy_mk in (f"oc:{eff_cid}", f"oauth:{eff_cid}", cand_hash):
-                        if legacy_mk == mk:
-                            continue
-                        leg_rows = c.execute(
-                            "SELECT room_id, role, alias, joined_seq, history_floor_seq, agent_acked_seq, "
-                            "last_delivered_seq, ui_read_seq, membership_epoch, active, created_at, updated_at "
-                            "FROM room_members WHERE member_key=?",
-                            (legacy_mk,),
-                        ).fetchall()
-                        for lr in leg_rows:
-                            has_new = c.execute(
-                                "SELECT 1 FROM room_members WHERE room_id=? AND member_key=?",
-                                (lr["room_id"], mk),
-                            ).fetchone() is not None
-                            if not has_new:
-                                c.execute(
-                                    "UPDATE room_members SET member_key=?, member_kind='remote', updated_at=? "
-                                    "WHERE room_id=? AND member_key=?",
-                                    (mk, self._now(), lr["room_id"], legacy_mk),
-                                )
-                # Prefer existing room_members membership under this principal's key
+                eff_cid = str(rp["oauth_client_id"] or oauth_id or "").strip()
+                # 2.A: canonical member_key is oc:<oauth_client_id>, decoupled from node_fp.
+                if eff_cid:
+                    mk = canonical_remote_member_key(eff_cid)
+                    for legacy_mk in self._legacy_remote_member_keys_for_row(eff_cid, str(rp["node_fp"] or node_fp or "")):
+                        if legacy_mk != mk:
+                            self._migrate_single_legacy_key_tx(c, legacy_mk, mk, self._now())
+                else:
+                    mk = f"cred:{rp['node_fp']}" if rp["node_fp"] else (f"cred:{node_fp}" if node_fp else member_key)
+                # Prefer existing room_members membership alias under this principal's canonical key
                 al = rp["alias"] or display_hint or f"远程成员 {node_fp[-6:]}"
                 r_al = c.execute("SELECT alias FROM room_members WHERE member_key=? AND alias != '' LIMIT 1", (mk,)).fetchone()
                 if r_al is not None:
                     al = r_al["alias"]
-                ident_r = Identity(node_fp or rp["node_fp"], mk, mkind, al, ing, scope_s, rp["oauth_client_id"] or oauth_id, transport_kind or "remote_streamable_http")
+                ident_r = Identity(node_fp or rp["node_fp"], mk, mkind, al, ing, scope_s, eff_cid, transport_kind or "remote_streamable_http")
                 if record_binding and node_fp and rp["status"] == "active":
                     self._upsert_binding_and_maybe_autogrant(c, ident_r, session_key)
                 return ident_r
@@ -1336,23 +1841,43 @@ class RoomBus:
         nf_arg = node_fp or ""
         if isinstance(raw, str) and raw.strip():
             raw = raw.strip()
+            if raw.startswith("oc:"):
+                cid = raw[3:].strip()
+                mk = canonical_remote_member_key(cid)
+                rp = conn.execute(
+                    "SELECT * FROM room_remote_principals WHERE oauth_client_id=? ORDER BY updated_at DESC LIMIT 1",
+                    (cid,),
+                ).fetchone()
+                row = conn.execute("SELECT alias FROM room_members WHERE member_key=? AND alias != '' ORDER BY active DESC LIMIT 1", (mk,)).fetchone()
+                brow = conn.execute("SELECT node_fp, transport_kind FROM room_identity_bindings WHERE (member_key=? OR oauth_client_id=?) ORDER BY last_seen_at DESC LIMIT 1", (mk, cid)).fetchone()
+                nf = nf_arg or (brow["node_fp"] if brow is not None and brow["node_fp"] else (rp["node_fp"] if rp is not None else ""))
+                al = (row["alias"] if row is not None and row["alias"] else "") or (rp["alias"] if rp is not None and rp["alias"] else "") or self._default_alias_for(mk, "remote", nf, None, "")
+                tkind_eff = transport_kind or (brow["transport_kind"] if brow is not None and brow["transport_kind"] else "remote_streamable_http")
+                return Identity(nf, mk, "remote", al, "remote", auth_scope_summary or f"oauth:{cid}", cid, tkind_eff)
             if raw.startswith("inst:") or raw.startswith("cred:"):
                 mk = raw
                 row = conn.execute("SELECT member_kind, alias FROM room_members WHERE member_key=? AND member_kind != 'shared_bearer' LIMIT 1", (mk,)).fetchone()
                 if row is None:
                     row = conn.execute("SELECT member_kind, alias FROM room_members WHERE member_key=? LIMIT 1", (mk,)).fetchone()
-                brow = conn.execute("SELECT member_kind, node_fp FROM room_identity_bindings WHERE member_key=? ORDER BY last_seen_at DESC LIMIT 1", (mk,)).fetchone()
+                brow = conn.execute("SELECT member_kind, node_fp, oauth_client_id FROM room_identity_bindings WHERE member_key=? ORDER BY last_seen_at DESC LIMIT 1", (mk,)).fetchone()
                 mkind = row["member_kind"] if row is not None else (brow["member_kind"] if brow is not None else ("instance" if mk.startswith("inst:") else "credential"))
                 ing = ingress_scope or ("remote" if mkind == "remote" else "local")
                 if ing == "remote":
                     mkind = "remote"
                 nf = nf_arg or (brow["node_fp"] if brow is not None else "")
+                eff_cid = oauth_client_id or (brow["oauth_client_id"] if brow is not None else "")
+                if mkind == "remote" and eff_cid:
+                    mk = canonical_remote_member_key(eff_cid)
                 al = (row["alias"] if row is not None and row["alias"] else "") or self._default_alias_for(mk, mkind, nf, None, "")
                 if mkind == "remote":
-                    rp = conn.execute("SELECT alias, node_fp FROM room_remote_principals WHERE status='active' AND node_fp=? LIMIT 1", (nf,)).fetchone()
+                    rp = None
+                    if eff_cid:
+                        rp = conn.execute("SELECT alias, node_fp FROM room_remote_principals WHERE status='active' AND oauth_client_id=? LIMIT 1", (eff_cid,)).fetchone()
+                    if rp is None and nf:
+                        rp = conn.execute("SELECT alias, node_fp FROM room_remote_principals WHERE status='active' AND node_fp=? LIMIT 1", (nf,)).fetchone()
                     if rp is not None and rp["alias"]:
                         al = rp["alias"]
-                return Identity(nf, mk, mkind, al, ing, auth_scope_summary or "", oauth_client_id or "", transport_kind)
+                return Identity(nf, mk, mkind, al, ing, auth_scope_summary or "", eff_cid or "", transport_kind)
             nf = nf_arg or raw
             brow = conn.execute("SELECT * FROM room_identity_bindings WHERE node_fp=? ORDER BY last_seen_at DESC LIMIT 1", (nf,)).fetchone()
             if brow is not None and auth_scope_summary is None and ingress_scope is None:
@@ -1393,34 +1918,29 @@ class RoomBus:
             ident_val = ident_val.strip()
             if prefix in ("oc", "oauth") and ident_val:
                 rp = conn.execute(
-                    "SELECT principal_key, oauth_client_id, node_fp FROM room_remote_principals "
-                    "WHERE (principal_key IN (?, ?) OR oauth_client_id=?) AND status='active' LIMIT 1",
+                    "SELECT principal_key, oauth_client_id, node_fp, status FROM room_remote_principals "
+                    "WHERE (principal_key IN (?, ?) OR oauth_client_id=?) "
+                    "ORDER BY CASE WHEN status='active' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1",
                     (f"oc:{ident_val}", f"oauth:{ident_val}", ident_val),
                 ).fetchone()
                 if rp is not None:
-                    if rp["node_fp"]:
-                        return f"cred:{rp['node_fp']}", "remote"
-                    b_oc = conn.execute(
-                        "SELECT member_key FROM room_identity_bindings "
-                        "WHERE oauth_client_id=? AND member_kind='remote' ORDER BY last_seen_at DESC LIMIT 1",
-                        (rp["oauth_client_id"] or ident_val,),
-                    ).fetchone()
-                    if b_oc is not None:
-                        return str(b_oc["member_key"]), "remote"
-                    return f"oc:{rp['oauth_client_id'] or ident_val}", "remote"
+                    eff_cid = str(rp["oauth_client_id"] or ident_val).strip()
+                    return canonical_remote_member_key(eff_cid), "remote"
                 rm_oc = conn.execute(
                     "SELECT member_key, member_kind FROM room_members WHERE member_key IN (?, ?) ORDER BY active DESC LIMIT 1",
                     (f"oc:{ident_val}", f"oauth:{ident_val}"),
                 ).fetchone()
                 if rm_oc is not None:
-                    return str(rm_oc["member_key"]), str(rm_oc["member_kind"])
+                    return canonical_remote_member_key(ident_val), "remote"
                 raise RoomError(MEMBER_NOT_FOUND, f"找不到活跃远程主体 {r[:40]}。", status_code=404)
             if prefix == "fp" and ident_val:
                 rp_fp = conn.execute(
-                    "SELECT node_fp FROM room_remote_principals WHERE node_fp=? AND status='active' LIMIT 1",
+                    "SELECT oauth_client_id, node_fp FROM room_remote_principals WHERE node_fp=? AND status='active' LIMIT 1",
                     (ident_val,),
                 ).fetchone()
                 if rp_fp is not None:
+                    if rp_fp["oauth_client_id"]:
+                        return canonical_remote_member_key(str(rp_fp["oauth_client_id"])), "remote"
                     return f"cred:{ident_val}", "remote"
         if r.startswith("inst:") or r.startswith("cred:"):
             if r.startswith("inst:"):
@@ -1428,21 +1948,46 @@ class RoomBus:
                 kind, _, prof = rest.partition(":")
                 if kind not in instance_identity.SUPPORTED_INSTANCE_KINDS or not instance_identity.PROFILE.fullmatch(prof or ""):
                     raise RoomError(INVALID_INSTANCE_REF, f"实例 member_key 格式不合法: {r[:32]}", status_code=400)
+            if r.startswith("cred:"):
+                fp_part = r[5:]
+                rp_by_fp = conn.execute(
+                    "SELECT oauth_client_id FROM room_remote_principals WHERE node_fp=? AND oauth_client_id != '' "
+                    "ORDER BY CASE WHEN status='active' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1",
+                    (fp_part,),
+                ).fetchone()
+                if rp_by_fp is not None:
+                    return canonical_remote_member_key(str(rp_by_fp["oauth_client_id"])), "remote"
+                if fp_part.startswith("oc_"):
+                    for rr in conn.execute("SELECT oauth_client_id FROM room_remote_principals WHERE oauth_client_id != ''").fetchall():
+                        cid_cand = str(rr["oauth_client_id"])
+                        if f"oc_{hashlib.sha256(cid_cand.encode()).hexdigest()[:16]}" == fp_part:
+                            return canonical_remote_member_key(cid_cand), "remote"
+                b_cid = conn.execute(
+                    "SELECT oauth_client_id FROM room_identity_bindings WHERE (member_key=? OR node_fp=?) AND member_kind='remote' AND oauth_client_id != '' "
+                    "ORDER BY last_seen_at DESC LIMIT 1",
+                    (r, fp_part),
+                ).fetchone()
+                if b_cid is not None:
+                    return canonical_remote_member_key(str(b_cid["oauth_client_id"])), "remote"
             row = conn.execute("SELECT member_kind FROM room_members WHERE member_key=? ORDER BY active DESC LIMIT 1", (r,)).fetchone()
             if row is not None:
                 return r, row["member_kind"]
             b = conn.execute("SELECT member_kind FROM room_identity_bindings WHERE member_key=? ORDER BY last_seen_at DESC LIMIT 1", (r,)).fetchone()
             mkind = row["member_kind"] if row is not None else (b["member_kind"] if b is not None else ("instance" if r.startswith("inst:") else "credential"))
-            rp = conn.execute("SELECT principal_key FROM room_remote_principals WHERE oauth_client_id=? AND status='active' LIMIT 1", (r[5:] if r.startswith("cred:") else r,)).fetchone()
+            rp = conn.execute("SELECT principal_key, oauth_client_id FROM room_remote_principals WHERE oauth_client_id=? AND status='active' LIMIT 1", (r[5:] if r.startswith("cred:") else r,)).fetchone()
             if rp is not None:
-                mkind = "remote"
+                return canonical_remote_member_key(str(rp["oauth_client_id"])), "remote"
             return r, mkind
-        b = conn.execute("SELECT member_key, member_kind FROM room_identity_bindings WHERE node_fp=? LIMIT 1", (r,)).fetchone()
+        b = conn.execute("SELECT member_key, member_kind, oauth_client_id FROM room_identity_bindings WHERE node_fp=? LIMIT 1", (r,)).fetchone()
         if b is not None:
+            if b["member_kind"] == "remote" and b["oauth_client_id"]:
+                return canonical_remote_member_key(str(b["oauth_client_id"])), "remote"
             return b["member_key"], b["member_kind"]
         if r.startswith("fp_"):
-            rp = conn.execute("SELECT node_fp FROM room_remote_principals WHERE node_fp=? LIMIT 1", (r,)).fetchone()
+            rp = conn.execute("SELECT oauth_client_id, node_fp FROM room_remote_principals WHERE node_fp=? LIMIT 1", (r,)).fetchone()
             if rp is not None:
+                if rp["oauth_client_id"]:
+                    return canonical_remote_member_key(str(rp["oauth_client_id"])), "remote"
                 return f"cred:{r}", "remote"
             return f"cred:{r}", "credential"
         if room_id:
@@ -1830,6 +2375,57 @@ class RoomBus:
             return "idle"
         return "offline"
 
+    def _is_real_app_db(self) -> bool:
+        """True only for the real desktop app state DB (keeps pytest tmp_path runs isolated from host processes)."""
+        if os.environ.get("OCU_DISABLE_PROCESS_PRESENCE"):
+            return False
+        try:
+            return self.db_path.parent.resolve() == get_app_state_dir().resolve()
+        except Exception:
+            return False
+
+    def _member_effective_presence_tx(
+        self,
+        conn: sqlite3.Connection,
+        member_key: str,
+        member_kind: str,
+        presence_row: sqlite3.Row | dict | None,
+        now: float,
+    ) -> str:
+        ps = self._effective_presence(presence_row, now)
+        if ps in ("online", "busy"):
+            return ps
+        mk = str(member_key or "")
+        mkd = str(member_kind or "")
+        if mkd == "remote" or mk.startswith("oc:"):
+            cid = mk[3:] if mk.startswith("oc:") else ""
+            best_seen = 0.0
+            if presence_row is not None:
+                try:
+                    best_seen = max(best_seen, float(presence_row["last_seen_at"] or 0.0))
+                except Exception:
+                    pass
+            try:
+                b_ls = conn.execute(
+                    "SELECT MAX(last_seen_at) AS ls FROM room_identity_bindings WHERE member_key=? OR (oauth_client_id != '' AND oauth_client_id=?)",
+                    (mk, cid),
+                ).fetchone()
+                if b_ls is not None and b_ls["ls"] is not None:
+                    best_seen = max(best_seen, float(b_ls["ls"]))
+            except Exception:
+                pass
+            if best_seen > 0.0:
+                age = now - best_seen
+                if age <= 300.0:
+                    return "online"
+                if age <= 900.0:
+                    return "idle"
+        if (mkd == "instance" or mk.startswith("inst:")) and mk.startswith("inst:") and self._is_real_app_db():
+            kind = mk[5:].partition(":")[0]
+            if kind and kind in _running_local_instance_kinds():
+                return "online"
+        return ps
+
     # ------------------------------------------------------------------
     # Task timeout & retention pruning
     # ------------------------------------------------------------------
@@ -2165,9 +2761,11 @@ class RoomBus:
                 self._tool_rate_check(conn, ident.member_key, now)
             self._expire_tasks_tx(conn, now)
 
-            if ident.node_fp and (ident.member_kind != "remote" or ingress_scope == "remote" or True):
-                # Only write binding when we have a genuine node_fp and non-local-user identity
+            if ident.node_fp:
                 self._upsert_binding_and_maybe_autogrant(conn, ident, record=True)
+            else:
+                if ident.member_kind == "remote" and ident.oauth_client_id:
+                    pass
             self._touch_presence(conn, ident, now, report_status, via_wait=via_wait)
 
             me = ident.member_key
@@ -2721,6 +3319,9 @@ class RoomBus:
                     raise RoomError(ROOM_NOT_FOUND, "房间不存在。", status_code=404)
                 rm = None
             else:
+                if ident.node_fp and ident.member_kind == "remote" and ident.oauth_client_id:
+                    # Ensure pending join intents activate before checking room membership.
+                    self._upsert_binding_and_maybe_autogrant(conn, ident, record=True)
                 meta, rm = self._require_active_member(conn, target_room_id, ident, for_write=True)
                 if ident.node_fp:
                     self._upsert_binding_and_maybe_autogrant(conn, ident, record=True)
@@ -3027,7 +3628,7 @@ class RoomBus:
                         mmk, _ = self._resolve_member_ref(conn, target_room_id, str(mref))
                         mentions_list.append(mmk)
                     except RoomError:
-                        if str(mref).startswith(("inst:", "cred:")):
+                        if str(mref).startswith(("inst:", "cred:", "oc:")):
                             mentions_list.append(str(mref))
 
             cur = conn.execute(
@@ -3097,10 +3698,10 @@ class RoomBus:
             online_other = 0
             offline_other = 0
             for pr in conn.execute(
-                "SELECT rm.member_key, p.last_seen_at, p.last_wait_seen_at, p.presence_state, p.busy_until FROM room_members rm LEFT JOIN room_presence p ON p.member_key=rm.member_key WHERE rm.room_id=? AND rm.active=1 AND rm.member_key != ?",
+                "SELECT rm.member_key, rm.member_kind, p.last_seen_at, p.last_wait_seen_at, p.presence_state, p.busy_until FROM room_members rm LEFT JOIN room_presence p ON p.member_key=rm.member_key WHERE rm.room_id=? AND rm.active=1 AND rm.member_key != ?",
                 (target_room_id, me),
             ).fetchall():
-                st_p = self._effective_presence(pr, now)
+                st_p = self._member_effective_presence_tx(conn, str(pr["member_key"]), str(pr["member_kind"] or ""), pr, now)
                 if st_p in ("online", "busy"):
                     online_other += 1
                 else:
@@ -3176,13 +3777,13 @@ class RoomBus:
         return out
 
     def _matrix_level_from_sender_to_member(self, conn: sqlite3.Connection, sender_node_fp: str, sender_member_key: str, target_member_key: str) -> str:
-        target_fps = self._node_fps_for_member(conn, target_member_key)
+        target_fps = self._candidate_node_fps_for_member(conn, target_member_key, include_predicted=True)
         if not target_fps:
             return "off"
         src_candidates: list[str] = []
         if sender_node_fp:
             src_candidates.append(sender_node_fp)
-        for f in self._node_fps_for_member(conn, sender_member_key):
+        for f in self._candidate_node_fps_for_member(conn, sender_member_key, include_predicted=True):
             if f not in src_candidates:
                 src_candidates.append(f)
         if not src_candidates:
@@ -3267,8 +3868,11 @@ class RoomBus:
             if r_al is not None:
                 final_alias = r_al["alias"]
         if member_kind == "remote" and not alias:
-            nf_val = member_key[5:] if member_key.startswith("cred:") else ""
-            rpr = conn.execute("SELECT alias FROM room_remote_principals WHERE node_fp=? AND alias != '' LIMIT 1", (nf_val,)).fetchone()
+            rpr = None
+            if member_key.startswith("oc:"):
+                rpr = conn.execute("SELECT alias FROM room_remote_principals WHERE oauth_client_id=? AND alias != '' LIMIT 1", (member_key[3:],)).fetchone()
+            elif member_key.startswith("cred:"):
+                rpr = conn.execute("SELECT alias FROM room_remote_principals WHERE node_fp=? AND alias != '' LIMIT 1", (member_key[5:],)).fetchone()
             if rpr is not None:
                 final_alias = rpr["alias"]
 
@@ -3585,7 +4189,7 @@ class RoomBus:
                 mlist = []
                 for m in mrows:
                     pr = conn.execute("SELECT * FROM room_presence WHERE member_key=?", (m["member_key"],)).fetchone()
-                    presence_state = self._effective_presence(pr, now)
+                    presence_state = self._member_effective_presence_tx(conn, str(m["member_key"]), str(m["member_kind"] or ""), pr, now)
                     last_seen = float(pr["last_seen_at"]) if pr is not None and pr["last_seen_at"] else None
                     brow = conn.execute("SELECT transport_kind FROM room_identity_bindings WHERE member_key=? ORDER BY last_seen_at DESC LIMIT 1", (m["member_key"],)).fetchone()
                     transport = (pr["transport_kind"] if pr is not None and pr["transport_kind"] else "") or (brow["transport_kind"] if brow is not None else "")
@@ -3664,34 +4268,23 @@ class RoomBus:
 
                 invited_list: list[str] = []
                 direct_added: list[str] = []
+                scheduled_list: list[str] = []
                 for ref in refs_to_invite[:20]:
                     tmk, tkind = self._resolve_member_ref(conn, meta["room_id"], str(ref))
                     if actor_is_lu:
                         is_remote_target = tkind == "remote" or self._is_remote_invite_target(conn, tmk) or tmk.startswith("oc:")
                         if is_remote_target:
-                            tkind = "remote"
-                            orig_remote_tmk = tmk
-                            if tmk.startswith("oc:"):
-                                tmk = self._member_key_for_oauth_principal_tx(conn, tmk[3:])
-                            if not (
-                                self._is_bound_active_remote_principal_tx(conn, orig_remote_tmk)
-                                or self._is_bound_active_remote_principal_tx(conn, tmk)
-                            ):
-                                raise RoomError(
-                                    REMOTE_INTEROP_DISABLED,
-                                    "该远程成员尚未完成本机远程主体绑定（room_remote_principals），禁止拉入群聊。",
-                                    status_code=403,
-                                )
-                            if not meta["allow_remote_members"]:
-                                raise RoomError(REMOTE_INTEROP_DISABLED, "房间尚未开启远程成员准入（请先调用 room/remote-allow 确认）。", status_code=403)
-                            if not self.is_remote_interop_enabled(conn):
-                                raise RoomError(REMOTE_INTEROP_DISABLED, "全局远程互通开关 allow_remote_interop 未开启。", status_code=403)
-                        elif tmk.startswith("oc:"):
-                            tmk = self._member_key_for_oauth_principal_tx(conn, tmk[3:])
+                            pull_res = self._pull_remote_member_into_room_tx(conn, meta, tmk, alias or "", now)
+                            pmk = str(pull_res["member_key"])
+                            if pull_res.get("scheduled"):
+                                scheduled_list.append(pmk)
+                            else:
+                                direct_added.append(pmk)
+                            continue
                         eff_role = "member"
                         res_act = self._activate_member_tx(
                             conn, meta, tmk, tkind, role=eff_role, alias=alias or "",
-                            history_visibility_override=("from_join" if tkind == "remote" else None), now=now,
+                            history_visibility_override=None, now=now,
                         )
                         # Human direct add auto-opens message edges with existing members so chat works immediately
                         self._ensure_member_edges_with_room_tx(conn, meta, tmk, now)
@@ -3704,7 +4297,15 @@ class RoomBus:
                         self._create_invite_tx(conn, meta["room_id"], me, ident.alias or me, tmk, now)
                         invited_list.append(tmk)
                 self._bump_wake(conn, meta["room_id"], now)
-                return {"ok": True, "room_id": meta["room_id"], "invited_member_keys": invited_list, "added_member_keys": direct_added, "member_keys": direct_added or invited_list}
+                return {
+                    "ok": True,
+                    "room_id": meta["room_id"],
+                    "invited_member_keys": invited_list,
+                    "added_member_keys": direct_added,
+                    "scheduled_member_keys": scheduled_list,
+                    "scheduled": bool(scheduled_list and not direct_added),
+                    "member_keys": direct_added or scheduled_list or invited_list,
+                }
 
             if action == "kick":
                 if is_remote_caller or (not _local_user_actor and rm_caller is not None and rm_caller["member_kind"] == "remote"):
@@ -3840,23 +4441,157 @@ class RoomBus:
         return self.send(*args, **kwargs)
 
     def _member_key_for_oauth_principal_tx(self, conn: sqlite3.Connection, client_id: str) -> str:
-        rp = conn.execute("SELECT * FROM room_remote_principals WHERE oauth_client_id=? ORDER BY updated_at DESC LIMIT 1", (client_id,)).fetchone()
-        if rp is not None:
-            if rp["node_fp"]:
-                # Check if member row already exists with this member_key
-                mk = f"cred:{rp['node_fp']}"
-                rm = conn.execute("SELECT member_key FROM room_members WHERE member_key=? LIMIT 1", (mk,)).fetchone()
-                if rm is not None:
-                    return mk
-            # Stable canonical remote member_key bound to OAuth client: use stored principal_key-derived cred key if already in members
-            cand = f"cred:oc_{hashlib.sha256(client_id.encode()).hexdigest()[:16]}"
-            rm2 = conn.execute("SELECT member_key FROM room_members WHERE member_key=? LIMIT 1", (cand,)).fetchone()
-            if rm2 is not None:
-                return cand
-            if rp["node_fp"]:
-                return f"cred:{rp['node_fp']}"
-            return cand
-        return f"cred:oc_{hashlib.sha256(client_id.encode()).hexdigest()[:16]}"
+        """2.A: canonical remote member_key is oc:<oauth_client_id>, decoupled from node_fp."""
+        _ = conn
+        return canonical_remote_member_key(client_id)
+
+    def _pull_remote_member_into_room_tx(
+        self,
+        conn: sqlite3.Connection,
+        meta: sqlite3.Row,
+        tmk: str,
+        alias: str,
+        now: float,
+    ) -> dict[str, Any]:
+        """Atomic remote member pull: immediate activation + bidirectional edges, or pending join intent."""
+        rid = str(meta["room_id"])
+        rp = None
+        cid = ""
+        if tmk.startswith("oc:"):
+            cid = tmk[3:].strip()
+            rp = conn.execute(
+                "SELECT * FROM room_remote_principals WHERE oauth_client_id=? ORDER BY updated_at DESC LIMIT 1",
+                (cid,),
+            ).fetchone()
+        elif tmk.startswith("cred:"):
+            fp = tmk[5:].strip()
+            rp = conn.execute(
+                "SELECT * FROM room_remote_principals WHERE node_fp=? ORDER BY updated_at DESC LIMIT 1",
+                (fp,),
+            ).fetchone()
+            if rp is not None and rp["oauth_client_id"]:
+                cid = str(rp["oauth_client_id"]).strip()
+
+        if rp is None or str(rp["status"]) != "active":
+            raise RoomError(
+                REMOTE_INTEROP_DISABLED,
+                "该远程成员尚未完成本机远程主体绑定（room_remote_principals），或已被撤销，禁止拉入群聊。",
+                status_code=403,
+            )
+        if not meta["allow_remote_members"]:
+            raise RoomError(REMOTE_INTEROP_DISABLED, "房间尚未开启远程成员准入（请先调用 room/remote-allow 确认）。", status_code=403)
+        if not self.is_remote_interop_enabled(conn):
+            raise RoomError(REMOTE_INTEROP_DISABLED, "全局远程互通开关 allow_remote_interop 未开启。", status_code=403)
+
+        canon_mk = canonical_remote_member_key(cid) if cid else tmk
+        rp_plat = str(rp["platform"] if "platform" in rp.keys() else GENERIC_REMOTE_PLATFORM) or GENERIC_REMOTE_PLATFORM
+        already_in_room = self._get_member_row(conn, rid, canon_mk, active_only=True) is not None
+        if is_web_member_platform(rp_plat) and not already_in_room:
+            if not get_web_mcp_members_enabled(self.state):
+                raise RoomError(
+                    REMOTE_INTEROP_DISABLED,
+                    "网页 AI 接入群聊实验开关已关闭，不能新增拉入网页成员（已入房的存量成员不受影响）。",
+                    status_code=403,
+                )
+
+        known_fps: set[str] = set()
+        if rp["node_fp"]:
+            known_fps.add(str(rp["node_fp"]))
+        if cid:
+            for br in conn.execute(
+                "SELECT node_fp FROM room_identity_bindings WHERE (member_key=? OR oauth_client_id=?) AND node_fp != ''",
+                (canon_mk, cid),
+            ).fetchall():
+                if br["node_fp"]:
+                    known_fps.add(str(br["node_fp"]))
+        else:
+            for fp_v in self._node_fps_for_member(conn, canon_mk):
+                if fp_v:
+                    known_fps.add(fp_v)
+
+        eff_alias = (alias or "").strip() or str(rp["alias"] or rp["client_name"] or "")
+        # Branch B: no node_fp yet -> schedule join intent, do NOT insert an edgeless active room_members row.
+        if not known_fps:
+            if not cid:
+                raise RoomError(
+                    REMOTE_INTEROP_DISABLED,
+                    "该远程成员缺少 oauth_client_id 与 node_fp，无法预约拉入。",
+                    status_code=400,
+                )
+            existing_intent = conn.execute(
+                "SELECT status FROM room_remote_join_intents WHERE room_id=? AND oauth_client_id=?",
+                (rid, cid),
+            ).fetchone()
+            already_sched = bool(existing_intent is not None and str(existing_intent["status"]) == "pending")
+            conn.execute(
+                """
+                INSERT INTO room_remote_join_intents (room_id, oauth_client_id, member_key, alias, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?)
+                ON CONFLICT(room_id, oauth_client_id) DO UPDATE SET
+                    member_key=excluded.member_key,
+                    alias=COALESCE(NULLIF(excluded.alias, ''), room_remote_join_intents.alias),
+                    status='pending',
+                    updated_at=excluded.updated_at
+                """,
+                (rid, cid, canon_mk, eff_alias, now, now),
+            )
+            return {"scheduled": True, "already_scheduled": already_sched, "member_key": canon_mk}
+
+        # Branch A: known node_fp exists -> ensure bindings, activate, build bidirectional edges, verify non-off.
+        for fp_v in sorted(known_fps):
+            conn.execute(
+                """
+                INSERT INTO room_identity_bindings
+                    (node_fp, member_key, member_kind, session_key, transport_kind, oauth_client_id, ingress_scope, bound_at, last_seen_at)
+                VALUES (?, ?, 'remote', '', 'remote_streamable_http', ?, 'remote', ?, ?)
+                ON CONFLICT(node_fp) DO UPDATE SET
+                    member_key=excluded.member_key,
+                    member_kind='remote',
+                    oauth_client_id=COALESCE(NULLIF(excluded.oauth_client_id, ''), room_identity_bindings.oauth_client_id),
+                    ingress_scope='remote'
+                """,
+                (fp_v, canon_mk, cid, now, now),
+            )
+
+        res_act = self._activate_member_tx(
+            conn, meta, canon_mk, "remote", role="member", alias=eff_alias,
+            history_visibility_override="from_join", now=now,
+        )
+        self._ensure_member_edges_with_room_tx(conn, meta, canon_mk, now, desired_level="message")
+
+        # Hard invariant: no active peer with a node_fp may remain off against this newly activated remote member.
+        if self._has_table(conn, "interop_matrix"):
+            peers = [
+                str(pr["member_key"])
+                for pr in conn.execute(
+                    "SELECT member_key FROM room_members WHERE room_id=? AND active=1 AND member_key != ?",
+                    (rid, canon_mk),
+                ).fetchall()
+            ]
+            for pk in peers:
+                peer_fps = set(self._candidate_node_fps_for_member(conn, pk, include_predicted=True))
+                for pf in sorted(peer_fps):
+                    for tf in sorted(known_fps):
+                        if pf == tf:
+                            continue
+                        if (
+                            self.effective_matrix_level(pf, tf, conn=conn) == "off"
+                            or self.effective_matrix_level(tf, pf, conn=conn) == "off"
+                        ):
+                            raise RoomError(
+                                MATRIX_NOT_APPROVED,
+                                "矩阵边未能原子建立，已回滚拉入操作以避免影响全群广播。",
+                                status_code=409,
+                            )
+
+        if cid:
+            conn.execute(
+                "UPDATE room_remote_join_intents SET status='active', member_key=?, updated_at=? WHERE room_id=? AND oauth_client_id=?",
+                (canon_mk, now, rid, cid),
+            )
+        if not res_act.get("already_active"):
+            self._insert_system_message(conn, rid, f"{res_act.get('alias') or canon_mk} 被本机用户拉入房间", now)
+        return {"scheduled": False, "already_scheduled": False, "member_key": canon_mk}
 
     def _ensure_member_edges_with_room_tx(self, conn: sqlite3.Connection, meta: sqlite3.Row, target_member_key: str, now: float, desired_level: str = "message") -> int:
         room_id = meta["room_id"]
@@ -3887,10 +4622,10 @@ class RoomBus:
     def _room_online_count_tx(self, conn: sqlite3.Connection, room_id: str, now: float) -> int:
         cnt = 0
         for pr in conn.execute(
-            "SELECT p.presence_state, p.last_seen_at, p.last_wait_seen_at, p.busy_until FROM room_members rm JOIN room_presence p ON p.member_key=rm.member_key WHERE rm.room_id=? AND rm.active=1",
+            "SELECT rm.member_key, rm.member_kind, p.presence_state, p.last_seen_at, p.last_wait_seen_at, p.busy_until FROM room_members rm LEFT JOIN room_presence p ON p.member_key=rm.member_key WHERE rm.room_id=? AND rm.active=1",
             (room_id,),
         ).fetchall():
-            if self._effective_presence(pr, now) in ("online", "busy"):
+            if self._member_effective_presence_tx(conn, str(pr["member_key"]), str(pr["member_kind"] or ""), pr, now) in ("online", "busy"):
                 cnt += 1
         return cnt
 
@@ -4002,7 +4737,7 @@ class RoomBus:
                 s = str(mk_in or "").strip()
                 if not s:
                     continue
-                if s.startswith(("inst:", "cred:")):
+                if s.startswith(("inst:", "cred:", "oc:")):
                     tmk, _ = self._resolve_member_ref(conn, None, s)
                 else:
                     tmk, _ = self._resolve_member_ref(conn, None, s)
@@ -4038,17 +4773,21 @@ class RoomBus:
             else:
                 clean_title = "未命名群聊"
 
+            bmode = str(body.get("broadcast_matrix_mode") or "deliver_to_approved")
+            if bmode not in ("all_required", "deliver_to_approved"):
+                bmode = "deliver_to_approved"
             owner_mk = body.get("owner_member_key") if isinstance(body.get("owner_member_key"), str) and body.get("owner_member_key") in all_mks else "local_user"
             conn.execute(
                 """
                 INSERT INTO room_meta (
                     room_id, title, room_kind, owner_member_key, history_visibility, shared_files_enabled,
                     broadcast_matrix_mode, context_rounds, context_token_budget, created_by, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 'all_required', ?, ?, 'local_user', ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'local_user', ?, ?)
                 """,
                 (
                     room_id, clean_title, room_kind, owner_mk, history_visibility,
                     0 if body.get("shared_files_enabled") is False else 1,
+                    bmode,
                     int(body["context_rounds"]) if isinstance(body.get("context_rounds"), int) else None,
                     int(body["context_token_budget"]) if isinstance(body.get("context_token_budget"), int) else 4000,
                     now, now,
@@ -4207,7 +4946,7 @@ class RoomBus:
             for it in instances:
                 mk = it["member_key"]
                 pr = conn.execute("SELECT * FROM room_presence WHERE member_key=?", (mk,)).fetchone()
-                p_state = self._effective_presence(pr, now)
+                p_state = self._member_effective_presence_tx(conn, mk, "instance", pr, now)
                 fps = self._node_fps_for_member(conn, mk)
                 if p_state not in ("online", "busy"):
                     # B06: interop_nodes primary key column is `fingerprint`, not `node_fp`.
@@ -4531,11 +5270,199 @@ class RoomBus:
                 ).fetchone()
                 if rm is not None:
                     return "active"
+                rb = conn.execute(
+                    "SELECT member_key FROM room_identity_bindings WHERE node_fp=? AND member_kind='remote' ORDER BY last_seen_at DESC LIMIT 1",
+                    (node_fp,),
+                ).fetchone()
+                if rb is not None and rb["member_key"]:
+                    rm2 = conn.execute(
+                        "SELECT 1 FROM room_members WHERE member_key=? AND member_kind='remote' AND active=1 LIMIT 1",
+                        (rb["member_key"],),
+                    ).fetchone()
+                    if rm2 is not None:
+                        return "active"
         except Exception:
             if raise_on_error:
                 raise
             return None
         return None
+
+    def is_active_remote_principal(self, oauth_client_id: str) -> bool:
+        """Return True iff room_remote_principals has an active entry for oauth_client_id."""
+        cid = str(oauth_client_id or "").strip()
+        if not cid:
+            return False
+        try:
+            with self._tx(write=False) as conn:
+                r = conn.execute(
+                    "SELECT status FROM room_remote_principals WHERE oauth_client_id=? ORDER BY updated_at DESC LIMIT 1",
+                    (cid,),
+                ).fetchone()
+                return bool(r is not None and str(r["status"]) == "active")
+        except Exception:
+            return False
+
+    def get_remote_principal_platform(
+        self,
+        *,
+        oauth_client_id: str | None = None,
+        node_fp: str | None = None,
+    ) -> str | None:
+        """Return the stored platform ('gemini_web'/'claude_web'/'meta_muse'/'generic_remote') or None."""
+        try:
+            conn = self._conn()
+            if oauth_client_id:
+                r = conn.execute(
+                    "SELECT platform FROM room_remote_principals WHERE oauth_client_id=? ORDER BY updated_at DESC LIMIT 1",
+                    (oauth_client_id,),
+                ).fetchone()
+                if r is not None:
+                    return str(r["platform"] or "")
+            if node_fp:
+                r = conn.execute(
+                    "SELECT platform FROM room_remote_principals WHERE node_fp=? ORDER BY updated_at DESC LIMIT 1",
+                    (node_fp,),
+                ).fetchone()
+                if r is not None:
+                    return str(r["platform"] or "")
+            return None
+        except Exception:
+            return None
+
+    def _archive_stale_unconnected_web_principals_tx(
+        self,
+        conn: sqlite3.Connection,
+        now: float,
+        *,
+        exclude_client_id: str = "",
+        target_platform: str | None = None,
+        stale_after_s: float = 600.0,
+    ) -> int:
+        """Archive never-connected duplicate/stale web OAuth principals so ghost cards do not pile up."""
+        params: list[Any] = []
+        where = "status='active' AND platform IN ('gemini_web', 'claude_web', 'meta_muse')"
+        if target_platform and is_web_member_platform(target_platform):
+            where += " AND platform=?"
+            params.append(target_platform)
+        rows = conn.execute(
+            f"SELECT principal_key, oauth_client_id, node_fp, platform, updated_at FROM room_remote_principals WHERE {where}",
+            params,
+        ).fetchall()
+        if not rows:
+            return 0
+
+        # Track per-platform connected presence and newest active timestamp.
+        plat_has_connected: dict[str, bool] = {}
+        plat_newest_ts: dict[str, float] = {}
+        row_info: list[tuple[sqlite3.Row, bool, bool]] = []
+        for r in rows:
+            cid = str(r["oauth_client_id"] or "").strip()
+            mk = canonical_remote_member_key(cid) if cid else ""
+            plat = str(r["platform"] or "")
+            upd = float(r["updated_at"] or 0.0)
+            has_fp = bool(r["node_fp"])
+            if not has_fp and cid:
+                b_fp = conn.execute(
+                    "SELECT 1 FROM room_identity_bindings WHERE (member_key=? OR oauth_client_id=?) AND node_fp != '' LIMIT 1",
+                    (mk, cid),
+                ).fetchone()
+                has_fp = b_fp is not None
+            in_room_or_pending = False
+            if cid:
+                in_rm = conn.execute(
+                    "SELECT 1 FROM room_members WHERE member_key=? AND active=1 LIMIT 1",
+                    (mk,),
+                ).fetchone()
+                in_ji = conn.execute(
+                    "SELECT 1 FROM room_remote_join_intents WHERE oauth_client_id=? AND status='pending' LIMIT 1",
+                    (cid,),
+                ).fetchone()
+                in_room_or_pending = (in_rm is not None) or (in_ji is not None)
+            if has_fp:
+                plat_has_connected[plat] = True
+            if upd > plat_newest_ts.get(plat, -1.0):
+                plat_newest_ts[plat] = upd
+            row_info.append((r, has_fp, in_room_or_pending))
+
+        archived = 0
+        for r, has_fp, in_room_or_pending in row_info:
+            cid = str(r["oauth_client_id"] or "").strip()
+            if exclude_client_id and cid == exclude_client_id:
+                continue
+            if has_fp or in_room_or_pending:
+                continue
+            plat = str(r["platform"] or "")
+            upd = float(r["updated_at"] or 0.0)
+            superseded_by_arg = bool(exclude_client_id)
+            stale_enough = (now - upd) >= stale_after_s
+            superseded_by_newer_or_connected = plat_has_connected.get(plat, False) or (upd < plat_newest_ts.get(plat, upd))
+            if superseded_by_arg or stale_enough or superseded_by_newer_or_connected:
+                conn.execute(
+                    "UPDATE room_remote_principals SET status='revoked', revoked_at=?, updated_at=? WHERE principal_key=?",
+                    (now, now, str(r["principal_key"])),
+                )
+                archived += 1
+        return archived
+
+    def touch_remote_principal_seen(self, *, oauth_client_id: str, node_fp: str = "") -> None:
+        """Record live MCP activity for an active remote/web principal (throttled to 5s unless node_fp is new)."""
+        cid = str(oauth_client_id or "").strip()
+        if not cid:
+            return
+        fp = str(node_fp or "").strip()
+        throttle: dict[str, float] = getattr(self, "_remote_touch_mono", None)
+        if throttle is None:
+            throttle = {}
+            self._remote_touch_mono = throttle
+        now_m = time.monotonic()
+        last_m = throttle.get(cid, 0.0)
+        if last_m > 0.0 and (now_m - last_m) < 5.0 and not fp:
+            return
+        now = self._now()
+        try:
+            with self._tx() as conn:
+                r = conn.execute(
+                    "SELECT principal_key, node_fp, platform, status FROM room_remote_principals WHERE oauth_client_id=? ORDER BY updated_at DESC LIMIT 1",
+                    (cid,),
+                ).fetchone()
+                if r is None or str(r["status"]) != "active":
+                    return
+                old_fp = str(r["node_fp"] or "").strip()
+                if last_m > 0.0 and (now_m - last_m) < 5.0 and (not fp or old_fp):
+                    return
+                throttle[cid] = now_m
+                eff_fp = old_fp or fp
+                plat = str(r["platform"] or GENERIC_REMOTE_PLATFORM)
+                if fp and not old_fp:
+                    conn.execute(
+                        "UPDATE room_remote_principals SET node_fp=?, updated_at=? WHERE principal_key=?",
+                        (fp, now, str(r["principal_key"])),
+                    )
+                    if is_web_member_platform(plat):
+                        self._archive_stale_unconnected_web_principals_tx(
+                            conn, now, exclude_client_id=cid, target_platform=plat,
+                        )
+                mk = canonical_remote_member_key(cid)
+                conn.execute(
+                    """
+                    INSERT INTO room_presence
+                        (member_key, presence_state, last_seen_at, active_node_fp, transport_kind, updated_at)
+                    VALUES (?, 'online', ?, ?, 'http', ?)
+                    ON CONFLICT(member_key) DO UPDATE SET
+                        presence_state='online',
+                        last_seen_at=MAX(room_presence.last_seen_at, excluded.last_seen_at),
+                        active_node_fp=CASE WHEN excluded.active_node_fp != '' THEN excluded.active_node_fp ELSE room_presence.active_node_fp END,
+                        transport_kind='http',
+                        updated_at=excluded.updated_at
+                    """,
+                    (mk, now, eff_fp, now),
+                )
+                conn.execute(
+                    "UPDATE room_identity_bindings SET last_seen_at=MAX(last_seen_at, ?) WHERE oauth_client_id=? OR member_key=?",
+                    (now, cid, mk),
+                )
+        except Exception:
+            pass
 
     def upsert_active_remote_principal(
         self,
@@ -4544,48 +5471,88 @@ class RoomBus:
         client_name: str = "",
         alias: str = "",
         node_fp: str = "",
+        platform: str | None = None,
         bound_by: str = "local_user:oauth_consent",
     ) -> dict[str, Any]:
         cid = str(oauth_client_id or "").strip()
         if not cid:
             raise RoomError(INVALID_ARGUMENT, "oauth_client_id 不能为空。", status_code=400)
-        # B07: unify canonical OAuth remote principal_key to `oc:<client_id>` (matching bind/admin/tests).
-        pk = f"oc:{cid}"
+        eff_platform: str | None = None
+        if platform is not None and str(platform).strip():
+            try:
+                eff_platform = normalize_remote_platform(platform)
+            except ValueError as exc:
+                raise RoomError(INVALID_ARGUMENT, str(exc), status_code=400)
+        # 2.A: canonical OAuth remote principal_key & member_key are both `oc:<client_id>`.
+        pk = canonical_remote_member_key(cid)
         legacy_pk = f"oauth:{cid}"
         now = self._now()
         with self._tx() as conn:
+            existing = conn.execute(
+                "SELECT platform, alias FROM room_remote_principals WHERE principal_key=?",
+                (pk,),
+            ).fetchone()
+            insert_plat = eff_platform or GENERIC_REMOTE_PLATFORM
+            update_plat = eff_platform or (
+                str(existing["platform"]) if existing is not None and "platform" in existing.keys() and existing["platform"] else GENERIC_REMOTE_PLATFORM
+            )
+            eff_alias = str(alias or "").strip()[:64] or str(client_name or "").strip()[:64] or (
+                default_alias_for_platform(update_plat) if is_web_member_platform(update_plat) else "远程成员"
+            )
             conn.execute(
                 """
                 INSERT INTO room_remote_principals
-                    (principal_key, oauth_client_id, node_fp, client_name, alias, status, bound_by, created_at, updated_at, revoked_at)
-                VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, NULL)
+                    (principal_key, oauth_client_id, node_fp, client_name, alias, platform, status, bound_by, created_at, updated_at, revoked_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, NULL)
                 ON CONFLICT(principal_key) DO UPDATE SET
-                    status='active', client_name=excluded.client_name, alias=excluded.alias,
+                    status='active',
+                    client_name=excluded.client_name,
+                    alias=excluded.alias,
+                    platform=?,
                     node_fp=CASE WHEN excluded.node_fp != '' THEN excluded.node_fp ELSE room_remote_principals.node_fp END,
-                    updated_at=excluded.updated_at, revoked_at=NULL
+                    bound_by=excluded.bound_by,
+                    updated_at=excluded.updated_at,
+                    revoked_at=NULL
                 """,
-                (pk, cid, node_fp or "", client_name or "", alias or client_name or "远程成员", bound_by, now, now),
+                (pk, cid, node_fp or "", client_name or "", eff_alias, insert_plat, bound_by, now, now, update_plat),
             )
             conn.execute("DELETE FROM room_remote_principals WHERE principal_key=? AND oauth_client_id=?", (legacy_pk, cid))
-        return {"ok": True, "principal_key": pk, "oauth_client_id": cid, "status": "active"}
+            if is_web_member_platform(update_plat):
+                self._archive_stale_unconnected_web_principals_tx(
+                    conn, now, exclude_client_id=cid, target_platform=update_plat,
+                )
+        return {
+            "ok": True,
+            "principal_key": pk,
+            "member_key": pk,
+            "oauth_client_id": cid,
+            "platform": update_plat,
+            "alias": eff_alias,
+            "status": "active",
+        }
 
     def http_remote_principals(self, body: dict[str, Any]) -> dict[str, Any]:
         include_revoked = bool(body.get("include_revoked", False))
         now = self._now()
-        with self._tx() as conn:
+        with self._tx(write=False) as conn:
             sql = "SELECT * FROM room_remote_principals" + ("" if include_revoked else " WHERE status='active'") + " ORDER BY updated_at DESC"
             out = []
             for r in conn.execute(sql).fetchall():
-                mk = f"cred:{r['node_fp']}" if r["node_fp"] else None
+                cid = str(r["oauth_client_id"] or "").strip()
+                mk = canonical_remote_member_key(cid) if cid else (f"cred:{r['node_fp']}" if r["node_fp"] else None)
+                plat = str(r["platform"] if "platform" in r.keys() and r["platform"] else GENERIC_REMOTE_PLATFORM)
                 rooms = []
                 if mk:
                     rooms = [x["room_id"] for x in conn.execute("SELECT room_id FROM room_members WHERE member_key=? AND active=1", (mk,)).fetchall()]
-                if not mk and r["oauth_client_id"]:
-                    # Fallback principal key lookup if bindings exist
-                    b = conn.execute("SELECT member_key FROM room_identity_bindings WHERE oauth_client_id=? AND member_kind='remote' ORDER BY last_seen_at DESC LIMIT 1", (r["oauth_client_id"],)).fetchone()
-                    if b is not None:
-                        mk = b["member_key"]
-                        rooms = [x["room_id"] for x in conn.execute("SELECT room_id FROM room_members WHERE member_key=? AND active=1", (mk,)).fetchall()]
+                pending_rooms = []
+                if cid:
+                    pending_rooms = [
+                        str(x["room_id"])
+                        for x in conn.execute(
+                            "SELECT room_id FROM room_remote_join_intents WHERE oauth_client_id=? AND status='pending'",
+                            (cid,),
+                        ).fetchall()
+                    ]
                 last_seen = 0.0
                 if mk:
                     p = conn.execute("SELECT last_seen_at FROM room_presence WHERE member_key=?", (mk,)).fetchone()
@@ -4593,14 +5560,152 @@ class RoomBus:
                         last_seen = float(p["last_seen_at"] or 0)
                 invite_ref = mk or r["principal_key"]
                 out.append({
-                    "principal_key": r["principal_key"], "oauth_client_id": r["oauth_client_id"],
-                    "node_fp": r["node_fp"], "member_key": mk, "invite_ref": invite_ref,
+                    "principal_key": r["principal_key"],
+                    "oauth_client_id": cid,
+                    "node_fp": r["node_fp"],
+                    "member_key": mk,
+                    "invite_ref": invite_ref,
+                    "platform": plat,
+                    "slug": slug_for_platform(plat),
                     "client_name": r["client_name"],
-                    "alias": r["alias"], "status": r["status"], "bound_by": r["bound_by"],
-                    "created_at": r["created_at"], "updated_at": r["updated_at"], "revoked_at": r["revoked_at"],
-                    "rooms": rooms, "last_seen_at": last_seen,
+                    "alias": r["alias"],
+                    "status": r["status"],
+                    "bound_by": r["bound_by"],
+                    "created_at": r["created_at"],
+                    "updated_at": r["updated_at"],
+                    "revoked_at": r["revoked_at"],
+                    "rooms": rooms,
+                    "pending_rooms": pending_rooms,
+                    "last_seen_at": last_seen,
                 })
             return {"ok": True, "principals": out, "total": len(out), "server_time": now}
+
+    def http_web_mcp_members_overview(self, *, include_revoked: bool = True, now: float | None = None) -> dict[str, Any]:
+        """Aggregated view of remote/web MCP principals for desktop UI (no message contents)."""
+        ts = float(now if now is not None else self._now())
+        try:
+            with self._tx() as wconn:
+                self._archive_stale_unconnected_web_principals_tx(wconn, ts, stale_after_s=600.0)
+        except Exception:
+            pass
+        with self._tx(write=False) as conn:
+            allow_global = self.is_remote_interop_enabled(conn)
+            sql = "SELECT * FROM room_remote_principals" + ("" if include_revoked else " WHERE status='active'") + " ORDER BY CASE WHEN status='active' THEN 0 ELSE 1 END, updated_at DESC"
+            members: list[dict[str, Any]] = []
+            for r in conn.execute(sql).fetchall():
+                cid = str(r["oauth_client_id"] or "").strip()
+                mk = canonical_remote_member_key(cid) if cid else (f"cred:{r['node_fp']}" if r["node_fp"] else str(r["principal_key"]))
+                plat = str(r["platform"] if "platform" in r.keys() and r["platform"] else GENERIC_REMOTE_PLATFORM)
+                room_rows = conn.execute(
+                    """
+                    SELECT m.room_id, m.title, m.allow_remote_members, m.archived, rm.agent_acked_seq
+                    FROM room_members rm
+                    JOIN room_meta m ON m.room_id = rm.room_id
+                    WHERE rm.member_key=? AND rm.active=1
+                    ORDER BY m.updated_at DESC
+                    """,
+                    (mk,),
+                ).fetchall()
+                rooms_list = [
+                    {
+                        "room_id": str(rr["room_id"]),
+                        "title": str(rr["title"] or ""),
+                        "allow_remote_members": bool(rr["allow_remote_members"]),
+                        "archived": bool(rr["archived"]),
+                    }
+                    for rr in room_rows
+                ]
+                pending_rooms: list[dict[str, str]] = []
+                if cid:
+                    pr_rows = conn.execute(
+                        """
+                        SELECT ji.room_id, COALESCE(m.title, '') AS title
+                        FROM room_remote_join_intents ji
+                        LEFT JOIN room_meta m ON m.room_id = ji.room_id
+                        WHERE ji.oauth_client_id=? AND ji.status='pending'
+                        ORDER BY ji.created_at ASC
+                        """,
+                        (cid,),
+                    ).fetchall()
+                    pending_rooms = [
+                        {"room_id": str(pr["room_id"]), "title": str(pr["title"] or "")}
+                        for pr in pr_rows
+                    ]
+
+                has_node_fp = bool(r["node_fp"])
+                if not has_node_fp and cid:
+                    b_fp = conn.execute(
+                        "SELECT 1 FROM room_identity_bindings WHERE (member_key=? OR oauth_client_id=?) AND node_fp != '' LIMIT 1",
+                        (mk, cid),
+                    ).fetchone()
+                    has_node_fp = b_fp is not None
+
+                p_row = conn.execute("SELECT * FROM room_presence WHERE member_key=?", (mk,)).fetchone()
+                last_seen_at = float(p_row["last_seen_at"] or 0.0) if p_row is not None else 0.0
+                last_wait_seen_at = float(p_row["last_wait_seen_at"] or 0.0) if p_row is not None else 0.0
+                if cid or mk:
+                    b_ls = conn.execute(
+                        "SELECT MAX(last_seen_at) AS ls FROM room_identity_bindings WHERE member_key=? OR (oauth_client_id != '' AND oauth_client_id=?)",
+                        (mk, cid),
+                    ).fetchone()
+                    if b_ls is not None and b_ls["ls"] is not None:
+                        last_seen_at = max(last_seen_at, float(b_ls["ls"]))
+                eff_presence = self._member_effective_presence_tx(conn, mk, "remote", p_row, ts)
+
+                # Pure COUNT of unacked targeted messages (never reads message text).
+                targeted_unacked = 0
+                for rr in room_rows:
+                    cnt_row = conn.execute(
+                        """
+                        SELECT COUNT(*) AS c
+                        FROM room_message_targets t
+                        JOIN room_messages msg ON msg.id = t.message_id
+                        WHERE t.member_key=? AND t.revoked_at IS NULL
+                          AND msg.room_id=? AND msg.revoked_at IS NULL
+                          AND msg.seq > ?
+                        """,
+                        (mk, str(rr["room_id"]), int(rr["agent_acked_seq"] or 0)),
+                    ).fetchone()
+                    targeted_unacked += int(cnt_row["c"] or 0) if cnt_row is not None else 0
+
+                members.append({
+                    "principal_key": str(r["principal_key"]),
+                    "oauth_client_id": cid,
+                    "oauth_client_id_tail": cid[-6:] if len(cid) >= 6 else cid,
+                    "member_key": mk,
+                    "platform": plat,
+                    "slug": slug_for_platform(plat),
+                    "alias": str(r["alias"] or r["client_name"] or default_alias_for_platform(plat)),
+                    "client_name": str(r["client_name"] or ""),
+                    "status": str(r["status"]),
+                    "has_node_fp": has_node_fp,
+                    "rooms": rooms_list,
+                    "pending_rooms": pending_rooms,
+                    "presence_state": eff_presence,
+                    "last_seen_at": last_seen_at,
+                    "last_wait_seen_at": last_wait_seen_at,
+                    "targeted_unacked_count": targeted_unacked,
+                    "created_at": float(r["created_at"] or 0.0),
+                    "updated_at": float(r["updated_at"] or 0.0),
+                    "revoked_at": float(r["revoked_at"]) if r["revoked_at"] is not None else None,
+                    "quota": {
+                        "known": False,
+                        "remaining_pct": None,
+                        "status": "unknown",
+                    },
+                })
+            members.sort(key=lambda m: (
+                0 if str(m.get("status") or "") == "active" else 1,
+                0 if m.get("has_node_fp") else 1,
+                -float(m.get("last_seen_at") or 0.0),
+                -float(m.get("updated_at") or 0.0),
+            ))
+            return {
+                "ok": True,
+                "allow_remote_interop": allow_global,
+                "members": members,
+                "server_time": ts,
+            }
 
     def http_remote_principal_bind(self, body: dict[str, Any]) -> dict[str, Any]:
         now = self._now()
@@ -4609,16 +5714,27 @@ class RoomBus:
         node_fp = str(body.get("node_fp") or body.get("fp") or "").strip()
         alias = str(body.get("alias") or "").strip()[:64]
         client_name = str(body.get("client_name") or "").strip()[:120]
+        raw_plat = body.get("platform")
+        eff_plat: str | None = None
+        if raw_plat is not None and str(raw_plat).strip():
+            try:
+                eff_plat = normalize_remote_platform(str(raw_plat))
+            except ValueError as exc:
+                raise RoomError(INVALID_ARGUMENT, str(exc), status_code=400)
         if action not in ("bind", "unbind"):
             raise RoomError(INVALID_ARGUMENT, "action 必须是 bind 或 unbind。", status_code=400)
         if not oauth_client_id and not node_fp:
             raise RoomError(INVALID_ARGUMENT, "必须提供 oauth_client_id 或 node_fp 至少一项。", status_code=400)
 
         with self._tx() as conn:
-            pk = f"oc:{oauth_client_id}" if oauth_client_id else f"fp:{node_fp}"
+            pk = canonical_remote_member_key(oauth_client_id) if oauth_client_id else f"fp:{node_fp}"
             if action == "unbind":
                 if oauth_client_id:
                     conn.execute("DELETE FROM room_remote_principals WHERE oauth_client_id=?", (oauth_client_id,))
+                    conn.execute(
+                        "UPDATE room_remote_join_intents SET status='cancelled', updated_at=? WHERE oauth_client_id=? AND status='pending'",
+                        (now, oauth_client_id),
+                    )
                 elif node_fp:
                     conn.execute("DELETE FROM room_remote_principals WHERE node_fp=? OR principal_key=?", (node_fp, f"fp:{node_fp}"))
                 return {"ok": True, "action": "unbind", "principal_key": pk, "unbound": True}
@@ -4626,24 +5742,59 @@ class RoomBus:
             # bind
             existing = conn.execute("SELECT * FROM room_remote_principals WHERE principal_key=?", (pk,)).fetchone()
             old_fp = existing["node_fp"] if existing is not None else ""
+            old_plat = str(existing["platform"] if existing is not None and "platform" in existing.keys() and existing["platform"] else GENERIC_REMOTE_PLATFORM)
+            target_plat = eff_plat or old_plat
+            # 3.B: creating/re-activating/switching to a web AI platform requires experimental toggle ON.
+            is_new_or_reactivate = existing is None or str(existing["status"]) != "active" or (eff_plat is not None and eff_plat != old_plat)
+            if is_web_member_platform(target_plat) and is_new_or_reactivate:
+                if not get_web_mcp_members_enabled(self.state):
+                    raise RoomError(
+                        REMOTE_INTEROP_DISABLED,
+                        "网页 AI 接入群聊实验开关已关闭，不能新增网页平台绑定。",
+                        status_code=403,
+                    )
             eff_fp = node_fp or old_fp
             cname = client_name or (existing["client_name"] if existing is not None else "")
             al = alias or (existing["alias"] if existing is not None else "") or cname
             conn.execute(
                 """
-                INSERT INTO room_remote_principals (principal_key, oauth_client_id, node_fp, client_name, alias, status, bound_by, created_at, updated_at, revoked_at)
-                VALUES (?, ?, ?, ?, ?, 'active', 'local_user', ?, ?, NULL)
+                INSERT INTO room_remote_principals
+                    (principal_key, oauth_client_id, node_fp, client_name, alias, platform, status, bound_by, created_at, updated_at, revoked_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'active', 'local_user', ?, ?, NULL)
                 ON CONFLICT(principal_key) DO UPDATE SET
                     oauth_client_id=COALESCE(NULLIF(excluded.oauth_client_id, ''), room_remote_principals.oauth_client_id),
                     node_fp=COALESCE(NULLIF(excluded.node_fp, ''), room_remote_principals.node_fp),
-                    client_name=excluded.client_name, alias=excluded.alias, status='active', updated_at=excluded.updated_at, revoked_at=NULL
+                    client_name=excluded.client_name,
+                    alias=excluded.alias,
+                    platform=excluded.platform,
+                    status='active',
+                    updated_at=excluded.updated_at,
+                    revoked_at=NULL
                 """,
-                (pk, oauth_client_id, eff_fp, cname, al, now, now),
+                (pk, oauth_client_id, eff_fp, cname, al, target_plat, now, now),
             )
-            if al and eff_fp:
-                conn.execute("UPDATE room_members SET alias=?, updated_at=? WHERE member_key=? AND (member_kind='remote' OR member_kind != 'instance')", (al, now, f"cred:{eff_fp}"))
-            # Also bind unbound matching rooms? No: binding only restricts tool set, membership separate.
-            return {"ok": True, "action": "bind", "principal_key": pk, "status": "active", "node_fp": eff_fp, "oauth_client_id": oauth_client_id, "alias": al}
+            if al:
+                if oauth_client_id:
+                    conn.execute(
+                        "UPDATE room_members SET alias=?, updated_at=? WHERE member_key=? AND member_kind='remote'",
+                        (al, now, pk),
+                    )
+                if eff_fp:
+                    conn.execute(
+                        "UPDATE room_members SET alias=?, updated_at=? WHERE member_key=? AND (member_kind='remote' OR member_kind != 'instance')",
+                        (al, now, f"cred:{eff_fp}"),
+                    )
+            return {
+                "ok": True,
+                "action": "bind",
+                "principal_key": pk,
+                "member_key": pk,
+                "platform": target_plat,
+                "status": "active",
+                "node_fp": eff_fp,
+                "oauth_client_id": oauth_client_id,
+                "alias": al,
+            }
 
     def http_remote_principal_revoke(self, body: dict[str, Any], oauth: Any = None) -> dict[str, Any]:
         now = self._now()
@@ -4660,6 +5811,8 @@ class RoomBus:
                 rp = conn.execute("SELECT * FROM room_remote_principals WHERE principal_key=?", (pk,)).fetchone()
             if rp is None and oauth_client_id:
                 rp = conn.execute("SELECT * FROM room_remote_principals WHERE oauth_client_id=? ORDER BY updated_at DESC LIMIT 1", (oauth_client_id,)).fetchone()
+            if rp is None and member_key_arg.startswith("oc:"):
+                rp = conn.execute("SELECT * FROM room_remote_principals WHERE oauth_client_id=? ORDER BY updated_at DESC LIMIT 1", (member_key_arg[3:],)).fetchone()
             if rp is None and member_key_arg.startswith("cred:"):
                 nf = member_key_arg[5:]
                 rp = conn.execute("SELECT * FROM room_remote_principals WHERE node_fp=?", (nf,)).fetchone()
@@ -4668,35 +5821,76 @@ class RoomBus:
             if rp is None and member_key_arg:
                 rp = conn.execute("SELECT * FROM room_remote_principals WHERE principal_key=?", (member_key_arg,)).fetchone()
 
-            eff_oauth = oauth_client_id or (rp["oauth_client_id"] if rp is not None else "")
+            eff_oauth = oauth_client_id or (str(rp["oauth_client_id"] or "") if rp is not None else "")
+            if not eff_oauth and member_key_arg.startswith("oc:"):
+                eff_oauth = member_key_arg[3:].strip()
             if rp is not None:
-                eff_pk = rp["principal_key"]
+                eff_pk = str(rp["principal_key"])
                 conn.execute("UPDATE room_remote_principals SET status='revoked', revoked_at=?, updated_at=? WHERE principal_key=?", (now, now, eff_pk))
-                if rp["node_fp"] and not affected_mk:
-                    affected_mk = f"cred:{rp['node_fp']}"
+                if not affected_mk:
+                    affected_mk = canonical_remote_member_key(eff_oauth) if eff_oauth else (f"cred:{rp['node_fp']}" if rp["node_fp"] else eff_pk)
             else:
-                eff_pk = pk or (f"oc:{oauth_client_id}" if oauth_client_id else (f"fp:{node_fp}" if node_fp else f"mk:{member_key_arg}"))
+                eff_pk = pk or (canonical_remote_member_key(eff_oauth) if eff_oauth else (f"fp:{node_fp}" if node_fp else f"mk:{member_key_arg}"))
                 conn.execute(
                     "INSERT OR IGNORE INTO room_remote_principals (principal_key, oauth_client_id, node_fp, status, created_at, updated_at, revoked_at) VALUES (?, ?, ?, 'revoked', ?, ?, ?)",
                     (eff_pk, eff_oauth, node_fp or (member_key_arg[5:] if member_key_arg.startswith("cred:") else ""), now, now, now),
                 )
                 conn.execute("UPDATE room_remote_principals SET status='revoked', revoked_at=?, updated_at=? WHERE principal_key=?", (now, now, eff_pk))
                 if not affected_mk:
-                    if node_fp:
+                    if eff_oauth:
+                        affected_mk = canonical_remote_member_key(eff_oauth)
+                    elif node_fp:
                         affected_mk = f"cred:{node_fp}"
-                    elif eff_oauth:
-                        affected_mk = self._member_key_for_oauth_principal_tx(conn, eff_oauth)
 
-            # Also deactivate any room_members whose bound oauth_client_id or principal maps here.
+            # Collect all member keys & node_fps bound to this principal
             mks_to_kick: set[str] = {affected_mk} if affected_mk else set()
+            fps_to_cut: set[str] = set()
+            if node_fp:
+                fps_to_cut.add(node_fp)
+            if rp is not None and rp["node_fp"]:
+                fps_to_cut.add(str(rp["node_fp"]))
             if eff_oauth:
-                for b in conn.execute("SELECT DISTINCT member_key FROM room_identity_bindings WHERE oauth_client_id=? AND member_kind='remote'", (eff_oauth,)).fetchall():
-                    mks_to_kick.add(b["member_key"])
+                canon_mk = canonical_remote_member_key(eff_oauth)
+                mks_to_kick.add(canon_mk)
+                for b in conn.execute(
+                    "SELECT DISTINCT member_key, node_fp FROM room_identity_bindings WHERE (oauth_client_id=? OR member_key=?) AND member_kind='remote'",
+                    (eff_oauth, canon_mk),
+                ).fetchall():
+                    if b["member_key"]:
+                        mks_to_kick.add(str(b["member_key"]))
+                    if b["node_fp"]:
+                        fps_to_cut.add(str(b["node_fp"]))
+                # Cancel all pending join intents for this principal (4.B)
+                conn.execute(
+                    "UPDATE room_remote_join_intents SET status='cancelled', updated_at=? WHERE oauth_client_id=? AND status='pending'",
+                    (now, eff_oauth),
+                )
+            for mk in mks_to_kick:
+                if mk.startswith("cred:"):
+                    fps_to_cut.add(mk[5:])
+
+            # Deactivate room memberships
             kicked_rooms: set[str] = set()
             for mk in sorted(m for m in mks_to_kick if m):
                 for row in conn.execute("SELECT room_id FROM room_members WHERE member_key=? AND active=1", (mk,)).fetchall():
                     if self._deactivate_member_tx(conn, row["room_id"], mk, "kick", now, actor_label="本机用户撤销远程授权"):
                         kicked_rooms.add(row["room_id"])
+
+            # Disconnect matrix edges for all node_fps belonging to this principal (4.B)
+            edges_removed = 0
+            if fps_to_cut and self._has_table(conn, "interop_matrix"):
+                fps_list = sorted(f for f in fps_to_cut if f)
+                ph = ",".join("?" for _ in fps_list)
+                cur = conn.execute(
+                    f"DELETE FROM interop_matrix WHERE commander_fp IN ({ph}) OR target_fp IN ({ph})",
+                    tuple(fps_list + fps_list),
+                )
+                edges_removed = int(cur.rowcount or 0)
+                if edges_removed:
+                    self._bump_matrix_revision(conn)
+
+            # Wake any waiting remote pollers immediately so they exit with 403
+            self._bump_wake(conn, "", now)
 
         oauth_revoke_result = None
         if revoke_oauth_grant and eff_oauth and oauth is not None and hasattr(oauth, "revoke_client"):
@@ -4705,8 +5899,14 @@ class RoomBus:
             except Exception as exc:
                 oauth_revoke_result = {"ok": False, "error": type(exc).__name__}
         return {
-            "ok": True, "principal_key": eff_pk, "oauth_client_id": eff_oauth, "member_key": affected_mk,
-            "status": "revoked", "kicked_room_ids": sorted(kicked_rooms), "oauth_revoke": oauth_revoke_result,
+            "ok": True,
+            "principal_key": eff_pk,
+            "oauth_client_id": eff_oauth,
+            "member_key": affected_mk,
+            "status": "revoked",
+            "kicked_room_ids": sorted(kicked_rooms),
+            "matrix_edges_removed": edges_removed,
+            "oauth_revoke": oauth_revoke_result,
         }
 
     def http_remote_allow(self, body: dict[str, Any]) -> dict[str, Any]:

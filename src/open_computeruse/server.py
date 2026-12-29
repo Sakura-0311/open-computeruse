@@ -6,6 +6,7 @@ from contextvars import ContextVar
 import difflib
 from functools import partial, wraps
 from hashlib import sha256
+import html
 import inspect
 import json
 import logging
@@ -13,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import threading
 import time
 from typing import Annotated, Any, Literal
 
@@ -385,7 +387,11 @@ class BearerGate:
                  full_access_tokens=None,
                  transport_security: TransportSecuritySettings | None = None,
                  default_public_mcp_url: str | None = None,
-                 max_request_body_size: int | None = None):
+                 max_request_body_size: int | None = None,
+                 admin_web_mcp_handler=None,
+                 remote_principal_active_checker=None,
+                 remote_principal_upsert_handler=None,
+                 web_mcp_enabled_checker=None):
         self.app = app
         self.google_app = google_app
         self.oauth = oauth
@@ -422,6 +428,13 @@ class BearerGate:
         self.admin_swarm_pause_handler = admin_swarm_pause_handler
         self.admin_interop_handler = admin_interop_handler
         self.admin_tokens_handler = admin_tokens_handler
+        self.admin_web_mcp_handler = admin_web_mcp_handler
+        self.remote_principal_active_checker = remote_principal_active_checker
+        self.remote_principal_upsert_handler = remote_principal_upsert_handler
+        self.web_mcp_enabled_checker = web_mcp_enabled_checker
+        self._active_remote_cache_lock = threading.Lock()
+        self._active_remote_cache: dict[str, tuple[bool, float]] = {}
+        self._recent_public_oauth_401_at: float = 0.0
         self.text_steps = text_steps
         self.voice_streams = None
         self.voice_engine = None
@@ -608,12 +621,85 @@ class BearerGate:
             if scope["path"] in self.oauth.endpoints.authorize_paths and scope["method"] == "POST":
                 origins = headers.getlist("origin")
                 normalized_host_text = self._normalize_host_header(hosts[0]).decode("latin-1")
+                xf_proto = (headers.get("x-forwarded-proto") or "").split(",", 1)[0].strip().lower()
+                effective_scheme = xf_proto if xf_proto in ("http", "https") else scope.get("scheme", "http")
                 expected_origin = (self.oauth.endpoints.origin if request_route == "public_tunnel"
-                                   else f"{scope.get('scheme', 'http')}://{normalized_host_text}")
-                if len(origins) > 1 or (origins and origins[0].rstrip("/").lower() != expected_origin.rstrip("/").lower()):
+                                   else f"{effective_scheme}://{normalized_host_text}")
+                origin_val = origins[0].rstrip("/").lower() if len(origins) == 1 else ""
+                if len(origins) > 1 or (origins and origin_val != expected_origin.rstrip("/").lower() and origin_val != "null"):
                     await Response(status_code=403)(scope, receive, send)
                     return
             scope = {**scope, "_ocu_oauth_route": request_route, "_ocu_oauth_host": hosts[0]}
+            bridge_browser_redirect = (
+                scope["path"] in self.oauth.endpoints.authorize_paths
+                and scope["method"] == "POST"
+                and "text/html" in (headers.get("accept") or "").lower()
+            )
+            if bridge_browser_redirect:
+                orig_send = send
+                intercepted_redirect = False
+
+                async def _browser_redirect_send(message):
+                    nonlocal intercepted_redirect
+                    mtype = message.get("type")
+                    if mtype == "http.response.start" and message.get("status") == 302:
+                        loc = ""
+                        for hk, hv in (message.get("headers") or []):
+                            if hk.lower() == b"location":
+                                loc = hv.decode("latin-1", "replace").strip()
+                                break
+                        if (
+                            loc.startswith(("https://", "http://"))
+                            and "\r" not in loc
+                            and "\n" not in loc
+                            and "\x00" not in loc
+                        ):
+                            intercepted_redirect = True
+                            esc_loc = html.escape(loc, quote=True)
+                            body_bytes = (
+                                "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+                                "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                                "<meta name=\"referrer\" content=\"no-referrer\">"
+                                f"<meta http-equiv=\"refresh\" content=\"0;url={esc_loc}\">"
+                                "<title>正在返回客户端</title>"
+                                "<style>body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;"
+                                "margin:0;padding:24px;display:flex;justify-content:center;align-items:center;"
+                                "min-height:100vh}main{background:#1e293b;border:1px solid #334155;"
+                                "border-radius:14px;max-width:460px;width:100%;padding:24px;text-align:center}"
+                                "a{color:#60a5fa;font-weight:600}</style></head><body><main>"
+                                "<p>授权已完成，正在返回客户端…</p>"
+                                f"<p><a href=\"{esc_loc}\">继续返回客户端</a></p>"
+                                "</main></body></html>"
+                            ).encode("utf-8")
+                            resp_headers = [
+                                (b"content-type", b"text/html; charset=utf-8"),
+                                (b"content-length", str(len(body_bytes)).encode("ascii")),
+                                (b"cache-control", b"no-store"),
+                                (b"pragma", b"no-cache"),
+                                (b"referrer-policy", b"no-referrer"),
+                                (b"x-frame-options", b"DENY"),
+                                (b"x-content-type-options", b"nosniff"),
+                                (
+                                    b"content-security-policy",
+                                    b"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+                                ),
+                            ]
+                            await orig_send({
+                                "type": "http.response.start",
+                                "status": 200,
+                                "headers": resp_headers,
+                            })
+                            await orig_send({
+                                "type": "http.response.body",
+                                "body": body_bytes,
+                                "more_body": False,
+                            })
+                            return
+                    if mtype == "http.response.body" and intercepted_redirect:
+                        return
+                    await orig_send(message)
+
+                send = _browser_redirect_send
             public_gate = (self.full_access_tokens is not None and request_route == "public_tunnel")
             if public_gate:
                 status = await asyncio.to_thread(self.full_access_tokens.status)
@@ -713,6 +799,11 @@ class BearerGate:
                     await Response(status_code=405, headers={"Allow": "GET, POST"})(scope, receive, send)
                     return
                 from .oauth import _OAuthBodyDisconnected
+                from .web_member_profiles import (
+                    WEB_MEMBER_PLATFORMS,
+                    match_web_platform_by_redirect_uri,
+                    normalize_remote_platform,
+                )
                 try:
                     raw = await self.oauth._read_body(receive, limit=4096)
                     command = json.loads(raw)
@@ -721,8 +812,141 @@ class BearerGate:
                 except (ValueError, RecursionError, TypeError):
                     await JSONResponse({"ok": False, "error": "invalid_request"}, status_code=400, headers=private_headers)(scope, receive, send)
                     return
-                result = await asyncio.to_thread(self.oauth.local_decision, command)
+                if not isinstance(command, dict):
+                    await JSONResponse({"ok": False, "error": "invalid_request"}, status_code=400, headers=private_headers)(scope, receive, send)
+                    return
+                has_as_room = "as_room_member" in command
+                as_room_member = command.get("as_room_member")
+                raw_platform = command.get("platform")
+                raw_alias = command.get("alias")
+                # Strip only the 3 known web-member extension keys; preserve unknown keys so oauth rejects garbage.
+                oauth_cmd = {k: v for k, v in command.items() if k not in {"as_room_member", "platform", "alias"}}
+                if (
+                    command.get("action") == "approve"
+                    and isinstance(command.get("req_id"), str)
+                    and isinstance(command.get("nonce"), str)
+                ):
+                    pending_item = await asyncio.to_thread(self.oauth.local_pending)
+                    if (
+                        isinstance(pending_item, dict)
+                        and secrets.compare_digest(str(pending_item.get("req_id") or ""), command["req_id"])
+                        and secrets.compare_digest(str(pending_item.get("nonce") or ""), command["nonce"])
+                    ):
+                        matched_web_platform = match_web_platform_by_redirect_uri(pending_item.get("redirect_uri"))
+                        want_web_member = (as_room_member is True)
+                        if want_web_member:
+                            exp_on = bool(await asyncio.to_thread(self.web_mcp_enabled_checker)) if self.web_mcp_enabled_checker is not None else False
+                            if not exp_on:
+                                await JSONResponse(
+                                    {
+                                        "ok": False,
+                                        "error": "web_mcp_members_disabled",
+                                        "message": "网页 AI 接入群聊实验开关已关闭，请先在设置中开启。",
+                                    },
+                                    status_code=403,
+                                    headers=private_headers,
+                                )(scope, receive, send)
+                                return
+                            try:
+                                eff_platform = normalize_remote_platform(
+                                    str(raw_platform) if raw_platform is not None else None,
+                                    default=matched_web_platform or "",
+                                )
+                            except ValueError as exc:
+                                await JSONResponse(
+                                    {"ok": False, "error": "invalid_platform", "message": str(exc)},
+                                    status_code=400,
+                                    headers=private_headers,
+                                )(scope, receive, send)
+                                return
+                            if eff_platform not in WEB_MEMBER_PLATFORMS:
+                                await JSONResponse(
+                                    {
+                                        "ok": False,
+                                        "error": "invalid_platform",
+                                        "message": "网页成员 platform 必须是 gemini_web、claude_web 或 meta_muse。",
+                                    },
+                                    status_code=400,
+                                    headers=private_headers,
+                                )(scope, receive, send)
+                                return
+                            if self.remote_principal_upsert_handler is None:
+                                await JSONResponse(
+                                    {"ok": False, "error": "remote_principal_storage_unavailable", "message": "远程主体登记不可用，未放行授权码。"},
+                                    status_code=500,
+                                    headers=private_headers,
+                                )(scope, receive, send)
+                                return
+                            p_cid = str(pending_item.get("client_id") or "").strip()
+                            if not p_cid:
+                                await JSONResponse(
+                                    {"ok": False, "error": "invalid_client_id", "message": "待审批请求缺少 client_id。"},
+                                    status_code=400,
+                                    headers=private_headers,
+                                )(scope, receive, send)
+                                return
+                            p_cname = str(pending_item.get("client_name") or "").strip()
+                            p_alias = str(raw_alias or "").strip()[:64]
+                            try:
+                                await asyncio.to_thread(
+                                    self.remote_principal_upsert_handler,
+                                    p_cid,
+                                    p_cname,
+                                    p_alias,
+                                    eff_platform,
+                                )
+                            except Exception as exc:
+                                await JSONResponse(
+                                    {
+                                        "ok": False,
+                                        "error": "remote_principal_persist_failed",
+                                        "message": f"登记网页成员主体失败，已拒绝放出授权码：{type(exc).__name__}",
+                                    },
+                                    status_code=409,
+                                    headers=private_headers,
+                                )(scope, receive, send)
+                                return
+                            self.invalidate_remote_principal_cache(p_cid)
+                            result = await asyncio.to_thread(self.oauth.local_decision, oauth_cmd)
+                            if result.get("ok"):
+                                result = {
+                                    **result,
+                                    "as_room_member": True,
+                                    "principal_key": f"oc:{p_cid}",
+                                    "member_key": f"oc:{p_cid}",
+                                    "platform": eff_platform,
+                                }
+                            await JSONResponse(result, status_code=200 if result.get("ok") else 409, headers=private_headers)(scope, receive, send)
+                            return
+                result = await asyncio.to_thread(self.oauth.local_decision, oauth_cmd)
                 await JSONResponse(result, status_code=200 if result.get("ok") else 409, headers=private_headers)(scope, receive, send)
+                return
+            if scope["path"].startswith("/_hub/admin/web-mcp/"):
+                private_headers = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+                if self.admin_web_mcp_handler is None:
+                    await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404, headers=private_headers)(scope, receive, send)
+                    return
+                subpath = scope["path"][len("/_hub/admin/web-mcp/"):].strip("/")
+                if subpath in {"settings", "members"} and method == "GET":
+                    st_code, payload = await asyncio.to_thread(self.admin_web_mcp_handler, subpath, "GET", {})
+                    await JSONResponse(payload, status_code=st_code, headers=private_headers)(scope, receive, send)
+                    return
+                if subpath in {"settings", "revoke"} and method == "POST":
+                    from .oauth import _OAuthBodyDisconnected
+                    try:
+                        raw = await self.oauth._read_body(receive, limit=8192) if self.oauth is not None else (await self._buffer_request_body(receive))[0]
+                        body = json.loads(raw) if raw else {}
+                        if not isinstance(body, dict):
+                            raise ValueError
+                    except _OAuthBodyDisconnected:
+                        return
+                    except (ValueError, RecursionError, TypeError):
+                        await JSONResponse({"ok": False, "error": "invalid_request"}, status_code=400, headers=private_headers)(scope, receive, send)
+                        return
+                    st_code, payload = await asyncio.to_thread(self.admin_web_mcp_handler, subpath, "POST", body)
+                    await JSONResponse(payload, status_code=st_code, headers=private_headers)(scope, receive, send)
+                    return
+                await Response(status_code=405, headers={"Allow": "GET, POST"})(scope, receive, send)
                 return
             if scope["path"] == "/_hub/admin/oauth/clients":
                 private_headers = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -1172,6 +1396,11 @@ class BearerGate:
                 client = (self.oauth.full_access_principal(oauth_record, instance=self.full_access.instance,
                             request_scope=self._classify_request_scope(scope, headers), remote_epoch=remote_epoch)
                           if self.full_access is not None else None)
+            elif (
+                self._classify_request_scope(scope, headers) == "public_tunnel"
+                and presented.startswith(b"Bearer gcu-oa.")
+            ):
+                self._recent_public_oauth_401_at = time.time()
         if self.full_access is not None and self._classify_request_scope(scope, headers) == "public_tunnel":
             allowed, reason = self._remote_epoch_current(remote_epoch)
             if not allowed:
@@ -1209,9 +1438,32 @@ class BearerGate:
                 send = self._coordination_session_sender(send, coord_owner, scope["method"], sessions[0] if sessions else None)
         if response is None and client is not None:
             sessions = headers.getlist("mcp-session-id")
+            session_key_obj: Any = client
+            if self.full_access is not None and oauth_client_id is not None and oauth_record is not None:
+                if await self._is_active_remote_principal_cached(oauth_client_id):
+                    # 1.B: Active restricted remote/web members keep a stable MCP session across
+                    # hourly access-token rotations while staying strictly bound to family, issuer,
+                    # audience, access_mode, request_scope, instance, and remote_epoch.
+                    req_scope_now = self._classify_request_scope(scope, headers)
+                    stable_key = sha256(
+                        json.dumps(
+                            [
+                                "oauth-family-session",
+                                oauth_record.client_id,
+                                oauth_record.family_id,
+                                oauth_record.issuer,
+                                oauth_record.audience,
+                                oauth_record.access_mode,
+                                req_scope_now,
+                                self.full_access.instance,
+                            ],
+                            ensure_ascii=True,
+                        ).encode()
+                    ).hexdigest()
+                    session_key_obj = ("remote_oauth_anchor", stable_key, client.remote_epoch)
             if sessions and (len(sessions) != 1
                              or (self.full_access is not None and not re.fullmatch(r"[a-f0-9]{32}", sessions[0]))
-                             or self.client_sessions.get(sessions[0]) != client):
+                             or self.client_sessions.get(sessions[0]) != session_key_obj):
                 response, rejection = Response(status_code=404), "client_session_unavailable"
             else:
                 extra_state = {_CLIENT_STATE_KEY: client}
@@ -1227,7 +1479,7 @@ class BearerGate:
                             raise ToolError(reason + detail)
                     extra_state[_REMOTE_EPOCH_VERIFY_KEY] = verify_remote
                 scope = {**scope, "state": {**scope.get("state", {}), **extra_state}}
-                send = self._client_session_sender(send, client, scope["method"], sessions[0] if sessions else None)
+                send = self._client_session_sender(send, session_key_obj, scope["method"], sessions[0] if sessions else None)
         app = response if response is not None else self.google_app if google_client else self.app
         connector_status = self.connector_status if google_client and bearer_valid else None
         guard: tuple[asyncio.Lock, tuple[str, str]] | None = None
@@ -1423,7 +1675,33 @@ class BearerGate:
             await send(message)
         return wrapped
 
-    def _client_session_sender(self, send, client: ClientScope, method: str, current: str | None):
+    def invalidate_remote_principal_cache(self, client_id: str | None = None) -> None:
+        with self._active_remote_cache_lock:
+            if client_id is None:
+                self._active_remote_cache.clear()
+            else:
+                self._active_remote_cache.pop(str(client_id).strip(), None)
+
+    async def _is_active_remote_principal_cached(self, oauth_client_id: str) -> bool:
+        if self.remote_principal_active_checker is None:
+            return False
+        cid = str(oauth_client_id or "").strip()
+        if not cid:
+            return False
+        now_m = time.monotonic()
+        with self._active_remote_cache_lock:
+            cached = self._active_remote_cache.get(cid)
+            if cached is not None and cached[1] > now_m:
+                return bool(cached[0])
+        try:
+            active = bool(await asyncio.to_thread(self.remote_principal_active_checker, cid))
+        except Exception:
+            active = False
+        with self._active_remote_cache_lock:
+            self._active_remote_cache[cid] = (active, now_m + 5.0)
+        return active
+
+    def _client_session_sender(self, send, client_key: Any, method: str, current: str | None):
         async def wrapped(message):
             if message["type"] == "http.response.start" and message["status"] in {200, 204}:
                 if method == "DELETE" and current:
@@ -1434,7 +1712,7 @@ class BearerGate:
                     if session:
                         if len(self.client_sessions) >= 128:
                             self.client_sessions.pop(next(iter(self.client_sessions)))
-                        self.client_sessions[session] = client
+                        self.client_sessions[session] = client_key
             await send(message)
         return wrapped
 
@@ -4981,7 +5259,14 @@ def create_app(
                 return 200, {"ok": True, "interop": snap}
             if subpath.startswith("room/"):
                 from .room_admin import room_admin_dispatch
-                return room_admin_dispatch(subpath, body, controls=controls, state=state, oauth=oauth)
+                st_r, pay_r = room_admin_dispatch(subpath, body, controls=controls, state=state, oauth=oauth)
+                if gate is not None and subpath in (
+                    "room/remote-oauth-consent",
+                    "room/remote-principal/bind",
+                    "room/remote-principal/revoke",
+                ):
+                    gate.invalidate_remote_principal_cache()
+                return st_r, pay_r
             return 404, {"ok": False, "error": "unknown_interop_action"}
         except InteropError as err:
             return 400, err.to_dict()
@@ -5186,6 +5471,178 @@ def create_app(
         from .text_step import TextSteps
         text_steps = TextSteps(controls)
 
+    def _web_mcp_enabled_check() -> bool:
+        from .web_member_profiles import get_web_mcp_members_enabled
+        return get_web_mcp_members_enabled(state)
+
+    def _remote_principal_active_check(oauth_client_id: str) -> bool:
+        from .room_bus import get_room_bus
+        try:
+            return get_room_bus(controls, state).is_active_remote_principal(oauth_client_id)
+        except Exception:
+            return False
+
+    def _remote_principal_upsert(client_id: str, client_name: str, alias: str, platform: str) -> dict[str, Any]:
+        from .room_bus import get_room_bus
+        bus = get_room_bus(controls, state)
+        res = bus.upsert_active_remote_principal(
+            client_id,
+            client_name=client_name,
+            alias=alias,
+            platform=platform,
+            bound_by="local_user:web_room_consent",
+        )
+        bus.open_remote_onboarding_window(900.0)
+        return res
+
+    def _classify_web_mcp_member_status(
+        m: dict[str, Any],
+        *,
+        emergency_active: bool,
+        is_full_mode: bool,
+        remote_allowed: bool,
+        remote_reason: str,
+        tunnel_online: bool,
+        allow_global_interop: bool,
+        recent_401_at: float,
+        now_ts: float,
+    ) -> tuple[str, str]:
+        if emergency_active:
+            return "emergency_stopped", "emergency_stopped"
+        if is_full_mode and not remote_allowed:
+            if remote_reason == "remote_access_expired":
+                return "full_remote_switch_expired", "remote_access_expired"
+            return "full_remote_switch_off", remote_reason or "remote_access_disabled"
+        if str(m.get("status") or "") == "revoked":
+            return "subject_revoked", "principal_revoked"
+        if not tunnel_online:
+            return "tunnel_offline", "public_url_unavailable"
+        rooms = list(m.get("rooms") or [])
+        if not allow_global_interop:
+            return "room_gate_closed", "allow_remote_interop=0"
+        if rooms and all(not bool(r.get("allow_remote_members")) for r in rooms):
+            return "room_gate_closed", "allow_remote_members=0"
+        if (m.get("pending_rooms") or []) and not bool(m.get("has_node_fp")):
+            return "pending_join_only", "awaiting_first_sync"
+        if recent_401_at > 0 and (now_ts - recent_401_at) <= 60.0 and float(m.get("last_seen_at") or 0.0) < recent_401_at:
+            return "recent_timeout_error", "recent_public_oauth_401"
+        last_wait = float(m.get("last_wait_seen_at") or 0.0)
+        if last_wait > 0 and (now_ts - last_wait) <= 20.0:
+            return "online_waiting", "waiting"
+        p_state = str(m.get("presence_state") or "offline")
+        if p_state == "online":
+            return "online_syncing", "synced_recently"
+        if p_state == "idle":
+            return "idle_recent", "idle"
+        return "offline_long", "not_polling"
+
+    def admin_web_mcp(subpath: str, method: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        from .room_bus import get_room_bus
+        from .web_member_profiles import get_web_mcp_members_enabled, set_web_mcp_members_enabled
+
+        access_mode = "full" if full_access is not None else "safe"
+        if subpath == "settings":
+            if method == "GET":
+                return 200, {
+                    "ok": True,
+                    "web_mcp_members_enabled": get_web_mcp_members_enabled(state),
+                    "access_mode": access_mode,
+                }
+            val = body.get("web_mcp_members_enabled", body.get("enabled"))
+            if not isinstance(val, bool):
+                return 400, {"ok": False, "error": "invalid_request", "message": "web_mcp_members_enabled 必须是布尔值。"}
+            saved = set_web_mcp_members_enabled(val, state)
+            state.audit("web_mcp_settings", "L0", "success", 0, detail=f"enabled={int(val)}")
+            return 200, {
+                "ok": True,
+                "web_mcp_members_enabled": bool(saved["web_mcp_members_enabled"]),
+                "updated_at": saved["updated_at"],
+                "access_mode": access_mode,
+            }
+
+        bus = get_room_bus(controls, state)
+        if subpath == "revoke":
+            # 4.B: revoke room membership, matrix edges, and pending intents ONLY — never revoke OAuth token.
+            revoke_body = {
+                **body,
+                "revoke_oauth_grant": False,
+            }
+            res = bus.http_remote_principal_revoke(revoke_body, oauth=None)
+            if gate is not None:
+                gate.invalidate_remote_principal_cache(res.get("oauth_client_id") or None)
+            state.audit("web_mcp_revoke", "L0", "success", 0, detail=f"pk={res.get('principal_key','')[:32]}")
+            return 200, res
+
+        if subpath == "members":
+            now_ts = time.time()
+            ov = bus.http_web_mcp_members_overview(include_revoked=True, now=now_ts)
+            emergency_active = bool(controls.stopped.is_set() or controls.hub.summary().get("emergency_stopped"))
+            is_full = full_access is not None
+            remote_allowed = True
+            remote_reason = ""
+            remote_switch_info: dict[str, Any] = {
+                "remote_allowed": True,
+                "remote_reason": "",
+                "remote_expires_at": None,
+                "auto_close_hours": None,
+            }
+            if is_full and full_access_tokens is not None:
+                try:
+                    tstat = full_access_tokens.status()
+                    remote_allowed = bool(tstat.get("remote_allowed"))
+                    remote_reason = str(tstat.get("remote_reason") or "")
+                    remote_switch_info = {
+                        "remote_allowed": remote_allowed,
+                        "remote_reason": remote_reason,
+                        "remote_expires_at": tstat.get("remote_expires_at"),
+                        "auto_close_hours": tstat.get("auto_close_hours"),
+                    }
+                except TokenStorageError:
+                    remote_allowed = False
+                    remote_reason = "token_storage_unavailable"
+            pub_url = ""
+            if gate is not None and getattr(gate, "oauth", None) is not None:
+                try:
+                    pub_url = str(gate.oauth.endpoints.public_mcp_url or "")
+                except Exception:
+                    pub_url = ""
+            if not pub_url:
+                pub_url = str(resolved_public_url or "")
+            tunnel_online = bool(pub_url.startswith("https://"))
+            recent_401_at = float(getattr(gate, "_recent_public_oauth_401_at", 0.0)) if gate is not None else 0.0
+            allow_global = bool(ov.get("allow_remote_interop"))
+            members_out = []
+            for m in ov.get("members") or []:
+                scode, sreason = _classify_web_mcp_member_status(
+                    m,
+                    emergency_active=emergency_active,
+                    is_full_mode=is_full,
+                    remote_allowed=remote_allowed,
+                    remote_reason=remote_reason,
+                    tunnel_online=tunnel_online,
+                    allow_global_interop=allow_global,
+                    recent_401_at=recent_401_at,
+                    now_ts=now_ts,
+                )
+                members_out.append({
+                    **m,
+                    "status_code": scode,
+                    "reason_detail": sreason,
+                    "quota": {"known": False, "remaining_pct": None, "status": "unknown"},
+                })
+            return 200, {
+                "ok": True,
+                "web_mcp_members_enabled": get_web_mcp_members_enabled(state),
+                "allow_remote_interop": allow_global,
+                "access_mode": access_mode,
+                "emergency_stopped": emergency_active,
+                "public_mcp_url": pub_url,
+                "remote_switch": remote_switch_info,
+                "members": members_out,
+                "server_time": now_ts,
+            }
+        return 404, {"ok": False, "error": "not_found"}
+
     gate = BearerGate(
         transport, google_transport, state.token() if full_access is None else "", hosts, origins,
         controls.close_desktop_transport,
@@ -5203,6 +5660,10 @@ def create_app(
         admin_swarm_pause_handler=admin_swarm_pause,
         admin_interop_handler=admin_interop,
         admin_tokens_handler=admin_tokens,
+        admin_web_mcp_handler=admin_web_mcp,
+        remote_principal_active_checker=_remote_principal_active_check,
+        remote_principal_upsert_handler=_remote_principal_upsert,
+        web_mcp_enabled_checker=_web_mcp_enabled_check,
         full_access_tokens=full_access_tokens,
         transport_security=security,
         default_public_mcp_url=resolved_public_url,
