@@ -157,6 +157,11 @@ class StdioClient:
         except OSError:
             pass
         try:
+            self.proc.wait(timeout=4)
+            return
+        except Exception:
+            pass
+        try:
             self.proc.terminate()
             self.proc.wait(timeout=10)
         except Exception:
@@ -556,4 +561,141 @@ def test_ag_transport_switch_badges_follow_real_transport(tmp_path, monkeypatch)
     finally:
         for client in stdio_clients:
             client.close()
+        ctl.shutdown()
         _release_test_mutex(held_mutex)
+
+
+def test_interop_and_coordination_retry_transient_wal_disk_io_error(tmp_path, monkeypatch):
+    import sqlite3
+    from open_computeruse import coordination, interop
+
+    real_connect = sqlite3.connect
+
+    def _make_proxy_connect(fail_wal_count: int):
+        state = {"wal_calls": 0, "closed": 0, "pragmas_per_conn": []}
+
+        class _ConnProxy:
+            def __init__(self, inner):
+                self._inner = inner
+                self._pragmas: list[str] = []
+                state["pragmas_per_conn"].append(self._pragmas)
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+            @property
+            def row_factory(self):
+                return self._inner.row_factory
+
+            @row_factory.setter
+            def row_factory(self, val):
+                self._inner.row_factory = val
+
+            def execute(self, sql, *args, **kwargs):
+                upper = sql.strip().upper()
+                if upper.startswith("PRAGMA "):
+                    self._pragmas.append(upper)
+                if upper == "PRAGMA JOURNAL_MODE=WAL":
+                    state["wal_calls"] += 1
+                    if state["wal_calls"] <= fail_wal_count:
+                        raise sqlite3.OperationalError("disk I/O error")
+                return self._inner.execute(sql, *args, **kwargs)
+
+            def close(self):
+                state["closed"] += 1
+                return self._inner.close()
+
+        def _connect(*args, **kwargs):
+            return _ConnProxy(real_connect(*args, **kwargs))
+
+        return _connect, state
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(interop.time, "sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr(coordination.time, "sleep", lambda s: sleeps.append(s))
+
+    # 1. AgentInteropBus retries 2 transient WAL disk I/O errors and succeeds on attempt 3.
+    interop_connect, interop_state = _make_proxy_connect(fail_wal_count=2)
+    monkeypatch.setattr(interop.sqlite3, "connect", interop_connect)
+    bus = interop.AgentInteropBus(tmp_path / "interop.db")
+    bus.db_path.touch()
+    try:
+        snap = bus.admin_snapshot()
+        assert "nodes" in snap
+        assert interop_state["wal_calls"] == 3
+        assert interop_state["closed"] == 2
+        assert len(sleeps) == 2
+        for pragmas in interop_state["pragmas_per_conn"]:
+            assert pragmas[0] == "PRAGMA BUSY_TIMEOUT=5000"
+            assert pragmas[1] == "PRAGMA JOURNAL_MODE=WAL"
+        mode = bus._conn.execute("PRAGMA journal_mode").fetchone()[0]
+        assert str(mode).lower() == "wal"
+    finally:
+        bus.close()
+
+    # 2. CoordinationHub retries 2 transient WAL disk I/O errors and succeeds on attempt 3.
+    sleeps.clear()
+    coord_connect, coord_state = _make_proxy_connect(fail_wal_count=2)
+    monkeypatch.setattr(coordination.sqlite3, "connect", coord_connect)
+    hub = coordination.CoordinationHub(tmp_path / "coordination.db")
+    try:
+        locks = hub.lock_status()
+        assert "locks" in locks
+        assert coord_state["wal_calls"] == 3
+        assert coord_state["closed"] == 2
+        assert len(sleeps) == 2
+        for pragmas in coord_state["pragmas_per_conn"]:
+            assert pragmas[0] == "PRAGMA BUSY_TIMEOUT=5000"
+            assert pragmas[1] == "PRAGMA JOURNAL_MODE=WAL"
+        mode = hub._conn.execute("PRAGMA journal_mode").fetchone()[0]
+        assert str(mode).lower() == "wal"
+    finally:
+        hub.close()
+
+
+def test_interop_init_failure_does_not_leave_poisoned_conn(tmp_path, monkeypatch):
+    import sqlite3
+    from open_computeruse import interop
+
+    real_connect = sqlite3.connect
+    state = {"inject": True, "closed": 0}
+
+    class _ConnProxy:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+        @property
+        def row_factory(self):
+            return self._inner.row_factory
+
+        @row_factory.setter
+        def row_factory(self, val):
+            self._inner.row_factory = val
+
+        def execute(self, sql, *args, **kwargs):
+            if state["inject"] and sql.strip().upper() == "PRAGMA JOURNAL_MODE=WAL":
+                raise sqlite3.OperationalError("simulated non-transient failure")
+            return self._inner.execute(sql, *args, **kwargs)
+
+        def close(self):
+            state["closed"] += 1
+            return self._inner.close()
+
+    monkeypatch.setattr(interop.sqlite3, "connect", lambda *a, **kw: _ConnProxy(real_connect(*a, **kw)))
+    bus = interop.AgentInteropBus(tmp_path / "interop_fail.db")
+    bus.db_path.touch()
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="simulated non-transient failure"):
+            bus.admin_snapshot()
+        assert state["closed"] == 1
+        assert bus._conn is None
+
+        state["inject"] = False
+        snap = bus.admin_snapshot()
+        assert "nodes" in snap
+        assert bus._conn is not None
+    finally:
+        bus.close()

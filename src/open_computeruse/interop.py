@@ -361,6 +361,20 @@ def _clamp_int(val: Any, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, num))
 
 
+_TRANSIENT_SQLITE_OPEN_ERRORS = (
+    "disk i/o error",
+    "database is locked",
+    "database is busy",
+    "unable to open database file",
+)
+_SQLITE_OPEN_RETRY_DELAYS = (0.04, 0.08, 0.12, 0.16, 0.20, 0.25, 0.30)
+
+
+def _is_transient_sqlite_open_error(exc: sqlite3.OperationalError) -> bool:
+    msg = str(exc).lower()
+    return any(needle in msg for needle in _TRANSIENT_SQLITE_OPEN_ERRORS)
+
+
 class AgentInteropBus:
     """SQLite WAL-backed inter-Agent message bus with strict server-side guardrails."""
 
@@ -399,10 +413,33 @@ class AgentInteropBus:
     def _ensure_conn_locked(self) -> sqlite3.Connection:
         if self._conn is None:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(str(self.db_path), timeout=5.0, check_same_thread=False)
-            conn.row_factory = sqlite3.Row
-            self._conn = conn
-            self._init_schema()
+            for attempt in range(len(_SQLITE_OPEN_RETRY_DELAYS) + 1):
+                conn: sqlite3.Connection | None = None
+                try:
+                    conn = sqlite3.connect(str(self.db_path), timeout=5.0, check_same_thread=False)
+                    conn.row_factory = sqlite3.Row
+                    self._conn = conn
+                    self._init_schema()
+                    break
+                except sqlite3.OperationalError as exc:
+                    self._conn = None
+                    if conn is not None:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                    if _is_transient_sqlite_open_error(exc) and attempt < len(_SQLITE_OPEN_RETRY_DELAYS):
+                        time.sleep(_SQLITE_OPEN_RETRY_DELAYS[attempt])
+                        continue
+                    raise
+                except Exception:
+                    self._conn = None
+                    if conn is not None:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                    raise
         return self._conn
 
     def _checkpoint_wal_locked(self, *, force: bool = False) -> None:
@@ -448,8 +485,8 @@ class AgentInteropBus:
 
     def _init_schema(self) -> None:
         with self._lock:
-            self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA busy_timeout=5000")
+            self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.executescript(
                 """

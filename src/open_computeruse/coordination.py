@@ -124,6 +124,20 @@ class _TaskWaiter:
     event: asyncio.Event
 
 
+_TRANSIENT_SQLITE_OPEN_ERRORS = (
+    "disk i/o error",
+    "database is locked",
+    "database is busy",
+    "unable to open database file",
+)
+_SQLITE_OPEN_RETRY_DELAYS = (0.04, 0.08, 0.12, 0.16, 0.20, 0.25, 0.30)
+
+
+def _is_transient_sqlite_open_error(exc: sqlite3.OperationalError) -> bool:
+    msg = str(exc).lower()
+    return any(needle in msg for needle in _TRANSIENT_SQLITE_OPEN_ERRORS)
+
+
 class CoordinationHub:
     """Thread-safe and asyncio-friendly SQLite WAL coordinator shared by all MCP transports."""
 
@@ -134,9 +148,34 @@ class CoordinationHub:
             worktrees_root or default_worktrees_root(base_dir=self.db_path.parent),
         )
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(str(self.db_path), timeout=5.0, check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        self._init_schema()
+        self._conn = None
+        for attempt in range(len(_SQLITE_OPEN_RETRY_DELAYS) + 1):
+            conn: sqlite3.Connection | None = None
+            try:
+                conn = sqlite3.connect(str(self.db_path), timeout=5.0, check_same_thread=False)
+                conn.row_factory = sqlite3.Row
+                self._conn = conn
+                self._init_schema()
+                break
+            except sqlite3.OperationalError as exc:
+                self._conn = None
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                if _is_transient_sqlite_open_error(exc) and attempt < len(_SQLITE_OPEN_RETRY_DELAYS):
+                    time.sleep(_SQLITE_OPEN_RETRY_DELAYS[attempt])
+                    continue
+                raise
+            except Exception:
+                self._conn = None
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                raise
         self._session_agents: dict[str, str] = {}
         self._lock_waiters: list[_LockWaiter] = []
         self._mail_waiters: list[_MailWaiter] = []
@@ -152,8 +191,8 @@ class CoordinationHub:
 
     def _init_schema(self) -> None:
         with self._lock:
-            self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA busy_timeout=5000")
+            self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.executescript(
                 """
