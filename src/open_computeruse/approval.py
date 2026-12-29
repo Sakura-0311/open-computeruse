@@ -380,10 +380,15 @@ class _Message(ctypes.Structure):
 def _default_broadcast_path() -> Path:
     override = os.environ.get(_HOTKEY_BROADCAST_ENV, "").strip()
     if override:
-        return Path(override).expanduser()
+        return Path(override).expanduser().resolve(strict=False)
+    state_dir = os.environ.get("GEMINI_MCP_STATE_DIR", "").strip()
+    if state_dir:
+        # Unified cross-process broadcast anchor so LocalState/proxy instances under
+        # different LOCALAPPDATA views still share one Esc signal file and mutex.
+        return (Path(state_dir).expanduser() / "esc-stop-broadcast.json").resolve(strict=False)
     local_app_data = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
     base = Path(local_app_data) if local_app_data else (Path.home() / "AppData" / "Local")
-    return (base / "OpenComputerUse" / "esc-stop-broadcast.json").resolve()
+    return (base / "OpenComputerUse" / "esc-stop-broadcast.json").resolve(strict=False)
 
 
 class StopHotkey:
@@ -411,14 +416,11 @@ class StopHotkey:
         self._registered = False
         self._active = False
         self._owner_mutex = None
-        self._default_broadcast = broadcast_path is None and not os.environ.get(_HOTKEY_BROADCAST_ENV)
         self._broadcast_path = Path(broadcast_path) if broadcast_path is not None else _default_broadcast_path()
         self._baseline_ts = 0.0
         self._last_published_ts = 0.0
 
     def _owner_mutex_name(self) -> str:
-        if self._default_broadcast:
-            return _OWNER_MUTEX_PREFIX
         import hashlib
         key = str(self._broadcast_path.resolve(strict=False)).lower().encode("utf-8", "replace")
         return f"{_OWNER_MUTEX_PREFIX}_{hashlib.sha256(key).hexdigest()[:16]}"

@@ -26,7 +26,7 @@ from typing import Any, Callable
 import unicodedata
 from urllib.parse import unquote
 
-from . import antigravity
+from . import antigravity, instance_identity
 
 LEVEL_OFF = "off"
 LEVEL_MESSAGE = "message"
@@ -90,6 +90,7 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "ocu_credential",
         re.compile(
             r"(?:gcu-fal\.ag1\.[0-9a-f]{64}\.[0-9a-f]{64}|"
+            r"gcu-fal\.in1\.[a-z0-9_-]{2,24}\.[0-9a-f]{64}\.[0-9a-f]{64}|"
             r"gcu-(?:fal|fap|oa|rt)\.[A-Za-z0-9_-]{16,}|"
             r"gcu-secret-[A-Za-z0-9_-]{16,}|"
             r"ocu_[A-Za-z0-9_-]{16,})"
@@ -373,7 +374,8 @@ class AgentInteropBus:
     ) -> None:
         self.db_path = Path(db_path).resolve()
         self._audit_fn = audit_fn
-        self._allow_delegate_tier = bool(allow_delegate_tier)
+        self._initial_delegate = bool(allow_delegate_tier)
+        self._allow_delegate_tier = self._initial_delegate
         self._stale_node_s = max(1.0, float(stale_node_s))
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
@@ -451,6 +453,9 @@ class AgentInteropBus:
             self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS interop_policy (
+                    id INTEGER PRIMARY KEY CHECK(id = 1), delegate INTEGER NOT NULL, revision INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS interop_config (
                     id INTEGER PRIMARY KEY CHECK (id = 1),
                     max_delegation_depth INTEGER NOT NULL DEFAULT 1,
@@ -670,6 +675,8 @@ class AgentInteropBus:
             conn = self._ensure_conn_locked()
             conn.execute("BEGIN IMMEDIATE")
             try:
+                conn.execute("INSERT OR IGNORE INTO interop_policy VALUES (1,?,0)", (int(self._initial_delegate),))
+                self._allow_delegate_tier = bool(conn.execute("SELECT delegate FROM interop_policy").fetchone()[0])
                 yield
                 if conn.in_transaction:
                     conn.commit()
@@ -942,6 +949,12 @@ class AgentInteropBus:
             profile = auth_scope_summary.removeprefix(antigravity.SCOPE)
             display_name = antigravity.profile_name(self.db_path.parent, profile)
             ctype = "antigravity"
+        else:
+            parsed_scope = instance_identity.parse_instance_scope(auth_scope_summary)
+            if parsed_scope is not None:
+                inst_kind, inst_profile = parsed_scope
+                display_name = instance_identity.profile_name(self.db_path.parent, inst_kind, inst_profile)
+                ctype = instance_identity.KIND_TO_CLIENT_TYPE[inst_kind]
         with self._tx():
             existing = self._conn.execute(
                 "SELECT * FROM interop_nodes WHERE fingerprint = ?", (fingerprint,)
@@ -981,14 +994,39 @@ class AgentInteropBus:
         return self._serialize_node(row)
 
     def _serialize_node(self, row: sqlite3.Row) -> dict[str, Any]:
+        raw_scope = row["auth_scope_summary"] or ""
+        parsed_scope = instance_identity.parse_instance_scope(raw_scope)
+        if raw_scope.startswith(antigravity.SCOPE) or (
+            parsed_scope is not None and parsed_scope[0] == "antigravity"
+        ):
+            scope_out = "antigravity"
+        elif parsed_scope is not None:
+            scope_out = f"instance:{parsed_scope[0]}"
+        else:
+            scope_out = raw_scope
+        if raw_scope.startswith("instance-stdio:") or raw_scope.startswith("stdio:"):
+            transport_kind = "stdio"
+        elif raw_scope.startswith("instance-http:"):
+            transport_kind = "local_http"
+        elif row["ingress_scope"] == "remote":
+            transport_kind = "remote"
+        elif raw_scope.startswith("oauth"):
+            transport_kind = "oauth"
+        else:
+            transport_kind = "local_http"
+        is_stale = bool(
+            row["status"] == "offline"
+            or (time.time() - float(row["last_seen"] or 0.0)) > self._stale_node_s
+        )
         return {
             "fingerprint": row["fingerprint"],
             "short_fp": row["fingerprint"][-8:],
             "display_name": row["display_name"],
             "client_type": row["client_type"],
             "status": row["status"],
-            "auth_scope_summary": ("antigravity" if row["auth_scope_summary"].startswith(antigravity.SCOPE)
-                                   else row["auth_scope_summary"]),
+            "auth_scope_summary": scope_out,
+            "transport_kind": transport_kind,
+            "is_stale": is_stale,
             "ingress_scope": row["ingress_scope"],
             "supports_push_wake": bool(row["supports_push_wake"]),
             "last_seen": row["last_seen"],
@@ -1062,6 +1100,128 @@ class AgentInteropBus:
     # Admin controls (local console only)
     # ------------------------------------------------------------------
 
+    def delegation_available(self):
+        with self._tx():
+            return self._allow_delegate_tier
+
+    def _matrix_revision(self):
+        return self._conn.execute("SELECT revision FROM interop_policy").fetchone()[0]
+
+    def _matrix_changed(self):
+        self._conn.execute("UPDATE interop_policy SET revision=revision+1")
+        # Never redeliver work after the relationship that admitted it has gone.
+        self._conn.execute("""
+            UPDATE interop_messages AS m SET delivery_status=?,status_note='Authorization revoked'
+            WHERE sender_kind!='user' AND delivery_status IN (?,?,?)
+            AND NOT EXISTS (SELECT 1 FROM interop_matrix a WHERE a.commander_fp=m.from_fp
+              AND a.target_fp=m.to_fp AND (a.level='delegate' OR (a.level='message' AND m.kind!='delegate')))
+        """, (STATUS_CANCELED, STATUS_QUEUED, STATUS_DELIVERED, STATUS_IN_PROGRESS))
+
+    def change_matrix(self, body):
+        action = body.get("preset")
+        with self._tx():
+            if type(body.get("revision")) is not int or body["revision"] != self._matrix_revision():
+                raise InteropError("MATRIX_STALE", "Refresh the matrix and try again.")
+            if action not in ("lock", "clear_subset") and (self._emergency_stopped or body.get("risk_acknowledged") is not True):
+                raise InteropError("RISK_CONFIRM_REQUIRED", "Local confirmation required.")
+            if action in ("unlock", "lock"):
+                enabled = action == "unlock"
+                if not enabled or not self._allow_delegate_tier:
+                    self._conn.execute("UPDATE interop_matrix SET level='message' WHERE level='delegate'")
+                self._conn.execute("UPDATE interop_policy SET delegate=?", (int(enabled),))
+                self._allow_delegate_tier = enabled
+                count = 0
+            elif action == "clear_subset":
+                nodes = sorted(r[0] for r in self._conn.execute("SELECT fingerprint FROM interop_nodes"))
+                if not 2 <= len(nodes) <= 128 or nodes != body.get("nodes"):
+                    raise InteropError("MATRIX_STALE", "The list of agents changed.")
+                scope_nodes = self._validate_selected_nodes(nodes, body.get("selected_nodes"))
+                placeholders = ",".join("?" for _ in scope_nodes)
+                cur = self._conn.execute(
+                    f"UPDATE interop_matrix SET level = ?, approved_at = NULL "
+                    f"WHERE commander_fp IN ({placeholders}) OR target_fp IN ({placeholders})",
+                    tuple([LEVEL_OFF] + scope_nodes + scope_nodes),
+                )
+                count = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+            else:
+                nodes = sorted(r[0] for r in self._conn.execute("SELECT fingerprint FROM interop_nodes"))
+                if not 2 <= len(nodes) <= 128 or nodes != body.get("nodes"):
+                    raise InteropError("MATRIX_STALE", "The list of agents changed.")
+                main, peer = body.get("main"), body.get("peer")
+                if action not in ("message", "delegate", "out", "star", "pair"):
+                    raise InteropError("INVALID_LEVEL", "Unknown preset.")
+                if action == "delegate" and not self._allow_delegate_tier:
+                    raise InteropError("DELEGATE_TIER_DISABLED", "Delegation is locked.")
+                scope_nodes = self._validate_selected_nodes(nodes, body.get("selected_nodes"))
+                if action in ("out", "star", "pair") and main not in scope_nodes or action == "pair" and (peer not in scope_nodes or peer == main):
+                    raise InteropError("INVALID_TARGET", "Select distinct agents.")
+                count = 0
+                for src in scope_nodes:
+                    for dst in scope_nodes:
+                        if (src == dst or action == "out" and src != main or action == "star" and main not in (src,dst)
+                                or action == "pair" and {src,dst} != {main,peer}):
+                            continue
+                        old = self._matrix_row_locked(src, dst)
+                        level = LEVEL_DELEGATE if action == "delegate" else LEVEL_MESSAGE
+                        if old and self.effective_matrix_level(old["level"]) in (level, LEVEL_DELEGATE):
+                            continue
+                        self._conn.execute("""INSERT INTO interop_matrix
+                            (commander_fp,target_fp,level,risk_acknowledged,approved_at,approved_by)
+                            VALUES(?,?,?,1,?,'local_user') ON CONFLICT(commander_fp,target_fp)
+                            DO UPDATE SET level=excluded.level,risk_acknowledged=1,
+                            approved_at=excluded.approved_at,approved_by=excluded.approved_by""",
+                            (src, dst, level, time.time()))
+                        self._timeline_locked("matrix_updated", level, from_fp=src, to_fp=dst,
+                                              approval_record="local_user:" + action, ts=time.time())
+                        count += 1
+            self._matrix_changed()
+            self._timeline_locked("matrix_preset", str(action), approval_record="local_user", ts=time.time())
+        self._emit_audit("interop_matrix_preset", "success", f"preset={action} changed={count}")
+        return self.admin_snapshot()
+
+    @staticmethod
+    def _validate_selected_nodes(nodes, selected):
+        if selected is None:
+            return nodes
+        if not isinstance(selected, list) or not all(isinstance(s, str) for s in selected):
+            raise InteropError("INVALID_TARGET", "selected_nodes must be a list of node fingerprints.")
+        unique = sorted(set(selected))
+        if len(unique) != len(selected) or not 2 <= len(unique) <= len(nodes) or not set(unique).issubset(set(nodes)):
+            raise InteropError("INVALID_TARGET", "selected_nodes must be a distinct subset of nodes (2..len(nodes)).")
+        return unique
+
+    def prune_stale_node(self, fingerprint: str) -> dict[str, Any]:
+        """Prune a stale node and its matrix edges; refuse online nodes or in-flight work."""
+        fp = (fingerprint or "").strip()
+        if not fp:
+            raise InteropError("MISSING_TARGET", "缺少节点指纹 fingerprint。")
+        now = time.time()
+        with self._tx():
+            row = self._conn.execute("SELECT * FROM interop_nodes WHERE fingerprint = ?", (fp,)).fetchone()
+            if row is None:
+                raise InteropError("NODE_NOT_FOUND", "未找到该节点。")
+            is_stale = bool(row["status"] == "offline" or (now - float(row["last_seen"] or 0.0)) > self._stale_node_s)
+            if not is_stale:
+                raise InteropError("NODE_NOT_STALE", "仅允许清理已离线（is_stale）的节点。")
+            pending_count = self._conn.execute(
+                "SELECT COUNT(*) FROM interop_messages WHERE delivery_status IN (?,?,?) AND (from_fp = ? OR to_fp = ?)",
+                (STATUS_QUEUED, STATUS_DELIVERED, STATUS_IN_PROGRESS, fp, fp),
+            ).fetchone()[0]
+            if pending_count:
+                raise InteropError("NODE_HAS_INFLIGHT_MESSAGES", "该离线节点仍有未完成的在途消息，不可清理。")
+            self._conn.execute("DELETE FROM interop_matrix WHERE commander_fp = ? OR target_fp = ?", (fp, fp))
+            self._conn.execute("DELETE FROM interop_nodes WHERE fingerprint = ?", (fp,))
+            self._matrix_changed()
+            self._timeline_locked(
+                "node_pruned",
+                f"已清理离线旧节点 {row['display_name']} ({fp[-8:]}) 及其矩阵关系",
+                from_fp=fp,
+                approval_record="local_user:prune_stale_node",
+                ts=now,
+            )
+        self._emit_audit("interop_prune_stale_node", "success", f"fingerprint={fp}", client_id="local_user")
+        return self.admin_snapshot()
+
     def set_matrix_entry(
         self,
         commander_fp: str,
@@ -1070,19 +1230,22 @@ class AgentInteropBus:
         *,
         risk_acknowledged: bool = False,
         approved_by: str = "local_user",
+        revision: int | None = None,
     ) -> dict[str, Any]:
         lvl = (level or "").strip().lower()
         if lvl not in MATRIX_LEVELS:
             raise InteropError("INVALID_LEVEL", f"不支持的矩阵档位：{level}")
-        if lvl == LEVEL_DELEGATE and not self._allow_delegate_tier:
-            raise InteropError("DELEGATE_TIER_DISABLED", "v4.2.2 仅开放「消息直达」档，「可委派操作」档暂未开放。")
         if commander_fp == target_fp and lvl != LEVEL_OFF:
             raise InteropError("SELF_COMMAND_FORBIDDEN", "不允许对自己开启指挥关系。")
         now = time.time()
         with self._tx():
+            if revision is not None and (type(revision) is not int or revision != self._matrix_revision()):
+                raise InteropError("MATRIX_STALE", "Refresh the matrix.")
+            if lvl == LEVEL_DELEGATE and not self._allow_delegate_tier:
+                raise InteropError("DELEGATE_TIER_DISABLED", "Delegation is locked.")
             prev = self._matrix_row_locked(commander_fp, target_fp)
             prev_level = prev["level"] if prev is not None else LEVEL_OFF
-            if lvl != LEVEL_OFF and prev_level == LEVEL_OFF and not risk_acknowledged:
+            if lvl != LEVEL_OFF and (prev_level == LEVEL_OFF or lvl == LEVEL_DELEGATE and prev_level != lvl) and not risk_acknowledged:
                 raise InteropError(
                     "RISK_CONFIRM_REQUIRED",
                     "首次开启该指挥关系前必须确认风险提示（授权不传递、消息内容可见可审计）。",
@@ -1100,6 +1263,7 @@ class AgentInteropBus:
                 (commander_fp, target_fp, lvl, 1 if (lvl != LEVEL_OFF or risk_acknowledged) else 0,
                  now if lvl != LEVEL_OFF else None, approved_by),
             )
+            self._matrix_changed()
             self._timeline_locked(
                 "matrix_updated",
                 f"批准矩阵变更：{commander_fp[-8:]} → {target_fp[-8:]}：{prev_level} → {lvl}",
@@ -1124,6 +1288,7 @@ class AgentInteropBus:
                 (LEVEL_OFF, approved_by, LEVEL_OFF),
             )
             changed = cur.rowcount or 0
+            self._matrix_changed()
             self._conn.execute("UPDATE interop_config SET swarm_enabled = 0, allow_remote_interop = 0 WHERE id = 1")
             self._timeline_locked(
                 "matrix_disable_all",
@@ -1885,8 +2050,8 @@ class AgentInteropBus:
         self._verify_claimed_identity(caller_fp, claimed_client_id, action="agent_send")
         if kind not in {"message", "delegate"}:
             raise InteropError("INVALID_KIND", f"不支持的消息类型：{kind}")
-        if kind == "delegate" and not self._allow_delegate_tier:
-            raise InteropError("DELEGATE_TIER_DISABLED", "v4.3.0 暂未开放「可委派操作」档，仅允许「消息直达」。")
+        if kind == "delegate" and not self.delegation_available():
+            raise InteropError("DELEGATE_TIER_DISABLED", "请先在本机控制台确认开启委派档。")
         body = (text or "").strip()
         if not body:
             raise InteropError("EMPTY_MESSAGE", "消息正文不能为空。")
@@ -2325,8 +2490,8 @@ class AgentInteropBus:
         self._verify_claimed_identity(caller_fp, claimed_client_id, action="agent_send")
         if kind not in {"message", "delegate"}:
             raise InteropError("INVALID_KIND", f"不支持的消息类型：{kind}")
-        if kind == "delegate" and not self._allow_delegate_tier:
-            raise InteropError("DELEGATE_TIER_DISABLED", "v4.3.0 暂未开放「可委派操作」档，仅允许「消息直达」。")
+        if kind == "delegate" and not self.delegation_available():
+            raise InteropError("DELEGATE_TIER_DISABLED", "请先在本机控制台确认开启委派档。")
         body = (text or "").strip()
         if not body:
             raise InteropError("EMPTY_MESSAGE", "广播正文不能为空。")
@@ -2860,6 +3025,7 @@ class AgentInteropBus:
                     "emergency_stopped": self._emergency_stopped,
                     "swarm_enabled": cfg["swarm_enabled"],
                     "delegate_tier_enabled": bool(self._allow_delegate_tier),
+                    "matrix_revision": 0,
                     "limits": cfg,
                     "nodes": [],
                     "matrix": [],
@@ -2873,6 +3039,8 @@ class AgentInteropBus:
         with self._tx():
             self._expire_timeouts_locked(now)
             cfg = self._get_config_locked()
+            matrix_revision = self._matrix_revision()
+            delegate_enabled = self._allow_delegate_tier
             node_rows = self._conn.execute(
                 "SELECT * FROM interop_nodes ORDER BY created_at ASC"
             ).fetchall()
@@ -2893,12 +3061,16 @@ class AgentInteropBus:
         serialized_tl = [self._serialize_timeline(r) for r in tl_rows]
 
         # Build enriched sessions list first so nodes can link directly to their latest active session.
-        raw_node_names = {
-            r["fingerprint"]: (
-                antigravity.profile_name(self.db_path.parent, r["auth_scope_summary"].removeprefix(antigravity.SCOPE))
-                if r["auth_scope_summary"].startswith(antigravity.SCOPE) else r["display_name"]
-            ) for r in node_rows
-        }
+        def _local_node_label(row: sqlite3.Row) -> str:
+            scope = row["auth_scope_summary"] or ""
+            if scope.startswith(antigravity.SCOPE):
+                return antigravity.profile_name(self.db_path.parent, scope.removeprefix(antigravity.SCOPE))
+            parsed_scope = instance_identity.parse_instance_scope(scope)
+            if parsed_scope is not None:
+                return instance_identity.profile_name(self.db_path.parent, parsed_scope[0], parsed_scope[1])
+            return row["display_name"]
+
+        raw_node_names = {r["fingerprint"]: _local_node_label(r) for r in node_rows}
         global_ctx_rounds = int(cfg.get("default_context_rounds", DEFAULT_CONTEXT_ROUNDS))
         global_paused = bool(cfg.get("global_paused"))
         msgs_by_chain: dict[str, list[dict[str, Any]]] = {}
@@ -3047,6 +3219,7 @@ class AgentInteropBus:
             n["last_read_ts"] = last_read
             n["unread_count"] = unread
             n["effective_status"] = eff_status
+            n["is_stale"] = bool(n["status"] == "offline" or (now - float(n["last_seen"] or 0.0)) > self._stale_node_s)
             n["current_task"] = current_task
             n["recent_messages"] = recent_items
             n["latest_active_chain_id"] = latest_active_chain["chain_id"] if latest_active_chain else ""
@@ -3163,7 +3336,8 @@ class AgentInteropBus:
         return {
             "emergency_stopped": self._emergency_stopped,
             "swarm_enabled": cfg["swarm_enabled"],
-            "delegate_tier_enabled": bool(self._allow_delegate_tier),
+            "delegate_tier_enabled": delegate_enabled,
+            "matrix_revision": matrix_revision,
             "limits": cfg,
             "nodes": nodes,
             "matrix": matrix,

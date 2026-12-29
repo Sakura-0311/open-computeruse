@@ -19,7 +19,7 @@ import threading
 import time
 from typing import Any, Callable, Literal
 
-from . import antigravity
+from . import antigravity, instance_identity
 from .desktop_auth import ClientScope, RemoteEpochRevoked
 from .oauth import _atomic_write_bytes
 from .state import dpapi
@@ -1175,10 +1175,25 @@ class FullAccessTokenStore:
             elif principal.remote_epoch is not None:
                 return False
             token = self._tokens.get(scope)
-            if principal.antigravity_profile is not None:
-                if not token or scope != "local_http" or not antigravity.PROFILE.fullmatch(principal.antigravity_profile):
+            if principal.antigravity_profile is not None and (
+                principal.agent_kind != "antigravity" or principal.agent_profile != principal.antigravity_profile
+            ):
+                return False
+            child_kind = principal.agent_kind
+            child_profile = principal.agent_profile
+            if child_profile is not None:
+                if (
+                    not token
+                    or scope != "local_http"
+                    or child_kind not in instance_identity.SUPPORTED_INSTANCE_KINDS
+                ):
                     return False
-                token = antigravity.local_credential(token, principal.antigravity_profile)
+                try:
+                    token = instance_identity.local_credential(token, child_kind, child_profile)
+                except ValueError:
+                    return False
+            elif principal.antigravity_profile is not None:
+                return False
             return bool(token and secrets.compare_digest(principal.generation, self._principal(scope, token, instance).generation))
 
     def authenticate(
@@ -1212,6 +1227,36 @@ class FullAccessTokenStore:
                 if request_scope == "public_tunnel":
                     return None, "remote_access_disabled"
                 return None, None
+            if instance_identity.is_instance_http_header(presented):
+                # Reserve the child namespace even on malformed, revoked or
+                # cross-ingress requests. Do not fall back to OAuth or legacy.
+                if request_scope != "local_http" or not self._tokens.get("local_http"):
+                    return None, "scoped_token_inactive"
+                try:
+                    parsed_child = instance_identity.parse_http_credential(
+                        presented, self._tokens.get("local_http"), request_scope=request_scope
+                    )
+                except ValueError:
+                    return None, "scoped_token_inactive"
+                if parsed_child is None:
+                    return None, "scoped_token_inactive"
+                child_kind, child_profile = parsed_child
+                derived = instance_identity.local_credential(
+                    self._tokens["local_http"], child_kind, child_profile
+                )
+                base = self._principal(request_scope, derived, instance)
+                if child_kind == "antigravity":
+                    return ClientScope(
+                        base.label, base.generation, instance,
+                        antigravity_profile=child_profile,
+                        agent_kind=child_kind,
+                        agent_profile=child_profile,
+                    ), None
+                return ClientScope(
+                    base.label, base.generation, instance,
+                    agent_kind=child_kind,
+                    agent_profile=child_profile,
+                ), None
             epoch = None
             if request_scope == "public_tunnel":
                 epoch, reason = self.admit_remote_epoch(now=now)
@@ -1220,20 +1265,6 @@ class FullAccessTokenStore:
                 if expected_remote_epoch is not None and epoch != expected_remote_epoch:
                     return None, "remote_access_epoch_changed"
             expected = self._tokens.get(request_scope)
-            if presented.startswith(antigravity.HTTP_HEADER):
-                # Reserve the child namespace even on malformed, revoked or
-                # cross-ingress requests. Do not fall back to OAuth or legacy.
-                if request_scope != "local_http" or not expected:
-                    return None, "scoped_token_inactive"
-                match = re.fullmatch(rb"([a-f0-9]{64})\.[a-f0-9]{64}", presented[len(antigravity.HTTP_HEADER):])
-                if not match:
-                    return None, "scoped_token_inactive"
-                profile = match[1].decode("ascii")
-                derived = antigravity.local_credential(expected, profile)
-                if not secrets.compare_digest(presented, b"Bearer " + derived.encode("ascii")):
-                    return None, "scoped_token_inactive"
-                base = self._principal(request_scope, derived, instance)
-                return ClientScope(base.label, base.generation, instance, antigravity_profile=profile), None
             if not expected:
                 if self._native_storage and any(presented.startswith(b"Bearer " + prefix.encode("ascii")) for prefix in TOKEN_PREFIX.values()):
                     return None, "token_storage_unavailable" if self._keychain_error else "scoped_token_inactive"

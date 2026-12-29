@@ -485,7 +485,9 @@ namespace OpenComputerUseDesktop
         private const int Channels = 1;
         private const int BitsPerSample = 16;
         private const int BufferCount = 4;
-        private const int BufferBytes = 1600; // 50ms at 16kHz 16-bit mono
+        private int BufferBytes { get { return Frame == null ? 1600 : 640; } }
+        internal Action<byte[]> Frame;
+        internal bool StopOnly;
         private const int CALLBACK_EVENT = 0x00050000;
         private const uint WHDR_DONE = 0x00000001;
 
@@ -598,7 +600,7 @@ namespace OpenComputerUseDesktop
                     {
                         buffers[i]=Marshal.AllocHGlobal(BufferBytes);
                         headers[i]=Marshal.AllocHGlobal(HeaderSize);
-                        var hdr=new WAVEHDR{lpData=buffers[i],dwBufferLength=BufferBytes,dwUser=new IntPtr(i)};
+                        var hdr=new WAVEHDR{lpData=buffers[i],dwBufferLength=(uint)BufferBytes,dwUser=new IntPtr(i)};
                         Marshal.StructureToPtr(hdr,headers[i],false);
                         int slot=i;
                         // Unprepare is harmless on an unprepared header. Mark the
@@ -663,8 +665,12 @@ namespace OpenComputerUseDesktop
                     try
                     {
                         Marshal.Copy(hdr.lpData,chunk,0,bytes);
-                        if(pcm.Length+bytes<=SampleRate*Channels*(BitsPerSample/8)*120&&!overflow)pcm.Write(chunk,0,bytes);
-                        else overflow=true;
+                        var consumer=Frame;
+                        if(consumer!=null)consumer((byte[])chunk.Clone());
+                        if(!StopOnly){
+                            if(pcm.Length+bytes<=SampleRate*Channels*(BitsPerSample/8)*120&&!overflow)pcm.Write(chunk,0,bytes);
+                            else overflow=true;
+                        }
                         double sum=0;for(int j=0;j<bytes;j+=2){double sample=BitConverter.ToInt16(chunk,j)/32768.0;sum+=sample*sample;}
                         maxLevel=Math.Max(maxLevel,Math.Min(1.0,Math.Sqrt(sum/(bytes/2))*5.0));
                     }
@@ -790,6 +796,78 @@ namespace OpenComputerUseDesktop
         }
     }
 
+    internal sealed class LocalSpeech : IDisposable
+    {
+        private readonly int port;
+        private readonly string bearer, key=Guid.NewGuid().ToString("N");
+        private readonly CancellationTokenSource life=new CancellationTokenSource();
+        private readonly System.Collections.Concurrent.BlockingCollection<byte[]> frames=
+            new System.Collections.Concurrent.BlockingCollection<byte[]>(20);
+        private Task<Json> pump;
+        private int seq;
+        private volatile bool overflow;
+        internal event Action<string> Partial;
+        internal event Action Stop;
+        internal event Action Failed;
+        internal LocalSpeech(int port,string bearer){this.port=port; this.bearer=bearer;}
+        internal async Task Open(bool dictate,CancellationToken cancel)
+        {
+            var reply=await VoiceTranscriber.StreamCall(port,bearer,new {op="open",key=key,dictate=dictate},cancel);
+            if(!Equals(reply["ok"],true))throw new InvalidDataException();
+            pump=Task.Run((Func<Task<Json>>)Run);
+        }
+        internal void Push(byte[] data)
+        {
+            try{if(frames.TryAdd(data))return;}
+            catch(InvalidOperationException){}
+            Array.Clear(data,0,data.Length);
+            overflow=true;
+        }
+        private async Task<Json> Run()
+        {
+            try{
+                while(true){
+                    byte[] data;
+                    if(overflow)throw new IOException();
+                    bool final=!frames.TryTake(out data,1200,life.Token);
+                    if(final && !frames.IsCompleted)throw new TimeoutException();
+                    Json reply;
+                    using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(life.Token)){
+                        timeout.CancelAfter(final?5000:1200);
+                        try{
+                            reply=await VoiceTranscriber.StreamCall(port,bearer,new {
+                                op=final?"end":"frame",key=key,seq=seq++,pcm=final?"":Convert.ToBase64String(data)
+                            },timeout.Token).ConfigureAwait(false);
+                        }finally{if(data!=null)Array.Clear(data,0,data.Length);}
+                    }
+                    if(!Equals(reply["ok"],true))throw new InvalidDataException();
+                    if(reply.ContainsKey("stop")&&Equals(reply["stop"],true)){
+                        if(Stop!=null)Stop();
+                        return new Json{{"ok",true},{"text",""}};
+                    }
+                    if(final)return reply;
+                    if(reply.ContainsKey("text")&&Partial!=null)Partial(Convert.ToString(reply["text"]));
+                }
+            }catch(Exception){
+                if(!life.IsCancellationRequested && Failed!=null)Failed();
+                return new Json{{"ok",false},{"error","stream_unavailable"}};
+            }finally{
+                byte[] rest;while(frames.TryTake(out rest))Array.Clear(rest,0,rest.Length);
+            }
+        }
+        internal async Task<Json> Finish()
+        {
+            frames.CompleteAdding();
+            return await pump;
+        }
+        public void Dispose()
+        {
+            if(life.IsCancellationRequested)return;
+            life.Cancel();frames.CompleteAdding();
+            Task.Run(async delegate {try{await VoiceTranscriber.StreamCall(port,bearer,new{op="close",key=key},CancellationToken.None);}catch{}});
+        }
+    }
+
     internal static class VoiceTranscriber
     {
         private static readonly HttpClient Client = new HttpClient(new HttpClientHandler
@@ -801,6 +879,19 @@ namespace OpenComputerUseDesktop
         {
             AllowAutoRedirect = false, UseProxy = true, UseCookies = false
         }) { MaxResponseContentBufferSize = 4 * 1024 * 1024, Timeout = TimeSpan.FromSeconds(120) };
+
+        internal static async Task<Json> StreamCall(int port,string bearer,object command,CancellationToken token)
+        {
+            using(var req=new HttpRequestMessage(HttpMethod.Post,"http://127.0.0.1:"+port+"/_hub/admin/voice-stream")){
+                req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",bearer);
+                var ser=new JavaScriptSerializer();
+                req.Content=new StringContent(ser.Serialize(command),Encoding.UTF8,"application/json");
+                using(var res=await Client.SendAsync(req,token).ConfigureAwait(false)){
+                    res.EnsureSuccessStatusCode();
+                    return ser.Deserialize<Json>(await res.Content.ReadAsStringAsync().ConfigureAwait(false));
+                }
+            }
+        }
 
         internal static async Task<Json> LocalStatus(int port, string bearer, string model, CancellationToken cancel)
         {

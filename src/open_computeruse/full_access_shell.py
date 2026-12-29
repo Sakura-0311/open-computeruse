@@ -1,6 +1,8 @@
 """Bounded unelevated Shell processes for a locally activated instance."""
 
 import base64
+import fnmatch
+import ntpath
 from contextlib import ExitStack, suppress
 import codecs
 import ctypes as ct
@@ -440,6 +442,420 @@ class _Drain:
         return not self.thread.is_alive()
 
 
+# Instance secrets/profiles metadata (Bug #14): expanded-path inspection.
+_INSTANCE_ASSET_NAMES: tuple[str, ...] = (
+    "agent-profiles", "antigravity-profiles", "agent-secrets",
+    "agent-backups", "local-agent-verification.json",
+)
+_INSTANCE_ASSET_LITERAL_RE = re.compile(
+    r"(?<![\w.])(?:agent-profiles|antigravity-profiles|agent-secrets|agent-backups|local-agent-verification\.json)(?![\w.])"
+)
+_ENV_DOLLAR_RE = re.compile(r"\$\{?env:([A-Za-z_][A-Za-z0-9_]*)\}?", re.IGNORECASE)
+_ENV_CALL_RE = re.compile(
+    r"\[\s*environment\s*\]\s*::\s*getenvironmentvariable\s*\(\s*['\"]([^'\"]+)['\"]\s*\)",
+    re.IGNORECASE,
+)
+_ENV_PERCENT_RE = re.compile(r"%([A-Za-z_][A-Za-z0-9_]*)%")
+_VAR_ASSIGN_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)[ \t]*=(?![=])[ \t]*([^\r\n;]+)")
+_VAR_REF_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)(?![:\w])")
+
+
+def _expand_shell_env(text: str) -> str:
+    env_upper = {k.upper(): v for k, v in os.environ.items()}
+    if "LOCALAPPDATA" not in env_upper and env_upper.get("USERPROFILE"):
+        env_upper["LOCALAPPDATA"] = env_upper["USERPROFILE"] + r"\AppData\Local"
+
+    def _lookup(name: str, default: str) -> str:
+        val = env_upper.get(name.upper())
+        return default if val is None else val
+
+    text = _ENV_CALL_RE.sub(lambda m: _lookup(m.group(1), m.group(0)), text)
+    text = _ENV_DOLLAR_RE.sub(lambda m: _lookup(m.group(1), ""), text)
+    text = _ENV_PERCENT_RE.sub(lambda m: _lookup(m.group(1), m.group(0)), text)
+    return text
+
+
+def _subst_shell_vars(text: str, vars_map: dict[str, str]) -> str:
+    if not vars_map:
+        return text
+
+    def _rep(m: re.Match[str]) -> str:
+        name = (m.group(1) or m.group(2) or "").lower()
+        return vars_map.get(name, m.group(0))
+
+    return _VAR_REF_RE.sub(_rep, text)
+
+
+def _strip_outer_parens(expr: str) -> str:
+    expr = expr.strip()
+    while expr.startswith("(") and expr.endswith(")"):
+        depth = 0
+        quote: str | None = None
+        closes_last = True
+        for i, ch in enumerate(expr):
+            if quote == "'":
+                if ch == "'":
+                    quote = None
+            elif quote == '"':
+                if ch == '"':
+                    quote = None
+            elif ch in ("'", '"'):
+                quote = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and i != len(expr) - 1:
+                    closes_last = False
+                    break
+                if depth < 0:
+                    return expr
+        if not closes_last or depth != 0 or quote is not None:
+            break
+        expr = expr[1:-1].strip()
+    return expr
+
+
+def _split_concat_parts(expr: str) -> list[str] | None:
+    parts: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    depth = 0
+    i = 0
+    while i < len(expr):
+        ch = expr[i]
+        if quote == "'":
+            buf.append(ch)
+            if ch == "'":
+                if i + 1 < len(expr) and expr[i + 1] == "'":
+                    buf.append("'")
+                    i += 1
+                else:
+                    quote = None
+        elif quote == '"':
+            buf.append(ch)
+            if ch == '"':
+                quote = None
+        else:
+            if ch in ("'", '"'):
+                quote = ch
+                buf.append(ch)
+            elif ch == "(":
+                depth += 1
+                buf.append(ch)
+            elif ch == ")":
+                if depth == 0:
+                    return None
+                depth -= 1
+                buf.append(ch)
+            elif ch == "+" and depth == 0:
+                parts.append("".join(buf).strip())
+                buf = []
+            else:
+                buf.append(ch)
+        i += 1
+    if quote is not None or depth != 0:
+        return None
+    parts.append("".join(buf).strip())
+    return parts
+
+
+def _eval_concat_expr(expr: str, vars_map: dict[str, str]) -> str | None:
+    expr = _strip_outer_parens(expr)
+    if not expr:
+        return None
+    parts = _split_concat_parts(expr)
+    if not parts or any(not p for p in parts):
+        return None
+    values: list[str] = []
+    for part in parts:
+        if len(part) >= 2 and part[0] == "'" and part[-1] == "'":
+            values.append(part[1:-1].replace("''", "'"))
+        elif len(part) >= 2 and part[0] == '"' and part[-1] == '"':
+            values.append(_subst_shell_vars(part[1:-1], vars_map))
+        elif re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", part):
+            known = vars_map.get(part[1:].lower())
+            if known is None:
+                return None
+            values.append(known)
+        elif (re.fullmatch(r"[^\s'\"();|&$]+", part)
+              and (":" in part or "\\" in part or "*" in part or "?" in part)):
+            values.append(part)
+        else:
+            return None
+    return "".join(values)
+
+
+# --- Round-2 hardening: additional string-assembly / encoding obfuscation coverage ---
+# All helpers below are detection-only: they can add a positive match but never remove one.
+_PS_ENCODED_ARG_RE = re.compile(
+    r"-(?:enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|"
+    r"encodedcomma|encodedcomman|encodedcommand)\s+([A-Za-z0-9+/]{16,}={0,2})",
+    re.IGNORECASE,
+)
+_PS_CONCAT_RE = re.compile(r"\[\s*string\s*\]\s*::\s*concat\s*\(([^()]*)\)", re.IGNORECASE)
+_PS_JOIN_CALL_RE = re.compile(r"\[\s*string\s*\]\s*::\s*join\s*\(([^()]*)\)", re.IGNORECASE)
+_PS_JOIN_OP_RE = re.compile(
+    r"(?:\(([^()]*)\)|((?:'[^'\r\n]*'|\"[^\"\r\n]*\")(?:\s*,\s*(?:'[^'\r\n]*'|\"[^\"\r\n]*\"))+))"
+    r"\s*-join\s*('([^'\r\n]*)'|\"([^\"\r\n]*)\")",
+    re.IGNORECASE,
+)
+_PS_JOIN_UNARY_RE = re.compile(r"-join\s*\(([^()]*)\)", re.IGNORECASE)
+_PS_FORMAT_RE = re.compile(
+    r"('([^'\r\n]*\{\d+\}[^'\r\n]*)'|\"([^\"\r\n]*\{\d+\}[^\"\r\n]*)\")\s*-f\s*"
+    r"((?:'[^'\r\n]*'|\"[^\"\r\n]*\"|[^'\"\s();|&,]+)(?:\s*,\s*(?:'[^'\r\n]*'|\"[^\"\r\n]*\"|[^'\"\s();|&,]+))*)",
+    re.IGNORECASE,
+)
+_SHORT_NAME_RE = re.compile(r"\A([a-z0-9._-]+)~\d+\Z")
+
+
+def _decode_nested_encoded_commands(text: str) -> str:
+    """Decode nested powershell -EncodedCommand blobs so their payload is also inspected."""
+    extra: list[str] = []
+    pending = [text]
+    seen = 0
+    for _ in range(4):
+        nxt: list[str] = []
+        for chunk in pending:
+            for m in _PS_ENCODED_ARG_RE.finditer(chunk):
+                blob = m.group(1)
+                try:
+                    raw = base64.b64decode(blob + "=" * (-len(blob) % 4))
+                    decoded = raw.decode("utf-16-le")
+                except Exception:
+                    continue
+                if not decoded:
+                    continue
+                printable = sum(ch.isprintable() or ch.isspace() for ch in decoded)
+                if printable < max(1, int(len(decoded) * 0.8)):
+                    continue
+                extra.append(decoded)
+                nxt.append(decoded)
+                seen += 1
+                if seen > 32:
+                    return "\n".join(extra)
+        if not nxt:
+            break
+        pending = nxt
+    return "\n".join(extra)
+
+
+def _split_comma_parts(expr: str) -> list[str] | None:
+    parts: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    depth = 0
+    i = 0
+    while i < len(expr):
+        ch = expr[i]
+        if quote == "'":
+            buf.append(ch)
+            if ch == "'":
+                if i + 1 < len(expr) and expr[i + 1] == "'":
+                    buf.append("'")
+                    i += 1
+                else:
+                    quote = None
+        elif quote == '"':
+            buf.append(ch)
+            if ch == '"':
+                quote = None
+        else:
+            if ch in ("'", '"'):
+                quote = ch
+                buf.append(ch)
+            elif ch in "([":
+                depth += 1
+                buf.append(ch)
+            elif ch in ")]":
+                if depth == 0:
+                    return None
+                depth -= 1
+                buf.append(ch)
+            elif ch == "," and depth == 0:
+                parts.append("".join(buf).strip())
+                buf = []
+            else:
+                buf.append(ch)
+        i += 1
+    if quote is not None or depth != 0:
+        return None
+    parts.append("".join(buf).strip())
+    return parts
+
+
+def _assembly_operand(part: str, vars_map: dict[str, str]) -> str | None:
+    part = part.strip()
+    if len(part) >= 2 and part[0] == "'" and part[-1] == "'":
+        return part[1:-1].replace("''", "'")
+    if len(part) >= 2 and part[0] == '"' and part[-1] == '"':
+        return _subst_shell_vars(part[1:-1], vars_map)
+    if re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", part):
+        return vars_map.get(part[1:].lower())
+    if (re.fullmatch(r"[^\s'\"();|&$]+", part)
+            and (":" in part or "\\" in part or "*" in part or "?" in part)):
+        return part
+    return None
+
+
+def _collapse_string_assembly(text: str, vars_map: dict[str, str]) -> str:
+    def _quote(value: str) -> str:
+        return "'" + value.replace("'", "''") + "'"
+
+    def concat_rep(m: re.Match[str]) -> str:
+        parts = _split_comma_parts(m.group(1))
+        if not parts:
+            return m.group(0)
+        vals = [_assembly_operand(p, vars_map) for p in parts]
+        if any(v is None for v in vals):
+            return m.group(0)
+        return _quote("".join(vals))
+
+    def join_call_rep(m: re.Match[str]) -> str:
+        parts = _split_comma_parts(m.group(1))
+        if not parts or len(parts) < 2:
+            return m.group(0)
+        sep = _assembly_operand(parts[0], vars_map)
+        vals = [_assembly_operand(p, vars_map) for p in parts[1:]]
+        if sep is None or any(v is None for v in vals):
+            return m.group(0)
+        return _quote(sep.join(vals))
+
+    def join_op_rep(m: re.Match[str]) -> str:
+        arr = m.group(1) if m.group(1) is not None else m.group(2)
+        sep = m.group(4) if m.group(4) is not None else (m.group(5) or "")
+        parts = _split_comma_parts(arr)
+        if not parts:
+            return m.group(0)
+        vals = [_assembly_operand(p, vars_map) for p in parts]
+        if any(v is None for v in vals):
+            return m.group(0)
+        return _quote(sep.join(vals))
+
+    def fmt_rep(m: re.Match[str]) -> str:
+        fmt = m.group(2) if m.group(2) is not None else m.group(3)
+        parts = _split_comma_parts(m.group(4))
+        if not parts:
+            return m.group(0)
+        vals = [_assembly_operand(p, vars_map) for p in parts]
+        if any(v is None for v in vals):
+            return m.group(0)
+        out = fmt
+        for i, v in enumerate(vals):
+            out = out.replace("{" + str(i) + "}", v)
+        return _quote(out)
+
+    text = _PS_CONCAT_RE.sub(concat_rep, text)
+    text = _PS_JOIN_CALL_RE.sub(join_call_rep, text)
+    text = _PS_JOIN_OP_RE.sub(join_op_rep, text)
+
+    def join_unary_rep(m: re.Match[str]) -> str:
+        parts = _split_comma_parts(m.group(1))
+        if not parts:
+            return m.group(0)
+        vals = [_assembly_operand(p, vars_map) for p in parts]
+        if any(v is None for v in vals):
+            return m.group(0)
+        return _quote("".join(vals))
+
+    text = _PS_JOIN_UNARY_RE.sub(join_unary_rep, text)
+    text = _PS_FORMAT_RE.sub(fmt_rep, text)
+    return text
+
+
+def _shell_targets_protected_instance_asset(command: str, cwd: Path, protected: tuple[Path, ...]) -> bool:
+    """Normalize env vars, string concatenation, relative paths, case and wildcards."""
+    text = command.replace("`", "")
+    nested = _decode_nested_encoded_commands(text)
+    if nested:
+        text = text + "\n" + nested
+    vars_map: dict[str, str] = {}
+    quoted_concat = re.compile(r"(['\"])([^'\"\r\n]*)\1\s*\+\s*(['\"])([^'\"\r\n]*)\3")
+    for _ in range(4):
+        text = _expand_shell_env(text)
+        for m in _VAR_ASSIGN_RE.finditer(text):
+            rhs = _eval_concat_expr(m.group(2), vars_map)
+            if rhs is not None:
+                vars_map[m.group(1).lower()] = rhs
+        next_text = _subst_shell_vars(text, vars_map)
+        for _c in range(6):
+            collapsed = quoted_concat.sub(lambda m: m.group(2) + m.group(4), next_text)
+            if collapsed == next_text:
+                break
+            next_text = collapsed
+        next_text = _collapse_string_assembly(next_text, vars_map)
+        next_text = _expand_shell_env(next_text)
+        if next_text == text:
+            break
+        text = next_text
+
+    compact = text.replace('"', '').replace("'", "").replace("/", "\\").casefold()
+    compact = re.sub(r"[ \t]*\\[ \t]*", lambda _m: "\\", compact)
+    if _INSTANCE_ASSET_LITERAL_RE.search(compact):
+        return True
+
+    state_roots: list[str] = []
+    for raw_root in (os.environ.get("LOCALAPPDATA"),):
+        if raw_root:
+            state_roots.append(ntpath.normpath((raw_root + r"\OpenComputerUse").casefold().replace("/", "\\")))
+    env_state = os.environ.get("GEMINI_MCP_STATE_DIR")
+    if env_state:
+        state_roots.append(ntpath.normpath(env_state.casefold().replace("/", "\\")))
+    for p in protected or ():
+        s = ntpath.normpath(str(p).casefold().replace("/", "\\"))
+        if ntpath.basename(s) in _INSTANCE_ASSET_NAMES:
+            parent_dir = ntpath.dirname(s)
+            if parent_dir and len(parent_dir) > 3:
+                state_roots.append(parent_dir)
+
+    cwd_norm = ntpath.normpath(str(cwd).casefold().replace("/", "\\"))
+    tokens = [t for t in re.split(r"[\s;|&=(),<>]+", compact) if 0 < len(t) <= 512][:4000]
+    for tok in tokens:
+        if not any(c in tok for c in ("\\", "*", "?", "[")) and tok not in _INSTANCE_ASSET_NAMES:
+            continue
+        if "{" in tok or "}" in tok:
+            continue
+        norm_tok = ntpath.normpath(tok)
+        cands = [norm_tok]
+        if not ntpath.isabs(norm_tok) and not norm_tok.startswith("\\"):
+            cands.append(ntpath.normpath(ntpath.join(cwd_norm, norm_tok)))
+        for cand in cands:
+            segs = [s for s in cand.split("\\") if s]
+            for idx, seg in enumerate(segs):
+                if len(seg) > 260:
+                    continue
+                if seg in _INSTANCE_ASSET_NAMES:
+                    return True
+                sm = _SHORT_NAME_RE.match(seg)
+                if sm:
+                    pre = sm.group(1)
+                    if len(pre) >= 4 and (
+                        any(n.startswith(pre) for n in _INSTANCE_ASSET_NAMES)
+                        or "opencomputeruse".startswith(pre)
+                        or ".state".startswith(pre)
+                    ):
+                        return True
+                if not any(ch in seg for ch in ("*", "?", "[")):
+                    continue
+                try:
+                    pattern = re.compile(fnmatch.translate(seg))
+                except re.error:
+                    continue
+                above = segs[:idx]
+                seg_in_ocu = (
+                    any(s in ("opencomputeruse", ".state") or s in _INSTANCE_ASSET_NAMES for s in above)
+                    or any(bool(r) and (cand.startswith(r + "\\") or cand == r) for r in state_roots)
+                )
+                for name in _INSTANCE_ASSET_NAMES:
+                    if pattern.fullmatch(name):
+                        pieces = re.split(r"[\*\?]+|\[[^\]]*\]", seg)
+                        pre = pieces[0] if pieces else ""
+                        suf = pieces[-1] if len(pieces) > 1 and pieces[-1] else ""
+                        if seg_in_ocu or len(pre) >= 7 or len(suf) >= 12:
+                            return True
+    return False
+
+
 @dataclass
 class _Running:
     task: str
@@ -493,10 +909,13 @@ class ShellPool:
                             if path != cwd and path.is_relative_to(cwd))
         if (_DESTRUCTIVE.search(command) or re.search(r"-verb\s+runas\b", normalized)
                 or re.search(r"\\\\\.\\|\\\\\?\\(?:physicaldrive|globalroot|volume\{)|\\device\\harddisk", normalized)
-                or re.search(r"(?<![\w.])(?:\.state|desktop-authorization\.json|plugin-control\.json|console-pregrants\.(?:dpapi|lock)|scope-grants\.(?:dpapi|lock|jsonl)|dsh-bridge|credential-[\w-]+\.dpapi)(?![\w.])",
+                or re.search(r"(?<![\w.])(?:\.state|desktop-authorization\.json|plugin-control\.json|console-pregrants\.(?:dpapi|lock)|scope-grants\.(?:dpapi|lock|jsonl)|dsh-bridge|credential-[\w-]+\.dpapi|agent-profiles|antigravity-profiles|agent-secrets|agent-backups|local-agent-verification\.json)(?![\w.])",
                              normalized)
                 or re.search(r"(?:geminicomputerusemcp|geminicomputeruse-fullaccess)\.migration-backup-|opencomputeruse(?:-fullaccess)?\.migrating-", normalized)
                 or any(path in normalized for path in direct_paths)):
+            raise ActionRejected("The command explicitly targets a protected system or control-plane operation.",
+                                 code="shell_policy_denied")
+        if _shell_targets_protected_instance_asset(command, cwd, self.protected):
             raise ActionRejected("The command explicitly targets a protected system or control-plane operation.",
                                  code="shell_policy_denied")
         timeout = self.default_timeout if timeout_s is None else timeout_s

@@ -756,7 +756,7 @@ namespace OpenComputerUseDesktop
             return "Use the language of the user's task for all user-facing speech, detail, options, plan labels and notices; if unclear, use the selected interface locale " + locale + ". Preserve literal target labels and the JSON field names.\n";
         }
 
-        private static async Task<string> AcpPlan(PlannerSettings settings, string instructions, string prompt, CancellationToken cancel, AcpAgentClient.TaskSession prepared = null, Func<string> coldPrompt = null, Action firstChunk = null)
+        private static async Task<string> AcpPlan(PlannerSettings settings, string instructions, string prompt, CancellationToken cancel, AcpAgentClient.TaskSession prepared = null, Func<string> coldPrompt = null, Action firstChunk = null, Action<string> partial = null, Action sent = null)
         {
             using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancel))
             {
@@ -766,7 +766,7 @@ namespace OpenComputerUseDesktop
                 {
                     if (!PlannerSettings.AcpEffectiveAllowed(settings) || !await Task.Run(() => settings.FullAcpValid(), linked.Token).ConfigureAwait(false)) throw new PlannerConnectionException("model_connection.acp_unavailable");
                     var request = prepared != null
-                        ? prepared.Submit(settings, instructions, prompt, linked.Token, coldPrompt, firstChunk)
+                        ? prepared.Submit(settings, instructions, prompt, linked.Token, coldPrompt, firstChunk, partial, sent)
                         : AcpAgentClient.PlanAsync(settings.AcpKind, settings.AcpExecutable, settings.AcpSha, settings.AcpNodeExecutable, settings.AcpNodeSha, instructions, prompt, linked.Token, () => PlannerSettings.AcpEffectiveAllowed(settings));
                     var answer = await request.ConfigureAwait(false);
                     linked.Token.ThrowIfCancellationRequested();
@@ -977,10 +977,97 @@ namespace OpenComputerUseDesktop
             return PlanPreparedStep(settings, goal, view, stepHistory, context, cancel, uiLocale, null);
         }
 
+        // A closed candidate may start read-only validation. Only the final
+        // duplicate-free envelope may reach Guide or execution.
+        internal sealed class FirstAction
+        {
+            private int offset;
+            private bool quoted, escaped;
+            private readonly Stack<char> closing = new Stack<char>();
+            internal string Candidate;
+            internal void Feed(string text, Action<string> check)
+            {
+                if(Candidate!=null)return;
+                while(offset<text.Length){
+                    char c=text[offset++];
+                    if(quoted){
+                        if(escaped)escaped=false;
+                        else if(c=='\\')escaped=true;
+                        else if(c=='"')quoted=false;
+                        continue;
+                    }
+                    if(c=='"'){quoted=true;continue;}
+                    if(c=='{'||c=='['){
+                        if(closing.Count>=32)throw new InvalidDataException();
+                        closing.Push(c=='{'?'}':']');continue;
+                    }
+                    if(c!='}'&&c!=']')continue;
+                    if(closing.Count==0||closing.Pop()!=c)throw new InvalidDataException();
+                    if(c!='}' || closing.Count>2)continue;
+                    string prefix=text.Substring(0,offset);
+                    if(closing.Count==1 && closing.Peek()=='}')prefix+="}";
+                    else if(closing.Count==2 && closing.Peek()==']')prefix+="]}";
+                    else if(closing.Count!=0)continue;
+                    CodexExperimental.RejectDuplicateKeys(prefix);
+                    var obj=new JavaScriptSerializer().Deserialize<Json>(prefix);
+                    if(obj==null||!obj.ContainsKey("mode")||!Equals(obj["mode"],"step") ||
+                       (!obj.ContainsKey("candidate")&&!obj.ContainsKey("actions")))continue;
+                    var turn=ParseTurnResult(prefix);
+                    if(String.IsNullOrEmpty(turn.CandidateJson))continue;
+                    Candidate=turn.CandidateJson;
+                    check(Candidate);
+                    return;
+                }
+            }
+        }
+
+        private static async Task<PlanTurnResult> StreamAction(PlannerSettings settings,string instructions,object content,
+            CancellationToken cancel,Action firstChunk,Action<string> partial,Action sent)
+        {
+            var ser=new JavaScriptSerializer{MaxJsonLength=4194304};
+            var messages=new object[]{new{role="system",content=instructions},new{role="user",content=content}};
+            for(int attempt=0;attempt<2;attempt++)
+            using(var req=new HttpRequestMessage(HttpMethod.Post,settings.RequestUri()))
+            using(var life=CancellationTokenSource.CreateLinkedTokenSource(cancel)){
+                life.CancelAfter(TimeSpan.FromSeconds(45));
+                if(!String.IsNullOrWhiteSpace(settings.Key))req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",settings.Key);
+                req.Content=new StringContent(ser.Serialize(new{model=settings.Model,n=1,stream=attempt==0,messages=messages}),Encoding.UTF8,"application/json");
+                if(sent!=null)sent();
+                using(var res=await (content is string?ForEndpoint(req.RequestUri):Client).SendAsync(req,HttpCompletionOption.ResponseHeadersRead,life.Token).ConfigureAwait(false))
+                using(life.Token.Register(delegate{res.Dispose();})){
+                    int status=(int)res.StatusCode;
+                    if(attempt==0 && (status==400||status==422) && content is string){
+                        await res.Content.LoadIntoBufferAsync(16384).ConfigureAwait(false);
+                        string problem=await res.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        if(Regex.IsMatch(problem,@"(?i)stream.{0,36}(unsupported|not supported|not allowed)|unsupported.{0,30}stream"))continue;
+                    }
+                    if(status!=200)throw new PlannerConnectionException(HttpFailureKey(status));
+                    string raw;
+                    if(res.Content.Headers.ContentType!=null && res.Content.Headers.ContentType.MediaType=="text/event-stream"){
+                        bool seen=false;
+                        using(var stream=await res.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                            raw=await ReadAnswerSse(stream,delegate(string accumulated){
+                                if(!seen && firstChunk!=null)firstChunk();
+                                seen=true;
+                                if(partial!=null)partial(accumulated);
+                            },life.Token,4194304,true).ConfigureAwait(false);
+                    }else{
+                        await res.Content.LoadIntoBufferAsync(4194304).ConfigureAwait(false);
+                        raw=CompletionContent(ser.Deserialize<Json>(await res.Content.ReadAsStringAsync().ConfigureAwait(false)));
+                        if(partial!=null)partial(raw);
+                    }
+                    cancel.ThrowIfCancellationRequested();
+                    CodexExperimental.RejectDuplicateKeys(raw);
+                    return ParseTurnResult(raw);
+                }
+            }
+            throw new InvalidDataException();
+        }
+
         internal static async Task<PlanTurnResult> PlanPreparedStep(
             PlannerSettings settings, string goal, Json view,
             List<Json> stepHistory, ConversationContext context, CancellationToken cancel, string uiLocale,
-            AcpAgentClient.TaskSession prepared, Action firstChunk = null)
+            AcpAgentClient.TaskSession prepared, Action firstChunk = null, Action<string> partial = null, Action sent = null)
         {
             if (!settings.Valid() || settings.IsAgent) throw new InvalidDataException();
             string instructions =
@@ -992,10 +1079,11 @@ namespace OpenComputerUseDesktop
                 + "If the user asks about content shown in the window (such as which files are listed or what text/numbers are written) and does not ask to click, type, open, or modify anything, choose mode=answer based on window_title, controls and visible_text rather than step or locate_failed.\n"
                 + "2) Needs choice or clarification: {\"mode\":\"clarify\",\"speech\":\"short question\",\"options\":[\"opt1\",\"opt2\"]}.\n"
                 + "3) Task verified complete using step_history evidence: {\"mode\":\"done\",\"speech\":\"short completion sentence\",\"evidence\":[\"evidence1\",\"evidence2\"]}.\n"
-                + "4) Next single action: {\"mode\":\"step\",\"step_index\":1,\"total_steps\":3,\"speech\":\"short natural sentence with step count\",\"candidate\":{\"element_ref\":\"...\"}}.\n"
+                + "Output mode and the complete candidate or actions FIRST, before speech or explanation. "
+                + "4) Next single action: {\"mode\":\"step\",\"step_index\":1,\"total_steps\":3,\"candidate\":{\"element_ref\":\"...\"},\"speech\":\"short natural sentence with step count\"}.\n"
                 + "5) Target not clearly found: {\"mode\":\"locate_failed\",\"target_hint\":\"short target name\",\"search_region\":[x1,y1,x2,y2],\"speech\":\"short notice\"}. Do NOT guess coordinates.\n"
                 + "Honor explicit semantic-only requests with invoke_element_ref for supported informational buttons only. Otherwise prefer {\"element_ref\":\"ref\"} for all ordinary visible buttons including Help and Show details. Do not retry an unknown result. Allowed single candidates: {\"element_ref\":\"ref\"}, {\"type\":\"text\"}, {\"key\":\"enter\"}, {\"scroll\":-3}"
-                + (settings.Pixels && view.ContainsKey("jpeg") ? ", {\"click\":[x,y]}, {\"drag\":[x1,y1,x2,y2]} (integers 0..1000)." : ".")
+                + (view.ContainsKey("jpeg") ? ", {\"click\":[x,y]}, {\"drag\":[x1,y1,x2,y2]} (integers 0..1000)." : ".")
                 + (view.ContainsKey("batch_allowed") && Equals(view["batch_allowed"], true)
                     ? " For 2-3 low-risk actions with ALL targets already visible in this same window, replace candidate with \"actions\":[{\"type\":\"7316\"},{\"element_ref\":\"e_xxx\"}],\"expect_done\":true. Only type in a verified focused field, routine navigation keys, scroll or named safe physical clicks. Never batch sensitive actions or actions requiring unseen results. Set expect_done only if the entire goal should be complete. After truncation replan remaining work as single actions."
                     : " Propose only one action.")
@@ -1019,11 +1107,11 @@ namespace OpenComputerUseDesktop
                 visible_text = view.ContainsKey("visible_text") ? view["visible_text"] : new string[0],
                 step_history = stepHistory.GetRange(stepHistory.Count-1,1)
             }) : coldPrompt();
-            if (settings.IsAcp) return CodexExperimental.ValidateTurn(await AcpPlan(settings, instructions, prompt, cancel, prepared, incremental ? coldPrompt : null, firstChunk).ConfigureAwait(false));
+            if (settings.IsAcp) return CodexExperimental.ValidateTurn(await AcpPlan(settings, instructions, prompt, cancel, prepared, incremental ? coldPrompt : null, firstChunk, partial, sent).ConfigureAwait(false));
             if (settings.IsDsh) return CodexExperimental.ValidateTurn(await DshHostClient.Plan(settings, instructions, prompt, cancel).ConfigureAwait(false));
             if (settings.IsNativeCodex) return CodexExperimental.ValidateTurn(await CodexExperimental.Plan(settings, instructions, prompt, cancel).ConfigureAwait(false));
             object content = prompt;
-            if (settings.Pixels && view.ContainsKey("jpeg"))
+            if (view.ContainsKey("jpeg"))
             {
                 content = new object[]
                 {
@@ -1031,17 +1119,7 @@ namespace OpenComputerUseDesktop
                     new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + (string)view["jpeg"] } }
                 };
             }
-            var body = new
-            {
-                model = settings.Model, n = 1, stream = false,
-                messages = new object[]
-                {
-                    new { role = "system", content = instructions },
-                    new { role = "user", content = content }
-                }
-            };
-            var reply = await Post(settings.RequestUri(), settings.Key, body, cancel, true).ConfigureAwait(false);
-            return ParseTurnResult(CompletionContent(reply));
+            return await StreamAction(settings,instructions,content,cancel,firstChunk,partial,sent).ConfigureAwait(false);
         }
 
         internal static string MapZoomCandidateToWindow(string candidateJson, int[] zoomRegion)
@@ -1082,7 +1160,7 @@ namespace OpenComputerUseDesktop
                 + SpeechLanguageInstruction(uiLocale)
                 + "Return ONLY one JSON object.\n"
                 + "For ordinary visible buttons prefer a physical click: {\"mode\":\"step\",\"speech\":\"short confirmation\",\"candidate\":{\"element_ref\":\"...\"}}"
-                + (settings.Pixels && zoomView.ContainsKey("zoom_jpeg") ? " or {\"click\":[x,y]} (0..1000 relative to the zoomed image)." : ".")
+                + (zoomView.ContainsKey("zoom_jpeg") ? " or {\"click\":[x,y]} (0..1000 relative to the zoomed image)." : ".")
                 + " If still not found, return {\"mode\":\"locate_failed\",\"target_hint\":\"literal target from input\",\"speech\":\"short notice that the target was not found\"}. Never guess.";
             var serializer = new JavaScriptSerializer { MaxJsonLength = 4194304 };
             object controls = zoomView.ContainsKey("zoom_controls") ? zoomView["zoom_controls"]
@@ -1098,7 +1176,7 @@ namespace OpenComputerUseDesktop
             if (settings.IsDsh) return CodexExperimental.ValidateTurn(await DshHostClient.Plan(settings, instructions, prompt, cancel).ConfigureAwait(false));
             if (settings.IsNativeCodex) return CodexExperimental.ValidateTurn(await CodexExperimental.Plan(settings, instructions, prompt, cancel).ConfigureAwait(false));
             object content = prompt;
-            if (settings.Pixels && zoomView.ContainsKey("zoom_jpeg"))
+            if (zoomView.ContainsKey("zoom_jpeg"))
             {
                 content = new object[]
                 {
@@ -1106,17 +1184,7 @@ namespace OpenComputerUseDesktop
                     new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + (string)zoomView["zoom_jpeg"] } }
                 };
             }
-            var body = new
-            {
-                model = settings.Model, n = 1, stream = false,
-                messages = new object[]
-                {
-                    new { role = "system", content = instructions },
-                    new { role = "user", content = content }
-                }
-            };
-            var reply = await Post(settings.RequestUri(), settings.Key, body, cancel, true).ConfigureAwait(false);
-            var turn = ParseTurnResult(CompletionContent(reply));
+            var turn = await StreamAction(settings,instructions,content,cancel,null,null,null).ConfigureAwait(false);
             if (turn.Mode == "step" && !string.IsNullOrWhiteSpace(turn.CandidateJson))
                 turn.CandidateJson = MapZoomCandidateToWindow(turn.CandidateJson, zoomRegion);
             return turn;
@@ -1305,7 +1373,7 @@ namespace OpenComputerUseDesktop
         // without limit). Return immediately at the SSE terminal marker, even if
         // the provider deliberately leaves the HTTP body open.
         internal static async Task<string> ReadAnswerSse(Stream stream, Action<string> onChunk, CancellationToken cancel,
-            int maxBytes = 4 * 1024 * 1024)
+            int maxBytes = 4 * 1024 * 1024, bool strict = false)
         {
             var accumulated = new StringBuilder();
             var serializer = new JavaScriptSerializer { MaxJsonLength = 4194304 };
@@ -1320,7 +1388,8 @@ namespace OpenComputerUseDesktop
                     cancel.ThrowIfCancellationRequested();
                     if (read == 0)
                     {
-                        if (line.Length != 0) ProcessAnswerLine(line, serializer, accumulated, onChunk);
+                        if (line.Length != 0 && ProcessAnswerLine(line, serializer, accumulated, onChunk, strict)) return accumulated.ToString();
+                        if(strict)throw new InvalidDataException("Incomplete action stream.");
                         break;
                     }
                     for (int i = 0; i < read; i++)
@@ -1329,7 +1398,7 @@ namespace OpenComputerUseDesktop
                         if (buffer[i] == (byte)'\n')
                         {
                             cancel.ThrowIfCancellationRequested();
-                            if (ProcessAnswerLine(line, serializer, accumulated, onChunk)) return accumulated.ToString();
+                            if (ProcessAnswerLine(line, serializer, accumulated, onChunk, strict)) return accumulated.ToString();
                             line.SetLength(0);
                             line.Position = 0;
                         }
@@ -1341,20 +1410,25 @@ namespace OpenComputerUseDesktop
             return accumulated.ToString();
         }
 
-        private static bool ProcessAnswerLine(MemoryStream line, JavaScriptSerializer serializer, StringBuilder accumulated, Action<string> onChunk)
+        private static bool ProcessAnswerLine(MemoryStream line, JavaScriptSerializer serializer, StringBuilder accumulated, Action<string> onChunk, bool strict)
         {
-            string text = Encoding.UTF8.GetString(line.GetBuffer(), 0, (int)line.Length);
+            string text = new UTF8Encoding(false,strict).GetString(line.GetBuffer(), 0, (int)line.Length);
             if (!text.StartsWith("data:", StringComparison.Ordinal)) return false;
             string data = text.Substring(5).Trim();
             if (data == "[DONE]") return true;
             if (data.Length == 0) return false;
             Json chunkObj;
+            if(strict)CodexExperimental.RejectDuplicateKeys(data);
             try { chunkObj = serializer.Deserialize<Json>(data); }
-            catch { return false; }
+            catch { if(strict)throw;return false; }
+            if(strict && (chunkObj==null || chunkObj.ContainsKey("error")))throw new InvalidDataException();
             if (chunkObj == null || !chunkObj.ContainsKey("choices")) return false;
             var choices = chunkObj["choices"] as System.Collections.IList;
             if (choices == null || choices.Count == 0) return false;
             var ch = choices[0] as Json;
+            if(strict && (choices.Count!=1 || ch==null || (ch.ContainsKey("index")&&!Equals(ch["index"],0))
+                || (ch.ContainsKey("finish_reason")&&ch["finish_reason"]!=null&&!Equals(ch["finish_reason"],"stop"))))
+                throw new InvalidDataException();
             if (ch == null || !ch.ContainsKey("delta")) return false;
             var delta = ch["delta"] as Json;
             if (delta == null) return false;
@@ -2019,7 +2093,7 @@ namespace OpenComputerUseDesktop
                     {
                         Action guard = () => Check(settings,life.Token,probe);
                         var rpc = new Rpc(child, guard);
-                        await rpc.Call("initialize", new { clientInfo = new { name = "open-computeruse", title = "OCU experimental planner", version = "4.5.0" }, capabilities = new { experimentalApi = true } }).ConfigureAwait(false);
+                        await rpc.Call("initialize", new { clientInfo = new { name = "open-computeruse", title = "OCU experimental planner", version = "4.6.0" }, capabilities = new { experimentalApi = true } }).ConfigureAwait(false);
                         await rpc.Send(new Json { {"jsonrpc","2.0"},{"method","initialized"} }).ConfigureAwait(false);
                         // Issue account/read and thread/start concurrently: Codex handles them independently,
                         // so a slow first-time backend account query never delays thread/start. Probe never

@@ -101,6 +101,8 @@ namespace OpenComputerUseDesktop
         {
             internal string Instructions, Prompt;
             internal Action FirstChunk;
+            internal Action<string> Partial;
+            internal Action Sent;
             internal readonly TaskCompletionSource<string> Reply = new TaskCompletionSource<string>();
         }
 
@@ -206,7 +208,7 @@ namespace OpenComputerUseDesktop
                     null,null,lifetime.Token,()=>PlannerSettings.AcpEffectiveAllowed(route),queue);
             }
 
-            internal async Task<string> Submit(PlannerSettings settings,string instructions,string prompt,CancellationToken token,Func<string> coldPrompt=null,Action firstChunk=null)
+            internal async Task<string> Submit(PlannerSettings settings,string instructions,string prompt,CancellationToken token,Func<string> coldPrompt=null,Action firstChunk=null,Action<string> partial=null,Action sent=null)
             {
                 token.ThrowIfCancellationRequested();
                 ValidateInput(instructions,prompt);
@@ -214,7 +216,7 @@ namespace OpenComputerUseDesktop
                     throw new OperationCanceledException("ACP route changed");
                 bytes+=Utf8.GetByteCount(instructions)+Utf8.GetByteCount(prompt);
                 if(disposed==0 && rounds<12 && bytes<=524288){
-                    var turn=new Turn{Instructions=instructions,Prompt=prompt,FirstChunk=firstChunk};
+                    var turn=new Turn{Instructions=instructions,Prompt=prompt,FirstChunk=firstChunk,Partial=partial,Sent=sent};
                     using(token.Register(lifetime.Cancel)){
                         if(!queue.TryAdd(turn))throw Bad("concurrent prompt");
                         var completed=await Task.WhenAny(turn.Reply.Task,worker).ConfigureAwait(false);
@@ -374,7 +376,7 @@ namespace OpenComputerUseDesktop
                         bool node=!String.IsNullOrEmpty(nodeExe);
                         using(var child=new NativeChild(node?nodeExe:exe,Arguments[kind],node?nodeSha:sha,work,token,allowed,node?exe:null,node?sha:null)){
                             using(var session=new Session(child,token,allowed)){
-                                var initialized=session.Call(1,"initialize",Obj("protocolVersion",1,"clientCapabilities",Obj(),"clientInfo",Obj("name","open-computeruse","version","4.5.0")),null,null);
+                                var initialized=session.Call(1,"initialize",Obj("protocolVersion",1,"clientCapabilities",Obj(),"clientInfo",Obj("name","open-computeruse","version","4.6.0")),null,null);
                                 if(!(Get(initialized,"protocolVersion") is int)||(int)initialized["protocolVersion"]!=1)throw Bad("unsupported protocol version");
                                 // Grok's official cached_token ACP authentication uses an
                                 // already logged-in native profile. No key, token, account
@@ -414,7 +416,8 @@ namespace OpenComputerUseDesktop
                                         prompt=turn.Prompt;
                                     }
                                     var text=new StringBuilder();
-                                    var ended=session.Call(pending==null?3:requestId++,"session/prompt",Obj("sessionId",sid,"prompt",new object[]{Obj("type","text","text",instructions+"\n\n"+prompt)}),sid,text,turn==null?null:turn.FirstChunk);
+                                    if(turn!=null && turn.Sent!=null)turn.Sent();
+                                    var ended=session.Call(pending==null?3:requestId++,"session/prompt",Obj("sessionId",sid,"prompt",new object[]{Obj("type","text","text",instructions+"\n\n"+prompt)}),sid,text,turn==null?null:turn.FirstChunk,turn==null?null:turn.Partial);
                                     if(Str(ended,"stopReason")!="end_turn"||text.Length==0)throw Bad("incomplete planner response");
                                     session.Check();
                                     if(turn==null){session.Retire();return text.ToString();}
@@ -462,7 +465,7 @@ namespace OpenComputerUseDesktop
                 string raw=Utf8.GetString(m.ToArray());if(raw.EndsWith("\r",StringComparison.Ordinal))raw=raw.Substring(0,raw.Length-1);
                 new StrictJson(raw).Validate();var d=Map(Serializer().DeserializeObject(raw));if(Str(d,"jsonrpc")!="2.0")throw Bad("invalid protocol frame");return d;
             }
-            public Json Call(int id,string method,Json args,string sid,StringBuilder text,Action firstChunk=null){
+            public Json Call(int id,string method,Json args,string sid,StringBuilder text,Action firstChunk=null,Action<string> partial=null){
                 Send(Obj("jsonrpc","2.0","id",id,"method",method,"params",args));
                 string provisional=null;
                 while(true){var d=Read();object requestId=Get(d,"id");
@@ -499,6 +502,7 @@ namespace OpenComputerUseDesktop
                             // Progress only. Never expose a fragment as an executable decision.
                             if(text.Length==0 && chunk.Length>0 && firstChunk!=null)firstChunk();
                             text.Append(chunk);
+                            if(partial!=null)partial(text.ToString());
                         }
                         continue;
                     }

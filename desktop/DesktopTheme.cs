@@ -134,18 +134,23 @@ namespace OpenComputerUseDesktop
         internal static event Action Changed;
         internal static string Preference { get; private set; }
         internal static string Effective { get; private set; }
+        internal static string SkinId { get; private set; }
+        internal static ISkinDefinition ActiveSkin { get; private set; }
         private static bool highContrast;
 
         static DesktopTheme()
         {
             Preference = "light";
-            Apply(new BuiltInTheme(false));
+            SkinId = SkinRegistry.DefaultSkinId;
+            ActiveSkin = SkinRegistry.DefaultSkin;
+            Apply(new SkinnedDesktopTheme(false, ActiveSkin));
         }
 
         internal static void Start(Application app)
         {
-            Select(ReadPreference());
-            app.Resources.MergedDictionaries.Add(tokens);
+            Select(ReadPreference(), ReadSkinPreference());
+            if (!app.Resources.MergedDictionaries.Contains(tokens))
+                app.Resources.MergedDictionaries.Add(tokens);
         }
 
         internal static void Attach(Window window)
@@ -175,6 +180,20 @@ namespace OpenComputerUseDesktop
         }
 
         internal static SolidColorBrush Brush(string key) { return (SolidColorBrush)tokens[key]; }
+        internal static bool TryBrush(string key, out SolidColorBrush brush)
+        {
+            brush = tokens.Contains(key) ? tokens[key] as SolidColorBrush : null;
+            return brush != null;
+        }
+        internal static SolidColorBrush GetBrushOrFallback(string key, string fallbackHex)
+        {
+            SolidColorBrush brush;
+            if (TryBrush(key, out brush)) return brush;
+            var fallback = new SolidColorBrush((Color)ColorConverter.ConvertFromString(fallbackHex));
+            fallback.Freeze();
+            return fallback;
+        }
+        internal static Color ColorOf(string key) { return Brush(key).Color; }
         internal static CornerRadius Radius(string key) { return (CornerRadius)tokens[key]; }
         internal static Thickness Space(string key) { return (Thickness)tokens[key]; }
 
@@ -207,10 +226,32 @@ namespace OpenComputerUseDesktop
 
         internal static void Select(string preference)
         {
+            Select(preference, SkinId);
+        }
+
+        internal static void SelectSkin(string skinId)
+        {
+            Select(Preference, skinId);
+        }
+
+        internal static void Select(string preference, string skinId)
+        {
             Preference = preference == "dark" || preference == "system" ? preference : "light";
+            ISkinDefinition resolved = SkinRegistry.Resolve(skinId);
             bool dark = Preference == "dark" || (Preference == "system" && SystemIsDark());
-            if (Effective != (dark ? "dark" : "light") || highContrast != SystemParameters.HighContrast)
-                Apply(new BuiltInTheme(dark));
+            string targetEffective = dark ? "dark" : "light";
+            if (Effective != targetEffective || SkinId != resolved.Id || highContrast != SystemParameters.HighContrast)
+            {
+                SkinId = resolved.Id;
+                ActiveSkin = resolved;
+                Apply(new SkinnedDesktopTheme(dark, resolved));
+            }
+        }
+
+        internal static void ReapplyIfUsing(string removedSkinId)
+        {
+            if (string.Equals(SkinId, removedSkinId, StringComparison.Ordinal))
+                Select(Preference, SkinRegistry.DefaultSkinId);
         }
 
         private static bool SystemIsDark()
@@ -220,6 +261,53 @@ namespace OpenComputerUseDesktop
                 var value = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
                                               "AppsUseLightTheme", 1);
                 return value is int && (int)value == 0;
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (SecurityException) { return false; }
+        }
+
+        private static string SkinPreferencePath()
+        {
+            return Path.Combine(AppPaths.GetUserDataDir(), "ui-skin.txt");
+        }
+
+        internal static string ReadSkinPreference()
+        {
+            try
+            {
+                var info = new FileInfo(SkinPreferencePath());
+                if (info.Exists && info.Length <= 64)
+                {
+                    string raw = File.ReadAllText(info.FullName, new UTF8Encoding(false)).Trim();
+                    if (SkinRegistry.IsValidSkinId(raw)) return raw;
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (SecurityException) { }
+            return SkinRegistry.DefaultSkinId;
+        }
+
+        internal static bool SaveSkinPreference(string value)
+        {
+            if (!SkinRegistry.IsSafeSkinSlug(value) || !SkinRegistry.IsValidSkinId(value)) return false;
+            try
+            {
+                string target = SkinPreferencePath();
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                string temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllText(temporary, value, new UTF8Encoding(false));
+                    if (File.Exists(target)) File.Replace(temporary, target, null);
+                    else File.Move(temporary, target);
+                }
+                finally
+                {
+                    if (File.Exists(temporary)) File.Delete(temporary);
+                }
+                return true;
             }
             catch (IOException) { return false; }
             catch (UnauthorizedAccessException) { return false; }

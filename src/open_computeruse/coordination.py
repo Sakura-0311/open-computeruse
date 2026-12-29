@@ -21,8 +21,11 @@ from .desktop_auth import RemoteEpochRevoked
 from .remote_commit import commit_capability, remote_commit_guard, verify_remote_mutation
 from .platform_compat import normalize_lock_path, paths_conflict
 from .worktree_manager import WorktreeManager, default_worktrees_root, validate_base_ref, validate_repo_path
+from .instance_identity import KIND_TO_CLIENT_TYPE
 
-SUPPORTED_CLIENT_TYPES = frozenset({"codex", "claude", "antigravity", "gemini", "gemini_web", "cursor", "other"})
+SUPPORTED_CLIENT_TYPES = frozenset({
+    *KIND_TO_CLIENT_TYPE.values(), "codex", "claude", "antigravity", "gemini", "gemini_web", "cursor", "other",
+})
 DEFAULT_AGENT_TTL_SECONDS = 120
 DEFAULT_LOCK_TTL_SECONDS = 60
 MAX_LOCK_TTL_SECONDS = 300

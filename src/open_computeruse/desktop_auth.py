@@ -61,6 +61,25 @@ class ClientScope:
     instance: str | None = field(default=None, repr=False)
     remote_epoch: str | None = field(default=None, repr=False)
     antigravity_profile: str | None = field(default=None, repr=False)
+    agent_kind: str | None = field(default=None, repr=False)
+    agent_profile: str | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.agent_profile is None and self.antigravity_profile is not None:
+            object.__setattr__(self, "agent_profile", self.antigravity_profile)
+        if self.agent_kind is None and self.antigravity_profile is not None:
+            object.__setattr__(self, "agent_kind", "antigravity")
+        if (
+            self.antigravity_profile is None
+            and self.agent_kind == "antigravity"
+            and self.agent_profile is not None
+        ):
+            object.__setattr__(self, "antigravity_profile", self.agent_profile)
+        if (
+            self.antigravity_profile is not None
+            and (self.agent_profile != self.antigravity_profile or self.agent_kind != "antigravity")
+        ):
+            raise ValueError("Inconsistent antigravity and agent profile on ClientScope")
 
 
 DesktopTransport = str | CapabilityScope | ClientScope | None

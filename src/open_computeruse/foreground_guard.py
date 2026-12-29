@@ -166,6 +166,8 @@ class ForegroundGuard:
         self._guide_choice = None
         self.changed = Event()
         self.focus_dirty = Event()
+        self.feedback_ready = Event()
+        self.feedback_seq = 0
         self.started_input = False
         point = wt.POINT()
         with physical_dpi_context():
@@ -413,6 +415,10 @@ class ForegroundGuard:
     def window_event(self, kind, hwnd, obj):
         if not hwnd:
             return
+        if kind in (0x8005, 0x800C, 0x800E) and getattr(self, "feedback_ready", None) and self.capsule_hwnd and (
+                hwnd == self.target_hwnd or hwnd != self.dialog and _root(hwnd, 2) == self.target_hwnd):
+            self.feedback_seq += 1
+            self.feedback_ready.set()
         if kind == 0x8005:
             # Sidekick revalidates focus identity at dispatch. Other clients
             # retain the original strict event guard.
@@ -497,9 +503,11 @@ class ForegroundGuard:
                     return
                 hooks.append(hook)
             if self.target_hwnd:
-                for kind in (3, 0x8001, 0x8005, 0x800B):  # Foreground, keyboard focus, window geometry.
+                for kind in (3, 0x8001, 0x8005, 0x800B, 0x800C, 0x800E):  # Foreground, keyboard focus, window geometry.
                     watch = _watch(kind, kind, None, changed, 0, 0, 2)  # Ignore our own approval dialog.
                     if not watch:
+                        if kind in (0x800C, 0x800E):
+                            continue
                         return
                     watches.append(watch)
             for geometry in _border(self._rect) if self._overlay else ():

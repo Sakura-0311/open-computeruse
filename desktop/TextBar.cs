@@ -76,6 +76,48 @@ namespace OpenComputerUseDesktop
         private object voiceQuestionTask;
         // Stable across authorized steps and pause/resume, but never shared by distinct goals.
         private object currentTaskIdentity;
+        private string checkpointKey, checkpointGoal, imageRevision;
+        private static bool HasPrivateText(string goal)
+        {
+            return System.Text.RegularExpressions.Regex.IsMatch(goal??"",
+                @"密码|口令|验证码|密钥|password|passphrase|api[ _-]?key|access[ _-]?token|bearer\s+\S+|sk-[a-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        }
+        private string CheckpointPath(string key)
+        {
+            return Path.Combine(AppPaths.GetUserDataDir(), "sidekick-checkpoints", key+".bin");
+        }
+        private void CheckpointFields(Json fields)
+        {
+            if(String.IsNullOrEmpty(checkpointKey))return;
+            fields["checkpoint"]=checkpointKey;
+            fields["goal_class"]=checkpointGoal;
+        }
+        private void ShowInterrupted()
+        {
+            if(previewOnly || !MasterAllowsWork())return;
+            try {
+                var folder=Path.GetDirectoryName(CheckpointPath("list"));
+                if(!Directory.Exists(folder))return;
+                foreach(var path in Directory.GetFiles(folder,"*.bin")){
+                    if(File.GetLastWriteTimeUtc(path)<DateTime.UtcNow.AddDays(-7)){ File.Delete(path);continue; }
+                    if(new FileInfo(path).Length>8192)continue;
+                    var data=System.Security.Cryptography.ProtectedData.Unprotect(File.ReadAllBytes(path),null,System.Security.Cryptography.DataProtectionScope.CurrentUser);
+                    var json=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Json>(System.Text.Encoding.UTF8.GetString(data));
+                    string state=Convert.ToString(json["state"]);
+                    string caption=I18n.F("v46.recovery",I18n.T("v46."+Convert.ToString(json["goal"])),json["sent"],json["step"],
+                        I18n.T(state=="verified"?"v46.verified":"v46.unknown"));
+                    var card=new StackPanel();
+                    var title=Label(caption); title.TextWrapping=TextWrapping.Wrap;
+                    var dismiss=new Button{Content=I18n.T("v46.clear")};
+                    var check=new Button{Content=I18n.T("v46.inspect")};
+                    dismiss.Click+=delegate {try{File.Delete(path);main.Children.Remove(card);}catch(IOException){}};
+                    check.Click+=delegate {capsule.SetExpanded(true);instruction.Focus(); SetStatus("idle",I18n.T("v46.review"));};
+                    card.Children.Add(title);card.Children.Add(Row(check,dismiss));main.Children.Insert(0,card);
+                    capsule.SetCaption(caption,false);capsule.SetExpanded(true);
+                }
+            } catch(Exception){SetStatus("idle",I18n.T("v46.unknown"));}
+        }
         private int questionDraftRevision;
         private TextPlanner questionObservedSession;
         private TargetWindowChoice questionObservedPin;
@@ -361,7 +403,7 @@ namespace OpenComputerUseDesktop
             instruction.ToolTip = T("title");
             input.Children.Add(instruction);
             main.Children.Add(input);
-            Loaded += delegate { WarmHub(); };
+            Loaded += delegate { WarmHub(); ShowInterrupted(); };
             instruction.TextChanged += delegate { questionDraftRevision++; RefreshQuestionDraft(); WarmHub(); WarmStandby(); };
             var questionButtons = Row(voiceQuestionSubmit, voiceQuestionDiscard);
             questionButtons.HorizontalAlignment = HorizontalAlignment.Right;
@@ -485,6 +527,7 @@ namespace OpenComputerUseDesktop
                 capsuleHwnd=IntPtr.Zero;
                 inbox.Stop();
                 UnregisterVoiceHotkey();
+                StopListener();
                 if (recorder != null) { recorder.Dispose(); recorder = null; }
                 if (guideOverlay != null) { guideOverlay.ClearGuide(); guideOverlay.Close(); guideOverlay = null; }
                 if (subtitle != null) { subtitle.Close(); subtitle = null; }
@@ -806,7 +849,7 @@ namespace OpenComputerUseDesktop
                 endpoint.IsEnabled = !local && !pinned; password.IsEnabled = !pinned; model.IsEnabled = !local && !pinned; pixels.IsEnabled = !pinned;
                 modelLabel.Text = T("model"); secretLabel.Text = local ? T("code") : I18n.T("model_connection.key");
                 model.Clear();
-                pixels.IsChecked = false;
+                pixels.IsChecked = !pinned && (SidekickSettings.Read().ImageAllowed ?? true);
                 endpoint.Text = new[] { "", "https://api.openai.com/v1/chat/completions",
                     "https://api.deepseek.com/chat/completions",
                     "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
@@ -845,6 +888,7 @@ namespace OpenComputerUseDesktop
                 try {
                     if (!next.Valid()) { SetStatus("invalid"); return; }
                     next.SaveLocked();
+                    sidekickSettings=SidekickPage.ConfirmDestination(next,pixels.IsChecked==true);
                     saved = next;
                     subtitleSettings.Enabled = subtitleEnabledCheck.IsChecked == true;
                     subtitleSettings.Pinned = subtitlePinCheck.IsChecked == true;
@@ -892,7 +936,7 @@ namespace OpenComputerUseDesktop
             bool pinnedNative = edit.IsAcp || edit.IsDsh || edit.IsNativeCodex;
             endpoint.IsEnabled = model.IsEnabled = !edit.IsAgent && !pinnedNative; password.IsEnabled = !pinnedNative; pixels.IsEnabled = !pinnedNative;
             secretLabel.Text = edit.IsAgent ? T("code") : I18n.T("model_connection.key");
-            pixels.IsChecked = edit.Pixels;
+            pixels.IsChecked = SidekickSettings.Read().ImageAllowed ?? true;
             subtitleEnabledCheck.IsChecked = subtitleSettings.Enabled;
             subtitlePinCheck.IsChecked = subtitleSettings.Pinned;
             subtitleFontSlider.Value = subtitleSettings.FontSize;
@@ -1025,6 +1069,11 @@ namespace OpenComputerUseDesktop
             token.ThrowIfCancellationRequested();
             if (!Excluded()) throw new OperationCanceledException();
             string failure; var current = PlannerSettings.ResolveEffective(out failure);
+            if(imageRevision!=null){
+                var p=SidekickSettings.Read();
+                if(p.ImageAllowed!=true || p.ImageRevision!=imageRevision || p.ImageRoute!=saved.PlannerId)
+                    throw new OperationCanceledException();
+            }
             if (!PlannerSettings.SameRoute(saved, current))
                 throw new PlannerConnectionException(failure ?? "model_connection.route_changed");
         }
@@ -1078,6 +1127,7 @@ namespace OpenComputerUseDesktop
         // Retry only the stop on the exact original task/session; never retry its action.
         private async Task StopFromUi()
         {
+            StopListener();
             if(stopRetryInFlight||decliningIncoming)return;
             if(cancel!=null && unconfirmedStop!=null)return; // Finish owns the session until its cleanup settles.
             CancelVoiceCapture();
@@ -1273,6 +1323,11 @@ namespace OpenComputerUseDesktop
                     (nextSidekick.DirectRevision != sidekickSettings.DirectRevision ||
                      nextSidekick.DirectControl != sidekickSettings.DirectControl))
                     Interrupt("stop");
+                if(!nextSidekick.Enabled || !nextSidekick.TaskMicrophone){
+                    if(taskSpeech!=null && cancel!=null)Interrupt("pause");
+                    StopListener();
+                }
+                if(!nextSidekick.StreamVoice && draftSpeech!=null)CancelVoiceCapture();
                 sidekickSettings = nextSidekick.Clone();
                 if (!sidekickSettings.Enabled) standby.Dispose();
                 if(!sidekickSettings.Enabled)
@@ -1615,6 +1670,78 @@ namespace OpenComputerUseDesktop
             };
         }
 
+        private LocalSpeech taskSpeech, draftSpeech;
+        private WaveRecorder stopRecorder;
+        private string priorText="", warmedText="";
+        private long priorAt;
+        private CancellationTokenSource speculative;
+        private void StopListener()
+        {
+            var listener=taskSpeech;taskSpeech=null;
+            if(stopRecorder!=null){stopRecorder.Dispose();stopRecorder=null;}
+            if(listener!=null)listener.Dispose();
+        }
+        private void OnStopWord(LocalSpeech source)
+        {
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send,new Action(delegate{
+                if(source!=taskSpeech && source!=draftSpeech)return;
+                CancelVoiceCapture();
+                if(cancel!=null)Interrupt("stop");else {var ignored=StopFromUi();}
+            }));
+        }
+        private async Task<bool> StartListener(int port,string bearer,CancellationToken token)
+        {
+            if(taskSpeech!=null)return true;
+            var policy=SidekickSettings.Read();
+            if(!policy.TaskMicrophone)return true;
+            var listener=new LocalSpeech(port,bearer);
+            try{
+                listener.Stop+=delegate{OnStopWord(listener);};
+                listener.Failed+=delegate{Dispatcher.BeginInvoke(new Action(delegate{
+                    if(taskSpeech!=listener)return;
+                    StopListener();if(cancel!=null)Interrupt("pause");
+                    SetStatus("paused",I18n.T("v46.micfailed"));
+                }));};
+                await listener.Open(false,token);
+                token.ThrowIfCancellationRequested();
+                if(!SidekickSettings.Read().TaskMicrophone || closing)throw new OperationCanceledException();
+                taskSpeech=listener;
+                stopRecorder=new WaveRecorder{StopOnly=true,Frame=listener.Push};
+                if(!stopRecorder.Start())throw new IOException();
+                return true;
+            }catch(Exception){
+                listener.Dispose(); StopListener();token.ThrowIfCancellationRequested();
+                return false;
+            }
+        }
+        private void OnPartial(LocalSpeech source,string text)
+        {
+            Dispatcher.BeginInvoke(new Action(delegate{
+                if(draftSpeech!=source || !Excluded() || closing || String.IsNullOrWhiteSpace(text))return;
+                if(SubtitleSanitizer.IsStopPhrase(text)){OnStopWord(source);return;}
+                if(HasPrivateText(text))return;
+                if(subtitle!=null)subtitle.ShowMessage(CapsuleText.Safe(text,160),"",false);
+                capsule.SetCaption(CapsuleText.Safe(text,100),false);
+                long now=System.Diagnostics.Stopwatch.GetTimestamp();
+                if(!text.StartsWith(priorText,StringComparison.Ordinal)){
+                    if(speculative!=null)speculative.Cancel();
+                    warmedText="";priorText="";
+                }
+                if(priorText.Length>=2 && priorText!=warmedText &&
+                   (now-priorAt)*1000/System.Diagnostics.Stopwatch.Frequency>=160 && cancel==null){
+                    warmedText=priorText;
+                    if(speculative!=null)speculative.Cancel();
+                    speculative=new CancellationTokenSource();
+                    var token=speculative.Token;
+                    var prefix=warmedText;
+                    var fg=draftForeground;
+                    WarmHub();
+                    Task.Run(delegate {try {TargetWindowPicker.ProposeAutomatic(prefix,fg,null,token);}catch{}},token);
+                }
+                if(text!=priorText){priorAt=now;priorText=text;}
+            }));
+        }
+
         private async void StartVoiceCapture()
         {
             if (previewOnly || closing || captureRestoring || unconfirmedStop!=null || voiceBusy || voiceOperation!=null || recorder == null || recorder.IsRecording || !Excluded() || sidekickSettings==null||!sidekickSettings.Enabled) return;
@@ -1669,6 +1796,37 @@ namespace OpenComputerUseDesktop
                 }
                 if(!accepted){if(voicePressOwner!=null)CancelVoiceCapture();return;}
             }
+            var micPolicy=SidekickSettings.Read();
+            if(!micPolicy.MicrophoneAsked){
+                var answer=MessageBox.Show(I18n.T("v46.micnotice"),I18n.T("v46.mic"),MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Question,MessageBoxResult.No);
+                if(answer!=MessageBoxResult.Cancel){
+                    micPolicy.TaskMicrophone=answer==MessageBoxResult.Yes;
+                    micPolicy.MicrophoneAsked=true;
+                    try{micPolicy.Save();}catch{SetStatus("failed",T("voice_stt_failed"));}
+                }
+                CancelVoiceCapture();return;
+            }
+            if(route.Route==1 && micPolicy.StreamVoice){
+                int localPort;string localBearer;
+                if(!DesktopView.TryReadHubEndpoint(out localPort,out localBearer)){CancelVoiceCapture();SetStatus("offline");return;}
+                var stream=new LocalSpeech(localPort,localBearer);
+                stream.Partial+=text=>OnPartial(stream,text);
+                stream.Stop+=delegate{OnStopWord(stream);};
+                var pending=new CancellationTokenSource();
+                voiceOperation=pending;voiceBusy=true;
+                int generation=++voiceEpoch;
+                try{
+                    await stream.Open(true,pending.Token);
+                    pending.Token.ThrowIfCancellationRequested();
+                    if(generation!=voiceEpoch||closing||!Excluded()||!SidekickSettings.Read().StreamVoice)
+                        throw new OperationCanceledException();
+                    draftSpeech=stream;priorText=warmedText="";
+                    recorder.Frame=stream.Push;
+                }catch(Exception){
+                    stream.Dispose();CancelVoiceCapture();SetStatus("failed",I18n.T("v46.pack"));return;
+                }finally{if(voiceOperation==pending)voiceOperation=null;pending.Dispose();voiceBusy=false;}
+            }
             if (!recorder.Start())
             {
                 if(voicePressOwner!=null)CancelVoiceCapture();
@@ -1691,6 +1849,9 @@ namespace OpenComputerUseDesktop
         {
             if (recorder == null || !recorder.IsRecording) return;
             byte[] wav = recorder.StopAndBuildWav();
+            var stream=draftSpeech;
+            recorder.Frame=null;
+            if(speculative!=null)speculative.Cancel();
             waveform.Visibility = Visibility.Collapsed;
             capsule.Wave.Reset();
             micBtn.Background = ColorOf("#E4EDE8");
@@ -1703,7 +1864,7 @@ namespace OpenComputerUseDesktop
                 return;
             }
             string speechGateReason;
-            if (!WaveRecorder.HasSufficientSpeech(wav, out speechGateReason))
+            if (stream==null && !WaveRecorder.HasSufficientSpeech(wav, out speechGateReason))
             {
                 Array.Clear(wav, 0, wav.Length);
                 CancelVoiceCapture();
@@ -1722,7 +1883,7 @@ namespace OpenComputerUseDesktop
                 string routeError;var current=VoiceRoutePlan.Resolve(VoiceSettings.Read(),out routeError);
                 if(!VoiceRoutePlan.Same(route,current)||operation.IsCancellationRequested||!Excluded())return;
                 string sttLang = VoiceTranscriber.ResolveLanguage(voiceSettings, I18n.CurrentLocale);
-                var res = await VoiceTranscriber.Transcribe(route, wav, operation.Token, sttLang);
+                var res = stream==null ? await VoiceTranscriber.Transcribe(route, wav, operation.Token, sttLang) : await stream.Finish();
                 current=VoiceRoutePlan.Resolve(VoiceSettings.Read(),out routeError);
                 if (!VoiceCaptureIntent.CanPublish(operation.IsCancellationRequested, epoch, voiceEpoch,
                     captureGeneration, captionGeneration, closing, Excluded(), VoiceRoutePlan.Same(route, current))) return;
@@ -1791,6 +1952,7 @@ namespace OpenComputerUseDesktop
                 Array.Clear(wav,0,wav.Length);
                 voiceBusy=false;voiceRouteWatch.Stop();
                 if(ReferenceEquals(voiceOperation,operation)){voiceOperation=null;pinnedVoiceRoute=null;pinnedVoiceIntent=null;}
+                if(stream!=null){if(ReferenceEquals(draftSpeech,stream))draftSpeech=null;stream.Dispose();}
                 operation.Dispose();
                 RefreshCapsuleControls();
             }
@@ -1816,6 +1978,9 @@ namespace OpenComputerUseDesktop
             var operation=voiceOperation;voiceOperation=null;pinnedVoiceRoute=null;pinnedVoiceIntent=null;
             if(operation!=null){try{operation.Cancel();}catch{}if(!voiceBusy)operation.Dispose();}
             if(recorder!=null&&recorder.IsRecording){try{var discarded=recorder.StopAndBuildWav();Array.Clear(discarded,0,discarded.Length);}catch{}}
+            if(recorder!=null)recorder.Frame=null;
+            if(draftSpeech!=null){draftSpeech.Dispose();draftSpeech=null;}
+            if(speculative!=null)speculative.Cancel();
             waveform.Visibility=Visibility.Collapsed;waveform.Reset();if(capsule!=null)capsule.Wave.Reset();
             micBtn.Background=ColorOf("#E4EDE8");micBtn.Foreground=ColorOf("#1A4838");
         }
@@ -1883,6 +2048,7 @@ namespace OpenComputerUseDesktop
 
         private void ResetPausedTask(bool keepQuestionDraft = false)
         {
+            StopListener();
             FinishReplay(lastState == "unknown" ? "unknown" : "stopped");
             currentTaskIdentity = null;
             CancelVoiceCapture();
@@ -2070,6 +2236,10 @@ namespace OpenComputerUseDesktop
 
         private void Interrupt(string op, bool keepQuestionDraft = false)
         {
+            if(op=="stop" && sidekickSettings!=null && sidekickSettings.DesktopDuration=="session"){
+                sidekickSettings.SetDirectControl(false);
+                Task.Run(delegate {try{SidekickSettings.EndTemporaryDesktop();}catch(IOException){}});
+            }
             CancelVoiceCapture();captionGeneration++;
             if (voiceQuestionPending && !keepQuestionDraft && op != "pause") ClearQuestionDraft();
             if (subtitle != null) subtitle.CancelPending();
@@ -2158,6 +2328,7 @@ namespace OpenComputerUseDesktop
             {
                 EnsurePinnedPlanner(token);
                 var fields=new Json {{"name",name}};
+                CheckpointFields(fields);
                 if(!ShouldConfirmWithGuide())fields["direct_revision"]=sidekickSettings.DirectRevision;
                 var client=appLauncher;
                 var admission=SidekickObserveAdmission.Start(token,
@@ -2185,6 +2356,7 @@ namespace OpenComputerUseDesktop
                     }
                 }
                 selected=await TargetWindowPicker.OpenApplication(name,(string)launch["image"],only,selectionStartForeground,token);
+                if(selected!=null && checkpointKey!=null)File.Delete(CheckpointPath(checkpointKey));
             }
             selectedTarget=selected;
             if(only)openOnlyName=name;
@@ -2550,6 +2722,7 @@ namespace OpenComputerUseDesktop
             bool editedIncoming = incoming != null && questionDraftRevision != incomingDraftRevision;
             string goal = resuming ? pendingGoal : entered.Trim();
             if (String.IsNullOrWhiteSpace(goal)) return;
+            if(HasPrivateText(goal)){ SetStatus("invalid",I18n.T("v46.sensitive"));return; }
             string plannerFailure; var currentPlanner = PlannerSettings.ResolveEffective(out plannerFailure);
             if (currentPlanner == null) { SetStatus("configure", I18n.T(plannerFailure)); return; }
             if (resuming && !PlannerSettings.SameRoute(saved, currentPlanner)) { ResetPausedTask(true); SetStatus("configure", I18n.T("model_connection.route_changed")); return; }
@@ -2576,7 +2749,13 @@ namespace OpenComputerUseDesktop
             if (!resuming)
             {
                 if (taskPaused) ResetPausedTask();
+                var imagePolicy = allowAutomaticTarget ? SidekickPage.ConfirmDestination(saved,null) : null;
+                imageRevision = imagePolicy!=null && imagePolicy.ImageAllowed==true && SidekickPage.ReceivesImages(saved)
+                    && imagePolicy.ImageRoute==saved.PlannerId ? imagePolicy.ImageRevision : null;
                 currentTaskIdentity = new object();
+                checkpointKey=Guid.NewGuid().ToString("N");
+                checkpointGoal=System.Text.RegularExpressions.Regex.IsMatch(goal,"打开|启动|open|launch",System.Text.RegularExpressions.RegexOptions.IgnoreCase)?"open":
+                    goal.Contains("输入")?"input":goal.Contains("滚动")?"scroll":goal.Contains("点")?"click":"task";
                 pendingGoal = goal;
                 stepHistory.Clear();
                 currentStepIndex = 0;
@@ -3085,6 +3264,7 @@ namespace OpenComputerUseDesktop
                 }
                 int port = hub.Port;
                 string bearer = hub.Bearer;
+                if(!await StartListener(port,bearer,token)){lastState="paused";customResultText=I18n.T("v46.micfailed");return;}
                 ProgressCaption("locating", token);
                 // Negotiate support before starting the 15-second picker; older
                 // runtimes cannot ignore a pin and silently admit an observe.
@@ -3157,13 +3337,18 @@ namespace OpenComputerUseDesktop
                     {
                         { "hwnd", targetHwnd },
                         { "capsule_hwnd", capsuleHwnd.ToInt64() },
-                        { "pixels", false },
+                        { "pixels", imageRevision!=null },
                         { "planner_id", saved.PlannerId },
                         { "takeover_pause", ShouldConfirmWithGuide() || sidekickSettings.HumanTakeoverPause },
                         { "confirm_mode", sidekickSettings != null ? sidekickSettings.HighRiskConfirmMode : "dialog" },
                         { "guide_required", ShouldConfirmWithGuide() }
                     };
-                    if (!ShouldConfirmWithGuide()) fields["direct_revision"] = sidekickSettings.DirectRevision;
+                    CheckpointFields(fields);
+                    if(imageRevision!=null)fields["image_revision"]=imageRevision;
+                    if (!ShouldConfirmWithGuide()) {
+                        fields["direct_revision"] = sidekickSettings.DirectRevision;
+                        if(sidekickSettings.WholeDesktop)fields["desktop_session_id"]=SidekickSettings.Session;
+                    }
                     if (!string.IsNullOrEmpty(activeReplayTaskId))
                     {
                         fields["replay_task_id"] = activeReplayTaskId;
@@ -3254,9 +3439,23 @@ namespace OpenComputerUseDesktop
                     }
                     else
                     {
-                        long firstChunkMs = -1;
+                        long firstChunkMs = -1, firstActionMs = -1;
+                        var first=new TextPlanner.FirstAction();
+                        var sentClock=new System.Diagnostics.Stopwatch();
+                        Task<Json> preflight=null;
                         turn = await TextPlanner.PlanPreparedStep(saved, goal, view, stepHistory, conversation, token, I18n.CurrentLocale, prepared,
-                            delegate { Interlocked.CompareExchange(ref firstChunkMs, plannerClock.ElapsedMilliseconds, -1); });
+                            delegate { Interlocked.CompareExchange(ref firstChunkMs, plannerClock.ElapsedMilliseconds, -1); },
+                            delegate(string raw) { first.Feed(raw,delegate(string candidate){
+                                if(!sentClock.IsRunning || !CandidateRefExists(view,candidate))return;
+                                firstActionMs=sentClock.ElapsedMilliseconds;
+                                preflight=pinnedSession.Call("preflight",token,new Json{{"snapshot",snapshot["snapshot"]},{"candidate",candidate}});
+                            }); },delegate {sentClock.Restart();});
+                        if(preflight!=null){
+                            var checkedAction=await preflight;
+                            if(!Equals(checkedAction["state"],"checked") || turn.Mode!="step" || first.Candidate!=turn.CandidateJson)
+                                throw new InvalidDataException("Action envelope changed.");
+                            AddAttemptTiming("prompt_send_to_first_action_ms",firstActionMs);
+                        }
                         if (firstChunkMs >= 0) AddAttemptTiming("planner_first_chunk_ms", firstChunkMs);
                     }
                     }
@@ -3766,6 +3965,10 @@ namespace OpenComputerUseDesktop
             // Begin already clears the submitted goal before awaiting work. The input now belongs to the next draft.
             if (taskCompleted)
             {
+                if(checkpointKey!=null && unconfirmedStop==null)
+                    try { File.Delete(CheckpointPath(checkpointKey)); } catch(IOException){}
+                checkpointKey=null;
+                imageRevision=null;
                 pendingGoal = "";
                 taskPaused = false;
             }
@@ -3774,6 +3977,7 @@ namespace OpenComputerUseDesktop
             {
                 currentTaskIdentity = null;
                 FinishReplay(lastState ?? "finished");
+                StopListener();
             }
             if (incomingSubmission != null && unconfirmedStop == null && !closing && !stopRequired)
             {

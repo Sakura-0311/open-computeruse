@@ -590,6 +590,18 @@ namespace OpenComputerUseDesktop
             Find<Button>("DoubaoCopyButton").Click += delegate { CopyDoubaoConnection(); };
             sidekickSettings = SidekickSettings.Read();
             sidekickPage = new SidekickPage(sidekickSettings);
+            if(!FullAccess)window.ContentRendered += delegate { sidekickPage.FirstDisclosure(); };
+            Microsoft.Win32.SessionSwitchEventHandler onSession = delegate(object sender, Microsoft.Win32.SessionSwitchEventArgs e) {
+                if(e.Reason==Microsoft.Win32.SessionSwitchReason.SessionLock ||
+                   e.Reason==Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect ||
+                   e.Reason==Microsoft.Win32.SessionSwitchReason.RemoteDisconnect)
+                    window.Dispatcher.BeginInvoke(new Action(delegate {
+                        if(sidekickSettings.DesktopDuration=="session") sidekickPage.SecurityReset();
+                    }));
+            };
+            Microsoft.Win32.SystemEvents.SessionSwitch += onSession;
+            window.Closed += delegate { Microsoft.Win32.SystemEvents.SessionSwitch -= onSession;
+                try {SidekickSettings.EndTemporaryDesktop();}catch(System.IO.IOException){} };
             sidekickPage.LocalModelConnectionRequested += delegate { OpenLocalModelConnectionSettings(); };
             sidekickPage.TrustedSidekickRequested += delegate {
                 if (runtime.Root != null) new GrantsWindow(window, runtime.Root).ShowDialog();
@@ -3418,6 +3430,8 @@ namespace OpenComputerUseDesktop
             public OAuthProgressSnapshot OAuthProgress;
             public OAuthPendingSnapshot OAuthPending;
             public Dictionary<string, object> InteropRaw;
+            public string EmergencyKey;
+            public string EmergencyKeyConfigured;
         }
 
         private sealed class OAuthProgressSnapshot
@@ -3687,6 +3701,12 @@ namespace OpenComputerUseDesktop
             object interopObj;
             if (root.TryGetValue("interop", out interopObj))
                 snap.InteropRaw = interopObj as Dictionary<string, object>;
+            object ekObj;
+            if (root.TryGetValue("emergency_key", out ekObj))
+                snap.EmergencyKey = ekObj as string;
+            object ekCfgObj;
+            if (root.TryGetValue("emergency_key_configured", out ekCfgObj))
+                snap.EmergencyKeyConfigured = ekCfgObj as string;
             return snap;
         }
 
@@ -3788,12 +3808,15 @@ namespace OpenComputerUseDesktop
                 HideOAuthBar();
                 CloseOAuthConsentWindow();
                 ApplyInteropSnapshot(null);
+                ApplyBackendEmergencyKeyStatus(null, null);
                 return;
             }
+            ApplyBackendEmergencyKeyStatus(snapshot.EmergencyKey, snapshot.EmergencyKeyConfigured);
             swarmKpiOnlineValue.Text = snapshot.OnlineCount.ToString(CultureInfo.InvariantCulture);
             swarmKpiLocksValue.Text = snapshot.LockCount.ToString(CultureInfo.InvariantCulture);
             swarmKpiTasksValue.Text = snapshot.ActiveTasks.ToString(CultureInfo.InvariantCulture);
             swarmKpiDispatchValue.Text = snapshot.RunningDispatches.ToString(CultureInfo.InvariantCulture);
+            if(snapshot.EmergencyStopped && sidekickPage!=null && sidekickSettings.DesktopDuration=="session")sidekickPage.SecurityReset();
             if (snapshot.EmergencyStopped)
                 ApplySemanticPill(swarmStateBadge, swarmStateDot, swarmStateBadgeText, I18n.T("coord.badge_emergency"), SemanticTone.Error);
             else if (snapshot.SwarmPaused)
@@ -6221,8 +6244,9 @@ namespace OpenComputerUseDesktop
                             ShowLocalAgentFeedback(I18n.T("tokens.status_unknown"), SemanticTone.Warn);
                             return;
                         }
+                        foreach (var ag in httpAgents) LocalAgentConnector.ClearPersistedVerification(ag.Id);
                         var results = LocalAgentConnector.SyncHttpAgentsAfterRotation(
-                            httpAgents, newTok, LocalAgentConnector.DefaultHttpUrl, LocalAgentConnector.DefaultBackupDir());
+                            newTok, LocalAgentConnector.DefaultHttpUrl, LocalAgentConnector.DefaultBackupDir());
                         RenderLocalAgentRows();
                         ShowLocalAgentFeedback(I18n.F("agent.sync_done", string.Join("；", results.ToArray())), SemanticTone.Ok);
                     }
@@ -6275,8 +6299,9 @@ namespace OpenComputerUseDesktop
             if (scope == "local_http")
             {
                 RefreshLocalAgents(true);
+                foreach (var ag in detectedAgents) LocalAgentConnector.ClearPersistedVerification(ag.Id);
                 var results = LocalAgentConnector.CleanupHttpAgentsAfterRevocation(
-                    detectedAgents, LocalAgentConnector.DefaultBackupDir());
+                    LocalAgentConnector.DefaultBackupDir());
                 RenderLocalAgentRows();
                 if (results.Count > 0)
                     ShowLocalAgentFeedback(I18n.F("agent.revoke_cleaned", string.Join("；", results.ToArray())), SemanticTone.Warn);
@@ -6451,7 +6476,7 @@ namespace OpenComputerUseDesktop
             save.Click += delegate
             {
                 if (closing || !detectedAgents.Contains(agent)) return;
-                var result = LocalAgentConnector.RenameAntigravityProfile(agent, name.Text);
+                var result = LocalAgentConnector.RenameAgentInstance(agent, name.Text);
                 if (!result.Ok) { ShowLocalAgentFeedback(result.Message, SemanticTone.Error); return; }
                 ShowLocalAgentFeedback(I18n.F("agent.renamed", agent.DisplayLabel), SemanticTone.Ok);
                 RenderLocalAgentRows();
@@ -6476,10 +6501,13 @@ namespace OpenComputerUseDesktop
                     return;
                 }
                 localAgentEmptyText.Visibility = Visibility.Collapsed;
+                var miSeenKinds = new HashSet<LocalAgentKind>();
+                ApplyMultiInterfaceAgentLabels();
 
                 foreach (var ag in detectedAgents)
                 {
                     var agentRef = ag;
+                    AddMultiInterfaceGroupHeader(localAgentRows, detectedAgents, agentRef.Kind, miSeenKinds);
                     var rowBorder = new Border { BorderThickness = new Thickness(0, 1, 0, 0) };
                     rowBorder.SetResourceReference(Border.BorderBrushProperty, "Line");
                     rowBorder.SetResourceReference(Border.PaddingProperty, "CompactCardPadding");
@@ -6494,8 +6522,8 @@ namespace OpenComputerUseDesktop
                     nameTb.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
                     var heading = new StackPanel();
                     heading.Children.Add(nameTb);
-                    bool isProfile = agentRef.Kind == LocalAgentKind.Antigravity;
-                    if (isProfile)
+                    bool isInstanceAware = agentRef.AgentProfile != null || agentRef.Profile != null;
+                    if (isInstanceAware)
                     {
                         var running = new TextBlock { Text = I18n.T(!agentRef.ProcessStateKnown ? "mac.status.unknown" : agentRef.IsRunning ? "agent.running" : "agent.not_running"),
                             Margin = new Thickness(0, 3, 0, 0), FontSize = 12 };
@@ -6524,7 +6552,8 @@ namespace OpenComputerUseDesktop
                         TextWrapping = TextWrapping.Wrap
                     };
                     details.Children.Add(pathTb);
-                    if (isProfile) AddProfileEditor(details, agentRef);
+                    AddMultiInterfaceInstanceDetails(details, agentRef, isInstanceAware);
+                    if (isInstanceAware) AddProfileEditor(details, agentRef);
                     if (agentRef.Kind == LocalAgentKind.WorkBuddy && (agentRef.State == LocalAgentConfigState.ConfiguredUnverified ||
                         agentRef.State == LocalAgentConfigState.Connected))
                         details.Children.Add(new TextBlock { Text = I18n.T("agent.workbuddy_trust"), FontSize = 12,
@@ -6613,7 +6642,7 @@ namespace OpenComputerUseDesktop
                         statusText = I18n.T("agent.testing");
                         statusTone = SemanticTone.Progress;
                     }
-                    bool canConfigure = !isProfile || agentRef.IsProfileBound;
+                    bool canConfigure = !isInstanceAware || agentRef.IsProfileBound;
                     if (!canConfigure)
                     {
                         statusText = I18n.T("agent.read_only");
@@ -6691,6 +6720,14 @@ namespace OpenComputerUseDesktop
                     localToken = ReadAgentHttpToken(true);
                     if (string.IsNullOrEmpty(localToken))
                     {
+                        RenderLocalAgentRows();
+                        return;
+                    }
+                    bool safeModeHttp = !FullAccess || !localToken.StartsWith("gcu-fal.", StringComparison.Ordinal);
+                    if (agent.IsProfileBound && safeModeHttp)
+                    {
+                        MessageBox.Show(window, I18n.F("mi.safe_mode_http_body", agent.DisplayLabel),
+                            I18n.T("mi.safe_mode_http_title"), MessageBoxButton.OK, MessageBoxImage.Information);
                         RenderLocalAgentRows();
                         return;
                     }

@@ -725,6 +725,9 @@ namespace OpenComputerUseDesktop
             };
             circle.Child = monogram;
             rowHost.Children.Add(circle);
+            if (JsonBool(n, "is_stale")) circle.Opacity = 0.45;
+            rowHost.ToolTip = name + " · " + (JsonString(n, "client_type") ?? "other") + " · " + TransportLabel(n) + " · " + ShortFp(fp) +
+                (JsonBool(n, "is_stale") ? " · " + I18n.T("mi.stale_badge") : "");
 
             // Status color dot (bottom-right)
             var dot = new Ellipse
@@ -839,7 +842,8 @@ namespace OpenComputerUseDesktop
 
             hoverContent.Children.Add(new TextBlock
             {
-                Text = ShortFp(fp) + " · " + (JsonString(n, "client_type") ?? "other") +
+                Text = (JsonString(n, "client_type") ?? "other") + " · " + TransportLabel(n) + " · " + ShortFp(fp) +
+                    (JsonBool(n, "is_stale") ? " · " + I18n.T("mi.stale_badge") : "") +
                     (unread > 0 ? " · " + I18n.F("collab.sidebar_unread_fmt", unread) : ""),
                 FontSize = 10,
                 Foreground = new SolidColorBrush(Color.FromRgb(157, 187, 169)),
@@ -1461,6 +1465,16 @@ namespace OpenComputerUseDesktop
             if (effStatus == "error") return I18n.T("collab.sidebar_st_error");
             if (effStatus == "offline") return I18n.T("collab.sidebar_st_offline");
             return I18n.T("collab.sidebar_st_idle");
+        }
+
+        private static string TransportLabel(Dictionary<string, object> n)
+        {
+            string tk = JsonString(n, "transport_kind");
+            if (tk == "stdio") return "Stdio";
+            if (tk == "local_http") return "HTTP";
+            if (tk == "oauth") return "OAuth";
+            if (tk == "remote") return "Remote";
+            return string.IsNullOrEmpty(tk) ? "HTTP" : tk;
         }
 
         private static string ShortFp(string fp)

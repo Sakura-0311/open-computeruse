@@ -31,7 +31,7 @@ _COMPACT = frozenset({
     "click_element", "click", "batch_actions", "playbook", "end_desktop_session",
     "agent_register", "hub_lock", "hub_mail", "hub_task", "hub_dispatch", "gemini_subagent",
 })
-_OPTIONAL = frozenset({"browser_run", "paste_text", "workspace_read", "workspace_write"})
+_OPTIONAL = frozenset({"browser_run", "paste_text", "workspace_read", "workspace_write", "agent_sync", "room_send", "room_manage", "agent_wait", "room_file", "agent_quota"})
 _TEMPLATE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
 
 
@@ -98,7 +98,7 @@ class ToolProfile:
                 raise PolicyError(f"The local tool description template {template!r} could not be loaded.") from error
             required = {key for key, entry in catalog.items() if entry["group"] != REAL_TAB_GROUP}
             if (not isinstance(override, dict)
-                    or not required - _OPTIONAL - {"batch_actions", "select_and_observe", "click_text", "wait_text", "browser_batch", "playbook", "call_extended_tool"} <= override.keys()
+                    or not required - _OPTIONAL - {"batch_actions", "select_and_observe", "click_text", "wait_text", "browser_batch", "playbook", "call_extended_tool", "agent_sync", "room_send", "room_manage", "agent_wait", "room_file", "agent_quota"} <= override.keys()
                     or not override.keys() <= catalog.keys()
                     or any(not isinstance(value, str) or not value.strip() or len(value) > 4096
                            for value in override.values())):

@@ -509,7 +509,7 @@ wheels = [
 
 [[package]]
 name = "open-computeruse"
-version = "4.5.0"
+version = "4.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "comtypes", marker = "sys_platform == 'win32'" },
@@ -543,6 +543,10 @@ ocr = [
     { name = "onnxruntime" },
     { name = "rapidocr" },
 ]
+streaming = [
+    { name = "numpy" },
+    { name = "sherpa-onnx", marker = "platform_machine == 'AMD64' and sys_platform == 'win32'" },
+]
 vision = [
     { name = "opencv-python-headless" },
 ]
@@ -555,6 +559,7 @@ requires-dist = [
     { name = "comtypes", marker = "sys_platform == 'win32'", specifier = "==1.5.0" },
     { name = "faster-whisper", marker = "extra == 'voice'", specifier = "==1.2.1" },
     { name = "mcp", specifier = "==2.3.0" },
+    { name = "numpy", marker = "extra == 'streaming'", specifier = ">=2" },
     { name = "onnxruntime", marker = "extra == 'ocr'", specifier = "==1.32.0" },
     { name = "opencv-python-headless", marker = "platform_machine == 'AMD64' and sys_platform == 'win32'", specifier = "==5.1.0.95" },
     { name = "opencv-python-headless", marker = "platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'capture'", specifier = "==5.1.0.95" },
@@ -567,6 +572,7 @@ requires-dist = [
     { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'", specifier = ">=10.0" },
     { name = "pyobjc-framework-vision", marker = "sys_platform == 'darwin'", specifier = ">=10.0" },
     { name = "rapidocr", marker = "extra == 'ocr'", specifier = "==3.10.0" },
+    { name = "sherpa-onnx", marker = "platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'streaming'", specifier = "==2.0.4" },
     { name = "uvicorn", specifier = "==0.54.0" },
     { name = "windows-capture", marker = "platform_machine == 'AMD64' and sys_platform == 'win32'", specifier = "==2.0.1" },
     { name = "windows-capture", marker = "platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'capture'", specifier = "==2.0.1" },
@@ -577,7 +583,7 @@ requires-dist = [
     { name = "winrt-windows-media-ocr", marker = "sys_platform == 'win32'" },
     { name = "winrt-windows-storage-streams", marker = "sys_platform == 'win32'" },
 ]
-provides-extras = ["browser", "ocr", "capture", "vision", "voice"]
+provides-extras = ["browser", "ocr", "capture", "vision", "streaming", "voice"]
 
 [[package]]
 name = "opencv-python-headless"
@@ -980,6 +986,26 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/1c/58/ac8f7de528c125ab41a001523ada72e95e2d5f746917487e723b25e1c5c4/shapely-2.2.0-cp313-cp313-win32.whl", hash = "sha256:40871d7135cd723f965d200181aa28418e9ec029fd85bdd010488259d1c01906", size = 1616372, upload-time = "2026-10-07T09:16:43.094Z" },
     { url = "https://files.pythonhosted.org/packages/25/ed/7fcd625c9796e61d815ca9545d4e44a16f075f83869c1532206de88f23f1/shapely-2.2.0-cp313-cp313-win_amd64.whl", hash = "sha256:1eaa2cb64cdedaf65d6bc86f2819c9cd7d6d68f969aa3ebfdc93743ab581f437", size = 1790191, upload-time = "2026-10-07T09:16:44.852Z" },
     { url = "https://files.pythonhosted.org/packages/23/c9/947fcd5665e1945dd54f6e8890bc6dd04613dd169a5fbb4ba7497754b3a8/shapely-2.2.0-cp313-cp313-win_arm64.whl", hash = "sha256:f79b3b34ad2d067207f21f821489c720b14ce40f3bfda931987a193165f80133", size = 1878351, upload-time = "2026-10-07T09:16:46.656Z" },
+]
+
+[[package]]
+name = "sherpa-onnx"
+version = "2.0.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "sherpa-onnx-core" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f2/e8/bb99d87c3754d549435bb4d07649d02b8f4acdc6fde67320f1ea59f36d49/sherpa_onnx-2.0.4.tar.gz", hash = "sha256:87e02983232e28a948dd5adb75f9bc042645573c73ecb9d8342b259545fd1d00", size = 1294399, upload-time = "2026-12-09T13:55:17.599Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2a/75/c07ceae87b318f2dd462fb43914a4311ec2b050897a3708b603a390b724e/sherpa_onnx-2.0.4-cp313-cp313-win_amd64.whl", hash = "sha256:b2ebde323122c5fc999fc12c86c928366345821b919055b6b46e5d172fea17c8", size = 2837009, upload-time = "2026-12-09T11:33:33.237Z" },
+]
+
+[[package]]
+name = "sherpa-onnx-core"
+version = "2.0.4"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/17/1c/c257f40d17c228c627961f7d65fbb2aa4397c7393cb6779b99eeb32f9947/sherpa_onnx_core-2.0.4-py3-none-win_amd64.whl", hash = "sha256:c4ae7a06bedc35b52f1278c2dbddd5d33758ae0573a11357bcf87577c8502574", size = 18346926, upload-time = "2026-12-09T10:31:36.427Z" },
 ]
 
 [[package]]

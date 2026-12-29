@@ -58,7 +58,6 @@ class MultiStepHubTests(IsolatedAsyncioTestCase):
         observer.inspect_ui.return_value = {
             "elements": [
                 {"name": "保存", "control_type": "Button", "rect": [100, 120, 180, 150]},
-                {"name": "密码", "control_type": "Edit", "password": True, "rect": [100, 60, 240, 90]},
             ]
         }
         observer.focused_element.return_value = {}
@@ -110,6 +109,17 @@ class MultiStepHubTests(IsolatedAsyncioTestCase):
         self.assertFalse(self.step.busy)
         self.hub.try_acquire_lock.assert_not_called()
         self.assert_no_direct_observation()
+
+    async def test_peek_rejects_whole_window_when_password_control_present(self):
+        self.desktop.inspect_state.return_value = {
+            "window": self.window,
+            "elements": [
+                {"name": "保存", "control_type": "Button", "rect": [100, 120, 180, 150]},
+                {"name": "密码", "control_type": "Edit", "password": True, "rect": [100, 60, 240, 90]},
+            ],
+            "document_text": "普通正文",
+        }
+        self.assertEqual(await self.peek(), {"state": "unavailable"})
 
     async def test_unbound_wrong_window_or_pixels_never_observe(self):
         for override in ({"task": None}, {"task": "a"*32}, {"hwnd": 9999}, {"pixels": True}):

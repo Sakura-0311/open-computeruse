@@ -87,12 +87,12 @@ namespace OpenComputerUseDesktop
                 var serializer = new JavaScriptSerializer();
                 foreach (var pair in entry)
                 {
-                    if (pair.Key == "headers" || pair.Key == "oauth") continue;
+                    if (pair.Key == "headers" || pair.Key == "oauth" || pair.Key == "env" || pair.Key == "environment") continue;
                     if (!generated.ContainsKey(pair.Key) || serializer.Serialize(generated[pair.Key]) != serializer.Serialize(pair.Value))
                         throw new InvalidDataException(agent.Id + " mcp: " + pair.Key);
                 }
                 foreach (var field in generated)
-                    if (entry.ContainsKey(field.Key) && field.Key != "headers" && field.Key != "oauth")
+                    if (entry.ContainsKey(field.Key) && field.Key != "headers" && field.Key != "oauth" && field.Key != "env" && field.Key != "environment")
                         entry[field.Key] = field.Value;
             }
             finally

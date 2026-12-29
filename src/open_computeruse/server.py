@@ -29,7 +29,7 @@ from starlette.applications import Starlette
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse, Response
 
-from . import SERVER_NAME, VERSION, antigravity
+from . import SERVER_NAME, VERSION, antigravity, instance_identity
 from .adapter_registry import ADAPTER_KEY
 from .approval import FULL_ACCESS_STOP_HOTKEY_LABEL, STOP_HOTKEY_LABEL
 from .batch_control import BatchStep, require_visible, run_batch, wait_for
@@ -374,6 +374,7 @@ class BearerGate:
                  trace_tools=(), full_access: FullAccess | None = None, tab_bridge=None,
                  oauth: OAuthServer | None = None, hub_local_token: str | None = None,
                  admin_status_handler=None, admin_release_locks_handler=None,
+        admin_audit_log_handler=None,
                  admin_cancel_dispatches_handler=None, admin_public_url_handler=None,
                  admin_tunnel_extension_handler=None,
                  admin_custom_domain_handler=None,
@@ -410,6 +411,7 @@ class BearerGate:
         self.expected = b"Bearer " + token.encode("ascii")
         self.hub_expected = b"Bearer " + hub_local_token.encode("ascii") if hub_local_token else None
         self.admin_status_handler = admin_status_handler
+        self.admin_audit_log_handler = admin_audit_log_handler
         self.admin_release_locks_handler = admin_release_locks_handler
         self.admin_cancel_dispatches_handler = admin_cancel_dispatches_handler
         self.admin_public_url_handler = admin_public_url_handler
@@ -421,6 +423,7 @@ class BearerGate:
         self.admin_interop_handler = admin_interop_handler
         self.admin_tokens_handler = admin_tokens_handler
         self.text_steps = text_steps
+        self.voice_streams = None
         self.voice_engine = None
         self.full_access_tokens = full_access_tokens
         self.transport_security = transport_security
@@ -678,6 +681,22 @@ class BearerGate:
                 payload = await asyncio.to_thread(self.admin_status_handler) if self.admin_status_handler else {"ok": True}
                 await JSONResponse(payload, headers={"X-OCU-Service": "open-computeruse", "Cache-Control": "no-store"})(scope, receive, send)
                 return
+            if scope["path"] == "/_hub/admin/audit-log":
+                if method != "GET":
+                    await Response(status_code=405, headers={"X-OCU-Service": "open-computeruse"})(scope, receive, send)
+                    return
+                qs = scope.get("query_string") or b""
+                lim = 30
+                try:
+                    from urllib.parse import parse_qs
+                    vals = parse_qs(qs.decode("utf-8", errors="ignore")).get("limit")
+                    if vals:
+                        lim = max(1, min(100, int(vals[0])))
+                except Exception:
+                    lim = 30
+                payload = await asyncio.to_thread(self.admin_audit_log_handler, lim) if self.admin_audit_log_handler else {"ok": True, "events": []}
+                await JSONResponse(payload, headers={"X-OCU-Service": "open-computeruse", "Cache-Control": "no-store"})(scope, receive, send)
+                return
             if scope["path"] == "/_hub/admin/oauth-consent":
                 # This branch is nested under the independent local-admin bearer,
                 # raw loopback peer, no-forwarding, Host and Origin gates above.
@@ -848,7 +867,7 @@ class BearerGate:
                     return
                 await JSONResponse(payload, headers={"Cache-Control": "no-store"})(scope, receive, send)
                 return
-            if scope["path"] in {"/_hub/admin/voice-status", "/_hub/admin/voice-download", "/_hub/admin/voice-transcribe"}:
+            if scope["path"] in {"/_hub/admin/voice-status", "/_hub/admin/voice-download", "/_hub/admin/voice-transcribe", "/_hub/admin/voice-stream"}:
                 if self.text_steps is None or self.full_access is not None or self.client_credentials:
                     await Response(status_code=403)(scope, receive, send)
                     return
@@ -870,6 +889,19 @@ class BearerGate:
                         raise ValueError
                 except (ValueError, RecursionError):
                     await Response(status_code=400)(scope, receive, send)
+                    return
+                if scope["path"].endswith("/voice-stream"):
+                    from .voice_stream import Sessions
+                    if self.voice_streams is None:
+                        self.voice_streams = Sessions()
+                    try:
+                        payload = await asyncio.to_thread(self.voice_streams.handle, command)
+                        if payload.get("stop"):
+                            for live in list(self.text_steps.active.values()):
+                                live.cancel("stopped")
+                    except Exception:
+                        payload = {"ok": False, "error": "stream_unavailable"}
+                    await JSONResponse(payload, headers={"Cache-Control": "no-store"})(scope, receive, send)
                     return
                 from .voice_stt import LocalWhisperEngine, decode_audio_request
                 if self.voice_engine is None:
@@ -915,6 +947,10 @@ class BearerGate:
                     else {"ok": True, "swarm_paused": paused}
                 )
                 await JSONResponse(payload)(scope, receive, send)
+                return
+            if scope["path"].startswith("/_hub/admin/room-attachment/"):
+                from .room_attachments import handle_attachment_http
+                await handle_attachment_http(scope, receive, send)
                 return
             if scope["path"].startswith("/_hub/admin/interop/"):
                 if self.admin_interop_handler is None:
@@ -1543,6 +1579,24 @@ def playbook_result(payload: dict[str, Any]) -> CallToolResult:
 
 
 
+def _emergency_key_fields(state: LocalState, controls: Controls, full_access: FullAccess | None) -> dict[str, Any]:
+    """Return active registered stop hotkey and optional pending configured key."""
+    from .oauth import default_user_data_dir
+    from .stop_hotkey_config import load_stop_hotkey_config
+
+    default_label = FULL_ACCESS_STOP_HOTKEY_LABEL if full_access is not None else STOP_HOTKEY_LABEL
+    cfg = load_stop_hotkey_config(default_user_data_dir()) or load_stop_hotkey_config(state.folder) or {}
+    cfg_label = str(cfg.get("label") or "").strip() or default_label
+    active = getattr(controls, "active_stop_hotkey_label", None)
+    active_label = str(active).strip() if active else ""
+    fields: dict[str, Any] = {
+        "emergency_key": (active_label or cfg_label) if controls.hotkey_registered else None,
+    }
+    if active_label and cfg_label != active_label:
+        fields["emergency_key_configured"] = cfg_label
+    return fields
+
+
 def _build_mcp_server(
     state: LocalState,
     controls: Controls,
@@ -1747,8 +1801,13 @@ def _build_mcp_server(
                 commit_capability.reset(token)
         return guarded
 
-    ag_stdio = antigravity.stdio_binding(os.environ) if is_stdio else None
-    stdio_agent_identity = ag_stdio[1] if ag_stdio else "stdio:" + secrets.token_hex(16)
+    instance_stdio = instance_identity.stdio_binding(os.environ) if is_stdio else None
+    ag_stdio = (
+        (instance_stdio.profile, instance_stdio.key)
+        if instance_stdio and instance_stdio.kind == "antigravity"
+        else None
+    )
+    stdio_agent_identity = instance_stdio.key if instance_stdio else "stdio:" + secrets.token_hex(16)
 
     def session_key_for(ctx: Context) -> str:
         if is_stdio:
@@ -1899,9 +1958,7 @@ def _build_mcp_server(
             "browser_enabled": controls.browser is not None,
             "browser_headless": controls.browser.headless if controls.browser else None,
             "browser_channel": (controls.browser.channel or "bundled") if controls.browser else None,
-            "emergency_key": (
-                FULL_ACCESS_STOP_HOTKEY_LABEL if full_access is not None else STOP_HOTKEY_LABEL
-            ) if controls.hotkey_registered else None,
+            **_emergency_key_fields(state, controls, full_access),
             "coordination": coordination_public_summary(ctx, coordination_summary),
             "tunnel_extension": controls.tunnel_extension_status(),
             "effective_capabilities": {
@@ -3177,7 +3234,7 @@ def _build_mcp_server(
         ctx: Context,
         action: Literal["register", "heartbeat", "unregister", "list"],
         agent_id: Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")] | None = None,
-        client_type: Literal["codex", "claude", "antigravity", "gemini", "gemini_web", "cursor", "other"] = "other",
+        client_type: Literal["codex", "claude", "antigravity", "gemini", "gemini_web", "cursor", "windsurf", "trae", "trae_cn", "qoder", "qoder_cn", "vscode", "opencode", "workbuddy", "codebuddy", "kimi_code", "continue", "zed", "cline", "roo_code", "other"] = "other",
         workspace: Annotated[str, Field(max_length=512)] | None = None,
         capabilities: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = None,
         ttl_s: Annotated[int, Field(ge=10, le=3600)] = 120,
@@ -3377,8 +3434,27 @@ def _build_mcp_server(
             # digest instead. stdio uses the private launcher's own material.
             if not ag_stdio:
                 cred_mat = "ag1:http:" + cred_mat.rsplit(":", 1)[-1]
+                scope_summary = antigravity.SCOPE + profile
+            else:
+                # Bind the scope summary to the real stdio transport so badges follow
+                # the transport after switching; fp formula stays unchanged.
+                scope_summary = instance_identity.instance_stdio_scope("antigravity", profile)
             fp = fingerprint_from_credential_material(cred_mat)
-            return fp, f"Antigravity {profile[:8]}", ingress, antigravity.SCOPE + profile
+            return fp, f"Antigravity {profile[:8]}", ingress, scope_summary
+        if instance_stdio is not None and instance_stdio.kind != "antigravity":
+            inst_kind = instance_stdio.kind
+            fp = fingerprint_from_credential_material(instance_stdio.key)
+            hint = f"{instance_identity.kind_display_name(inst_kind)} {instance_stdio.profile[:8]}"
+            return fp, hint, ingress, instance_stdio.auth_scope
+        child_kind = client.agent_kind if isinstance(client, ClientScope) else None
+        child_profile = client.agent_profile if isinstance(client, ClientScope) else None
+        if child_kind and child_kind != "antigravity" and child_profile:
+            # Strip transient client.generation so HTTP fingerprints survive server
+            # restarts while binding strictly to sha256(presented derived bearer).
+            cred_mat = f"in1:http:{child_kind}:{cred_mat.rsplit(':', 1)[-1]}"
+            fp = fingerprint_from_credential_material(cred_mat)
+            hint = f"{instance_identity.kind_display_name(child_kind)} {child_profile[:8]}"
+            return fp, hint, ingress, instance_identity.instance_http_scope(child_kind, child_profile)
         fp = fingerprint_from_credential_material(cred_mat)
         if isinstance(client, ClientScope):
             scope_summary = f"{client.label} (gen={client.generation})"
@@ -3397,7 +3473,7 @@ def _build_mcp_server(
     async def agent_list(
         ctx: Context,
         display_name: Annotated[str, Field(max_length=64)] | None = None,
-        client_type: Literal["codex", "claude", "antigravity", "gemini", "gemini_web", "cursor", "other"] = "other",
+        client_type: Literal["codex", "claude", "antigravity", "gemini", "gemini_web", "cursor", "windsurf", "trae", "trae_cn", "qoder", "qoder_cn", "vscode", "opencode", "workbuddy", "codebuddy", "kimi_code", "continue", "zed", "cline", "roo_code", "other"] = "other",
         status: Literal["idle", "busy", "waiting_approval"] = "idle",
         include_inbox: bool = True,
         client_id: Annotated[str, Field(max_length=64)] | None = None,
@@ -3432,7 +3508,7 @@ def _build_mcp_server(
         text: Annotated[str, Field(min_length=1, max_length=16384)],
         kind: Literal["message", "delegate"] = "message",
         display_name: Annotated[str, Field(max_length=64)] | None = None,
-        client_type: Literal["codex", "claude", "antigravity", "gemini", "gemini_web", "cursor", "other"] = "other",
+        client_type: Literal["codex", "claude", "antigravity", "gemini", "gemini_web", "cursor", "windsurf", "trae", "trae_cn", "qoder", "qoder_cn", "vscode", "opencode", "workbuddy", "codebuddy", "kimi_code", "continue", "zed", "cline", "roo_code", "other"] = "other",
         attachments: list[Annotated[str, Field(max_length=512)]] | None = None,
         parent_message_id: Annotated[str, Field(max_length=64)] | None = None,
         chain_id: Annotated[str, Field(max_length=64)] | None = None,
@@ -3878,6 +3954,8 @@ def _build_mcp_server(
         limit: Annotated[int, Field(ge=1, le=200)] = 50,
         agent_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
         worker_agent_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None,
+        target_member_key: Annotated[str, Field(min_length=1, max_length=128)] | None = None,
+        reroute_policy: Literal["none", "same_kind_other_pool"] = "none",
     ) -> dict[str, Any]:
         _enforce_hub_swarm_gate(ctx)
         skey = coordination_key_for(ctx)
@@ -3893,18 +3971,37 @@ def _build_mcp_server(
                     owned_task = controls.hub.get_task(task_id=task_id, viewer=caller_id).get("task")
                     if not owned_task or caller_id != owned_task["created_by"]:
                         raise ToolError("Unknown or unauthorized dispatch task.")
-                res = await asyncio.to_thread(
-                    controls.dispatcher.spawn,
-                    adapter=adapter,
-                    prompt=prompt,
-                    caller_agent_id=caller_id,
-                    task_id=task_id,
-                    cwd=cwd,
-                    timeout_s=timeout_s,
-                    worker_agent_id=worker_agent_id,
-                    owner=owner,
-                    approve_request=delegation_approval(ctx, "hub_dispatch"),
-                )
+                spawn_kwargs: dict[str, Any] = {
+                    "adapter": adapter,
+                    "prompt": prompt,
+                    "caller_agent_id": caller_id,
+                    "task_id": task_id,
+                    "cwd": cwd,
+                    "timeout_s": timeout_s,
+                    "worker_agent_id": worker_agent_id,
+                    "owner": owner,
+                    "approve_request": delegation_approval(ctx, "hub_dispatch"),
+                }
+                _dispatch_route_info: dict[str, Any] | None = None
+                if target_member_key or reroute_policy != "none":
+                    from .room_bus import get_room_bus
+                    from .quota_router import select_spawn_target
+                    bus = get_room_bus(controls, state)
+                    with bus._tx(write=False) as qconn:
+                        env_ov, env_err, _dispatch_route_info = select_spawn_target(
+                            qconn,
+                            target_member_key or "",
+                            adapter,
+                            reroute_policy=reroute_policy or "none",
+                        )
+                    if env_err is not None:
+                        return env_err
+                    if env_ov:
+                        spawn_kwargs["child_env_overrides"] = env_ov
+                res = await asyncio.to_thread(controls.dispatcher.spawn, **spawn_kwargs)
+                if _dispatch_route_info and isinstance(res, dict):
+                    res = dict(res)
+                    res["route_info"] = _dispatch_route_info
             elif action == "status":
                 if not run_id:
                     raise ToolError("run_id is required for hub_dispatch status.")
@@ -4467,6 +4564,9 @@ def _build_mcp_server(
         _validator_cache[fn_name] = model
         return model
 
+    from .room_tools import register_room_mcp_tools
+    register_room_mcp_tools(register, mcp=mcp, controls=controls, state=state, full_access=full_access, identity_fn=_interop_identity, ingress_var=_INTEROP_INGRESS, oauth_client_id_var=_OAUTH_CLIENT_ID)
+
     @register(structured_output=False)
     async def call_extended_tool(
         ctx: Context,
@@ -4741,11 +4841,15 @@ def create_app(
         if full_access is not None:
             if full_access_tokens is None:
                 full_shared_bearer = True
-            elif tok_status is not None:
-                scopes_meta = tok_status.get("scopes") if isinstance(tok_status.get("scopes"), dict) else {}
+            else:
                 full_shared_bearer = any(
-                    isinstance(scopes_meta.get(k), dict) and scopes_meta[k].get("active") is True
-                    for k in ("local_http", "public_tunnel")
+                    isinstance(n, dict)
+                    and not n.get("is_stale")
+                    and not (
+                        n.get("auth_scope_summary") == "antigravity"
+                        or str(n.get("auth_scope_summary") or "").startswith("instance:")
+                    )
+                    for n in interop_snap.get("nodes", [])
                 )
         interop_snap["shared_bearer_single_client"] = bool(
             (full_access is None and state.config.get("require_distinct_client_credentials") is not True)
@@ -4763,6 +4867,7 @@ def create_app(
             "custom_domain": load_custom_domain_config(),
             "oauth_authorization": oauth.authorization_progress(),
             "emergency_stop_receipt": controls.emergency_stop_receipt() if controls.stopped.is_set() else None,
+            **_emergency_key_fields(state, controls, full_access),
         }
         if full_access_tokens is not None:
             if tok_error:
@@ -4795,17 +4900,24 @@ def create_app(
 
     def admin_interop(subpath: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         try:
+            if subpath == "matrix/preset":
+                return 200, {"ok": True, "interop": controls.interop.change_matrix(body)}
             if subpath == "matrix":
+                if body.get("level") == "delegate" and type(body.get("revision")) is not int:
+                    return 409, {"error": "MATRIX_STALE"}
                 snap = controls.interop.set_matrix_entry(
                     str(body.get("commander_fp") or ""),
                     str(body.get("target_fp") or ""),
                     str(body.get("level") or "off"),
                     risk_acknowledged=body.get("risk_acknowledged") is True,
+                    revision=body.get("revision"),
                     approved_by="local_user",
                 )
                 return 200, {"ok": True, "interop": snap}
             if subpath == "matrix/disable-all":
                 return 200, controls.interop.disable_all_matrix(approved_by="local_user")
+            if subpath == "node/prune":
+                return 200, {"ok": True, "interop": controls.interop.prune_stale_node(str(body.get("fingerprint") or body.get("fp") or ""))}
             if subpath == "limits":
                 snap = controls.interop.update_limits(
                     max_delegation_depth=body.get("max_delegation_depth"),
@@ -4867,6 +4979,9 @@ def create_app(
             if subpath == "mark-read":
                 snap = controls.interop.mark_node_read(str(body.get("fingerprint") or ""))
                 return 200, {"ok": True, "interop": snap}
+            if subpath.startswith("room/"):
+                from .room_admin import room_admin_dispatch
+                return room_admin_dispatch(subpath, body, controls=controls, state=state, oauth=oauth)
             return 404, {"ok": False, "error": "unknown_interop_action"}
         except InteropError as err:
             return 400, err.to_dict()
@@ -5079,6 +5194,7 @@ def create_app(
         trace_tools=traced_tools, full_access=full_access, tab_bridge=controls.tab_bridge,
         oauth=oauth, hub_local_token=hub_local_token, text_steps=text_steps,
         admin_status_handler=admin_status, admin_release_locks_handler=admin_release_locks,
+        admin_audit_log_handler=lambda limit=30: {"ok": True, "events": state.recent_audit(max(1, min(100, int(limit))))},
         admin_cancel_dispatches_handler=admin_cancel_dispatches,
         admin_public_url_handler=admin_public_url,
         admin_tunnel_extension_handler=admin_tunnel_extension,

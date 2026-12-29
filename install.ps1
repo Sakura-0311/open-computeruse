@@ -331,7 +331,7 @@ try {
     try {
         $ErrorActionPreference = "Continue"
         $global:LASTEXITCODE = $null
-        $syncOut = & uv sync --frozen --managed-python --python 3.13 --extra browser --extra ocr --extra capture --link-mode copy 2>&1
+        $syncOut = & uv sync --frozen --managed-python --python 3.13 --extra browser --extra ocr --extra capture --extra streaming --link-mode copy 2>&1
         $syncCode = $LASTEXITCODE
     } finally { $ErrorActionPreference = $savedEap }
     foreach ($line in $syncOut) {

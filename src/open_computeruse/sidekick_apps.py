@@ -389,6 +389,8 @@ def launch(step, name):
             raise ValueError("Application policy changed")
 
     try:
+        if getattr(step, "checkpoint", None):
+            step.record_progress("pending")
         with pin_launch_executable(app.path):
             apps.validate_installed_app(app)
             current()
@@ -430,4 +432,6 @@ def launch(step, name):
         return {"state": "pick_ambiguous"}
     except (ValueError, OSError):
         return {"state": "pick_launch_failed" if not step.dispatched else "unknown"}
+    if getattr(step, "checkpoint", None):
+        step.record_progress("sent")
     return {"state": "launched", "image": str(app.path)}

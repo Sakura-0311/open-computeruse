@@ -242,7 +242,15 @@ namespace OpenComputerUseDesktop
         {
             bool remove = command == null && url == null;
             var entry = remove ? null : Entry(agent.Kind, command, url, token, stdioArgs);
-            if (agent.IsProfileBound && command != null) entry["env"] = NewProfileEnvironment(agent);
+            if (agent.IsProfileBound && command != null)
+            {
+                AgentRegistrySpec spec = GetAgentRegistrySpec(agent.Kind);
+                if (spec == null || spec.StdioBinding == StdioBindingTransport.ConfigEnvBlock)
+                {
+                    string envKey = spec != null && !string.IsNullOrEmpty(spec.StdioEnvKey) ? spec.StdioEnvKey : "env";
+                    entry[envKey] = BuildOrReuseInstanceEnvironment(agent, original);
+                }
+            }
             if (agent.Kind == LocalAgentKind.Continue)
             {
                 ReadServer(agent, original);

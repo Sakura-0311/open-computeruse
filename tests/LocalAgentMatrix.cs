@@ -74,8 +74,10 @@ internal static class LocalAgentMatrix
         var vs = scan().Find(x => x.Id == "vscode");
         File.WriteAllText(vs.ConfigPath, "{\"servers\":{\"open-computeruse\":{\"url\":\"http://localhost/\"}, /* keep */ \"other\":{}}}");
         Check(LocalAgentConnector.DisableAgent(vs, backups).Ok && File.ReadAllText(vs.ConfigPath).Contains("/* keep */"), "first member");
-        Check(!LocalAgentConnector.EnableAgent(vs, LocalAgentTransport.LocalHttp, null, "test", "https://example.org/mcp", backups).Ok,
-            "local token sent to remote URL");
+        string beforeRemote = File.ReadAllText(vs.ConfigPath);
+        Check(!LocalAgentConnector.EnableAgent(vs, LocalAgentTransport.LocalHttp, null, "gcu-fal.remote-counterexample", "https://example.org/mcp", backups).Ok &&
+            File.ReadAllText(vs.ConfigPath) == beforeRemote,
+            "valid full-access token must still be refused for a remote URL (loopback guard), config untouched");
         var oc = scan().Find(x => x.Id == "opencode");
         string bin = Path.Combine(home, "bin");
         Directory.CreateDirectory(bin);
@@ -87,21 +89,21 @@ internal static class LocalAgentMatrix
         File.WriteAllText(Path.Combine(bin, "gemini.cmd"), "@exit /b 1\r\n");
         var gemini = LocalAgentConnector.DetectInstalledAgents(home, local, roaming, bin).Find(x => x.Id == "gemini-cli");
         var before = File.ReadAllText(gemini.ConfigPath);
-        Check(!LocalAgentConnector.EnableAgent(gemini, LocalAgentTransport.LocalHttp, null, "new", url, backups).Ok &&
+        Check(!LocalAgentConnector.EnableAgent(gemini, LocalAgentTransport.LocalHttp, null, "gcu-fal.new", url, backups).Ok &&
             File.ReadAllText(gemini.ConfigPath) == before, "CLI failure must leave config intact");
         File.WriteAllText(gemini.CliPath,
             "@echo off\r\nif not \"%~3 %~4\"==\"--scope user\" exit /b 2\r\n" +
             "if \"%~2\"==\"remove\" (echo {}> .gemini\\settings.json) else (" +
             "echo {\"mcpServers\":{\"open-computeruse\":{\"httpUrl\":\"" + url + "\"}}}> .gemini\\settings.json)\r\n");
-        var added = LocalAgentConnector.EnableAgent(gemini, LocalAgentTransport.LocalHttp, null, "new", url, backups);
-        Check(added.Ok && File.ReadAllText(gemini.ConfigPath).Contains("Bearer new") &&
+        var added = LocalAgentConnector.EnableAgent(gemini, LocalAgentTransport.LocalHttp, null, "gcu-fal.new", url, backups);
+        Check(added.Ok && File.ReadAllText(gemini.ConfigPath).Contains("Bearer " + LocalAgentConnector.InstanceHttpToken(gemini, "gcu-fal.new")) &&
             File.ReadAllText(gemini.ConfigPath).Contains("alpha"), "CLI merge " + added.Message);
         Check(LocalAgentConnector.DisableAgent(gemini, backups).Ok &&
             File.ReadAllText(gemini.ConfigPath).Contains("zeta"), "CLI removal");
         var locked = File.ReadAllBytes(vs.ConfigPath);
         using (File.Open(vs.ConfigPath, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            var failed = LocalAgentConnector.EnableAgent(vs, LocalAgentTransport.LocalHttp, null, "test", url, backups);
+            var failed = LocalAgentConnector.EnableAgent(vs, LocalAgentTransport.LocalHttp, null, "gcu-fal.locked-test-token", url, backups);
             Check(!failed.Ok && File.Exists(failed.BackupPath), "locked target must not be replaced");
         }
         Check(System.Linq.Enumerable.SequenceEqual(locked, File.ReadAllBytes(vs.ConfigPath)), "locked target changed");
@@ -139,16 +141,22 @@ internal static class LocalAgentMatrix
         else Check(!File.ReadAllText(file).Contains("open-computeruse") && File.ReadAllText(file).Contains("alpha"), id + " neighbors");
 
         var agents = new List<LocalAgentDescriptor> { agent };
-        result = LocalAgentConnector.EnableAgent(agent, LocalAgentTransport.LocalHttp, null, "first-token", url, backups);
+        string parentFirst = "gcu-fal.first-token";
+        string parentSecond = "gcu-fal.second-token";
+        result = LocalAgentConnector.EnableAgent(agent, LocalAgentTransport.LocalHttp, null, parentFirst, url, backups);
         Check(result.Ok && File.GetAccessControl(file).AreAccessRulesProtected, id + " HTTP " + result.Message);
         text = File.ReadAllText(file);
         string field = id == "gemini-cli" ? "httpUrl" : id == "windsurf" ? "serverUrl" : "url";
-        Check(text.Contains("\"" + field + "\"") && text.Contains(url) && text.Contains("Bearer first-token"), id + " header");
+        string derivedFirst = LocalAgentConnector.InstanceHttpToken(agent, parentFirst);
+        Check(derivedFirst.StartsWith("gcu-fal.in1.") && text.Contains("\"" + field + "\"") && text.Contains(url) &&
+            text.Contains("Bearer " + derivedFirst) && !text.Contains("first-token"), id + " header");
         if (id == "cline") Check(text.Contains("streamableHttp"), id);
         if (id == "roo-code" || yaml) Check(text.Contains("streamable-http"), id);
         if (yaml) Check(text.Contains("requestOptions") && text.Contains("schema: v1"), id);
-        Check(LocalAgentConnector.SyncHttpAgentsAfterRotation(agents, "second-token", url, backups).Count == 1 &&
-            File.ReadAllText(file).Contains("Bearer second-token") && !File.ReadAllText(file).Contains("first-token"), id + " rotate");
+        string derivedSecond = LocalAgentConnector.InstanceHttpToken(agent, parentSecond);
+        Check(LocalAgentConnector.SyncHttpAgentsAfterRotation(agents, parentSecond, url, backups).Count == 1 &&
+            File.ReadAllText(file).Contains("Bearer " + derivedSecond) && !File.ReadAllText(file).Contains(derivedFirst) &&
+            !File.ReadAllText(file).Contains("second-token"), id + " rotate");
         Check(!LocalAgentConnector.TestConnectionAsync(agent, LocalAgentTransport.LocalHttp, "gcu-fal.TOKEN_TWO_654321", url).Result.Ok,
             id + " stale token accepted");
         result = LocalAgentConnector.EnableAgent(agent, LocalAgentTransport.LocalHttp, null, "gcu-fal.TOKEN_TWO_654321", url, backups);

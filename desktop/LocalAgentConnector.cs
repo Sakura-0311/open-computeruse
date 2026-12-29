@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
+using Map = System.Collections.Generic.Dictionary<string, object>;
 
 namespace OpenComputerUseDesktop
 {
@@ -51,13 +52,16 @@ namespace OpenComputerUseDesktop
     {
         internal LocalAgentDescriptor() { }
         internal LocalAgentDescriptor(AntigravityProfile profile) { Profile = profile; }
+        internal LocalAgentDescriptor(AgentInstanceProfile instanceProfile) { AgentProfile = instanceProfile; }
         internal readonly AntigravityProfile Profile;
-        public string ProfileFingerprint { get { return Profile == null ? null : Profile.Fingerprint; } }
-        public string ProfileHome { get { return Profile == null ? null : Profile.Home; } }
-        public string UserDataDir { get { return Profile == null ? null : Profile.UserDataDir; } }
-        public bool IsRunning { get { return Profile != null && Profile.Running; } }
-        public bool ProcessStateKnown { get { return IsRunning || (Profile != null && Profile.ProcessStateKnown); } }
-        public bool IsProfileBound { get { return Profile != null && Profile.Home != null; } }
+        internal AgentInstanceProfile AgentProfile;
+        public string ProfileFingerprint { get { return AgentProfile != null ? AgentProfile.Fingerprint : (Profile == null ? null : Profile.Fingerprint); } }
+        public string ProfileHome { get { return AgentProfile != null ? AgentProfile.IsolationRoot : (Profile == null ? null : Profile.Home); } }
+        public string UserDataDir { get { return AgentProfile != null ? AgentProfile.UserDataDir : (Profile == null ? null : Profile.UserDataDir); } }
+        public bool IsRunning { get { return AgentProfile != null ? AgentProfile.Running : (Profile != null && Profile.Running); } }
+        public bool ProcessStateKnown { get { return IsRunning || (AgentProfile != null && AgentProfile.ProcessStateKnown) || (Profile != null && Profile.ProcessStateKnown); } }
+        public bool IsProfileBound { get { return AgentProfile != null ? AgentProfile.IsolationRoot != null : (Profile != null && Profile.Home != null); } }
+        public bool IsDefaultInstance { get { return AgentProfile != null && AgentProfile.IsDefaultInstance; } }
         public LocalAgentKind Kind;
         public string Id;
         public string DisplayName;
@@ -119,12 +123,18 @@ namespace OpenComputerUseDesktop
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            bool processStateKnown;
-            var commands = AntigravityCommandLines(out processStateKnown);
-            return DetectInstalledAgents(home, localAppData, appData, Environment.GetEnvironmentVariable("PATH"),
+            bool agProcessStateKnown;
+            var commands = AntigravityCommandLines(out agProcessStateKnown);
+            var registryProcesses = CollectRegistryProcessSnapshot();
+            bool processStateKnown = agProcessStateKnown && registryProcesses.ProcessStateKnown;
+            var result = new List<LocalAgentDescriptor>();
+            result.AddRange(DetectAntigravityProfiles(home, localAppData, appData, commands,
+                ProfilePaths("OCU_ANTIGRAVITY_HOMES"), ProfilePaths("OCU_ANTIGRAVITY_ROOTS"),
+                Path.Combine(AppPaths.GetUserDataDir(), "antigravity-profiles"), agProcessStateKnown));
+            result.AddRange(DetectRegistryAgents(home, localAppData, appData, Environment.GetEnvironmentVariable("PATH"),
                 Environment.GetEnvironmentVariable("DSH_HOME"), Environment.GetEnvironmentVariable("KIMI_CODE_HOME"),
-                commands, ProfilePaths("OCU_ANTIGRAVITY_HOMES"), ProfilePaths("OCU_ANTIGRAVITY_ROOTS"),
-                Path.Combine(AppPaths.GetUserDataDir(), "antigravity-profiles"), processStateKnown);
+                null, null, processStateKnown, registryProcesses, true));
+            return result;
         }
 
         internal static List<LocalAgentDescriptor> DetectInstalledAgents(
@@ -138,28 +148,8 @@ namespace OpenComputerUseDesktop
 
             result.AddRange(DetectAntigravityProfiles(home, localAppData, appData, antigravityCommands,
                 profileHomes, profileRoots, profileStore, processStateKnown));
-
-            string codexConfig = Path.Combine(home, ".codex", "config.toml");
-            string codexDir = Path.Combine(home, ".codex");
-            if (File.Exists(codexConfig) || Directory.Exists(codexDir) || CommandExistsOnPath("codex", pathEnv))
-                result.Add(InspectAgent(LocalAgentKind.Codex, "codex", "Codex", codexConfig, codexConfig, null, true, false));
-
-            string claudeCli = FindClaudeCliPath(home, appData, pathEnv);
-            if (!string.IsNullOrEmpty(claudeCli))
-            {
-                string claudeConfig = Path.Combine(home, ".claude.json");
-                result.Add(InspectAgent(
-                    LocalAgentKind.ClaudeCode, "claude-code", "Claude Code",
-                    claudeConfig, "claude mcp (--scope user)", claudeCli, false, true));
-            }
-
-            string cursorConfig = Path.Combine(home, ".cursor", "mcp.json");
-            string cursorDir = Path.Combine(home, ".cursor");
-            string cursorApp = string.IsNullOrEmpty(localAppData) ? "" : Path.Combine(localAppData, "Programs", "cursor");
-            if (File.Exists(cursorConfig) || Directory.Exists(cursorDir) || (!string.IsNullOrEmpty(cursorApp) && Directory.Exists(cursorApp)))
-                result.Add(InspectAgent(LocalAgentKind.Cursor, "cursor", "Cursor", cursorConfig, cursorConfig, null, false, false));
-
-            DetectAdditionalAgents(result, home, localAppData, appData, pathEnv, dshHome, kimiHome);
+            result.AddRange(DetectRegistryAgents(home, localAppData, appData, pathEnv, dshHome, kimiHome,
+                null, null, processStateKnown, null, false));
             return result;
         }
 
@@ -189,7 +179,7 @@ namespace OpenComputerUseDesktop
         {
             if (desc == null)
                 return;
-            if (desc.Profile != null && !desc.IsProfileBound)
+            if ((desc.Profile != null || desc.AgentProfile != null) && !desc.IsProfileBound)
             {
                 desc.State = LocalAgentConfigState.ConfigError;
                 desc.Detail = I18n.T("agent.profile_mismatch");
@@ -338,7 +328,7 @@ namespace OpenComputerUseDesktop
             try { VerifyProfilePath(desc, desc.ConfigPath); }
             catch (Exception ex) { return new LocalAgentOpResult { Ok = false, Message = ex.Message }; }
             if (transport == LocalAgentTransport.LocalHttp)
-                return EnableAgentHttp(desc, AntigravityHttpToken(desc, localHttpToken),
+                return EnableAgentHttp(desc, localHttpToken,
                     string.IsNullOrEmpty(httpUrl) ? DefaultHttpUrl : httpUrl.Trim(), backupDir);
 
             string stdioCommand;
@@ -353,13 +343,30 @@ namespace OpenComputerUseDesktop
                 };
             }
 
-            if (desc.UsesClaudeCli)
+            AgentRegistrySpec spec = GetAgentRegistrySpec(desc.Kind);
+            if (desc.Kind == LocalAgentKind.ClaudeCode || desc.UsesClaudeCli)
+            {
+                if (desc.Kind == LocalAgentKind.ClaudeCode && desc.IsProfileBound && spec != null &&
+                    spec.StdioBinding == StdioBindingTransport.PrivateSecretFile)
+                {
+                    string secretPath;
+                    try { secretPath = WriteInstanceSecretFile(desc, true); }
+                    catch (Exception ex) { return new LocalAgentOpResult { Ok = false, Message = ex.Message }; }
+                    var combined = new List<string>(stdioArgs ?? StdioArgs);
+                    combined.Add("--instance-secret-file");
+                    combined.Add(secretPath);
+                    stdioArgs = combined.ToArray();
+                }
                 return RunClaudeCliAddStdio(desc, stdioCommand, stdioArgs);
+            }
 
             return UpdateConfigFileAtomic(desc, backupDir, false, delegate(string original)
             {
                 if (desc.IsToml)
-                    return UpsertTomlStdioSection(original, ServerKey, stdioCommand, stdioArgs);
+                {
+                    Map env = desc.IsProfileBound ? BuildOrReuseInstanceEnvironment(desc, original) : null;
+                    return UpsertTomlStdioSection(original, ServerKey, stdioCommand, stdioArgs, env);
+                }
                 return EditServer(desc, original, stdioCommand, null, null, stdioArgs);
             }, true);
         }
@@ -378,15 +385,29 @@ namespace OpenComputerUseDesktop
                     Message = I18n.T("agent.err_http_token_missing")
                 };
             }
-            if (desc.UsesClaudeCli)
-                return RunClaudeCliAddHttp(desc, httpUrl, localHttpToken);
+
+            string effectiveToken = localHttpToken;
+            if (desc.IsProfileBound && desc.Kind != LocalAgentKind.Antigravity)
+            {
+                string derived, tokenError;
+                if (!TryGetInstanceHttpToken(desc, localHttpToken, out derived, out tokenError) || string.IsNullOrEmpty(derived))
+                    return new LocalAgentOpResult { Ok = false, Message = string.IsNullOrEmpty(tokenError) ? I18n.T("agent.err_http_token_missing") : tokenError };
+                effectiveToken = derived;
+            }
+            else if (desc.IsProfileBound)
+            {
+                effectiveToken = AntigravityHttpToken(desc, localHttpToken);
+            }
+
+            if (desc.Kind == LocalAgentKind.ClaudeCode || desc.UsesClaudeCli)
+                return RunClaudeCliAddHttp(desc, httpUrl, effectiveToken);
 
             return UpdateConfigFileAtomic(desc, backupDir, true, delegate(string original)
             {
                 if (desc.IsToml)
-                    return UpsertTomlHttpSection(original, ServerKey, httpUrl, localHttpToken);
+                    return UpsertTomlHttpSection(original, ServerKey, httpUrl, effectiveToken);
 
-                return EditServer(desc, original, null, httpUrl, localHttpToken);
+                return EditServer(desc, original, null, httpUrl, effectiveToken);
             }, true);
         }
 
@@ -397,8 +418,13 @@ namespace OpenComputerUseDesktop
 
             try { VerifyProfilePath(desc, desc.ConfigPath); }
             catch (Exception ex) { return new LocalAgentOpResult { Ok = false, Message = ex.Message }; }
-            if (desc.UsesClaudeCli)
-                return RunClaudeCliRemove(desc);
+            if (desc.Kind == LocalAgentKind.ClaudeCode || desc.UsesClaudeCli)
+            {
+                LocalAgentOpResult removed = RunClaudeCliRemove(desc);
+                if (removed.Ok && desc.Kind == LocalAgentKind.ClaudeCode && desc.IsProfileBound)
+                    DeleteInstanceSecretFile("claude-code", desc.ProfileFingerprint);
+                return removed;
+            }
 
             if (string.IsNullOrEmpty(desc.ConfigPath) || !File.Exists(desc.ConfigPath))
                 return new LocalAgentOpResult { Ok = true, Message = I18n.T("agent.err_config_missing_disconnected") };
@@ -419,17 +445,34 @@ namespace OpenComputerUseDesktop
                 return results;
             foreach (var ag in agents)
             {
-                RefreshAgentConfigState(ag);
-                if ((ag.State == LocalAgentConfigState.ConfiguredUnverified || ag.State == LocalAgentConfigState.Connected) &&
-                    ag.DetectedTransport == LocalAgentTransport.LocalHttp)
+                if (ag == null || ag.Kind == LocalAgentKind.Dsh || ((ag.AgentProfile != null || ag.Profile != null) && !ag.IsProfileBound))
+                    continue;
+                try
                 {
-                    var r = EnableAgent(ag, LocalAgentTransport.LocalHttp, null, newLocalToken, httpUrl, backupDir);
-                    ag.VerifiedConnected = false;
                     RefreshAgentConfigState(ag);
-                    results.Add(r.Ok ? I18n.F("agent.sync_ok", ag.DisplayName) : I18n.F("agent.sync_fail", ag.DisplayName, r.Message));
+                    if ((ag.State == LocalAgentConfigState.ConfiguredUnverified || ag.State == LocalAgentConfigState.Connected) &&
+                        ag.DetectedTransport == LocalAgentTransport.LocalHttp)
+                    {
+                        var r = EnableAgent(ag, LocalAgentTransport.LocalHttp, null, newLocalToken, httpUrl, backupDir);
+                        ag.VerifiedConnected = false;
+                        if (r.Ok) ClearPersistedVerification(ag.Id);
+                        RefreshAgentConfigState(ag);
+                        results.Add(r.Ok ? I18n.F("agent.sync_ok", ag.DisplayName) : I18n.F("agent.sync_fail", ag.DisplayName, r.Message));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ag.State = LocalAgentConfigState.ConfigError;
+                    ag.VerifiedConnected = false;
+                    results.Add(I18n.F("agent.sync_fail", ag.DisplayName, ex.Message));
                 }
             }
             return results;
+        }
+
+        internal static List<string> SyncHttpAgentsAfterRotation(string newLocalToken, string httpUrl, string backupDir)
+        {
+            return SyncHttpAgentsAfterRotation(DetectInstalledAgents(), newLocalToken, httpUrl, backupDir);
         }
 
         internal static List<string> CleanupHttpAgentsAfterRevocation(
@@ -440,17 +483,34 @@ namespace OpenComputerUseDesktop
                 return results;
             foreach (var ag in agents)
             {
-                RefreshAgentConfigState(ag);
-                if ((ag.State == LocalAgentConfigState.ConfiguredUnverified || ag.State == LocalAgentConfigState.Connected) &&
-                    ag.DetectedTransport == LocalAgentTransport.LocalHttp)
+                if (ag == null || ag.Kind == LocalAgentKind.Dsh || ((ag.AgentProfile != null || ag.Profile != null) && !ag.IsProfileBound))
+                    continue;
+                try
                 {
-                    var r = DisableAgent(ag, backupDir);
-                    ag.VerifiedConnected = false;
                     RefreshAgentConfigState(ag);
-                    results.Add(r.Ok ? I18n.F("agent.cleanup_ok", ag.DisplayName) : I18n.F("agent.cleanup_fail", ag.DisplayName, r.Message));
+                    if ((ag.State == LocalAgentConfigState.ConfiguredUnverified || ag.State == LocalAgentConfigState.Connected) &&
+                        ag.DetectedTransport == LocalAgentTransport.LocalHttp)
+                    {
+                        var r = DisableAgent(ag, backupDir);
+                        ag.VerifiedConnected = false;
+                        if (r.Ok) ClearPersistedVerification(ag.Id);
+                        RefreshAgentConfigState(ag);
+                        results.Add(r.Ok ? I18n.F("agent.cleanup_ok", ag.DisplayName) : I18n.F("agent.cleanup_fail", ag.DisplayName, r.Message));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ag.State = LocalAgentConfigState.ConfigError;
+                    ag.VerifiedConnected = false;
+                    results.Add(I18n.F("agent.cleanup_fail", ag.DisplayName, ex.Message));
                 }
             }
             return results;
+        }
+
+        internal static List<string> CleanupHttpAgentsAfterRevocation(string backupDir)
+        {
+            return CleanupHttpAgentsAfterRevocation(DetectInstalledAgents(), backupDir);
         }
 
         private static void TightenFileAclToCurrentUser(string path)
@@ -477,7 +537,7 @@ namespace OpenComputerUseDesktop
                 return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.err_claude_cli_missing") };
             var args = new List<string> { "mcp", "add", "--scope", "user", ServerKey, "--", stdioCommand };
             args.AddRange(stdioArgs ?? StdioArgs);
-            return InvokeCliCommand(desc.CliPath, args.ToArray(), "claude mcp add");
+            return InvokeCliCommand(desc.CliPath, args.ToArray(), "claude mcp add", null, null, ClaudeCliEnvironment(desc));
         }
 
         private static LocalAgentOpResult RunClaudeCliAddHttp(LocalAgentDescriptor desc, string httpUrl, string localToken)
@@ -490,7 +550,16 @@ namespace OpenComputerUseDesktop
         {
             if (string.IsNullOrEmpty(desc.CliPath) || !File.Exists(desc.CliPath))
                 return new LocalAgentOpResult { Ok = false, Message = I18n.T("agent.err_claude_cli_missing") };
-            return InvokeCliCommand(desc.CliPath, new string[] { "mcp", "remove", "--scope", "user", ServerKey }, "claude mcp remove");
+            return InvokeCliCommand(desc.CliPath, new string[] { "mcp", "remove", "--scope", "user", ServerKey }, "claude mcp remove", null, null, ClaudeCliEnvironment(desc));
+        }
+
+        private static IDictionary<string, string> ClaudeCliEnvironment(LocalAgentDescriptor desc)
+        {
+            if (desc == null || !desc.IsProfileBound || string.IsNullOrEmpty(desc.ProfileHome)) return null;
+            // Optimization-5: the default Claude instance uses the real default home; per plan §6.1
+            // we must not override CLAUDE_CONFIG_DIR for it (only non-default instances are redirected).
+            if (desc.IsDefaultInstance) return null;
+            return new Dictionary<string, string> { { "CLAUDE_CONFIG_DIR", desc.ProfileHome } };
         }
 
         internal static void RemoveInheritedCredentials(ProcessStartInfo info)
@@ -503,6 +572,7 @@ namespace OpenComputerUseDesktop
                     upper == "ANTHROPIC_AUTH_TOKEN" || upper == "OPENAI_ACCESS_TOKEN" ||
                     upper == "GEMINI_MCP_LOCAL_TOKEN" || upper == "GEMINI_MCP_TOKEN" || upper == "OCU_TOKEN" ||
                     upper == "OCU_AG_CREDENTIAL" || upper == "OCU_AG_PROFILE" || upper == "GEMINI_MCP_COORDINATION_DB" ||
+                    upper == "OCU_AGENT_KIND" || upper == "OCU_INSTANCE_PROFILE" || upper == "OCU_INSTANCE_CREDENTIAL" ||
                     upper == "GOOGLE_APPLICATION_CREDENTIALS" ||
                     upper == "AWS_SECRET_ACCESS_KEY" || upper == "AWS_ACCESS_KEY_ID" || upper == "AWS_SESSION_TOKEN")
                     keys.Add(key);
@@ -511,7 +581,7 @@ namespace OpenComputerUseDesktop
         }
 
         private static LocalAgentOpResult InvokeCliCommand(string exePath, string[] args, string label,
-            string staging = null, Action<string> capture = null)
+            string staging = null, Action<string> capture = null, IDictionary<string, string> extraEnv = null)
         {
             try
             {
@@ -551,9 +621,14 @@ namespace OpenComputerUseDesktop
                     psi.EnvironmentVariables["XDG_CONFIG_HOME"] = Path.Combine(staging, ".config");
                     psi.EnvironmentVariables["QODER_HOME"] = Path.Combine(staging, (label != null && label.IndexOf("CN", StringComparison.OrdinalIgnoreCase) >= 0) ? ".qoder-cn" : ".qoder");
                     psi.EnvironmentVariables["CODEBUDDY_CONFIG_DIR"] = Path.Combine(staging, ".codebuddy");
+                    psi.EnvironmentVariables["CLAUDE_CONFIG_DIR"] = staging;
+                    psi.EnvironmentVariables["CODEX_HOME"] = Path.Combine(staging, ".codex");
                     foreach (string key in new[] { "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR" })
                         psi.EnvironmentVariables.Remove(key);
                 }
+                if (extraEnv != null)
+                    foreach (var pair in extraEnv)
+                        psi.EnvironmentVariables[pair.Key] = pair.Value;
                 RemoveInheritedCredentials(psi);
                 using (var proc = Process.Start(psi))
                 {
@@ -649,8 +724,12 @@ namespace OpenComputerUseDesktop
                 string tmpPath = targetPath + ".gcu-tmp-" + Guid.NewGuid().ToString("N");
                 try
                 {
-                    WritePrivateFile(tmpPath, new UTF8Encoding(hadUtf8Bom).GetPreamble());
-                    File.AppendAllText(tmpPath, updated, Utf8NoBom);
+                    byte[] preamble = new UTF8Encoding(hadUtf8Bom).GetPreamble();
+                    byte[] bodyBytes = Utf8NoBom.GetBytes(updated);
+                    byte[] fullBytes = new byte[preamble.Length + bodyBytes.Length];
+                    if (preamble.Length > 0) Buffer.BlockCopy(preamble, 0, fullBytes, 0, preamble.Length);
+                    if (bodyBytes.Length > 0) Buffer.BlockCopy(bodyBytes, 0, fullBytes, preamble.Length, bodyBytes.Length);
+                    WritePrivateFile(tmpPath, fullBytes);
                     guard.Check();
                     if (existedBefore)
                     {
@@ -658,7 +737,7 @@ namespace OpenComputerUseDesktop
                             throw new IOException(I18n.T("agent.config_changed"));
                         if (desc.Kind == LocalAgentKind.Continue && !expectPresentAfter)
                         {
-                            File.Delete(targetPath);
+                            DeleteFileWithRetry(targetPath);
                             return new LocalAgentOpResult { Ok = true, Message = "", BackupPath = backupPath };
                         }
                         // File.Replace inherits the destination ACL. Restrict it before any token lands.
@@ -667,8 +746,7 @@ namespace OpenComputerUseDesktop
                             originalAcl = File.GetAccessControl(targetPath);
                             TightenFileAclToCurrentUser(targetPath);
                         }
-                        guard.Check();
-                        File.Replace(tmpPath, targetPath, null);
+                        ReplaceFileAtomicWithRetry(tmpPath, targetPath, delegate { guard.Check(); });
                     }
                     else File.Move(tmpPath, targetPath);
                     replaced = true;
@@ -678,7 +756,10 @@ namespace OpenComputerUseDesktop
                 }
                 finally
                 {
-                    if (File.Exists(tmpPath)) File.Delete(tmpPath);
+                    if (File.Exists(tmpPath))
+                    {
+                        try { DeleteFileWithRetry(tmpPath); } catch { }
+                    }
                 }
                 return new LocalAgentOpResult { Ok = true, Message = "", BackupPath = backupPath };
             }
@@ -693,11 +774,17 @@ namespace OpenComputerUseDesktop
                         try
                         {
                             WritePrivateFile(rollback, originalBytes);
-                            File.Replace(rollback, targetPath, null);
+                            ReplaceFileAtomicWithRetry(rollback, targetPath, delegate { guard.Check(); });
                         }
-                        finally { if (File.Exists(rollback)) File.Delete(rollback); }
+                        finally
+                        {
+                            if (File.Exists(rollback))
+                            {
+                                try { DeleteFileWithRetry(rollback); } catch { }
+                            }
+                        }
                     }
-                    else if (replaced) File.Delete(targetPath);
+                    else if (replaced) DeleteFileWithRetry(targetPath);
                     if (originalAcl != null) File.SetAccessControl(targetPath, originalAcl);
                 }
                 catch (Exception rollbackError)
@@ -707,6 +794,55 @@ namespace OpenComputerUseDesktop
                 return new LocalAgentOpResult { Ok = false, Message = ex.Message, BackupPath = backupPath };
             }
             finally { if (guard != null) guard.Dispose(); }
+        }
+
+        private static bool IsTransientReplaceLockException(Exception ex)
+        {
+            if (!(ex is IOException) && !(ex is UnauthorizedAccessException)) return false;
+            int hr = System.Runtime.InteropServices.Marshal.GetHRForException(ex);
+            int code = hr & 0xFFFF;
+            // Win32: 5=ACCESS_DENIED, 32=SHARING_VIOLATION, 33=LOCK_VIOLATION,
+            // 1175=UNABLE_TO_REMOVE_REPLACED, 1176=UNABLE_TO_MOVE_REPLACEMENT, 1177=UNABLE_TO_MOVE_REPLACEMENT_2.
+            return code == 5 || code == 32 || code == 33 || code == 1175 || code == 1176 || code == 1177;
+        }
+
+        internal static void ReplaceFileAtomicWithRetry(string sourcePath, string destinationPath, Action preCheck)
+        {
+            int[] delaysMs = new int[] { 15, 30, 50, 80, 120, 180, 250 };
+            for (int attempt = 0; ; attempt++)
+            {
+                if (preCheck != null) preCheck();
+                try
+                {
+                    File.Replace(sourcePath, destinationPath, null);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    if (attempt >= delaysMs.Length || !IsTransientReplaceLockException(ex))
+                        throw;
+                    Thread.Sleep(delaysMs[attempt]);
+                }
+            }
+        }
+
+        internal static void DeleteFileWithRetry(string path)
+        {
+            int[] delaysMs = new int[] { 15, 30, 60, 100, 150 };
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    File.Delete(path);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    if (attempt >= delaysMs.Length || !IsTransientReplaceLockException(ex))
+                        throw;
+                    Thread.Sleep(delaysMs[attempt]);
+                }
+            }
         }
 
         // ---------------- Real MCP connection probes (stdio & local HTTP) ----------------
@@ -767,7 +903,7 @@ namespace OpenComputerUseDesktop
                 if (string.IsNullOrEmpty(bearerToken))
                     return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.T("agent.http_token_missing"), sw);
 
-                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.5.0\"}}}";
+                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.6.0\"}}}";
                 int code;
                 string sessionId;
                 string initResp = PostJsonRpc(url, initBody, bearerToken, null, out code, out sessionId, RemainingBudgetMs(sw, budgetMs, cancellationToken), cancellationToken);
@@ -984,7 +1120,7 @@ namespace OpenComputerUseDesktop
                 proc.BeginErrorReadLine();
                 LogAgentTest(agentId, "stdio-started", "pid=" + proc.Id + " command=" + command + " args=" + SanitizeLogText(psi.Arguments));
 
-                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.5.0\"}}}";
+                string initBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"ocu-console-probe\",\"version\":\"4.6.0\"}}}";
                 try { proc.StandardInput.WriteLine(initBody); proc.StandardInput.Flush(); }
                 catch (Exception writeEx)
                 {
@@ -1287,14 +1423,55 @@ namespace OpenComputerUseDesktop
 
         private static readonly Regex TomlHeaderRe = new Regex(@"^\s*\[([^\[\]]+)\]\s*(?:#.*)?$", RegexOptions.Compiled);
 
-        private static bool IsTargetTomlHeader(string line, string serverKey)
+        private static bool IsTargetTomlMainHeader(string line, string serverKey)
         {
             var m = TomlHeaderRe.Match(line);
-            if (!m.Success) return false;
+            if (!m.Success || string.IsNullOrEmpty(serverKey)) return false;
             string inner = m.Groups[1].Value.Trim();
             return string.Equals(inner, "mcp_servers." + serverKey, StringComparison.Ordinal) ||
                    string.Equals(inner, "mcp_servers.\"" + serverKey + "\"", StringComparison.Ordinal) ||
                    string.Equals(inner, "mcp_servers.'" + serverKey + "'", StringComparison.Ordinal);
+        }
+
+        private static string[] TargetTomlSubPrefixes(string serverKey)
+        {
+            return new[]
+            {
+                "mcp_servers." + serverKey + ".",
+                "mcp_servers.\"" + serverKey + "\".",
+                "mcp_servers.'" + serverKey + "'."
+            };
+        }
+
+        private static bool IsTargetTomlSubHeader(string line, string serverKey)
+        {
+            var m = TomlHeaderRe.Match(line);
+            if (!m.Success || string.IsNullOrEmpty(serverKey)) return false;
+            string inner = m.Groups[1].Value.Trim();
+            foreach (string prefix in TargetTomlSubPrefixes(serverKey))
+                if (inner.StartsWith(prefix, StringComparison.Ordinal) && inner.Length > prefix.Length)
+                    return true;
+            return false;
+        }
+
+        private static bool IsTargetTomlSubTableHeader(string line, string serverKey, string subName)
+        {
+            var m = TomlHeaderRe.Match(line);
+            if (!m.Success || string.IsNullOrEmpty(serverKey) || string.IsNullOrEmpty(subName)) return false;
+            string inner = m.Groups[1].Value.Trim();
+            foreach (string prefix in TargetTomlSubPrefixes(serverKey))
+            {
+                if (string.Equals(inner, prefix + subName, StringComparison.Ordinal) ||
+                    string.Equals(inner, prefix + "\"" + subName + "\"", StringComparison.Ordinal) ||
+                    string.Equals(inner, prefix + "'" + subName + "'", StringComparison.Ordinal))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool IsTargetTomlHeader(string line, string serverKey)
+        {
+            return IsTargetTomlMainHeader(line, serverKey);
         }
 
         internal static bool InspectTomlEntry(string toml, string serverKey, out LocalAgentTransport transport)
@@ -1302,28 +1479,43 @@ namespace OpenComputerUseDesktop
             transport = LocalAgentTransport.Stdio;
             if (string.IsNullOrWhiteSpace(toml)) return false;
             string[] lines = toml.Replace("\r\n", "\n").Split('\n');
-            bool inSection = false;
+            bool found = false, inMain = false;
             for (int i = 0; i < lines.Length; i++)
             {
                 if (TomlHeaderRe.IsMatch(lines[i]))
                 {
-                    if (IsTargetTomlHeader(lines[i], serverKey)) { inSection = true; continue; }
-                    if (inSection) return true;
+                    if (IsTargetTomlMainHeader(lines[i], serverKey)) { found = true; inMain = true; continue; }
+                    if (IsTargetTomlSubHeader(lines[i], serverKey)) { inMain = false; continue; }
+                    if (found) break;
+                    inMain = false;
+                    continue;
                 }
-                else if (inSection && Regex.IsMatch(lines[i], @"^\s*url\s*="))
-                {
+                if (inMain && Regex.IsMatch(lines[i], @"^\s*url\s*="))
                     transport = LocalAgentTransport.LocalHttp;
-                }
             }
-            return inSection;
+            return found;
         }
 
         internal static string UpsertTomlStdioSection(string toml, string serverKey, string command, string[] args)
+        {
+            return UpsertTomlStdioSection(toml, serverKey, command, args, null);
+        }
+
+        internal static string UpsertTomlStdioSection(string toml, string serverKey, string command, string[] args, Map env)
         {
             var argsSb = new StringBuilder("[");
             for (int i = 0; i < args.Length; i++) { if (i > 0) argsSb.Append(", "); argsSb.Append(TomlString(args[i])); }
             argsSb.Append("]");
             string section = "[mcp_servers." + serverKey + "]\ncommand = " + TomlString(command) + "\nargs = " + argsSb.ToString() + "\n";
+            if (env != null && env.Count > 0)
+            {
+                section += "[mcp_servers." + serverKey + ".env]\n";
+                var keys = new List<string>();
+                foreach (string k in env.Keys) keys.Add(k);
+                keys.Sort(StringComparer.Ordinal);
+                foreach (string k in keys)
+                    section += k + " = " + TomlString(env[k] as string ?? "") + "\n";
+            }
             return ReplaceOrAppendTomlSection(toml, serverKey, section);
         }
 
@@ -1332,6 +1524,29 @@ namespace OpenComputerUseDesktop
             string section = "[mcp_servers." + serverKey + "]\nurl = " + TomlString(url) +
                 "\nhttp_headers = { Authorization = " + TomlString("Bearer " + localToken) + " }\n";
             return ReplaceOrAppendTomlSection(toml, serverKey, section);
+        }
+
+        internal static bool TryExtractTomlSubSection(string toml, string serverKey, string subName, out string sectionBody)
+        {
+            sectionBody = null;
+            if (string.IsNullOrWhiteSpace(toml)) return false;
+            string[] lines = toml.Replace("\r\n", "\n").Split('\n');
+            bool inSub = false;
+            var sb = new StringBuilder();
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                if (TomlHeaderRe.IsMatch(line))
+                {
+                    if (IsTargetTomlSubTableHeader(line, serverKey, subName)) { inSub = true; continue; }
+                    if (inSub) break;
+                    continue;
+                }
+                if (inSub) sb.AppendLine(line);
+            }
+            if (!inSub) return false;
+            sectionBody = sb.ToString();
+            return true;
         }
 
         internal static string RemoveTomlSection(string toml, string serverKey)
@@ -1346,10 +1561,10 @@ namespace OpenComputerUseDesktop
             {
                 if (TomlHeaderRe.IsMatch(lines[i]))
                 {
-                    if (IsTargetTomlHeader(lines[i], serverKey))
+                    if (IsTargetTomlMainHeader(lines[i], serverKey) || IsTargetTomlSubHeader(lines[i], serverKey))
                     {
+                        if (!skipping && kept.Count > 0 && kept[kept.Count - 1].Trim().Length == 0) kept.RemoveAt(kept.Count - 1);
                         skipping = true;
-                        if (kept.Count > 0 && kept[kept.Count - 1].Trim().Length == 0) kept.RemoveAt(kept.Count - 1);
                         continue;
                     }
                     skipping = false;
@@ -1375,7 +1590,10 @@ namespace OpenComputerUseDesktop
 
         private static string TomlString(string value)
         {
-            return "\"" + (value ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+            string text = value ?? "";
+            if (text.IndexOf('\r') >= 0 || text.IndexOf('\n') >= 0 || text.IndexOf('\0') >= 0)
+                throw new ArgumentException("Invalid control character in TOML string.", "value");
+            return "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
         }
 
         private static bool CommandExistsOnPath(string name, string pathEnv)

@@ -1,6 +1,7 @@
 """One foreground action for the local Windows text bar."""
 
 import asyncio
+from .target_identity import PinnedTarget
 import base64
 import ctypes
 from ctypes import wintypes
@@ -334,6 +335,21 @@ def _phase_delta(ms, prefix, before):
             ms[name] = round(ms.get(name, 0) + elapsed / 1_000_000, 3)
 
 
+def desktop_control_current(revision, session):
+    from .oauth import default_user_data_dir
+    if not direct_control_current(revision):
+        return False
+    try:
+        raw = (default_user_data_dir() / "sidekick-settings.json").read_text("utf-8-sig")
+        policy = json.loads(raw, object_pairs_hook=_unique)
+        return (policy.get("DirectRevision") == revision and policy.get("Enabled") is True
+                and policy.get("DirectControl") is True and (policy.get("DesktopDuration") == "always" or
+                (policy.get("DesktopDuration") == "session" and isinstance(session, str)
+                 and re.fullmatch("[a-f0-9]{32}", session) is not None and policy.get("DesktopSession") == session)))
+    except (OSError, ValueError, TypeError, RecursionError, AttributeError):
+        return False
+
+
 def direct_control_current(revision):
     """An opt-in permits skipping Guide only. Scope receipts stay independent."""
     if not isinstance(revision, str) or not re.fullmatch("[a-f0-9]{32}", revision):
@@ -358,6 +374,7 @@ class Step:
         self.desktop = controls.desktop
         self.owner = "bar:" + secrets.token_hex(16)
         self.pixels = pixels
+        self.image_revision = None
         self.takeover_pause = bool(takeover_pause)
         # Never allow turning confirmation off completely; unknown values fall back to native dialog.
         self.confirm_mode = confirm_mode if confirm_mode in {"dialog", "subtitle_bar"} else "dialog"
@@ -384,6 +401,7 @@ class Step:
         self.heartbeat = time.monotonic()
         self.deadline = self.heartbeat + 45
         self.ms = {}
+        self.checkpoint = None
         self._guide_started_at = None
         self._approval_started_at = None
         self._stage = None
@@ -615,6 +633,8 @@ class Step:
         # revision again, even if a heartbeat just checked it.
         if now < self._next_preference_check:
             return True
+        if getattr(self, "whole_desktop", False) and not desktop_control_current(self.direct_revision, self.desktop_session):
+            return False
         if not direct_control_current(self.direct_revision):
             return False
         self._next_preference_check = now + 0.05
@@ -646,6 +666,10 @@ class Step:
         return self.reason is not None
 
     def check(self):
+        if getattr(self, "image_revision", None):
+            from .observation_privacy import consent_current
+            if not consent_current(self.image_revision, self.planner_id):
+                raise ActionRejected("Image consent changed.", code="stale")
         if self.interrupted():
             raise ActionRejected("The task stopped or its observation expired.", code="operation_cancelled",
                                  outcome_unknown=self.dispatched)
@@ -714,8 +738,22 @@ class Step:
         except PermissionError as error:
             raise ActionRejected("The foreground lease ended.", code="LOCK_HELD") from error
 
+    def record_progress(self, state):
+        cp = getattr(self, "checkpoint", None)
+        if cp is None:
+            return
+        started = time.monotonic()
+        try:
+            cp.mark(state, getattr(self, "batch_index", 0))
+        except (OSError, ValueError) as exc:
+            self.cancel("stale", "checkpoint_failed")
+            raise ActionRejected("Cannot persist task progress.", code="checkpoint_failed") from exc
+        finally:
+            self._add_wait_ms("checkpoint_ms", started)
+
     def commit(self, deliver):
         self.validate()
+        self.record_progress("pending")
         def send():
             if self.direct_revision is not None:
                 self.desktop._check_receipts()
@@ -730,7 +768,22 @@ class Step:
             self.dispatched = True
             self.batch_committing = self.in_batch
             return deliver()
-        return self._deliver(send)
+        result = self._deliver(send)
+        self.record_progress("sent")
+        return result
+
+    def _observe_frame(self, **kwargs):
+        from .observation_privacy import safe_window, approved_frame, sensitive
+        restricted = getattr(self, "image_revision", None)
+        if isinstance(restricted, str) and self.pixels and not safe_window(self):
+            self.pixels = False
+        image, meta = self.desktop.observe_window(self.lease, include_screenshot=self.pixels, **kwargs)
+        if isinstance(restricted, str) and self.pixels and (not image or not approved_frame(self, image, meta)):
+            self.pixels = False
+            image = None
+        if isinstance(getattr(self, "target_identity", None), PinnedTarget) and sensitive(meta.get("accessibility", {})):
+            raise ActionRejected("Protected window.", code="sensitive_window")
+        return image, meta
 
     def observe(self, hwnd):
         if not self.pixels:
@@ -757,7 +810,7 @@ class Step:
         if self.target_identity is not None and not self.target_identity.matches(self.desktop.observer.foreground_window(require_complete_identity=True)):
             raise ActionRejected("Select the target again.", code="foreground_changed")
         self.focused = self.focus()
-        image, meta = self.desktop.observe_window(self.lease, include_screenshot=self.pixels, max_nodes=48, max_depth=6, include_document_text=False)
+        image, meta = Step._observe_frame(self, max_nodes=48, max_depth=6, include_document_text=False)
         self.validate()
         if self.target_identity is not None and not self.target_identity.matches(self.desktop.observer.foreground_window(require_complete_identity=True)):
             raise ActionRejected("Select the target again.", code="foreground_changed")
@@ -788,6 +841,10 @@ class Step:
             except (OSError, WindowsObservationError):
                 visible_text = []
         view["visible_text"] = visible_text if isinstance(visible_text, list) else []
+        if self.target_identity is not None:
+            from .observation_privacy import sensitive
+            if sensitive(view):
+                raise ActionRejected("Protected observation.", code="sensitive_window")
         if self.supplemental_text:
             self.validate()
         if self.pixels:
@@ -810,7 +867,7 @@ class Step:
         self._start_stage("zoom_observe")
         self.validate()
         roi = normalize_zoom_region(region)
-        image, meta = self.desktop.observe_window(self.lease, include_screenshot=self.pixels, max_nodes=80, max_depth=8, include_document_text=False)
+        image, meta = Step._observe_frame(self, max_nodes=80, max_depth=8, include_document_text=False)
         self.validate()
         self.snapshot = meta["observation"]
         saved = self.desktop._grant(self.lease).observation
@@ -846,7 +903,7 @@ class Step:
         self.plan_start = time.monotonic()
         self.view = view
         resp = {"state": "planning", "snapshot": self.snapshot, "view": view, "zoom_region": roi, "ms": dict(self.ms)}
-        if self.pixels and image is not None and self._replay_store and self.replay_step_index > 0:
+        if self.pixels and not getattr(self, "image_revision", None) and image is not None and self._replay_store and self.replay_step_index > 0:
             try:
                 # Reuse this observation's exact zoom image, not a cached or older frame.
                 if zoom_bytes is None:
@@ -858,12 +915,28 @@ class Step:
                 pass
         return resp
 
+    def _arm_feedback(self):
+        ready = getattr(self.monitor, "feedback_ready", None)
+        if isinstance(ready, threading.Event):
+            self._feedback_seq = self.monitor.feedback_seq
+            ready.clear()
+
     def _wait_feedback(self, baseline):
         deadline = time.monotonic() + 0.120
         observer = self.desktop.observer
-        for _ in range(6):
+        ready = getattr(self.monitor, "feedback_ready", None)
+        is_set = getattr(self.monitor.interrupted, "is_set", None)
+        event_driven = isinstance(ready, threading.Event)
+        for attempt in range(7 if event_driven else 6):
             remaining = deadline - time.monotonic()
-            if remaining <= 0 or self.monitor.interrupted.wait(min(0.020, remaining)):
+            if remaining <= 0 or (callable(is_set) and is_set()):
+                return
+            if event_driven:
+                if self.monitor.feedback_seq != getattr(self, "_feedback_seq", 0) or (
+                        attempt and ready.wait(min(0.020, remaining))):
+                    self.ms["feedback_event_ms"] = (time.monotonic() - deadline + .120) * 1000
+                    return
+            elif self.monitor.interrupted.wait(min(0.020, remaining)):
                 return
             if time.monotonic() >= deadline:
                 return
@@ -926,6 +999,20 @@ class Step:
         self.check()
         return kind, target
 
+    def preflight(self, raw):
+        """Read only. No lock ownership, approval or observation is transferred."""
+        self.validate()
+        try:
+            kind, target = parse_candidate(raw, self.refs, self.pixels)
+        except (TypeError, ValueError):
+            return {"state": "invalid"}
+        self.check()
+        if self.focus() != self.focused:
+            return {"state": "stale"}
+        entry = self.refs.get(target, {}) if kind in ("element", "invoke") else {}
+        guarded = kind in ("click", "drag") or control_approval_scope(entry.get("name"), entry.get("automation_id"))
+        return {"state": "checked", "individual_review": bool(guarded)}
+
     def act_batch(self, candidates):
         if not isinstance(candidates, list) or not 1 <= len(candidates) <= 3 or not self.batch_allowed():
             return {"state": "rejected", "executed_count": 0, "truncated_reason": "single_step_required"}
@@ -939,6 +1026,7 @@ class Step:
         try:
             baseline = (observer.feedback_signal(self.window["hwnd"], self.window["pid"])
                         if hasattr(type(observer), "feedback_signal") else None)
+            self._arm_feedback()
             for self.batch_index, raw in enumerate(candidates):
                 if self.batch_count:
                     self.monitor.interrupted.wait(0.05)
@@ -1007,6 +1095,7 @@ class Step:
         observer = self.desktop.observer
         baseline = (observer.feedback_signal(self.window["hwnd"], self.window["pid"])
                     if hasattr(type(observer), "feedback_signal") else None)
+        self._arm_feedback()
         early = self._dispatch(kind, target)
         if early is not None:
             return early
@@ -1065,7 +1154,7 @@ class Step:
         if self.target_identity is not None and not self.target_identity.matches(self.desktop.observer.foreground_window(require_complete_identity=True), exact_title=False):
             raise ActionRejected("The original target changed.", code="foreground_changed")
         sample = self._semantic_sample if kind == "invoke" else (48, 6)
-        image, meta = self.desktop.observe_window(self.lease, include_screenshot=self.pixels, max_nodes=sample[0], max_depth=sample[1], include_document_text=False)
+        image, meta = Step._observe_frame(self, max_nodes=sample[0], max_depth=sample[1], include_document_text=False)
         if self.target_identity is not None and not self.target_identity.matches(self.desktop.observer.foreground_window(require_complete_identity=True), exact_title=False):
             raise ActionRejected("The original target changed.", code="foreground_changed")
         after_grant = self.desktop._grant(self.lease).observation
@@ -1128,7 +1217,7 @@ class Step:
                 resp["state"] = "semantic_uncertain"
                 resp["uncertain"] = True
                 evidence["uncertain"] = True
-        if self.pixels and image is not None and self._replay_store and self.replay_step_index > 0:
+        if self.pixels and not getattr(self, "image_revision", None) and image is not None and self._replay_store and self.replay_step_index > 0:
             replay_start = time.monotonic()
             try:
                 shot_name = self._replay_store.enqueue_screenshot(
@@ -1139,6 +1228,8 @@ class Step:
                 pass
             finally:
                 self.ms["replay_enqueue_ms"] = _elapsed(replay_start)
+        if resp["fresh"] and not resp["uncertain"] and resp["state"] == "observed":
+            self.record_progress("verified")
         return resp
 
     def run(self, function, arg):
@@ -1300,6 +1391,14 @@ class TextSteps:
         if not isinstance(task, str) or not re.fullmatch("[a-f0-9]{32}", task):
             return {"state": "invalid"}
         step = self.active.get(task)
+        checkpoint = None
+        if op in ("observe_pinned", "prepare_app") and "checkpoint" in body:
+            from .sidekick_checkpoint import Checkpoint
+            body = body.copy()
+            try:
+                checkpoint = Checkpoint(body.pop("checkpoint"), body.pop("goal_class", None))
+            except (OSError, ValueError, TypeError, KeyError):
+                return {"state": "unknown", "unknown": True}
         if op == "prepare_app":
             # Pin a cancellable frame before any lookup or action. A delayed
             # start cannot resurrect a retired frame, even during approval.
@@ -1314,6 +1413,7 @@ class TextSteps:
                 if not direct_control_current(body["direct_revision"]):
                     return self._reject_observe(task, "pick_blocked")
                 step.direct_revision = body["direct_revision"]
+            step.checkpoint = checkpoint
             step.app_name = body["name"]
             step.phase = "locating"
             step.busy = False
@@ -1356,17 +1456,28 @@ class TextSteps:
                 guide_required=True,
                 target_identity=target_identity,
             )
+            step.checkpoint = checkpoint
             if "direct_revision" in body:
                 if (getattr(step.desktop, "full_access", None) is not None
                         or not direct_control_current(body["direct_revision"])):
                     return self._reject_observe(task, "rejected")
                 step.direct_revision = body["direct_revision"]
                 step.guide_required = False
+                if "desktop_session_id" in body:
+                    step.desktop_session = body["desktop_session_id"]
+                    if not desktop_control_current(step.direct_revision, step.desktop_session):
+                        return self._reject_observe(task, "rejected")
+                    step.whole_desktop = True
             generation = body.get("planner_id")
             if generation:
                 if not isinstance(generation, str) or not re.fullmatch("[a-f0-9]{32}", generation):
                     return self._reject_observe(task, "invalid")
                 step.planner_id = generation
+            if step.pixels:
+                from .observation_privacy import consent_current
+                step.image_revision = body.get("image_revision")
+                if not consent_current(step.image_revision, step.planner_id) or "code" in body:
+                    return self._reject_observe(task, "rejected")
             if "code" in body:
                 connection = self.planners.lookup(body["code"])
                 if not connection:
@@ -1447,6 +1558,11 @@ class TextSteps:
             arg = [json.dumps(c, ensure_ascii=False) if isinstance(c, dict) else c for c in candidates]
             step.busy = True
             function = step.act_batch
+        elif op == "preflight" and not step.busy and step.phase == "planning" and not step.planner:
+            if body.get("snapshot") != step.snapshot or not isinstance(body.get("candidate"), str):
+                return {"state": "invalid"}
+            step.busy = True
+            function, arg = step.preflight, body["candidate"]
         elif op == "execute" and not step.busy and step.phase == "planning":
             if (body.get("snapshot") != step.snapshot
                     or not step.consume_guide(body)
@@ -1471,7 +1587,7 @@ class TextSteps:
             result = await self.controls.run("text_bar_" + ("observe" if op == "observe_pinned" else op), "L2", step.run, function, arg,
                                              transport=step.owner, session_key=step.owner, agent_id=step.owner)
             if not step.interrupted():
-                keep = op in {"observe_pinned", "zoom_observe"} or (op == "execute" and isinstance(result, dict) and result.get("state") == "locate_failed")
+                keep = op in {"observe_pinned", "zoom_observe", "preflight"} or (op == "execute" and isinstance(result, dict) and result.get("state") == "locate_failed")
                 if not keep:
                     step.response = result
                 completed_result = result
@@ -1513,33 +1629,45 @@ class TextSteps:
         step.busy = True
 
         def read_once(_):
+            from .observation_privacy import sensitive
             desktop = step.desktop
             # When scoped approvals are enabled this must be the original receipt,
             # not a new approval or an unrelated foreground window.
             if desktop.scopes.enabled and step.observation_grant is None:
                 raise ActionRejected("No existing observation receipt.", code="approval_unavailable")
             step.validate()
-            if step.window.get("password"):
+            if step.window.get("password") or sensitive([step.window.get("title"), step.window.get("process")]):
                 raise ActionRejected("Sensitive window.", code="sensitive_window")
+            verify_wgc = getattr(getattr(desktop, "observer", None), "_verify_wgc_protection", None)
+            if callable(verify_wgc):
+                try:
+                    verify_wgc(step.window, foreground=True)
+                except WindowsObservationError as error:
+                    if error.code == "sensitive_window":
+                        raise ActionRejected("Protected window.", code="sensitive_window") from error
             state = desktop.inspect_state(step.lease, maximum=40, depth=5, include_document_text=True)
             step.validate()
+            window = state["window"]
+            if window_identity(window) != window_identity(step.window) or window.get("password") or sensitive([window.get("title"), window.get("process")]):
+                raise ActionRejected("The authorized window changed.", code="window_changed")
+            raw_elements = state.get("elements") or []
+            for element in raw_elements:
+                if isinstance(element, dict) and (element.get("password") or sensitive(element)):
+                    raise ActionRejected("Sensitive window.", code="sensitive_window")
+            raw_doc = state.get("document_text")
+            if isinstance(raw_doc, str) and raw_doc.strip():
+                if sensitive(raw_doc):
+                    raise ActionRejected("Sensitive window.", code="sensitive_window")
+                visible_text = sanitize_subtitle(raw_doc, max_chars=2000)
+            else:
+                visible_text = ""
             controls = []
-            for index, element in enumerate((state.get("elements") or [])[:40]):
-                if element.get("password"):
-                    continue
+            for index, element in enumerate(raw_elements[:40]):
                 item = {"element_ref": f"p{index}", "name": str(element.get("name") or "")[:128],
                         "role": element.get("control_type")}
                 if isinstance(element.get("rect"), (list, tuple)) and len(element["rect"]) == 4:
                     item["rect"] = [int(v) for v in element["rect"]]
                 controls.append(item)
-            window = state["window"]
-            if window_identity(window) != window_identity(step.window) or window.get("password"):
-                raise ActionRejected("The authorized window changed.", code="window_changed")
-            raw_doc = state.get("document_text")
-            if isinstance(raw_doc, str) and raw_doc.strip():
-                visible_text = sanitize_subtitle(raw_doc, max_chars=2000)
-            else:
-                visible_text = ""
             step.validate()
             view = {"title": sanitize_subtitle(str(window.get("title") or ""), max_chars=256), "controls": controls}
             if visible_text:

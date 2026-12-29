@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import http.server
 import json
 import os
 from pathlib import Path
+import re
 import socketserver
 import subprocess
 import sys
@@ -108,11 +111,16 @@ class Harness {
         var rHttpEmpty = LocalAgentConnector.EnableAgent(detected[0], LocalAgentTransport.LocalHttp, null, "", httpUrl, bakDir);
         Assert(!rHttpEmpty.Ok, "Empty HTTP token must be refused");
 
+        var rHttpSafeMode = LocalAgentConnector.EnableAgent(detected[0], LocalAgentTransport.LocalHttp, null, "safe-mode-plain-token", httpUrl, bakDir);
+        Assert(!rHttpSafeMode.Ok && File.ReadAllText(codexPath) == origToml, "Safe Mode non-gcu-fal HTTP token must be refused without touching config");
+
         var rHttpOn = LocalAgentConnector.EnableAgent(detected[0], LocalAgentTransport.LocalHttp, null, tok1, httpUrl, bakDir);
         Assert(rHttpOn.Ok, "Codex HTTP enable failed: " + rHttpOn.Message);
         string codexHttpText = File.ReadAllText(codexPath);
         Assert(codexHttpText.Contains("url = \"" + httpUrl + "\""), "Codex HTTP url missing: " + codexHttpText);
-        Assert(codexHttpText.Contains("Bearer " + tok1), "Codex HTTP token missing");
+        string expectedHttp1 = LocalAgentConnector.InstanceHttpToken(detected[0], tok1);
+        Assert(expectedHttp1.StartsWith("gcu-fal.in1.codex." + detected[0].ProfileFingerprint + ".") &&
+            codexHttpText.Contains("Bearer " + expectedHttp1) && !codexHttpText.Contains(tok1), "Codex HTTP derived token missing or parent leaked: " + codexHttpText);
         LocalAgentConnector.RefreshAgentConfigState(detected[0]);
         Assert(detected[0].DetectedTransport == LocalAgentTransport.LocalHttp, "Expected detected transport LocalHttp");
 
@@ -123,9 +131,13 @@ class Harness {
         Assert(rules.Count == 1 && ((FileSystemAccessRule)rules[0]).IdentityReference.Equals(currentSid),
             "Expected only current user in NTFS ACL after HTTP write, count=" + rules.Count);
 
+        string expectedHttp2 = LocalAgentConnector.InstanceHttpToken(detected[0], tok2);
+        Assert(!string.Equals(expectedHttp1, expectedHttp2, StringComparison.Ordinal), "Distinct parents must derive distinct HTTP tokens");
         var syncRes = LocalAgentConnector.SyncHttpAgentsAfterRotation(detected, tok2, httpUrl, bakDir);
-        Assert(syncRes.Count == 1 && File.ReadAllText(codexPath).Contains(tok2) && !File.ReadAllText(codexPath).Contains(tok1),
-            "Rotate sync did not replace old token with new token");
+        string codexAfterSync = File.ReadAllText(codexPath);
+        Assert(syncRes.Count == 1 && codexAfterSync.Contains("Bearer " + expectedHttp2) && !codexAfterSync.Contains(expectedHttp1) &&
+            !codexAfterSync.Contains(tok2) && !codexAfterSync.Contains(tok1),
+            "Rotate sync did not replace old derived token with new derived token");
 
         var cleanRes = LocalAgentConnector.CleanupHttpAgentsAfterRevocation(detected, bakDir);
         Assert(cleanRes.Count == 1 && !File.ReadAllText(codexPath).Contains("open-computeruse"),
@@ -228,13 +240,31 @@ class Harness {
 
 
 def _start_mock_mcp_server(expected_token: str):
+    in1_pattern = re.compile(r"\Agcu-fal\.in1\.([a-z0-9-]+)\.([0-9a-f]{64})\.([0-9a-f]{64})\Z")
+
+    def _is_expected_auth(auth: str) -> bool:
+        if auth == f"Bearer {expected_token}":
+            return True
+        if not auth.startswith("Bearer "):
+            return False
+        match = in1_pattern.match(auth[7:])
+        if not match:
+            return False
+        kind, profile, signature = match.groups()
+        expected_sig = hmac.new(
+            expected_token.encode("utf-8"),
+            f"ocu/instance/v1/{kind}/{profile}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        return hmac.compare_digest(signature, expected_sig)
+
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, format, *args):
             return
 
         def do_POST(self):
             auth = self.headers.get("Authorization", "")
-            if auth != f"Bearer {expected_token}":
+            if not _is_expected_auth(auth):
                 body = b'{"error":"unauthorized"}'
                 self.send_response(401)
                 self.send_header("Content-Type", "application/json")

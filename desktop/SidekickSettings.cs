@@ -23,8 +23,39 @@ namespace OpenComputerUseDesktop
         // Never inherit the old preview/auto-execute flag as authorization.
         public bool DirectControl { get; set; }
         public string DirectRevision { get; set; }
+        internal static readonly string Session = Guid.NewGuid().ToString("N");
+        public string DesktopDuration { get; set; }
+        public string DesktopSession { get; set; }
+        public string ImageRoute { get; set; }
+        public string ImageRevision { get; set; }
+        public bool? ImageAllowed { get; set; }
+        public bool TaskMicrophone { get; set; }
+        public bool StreamVoice { get; set; }
+        public bool MicrophoneAsked { get; set; }
+
+        internal bool WholeDesktop
+        {
+            get { return Enabled && DirectControl && (DesktopDuration == "always" ||
+                (DesktopDuration == "session" && DesktopSession == Session)); }
+        }
+
+        internal void SetDesktop(string duration)
+        {
+            SetDirectControl(true);
+            DesktopDuration = duration;
+            DesktopSession = duration == "session" ? Session : null;
+        }
+
+        internal static void EndTemporaryDesktop()
+        {
+            var policy = Read();
+            if (policy.DesktopDuration != "session" || policy.DesktopSession != Session) return;
+            policy.SetDirectControl(false);
+            policy.Save();
+        }
         internal void SetDirectControl(bool enabled)
         {
+            DesktopDuration = DesktopSession = null;
             DirectControl = enabled;
             DirectRevision = enabled ? Guid.NewGuid().ToString("N") : null;
         }
@@ -85,7 +116,7 @@ namespace OpenComputerUseDesktop
         internal void Clamp()
         {
             Guid revision;
-            if (!Enabled || !DirectControl || !Guid.TryParseExact(DirectRevision, "N", out revision))
+            if ((!String.IsNullOrEmpty(DesktopDuration) && !WholeDesktop) || !Enabled || !DirectControl || !Guid.TryParseExact(DirectRevision, "N", out revision))
                 SetDirectControl(false);
             GuideColor = NormalizeGuideColor(GuideColor);
             if (MaxSteps < 1) MaxSteps = 1;
@@ -104,6 +135,9 @@ namespace OpenComputerUseDesktop
                 GuideColor = GuideColor,
                 DirectControl = DirectControl,
                 DirectRevision = DirectRevision,
+                DesktopDuration = DesktopDuration, DesktopSession = DesktopSession,
+                ImageAllowed = ImageAllowed, ImageRevision = ImageRevision, ImageRoute = ImageRoute,
+                TaskMicrophone = TaskMicrophone, StreamVoice = StreamVoice, MicrophoneAsked = MicrophoneAsked,
                 MaxSteps = MaxSteps,
                 HumanTakeoverPause = HumanTakeoverPause,
                 HighRiskConfirmMode = HighRiskConfirmMode,

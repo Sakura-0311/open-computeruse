@@ -60,6 +60,7 @@ $IncludeDocFiles = @(
     'docs/egolite-optional-v3.7.1.md',
     'docs/FULL_ACCESS_TUNNEL_GUIDE.md',
     'docs/local-agents-v3.4.0.md',
+    'docs/multi-interface-upgrade-notes.md',
     'docs/SHARED_PUBLIC_TUNNEL_SETUP.md',
     'docs/sidekick-v3.8.0.md',
     'docs/voice-routing-v3.8.0.md'

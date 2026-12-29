@@ -18,11 +18,26 @@ namespace OpenComputerUseDesktop
         // from the selection snapshot and check it again at each filesystem commit.
         private static void VerifyProfilePath(LocalAgentDescriptor desc, string path)
         {
-            if (desc.Kind != LocalAgentKind.Antigravity && desc.Profile == null) return;
-            if (desc.Kind != LocalAgentKind.Antigravity || !desc.IsProfileBound || desc.IsToml || desc.UsesClaudeCli ||
-                desc.ProfileFingerprint != ProfileHash(desc.ProfileHome) || desc.Id != "antigravity-" + desc.ProfileFingerprint ||
-                !ProfileComparer.Equals(path, Path.Combine(desc.ProfileHome, AntigravityConfig)) ||
-                !ProfileComparer.Equals(desc.ConfigPath, path)) throw ProfileMismatch();
+            if (desc.Kind == LocalAgentKind.Antigravity)
+            {
+                if (!desc.IsProfileBound || desc.IsToml || desc.UsesClaudeCli ||
+                    desc.ProfileFingerprint != ProfileHash(desc.ProfileHome) || desc.Id != "antigravity-" + desc.ProfileFingerprint ||
+                    !ProfileComparer.Equals(path, Path.Combine(desc.ProfileHome, AntigravityConfig)) ||
+                    !ProfileComparer.Equals(desc.ConfigPath, path)) throw ProfileMismatch();
+                return;
+            }
+            if (desc.AgentProfile == null) return;
+            if (!desc.IsProfileBound || string.IsNullOrEmpty(path) || string.IsNullOrEmpty(desc.ProfileHome)) throw ProfileMismatch();
+            AgentRegistrySpec spec = AgentRegistry.Find(desc.Kind);
+            if (spec == null || !AgentRegistry.IsSupportedInstanceSlug(spec.KindSlug)) throw ProfileMismatch();
+            string expectedId = desc.IsDefaultInstance ? spec.KindSlug : spec.KindSlug + "-" + desc.ProfileFingerprint;
+            string expectedConfig = Path.Combine(desc.ProfileHome, spec.ConfigRelativePath);
+            bool configMatches = ProfileComparer.Equals(path, expectedConfig) && ProfileComparer.Equals(desc.ConfigPath, path);
+            if (!configMatches && spec.Kind == LocalAgentKind.OpenCode &&
+                ProfileComparer.Equals(path, expectedConfig + "c") && ProfileComparer.Equals(desc.ConfigPath, path))
+                configMatches = true;
+            if (desc.ProfileFingerprint != InstanceFingerprint(spec.KindSlug, desc.ProfileHome) ||
+                desc.Id != expectedId || !configMatches) throw ProfileMismatch();
         }
 
         private sealed class ProfileGuard : IDisposable
@@ -51,7 +66,7 @@ namespace OpenComputerUseDesktop
             {
                 desc = agent;
                 path = target;
-                if (desc.Kind != LocalAgentKind.Antigravity && desc.Profile == null) return;
+                if (desc.Kind != LocalAgentKind.Antigravity && desc.AgentProfile == null) return;
                 try
                 {
                     VerifyProfilePath(desc, path);
@@ -61,8 +76,24 @@ namespace OpenComputerUseDesktop
                     for (string p = desc.ProfileHome; p != null && p != Path.GetPathRoot(p); p = Path.GetDirectoryName(p))
                         components.Push(p);
                     while (components.Count > 0) Pin(components.Pop(), false);
-                    string gemini = Path.Combine(desc.ProfileHome, ".gemini");
-                    foreach (string folder in new[] { gemini, Path.GetDirectoryName(path) })
+
+                    AgentRegistrySpec spec = AgentRegistry.Find(desc.Kind);
+                    string relDirectory = spec != null ? Path.GetDirectoryName(spec.ConfigRelativePath) : @".gemini\config";
+                    var subfolders = new List<string>();
+                    string acc = desc.ProfileHome;
+                    if (!string.IsNullOrEmpty(relDirectory))
+                    {
+                        foreach (string segment in relDirectory.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            acc = Path.Combine(acc, segment);
+                            subfolders.Add(acc);
+                        }
+                    }
+                    string targetDir = Path.GetDirectoryName(path);
+                    if (targetDir != null && !subfolders.Exists(delegate(string f) { return ProfileComparer.Equals(f, targetDir); }))
+                        subfolders.Add(targetDir);
+
+                    foreach (string folder in subfolders)
                     {
                         if (!Directory.Exists(folder))
                         {

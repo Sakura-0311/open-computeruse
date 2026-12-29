@@ -114,11 +114,26 @@ class ScopeStore:
     def trusted_sidekick_enabled(self):
         return os.name == "nt" and self._read()["allow_trusted_sidekick"]
 
+    @staticmethod
+    def _desktop_revision():
+        from .foreground_guard import current_step
+        step = current_step.get()
+        if not getattr(step, "whole_desktop", False):
+            return None
+        from .text_step import desktop_control_current
+        revision = step.direct_revision
+        if desktop_control_current(revision, step.desktop_session):
+            return revision
+        raise PermissionError("Desktop permission expired")
+
     @property
     def trusted_sidekick_revision(self):
         if os.name != "nt":
             return None
         state = self._read()
+        desktop = self._desktop_revision()
+        if desktop and not state.get("console_revoke_pending"):
+            return "desktop:" + desktop + ":" + state["revision"]
         return state["revision"] if state["allow_trusted_sidekick"] else None
 
     @staticmethod
@@ -306,15 +321,24 @@ class ScopeStore:
     def resolve_trusted_sidekick(self, scope, operation):
         """Issue an exact app/action receipt under the explicit local profile."""
         with self._transaction() as state:
-            if not state["allow_trusted_sidekick"] or not self._trusted_sidekick_scope(scope):
+            desktop = self._desktop_revision()
+            if (desktop and state.get("console_revoke_pending") or not (desktop or state["allow_trusted_sidekick"])
+                    or not self._trusted_sidekick_scope(scope)):
                 raise PermissionError("Trusted local Sidekick consent unavailable")
             now = time.time()
             grant = dict(id=secrets.token_hex(16), scope=asdict(scope),
-                         duration="trusted_sidekick", created=now, expires=None)
+                         duration="desktop_direct" if desktop else "trusted_sidekick", created=now, expires=None,
+                         desktop_revision=desktop)
             return self._allow(state, grant, operation, now)
 
     def valid(self, grant):
         state = self._read()
+        if grant.get("duration") == "desktop_direct":
+            try:
+                return bool(not state.get("console_revoke_pending") and grant["revision"] == state["revision"]
+                            and grant["desktop_revision"] and grant["desktop_revision"] == self._desktop_revision())
+            except (KeyError, OSError, ValueError):
+                return False
         if grant.get("duration") == "trusted_sidekick":
             return bool(state["allow_trusted_sidekick"] and grant["revision"] == state["revision"]
                         and self._trusted_sidekick_scope(Scope(**grant["scope"])))

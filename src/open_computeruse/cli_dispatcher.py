@@ -275,6 +275,7 @@ class CliDispatcher:
         worker_agent_id: str | None = None,
         owner=None,
         approve_request=None,
+        child_env_overrides: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         clean_adapter = (adapter or "").strip().lower()
         if clean_adapter not in STANDARD_ADAPTERS:
@@ -387,6 +388,16 @@ class CliDispatcher:
 
         from .private_files import filtered_child_env
         env = filtered_child_env()
+        _SPAWN_HOME_ENV_ALLOWLIST = frozenset({
+            "CODEX_HOME", "CLAUDE_CONFIG_DIR", "OPENCODE_CONFIG_DIR",
+            "USERPROFILE", "HOME", "OCU_AG_HOME_REDIRECT",
+        })
+        if isinstance(child_env_overrides, dict):
+            for _k, _v in child_env_overrides.items():
+                if _k not in _SPAWN_HOME_ENV_ALLOWLIST or not isinstance(_v, str) or not _v:
+                    continue
+                if _k == "OCU_AG_HOME_REDIRECT" or (os.path.isabs(_v) and os.path.isdir(_v)):
+                    env[_k] = _v
         env["GEMINI_MCP_AGENT_ID"] = assigned_worker_id
         env["GEMINI_MCP_TASK_ID"] = task_id or ""
         env["GEMINI_MCP_WORKTREE"] = bound_worktree or ""

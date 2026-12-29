@@ -90,6 +90,7 @@ namespace OpenComputerUseDesktop
             SelectCollabSubTab("Matrix");
             TranslateCollaborationView();
             UpdateCollabSidebarControls();
+            InitializeGroupChatRoomView();
         }
 
         private CollaborationSidebar EnsureCollaborationSidebar()
@@ -802,6 +803,7 @@ namespace OpenComputerUseDesktop
             var sb = new StringBuilder();
             sb.Append(I18n.CurrentLocale).Append('|');
             if (interop == null) return sb.Append("null").ToString();
+            sb.Append(JsonLong(interop, "matrix_revision")).Append("|");
             sb.Append(JsonBool(interop, "delegate_tier_enabled") ? '1' : '0').Append('|');
             var nodes = JsonArray(interop, "nodes");
             if (nodes != null)
@@ -904,6 +906,7 @@ namespace OpenComputerUseDesktop
             lastCollabMatrixSig = sig;
             collabMatrixCombos.Clear();
 
+            RenderPresets(interop);
             var grid = Find<Grid>("CollabMatrixGrid");
             var empty = Find<Border>("CollabMatrixEmpty");
             grid.Children.Clear();
@@ -964,8 +967,8 @@ namespace OpenComputerUseDesktop
             {
                 var n = nodeList[c];
                 var header = new StackPanel { Margin = new Thickness(4, 2, 4, 6) };
-                header.Children.Add(new TextBlock { Text = JsonString(n, "display_name"), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = CollabInk, TextTrimming = TextTrimming.CharacterEllipsis });
-                header.Children.Add(new TextBlock { Text = ShortFp(JsonString(n, "fingerprint")), FontSize = 10, Foreground = Muted });
+                header.Children.Add(new TextBlock { Text = JsonString(n, "display_name"), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = NodeHeaderBrush(n, CollabInk), TextTrimming = TextTrimming.CharacterEllipsis });
+                header.Children.Add(new TextBlock { Text = TypeAndTransportText(n) + " · " + ShortFp(JsonString(n, "fingerprint")), FontSize = 10, Foreground = Muted });
                 Grid.SetRow(header, 0);
                 Grid.SetColumn(header, c + 1);
                 grid.Children.Add(header);
@@ -976,8 +979,9 @@ namespace OpenComputerUseDesktop
                 var rowNode = nodeList[r];
                 var rowFp = JsonString(rowNode, "fingerprint");
                 var rowHeader = new StackPanel { Margin = new Thickness(4, 6, 8, 6), VerticalAlignment = VerticalAlignment.Center };
-                rowHeader.Children.Add(new TextBlock { Text = JsonString(rowNode, "display_name"), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = CollabInk, TextTrimming = TextTrimming.CharacterEllipsis });
-                rowHeader.Children.Add(new TextBlock { Text = ShortFp(rowFp) + " · " + JsonString(rowNode, "client_type"), FontSize = 10, Foreground = Muted });
+                rowHeader.Children.Add(new TextBlock { Text = JsonString(rowNode, "display_name"), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = NodeHeaderBrush(rowNode, CollabInk), TextTrimming = TextTrimming.CharacterEllipsis });
+                rowHeader.Children.Add(new TextBlock { Text = TypeAndTransportText(rowNode) + " · " + ShortFp(rowFp), FontSize = 10, Foreground = Muted });
+                if (JsonBool(rowNode, "is_stale")) rowHeader.Children.Add(CreateStalePruneButton(interop, rowNode, rowFp));
                 Grid.SetRow(rowHeader, r + 1);
                 Grid.SetColumn(rowHeader, 0);
                 grid.Children.Add(rowHeader);
@@ -1403,6 +1407,72 @@ namespace OpenComputerUseDesktop
             }
         }
 
+        private void RenderPresets(Dictionary<string,object> snapshot)
+        {
+            var panel = Find<WrapPanel>("MatrixPresets");
+            panel.Children.Clear();
+            if(snapshot == null) return;
+            var nodes = new List<string>();
+            var names = new Dictionary<string,string>();
+            var visibleFps = new List<string>();
+            var first = new ComboBox { MaxWidth=210, Margin=new Thickness(3) };
+            var second = new ComboBox { MaxWidth=210, Margin=new Thickness(3) };
+            PopulatePresetNodes(snapshot, nodes, names, visibleFps, first, second);
+            var levels = new Dictionary<string,string>();
+            foreach(var obj in JsonArray(snapshot,"matrix") ?? new object[0])
+            {
+                var row=obj as Dictionary<string,object>;
+                levels[JsonString(row,"commander_fp")+"|"+JsonString(row,"target_fp")]=JsonString(row,"level");
+            }
+            var enabled = JsonBool(snapshot,"delegate_tier_enabled");
+            var revision = JsonLong(snapshot,"matrix_revision");
+            foreach(string op in new[]{enabled?"lock":"unlock","message","delegate","out","star","pair"})
+            {
+                bool toggle = op=="lock" || op=="unlock";
+                if(op=="out"){
+                    first.ToolTip=I18n.T("v46.main"); second.ToolTip=I18n.T("v46.peer");
+                    System.Windows.Automation.AutomationProperties.SetName(first, (string)first.ToolTip);
+                    System.Windows.Automation.AutomationProperties.SetName(second, (string)second.ToolTip);
+                    panel.Children.Add(first);panel.Children.Add(second);
+                }
+                var button = new Button {Content=I18n.T("v46."+op),Margin=new Thickness(3),
+                    Padding=new Thickness(9,4,9,4), IsEnabled=toggle || (nodes.Count>=2 && (op!="delegate" || enabled))};
+                panel.Children.Add(button);
+                string action=op;
+                button.Click += delegate {
+                    var a=SelectedComboTag(first);
+                    var b=SelectedComboTag(second);
+                    if(((action=="star"||action=="out"||action=="pair")&&a=="") ||
+                       (action=="pair"&&(a==b||b==""))){ShowCollabFeedback(I18n.T("v46.select"),SemanticTone.Warn);return;}
+                    bool onlyFiltered;
+                    var scopeFps = GetEffectivePresetScope(nodes, out onlyFiltered);
+                    if(!ValidatePresetScopeForAction(action, scopeFps, a, b, onlyFiltered))return;
+                    var changes=new List<string>();
+                    if(action!="lock" && action!="unlock")
+                    foreach(var x in scopeFps) foreach(var y in scopeFps){
+                        if(x==y || action=="out"&&x!=a || action=="star"&&x!=a&&y!=a ||
+                           action=="pair"&&!((x==a&&y==b)||(x==b&&y==a)))continue;
+                        string old;
+                        levels.TryGetValue(x+"|"+y,out old);
+                        if(old=="delegate" || old=="message" && action!="delegate")continue;
+                        changes.Add(names[x]+" → "+names[y]);
+                    }
+                    string details=I18n.T("v46."+action)+"\n"+I18n.T("v46.risk");
+                    if(action!="unlock"&&action!="lock")
+                        details+="\n"+changes.Count+" →\n"+String.Join("\n",changes.GetRange(0,Math.Min(10,changes.Count)).ToArray())+(changes.Count>10?"\n…":"");
+                    details+=BuildPresetScopeSummary(action,nodes.Count,scopeFps.Count,onlyFiltered,changes.Count);
+                    if(action!="lock" && MessageBox.Show(window,details,I18n.T("collab.risk_confirm_title"),
+                        MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return;
+                    var sorted=nodes.ToArray(); Array.Sort(sorted,StringComparer.Ordinal);
+                    var presetBody=new Dictionary<string,object>{
+                        {"revision",revision},{"preset",action},{"nodes",sorted},{"main",a},{"peer",b},{"risk_acknowledged",true}
+                    };
+                    if(onlyFiltered) presetBody["selected_nodes"]=SortedStringArray(scopeFps);
+                    SendInteropAdminPost("/_hub/admin/interop/matrix/preset",presetBody,I18n.T("collab.saved_ok"));
+                };
+            }
+        }
+
         private void HandleCollabMatrixChange(string cmdFp, string tgtFp, string cmdName, string tgtName, string prevLvl, string nextLvl)
         {
             if (nextLvl == "delegate" && !JsonBool(lastInteropSnapshot, "delegate_tier_enabled"))
@@ -1412,7 +1482,7 @@ namespace OpenComputerUseDesktop
                 return;
             }
             bool ack = false;
-            if (nextLvl != "off" && prevLvl == "off")
+            if (nextLvl != "off" && (prevLvl == "off" || nextLvl == "delegate"))
             {
                 var msg = I18n.F("collab.risk_confirm_body", cmdName, tgtName);
                 var result = MessageBox.Show(window, msg, I18n.T("collab.risk_confirm_title"), MessageBoxButton.OKCancel, MessageBoxImage.Warning);
@@ -1428,6 +1498,7 @@ namespace OpenComputerUseDesktop
                 { "commander_fp", cmdFp },
                 { "target_fp", tgtFp },
                 { "level", nextLvl },
+                { "revision", JsonLong(lastInteropSnapshot, "matrix_revision") },
                 { "risk_acknowledged", ack }
             };
             SendInteropAdminPost("/_hub/admin/interop/matrix", body, I18n.T("collab.saved_ok"));

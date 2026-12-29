@@ -372,7 +372,7 @@ namespace OpenComputerUseDesktop
         {
             switch (key)
             {
-                case "planner_request_ms": case "paired_planner_wait_ms": case "planner_first_chunk_ms":
+                case "planner_request_ms": case "paired_planner_wait_ms": case "planner_first_chunk_ms": case "prompt_send_to_first_action_ms": case "feedback_event_ms": case "checkpoint_ms":
                 case "relocation_total_wall_ms": case "relocation_planner_request_ms":
                 case "retirement_ack_wall_ms": case "retirement_attempt_wall_ms": return true;
                 default: return false;
@@ -391,7 +391,7 @@ namespace OpenComputerUseDesktop
                 case "observe_approval_wait_ms": case "zoom_observe_approval_wait_ms":
                 case "execute_approval_wait_ms": case "feedback_approval_wait_ms":
                 case "guide_wait_ms": case "approval_wait_ms": case "replay_write_ms": case "replay_enqueue_ms":
-                case "planner_request_ms": case "paired_planner_wait_ms": case "planner_first_chunk_ms":
+                case "planner_request_ms": case "paired_planner_wait_ms": case "planner_first_chunk_ms": case "prompt_send_to_first_action_ms": case "feedback_event_ms": case "checkpoint_ms":
                 case "relocation_total_ms": case "retirement_wait_ms": // read old recordings
                 case "relocation_total_wall_ms": case "relocation_planner_request_ms":
                 case "retirement_ack_wall_ms": case "retirement_attempt_wall_ms": return true;

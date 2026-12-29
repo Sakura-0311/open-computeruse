@@ -126,7 +126,7 @@ def test_three_profile_mcp_sessions_and_one_way_approval(tmp_path, profiles):
                 "jsonrpc": "2.0", "id": 2, "method": "tools/list",
             }).status_code == 404
             ctl.interop.set_matrix_entry(fa, fb, "message", risk_acknowledged=True)
-            with pytest.raises(InteropError, match="可委派操作"):
+            with pytest.raises(InteropError, match=r"可委派操作|Delegation is locked"):
                 ctl.interop.set_matrix_entry(fa, fc, "delegate", risk_acknowledged=True)
             for source, target in ((a, fc), (c, fb), (b, fa)):
                 call(source, "agent_send", error="MATRIX_NOT_APPROVED", to_fp=target, text="blocked")

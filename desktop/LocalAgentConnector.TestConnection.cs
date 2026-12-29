@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
+using Map = System.Collections.Generic.Dictionary<string, object>;
 
 namespace OpenComputerUseDesktop
 {
@@ -84,7 +85,10 @@ namespace OpenComputerUseDesktop
 
                 if (http)
                 {
-                    localHttpToken = AntigravityHttpToken(desc, localHttpToken);
+                    string derivedToken, tokenError;
+                    if (!TryGetInstanceHttpToken(desc, localHttpToken, out derivedToken, out tokenError))
+                        return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, string.IsNullOrEmpty(tokenError) ? I18n.T("agent.http_token_missing") : tokenError, outerSw);
+                    localHttpToken = derivedToken;
                     if (desc.IsToml)
                     {
                         string cfgUrl, cfgToken;
@@ -137,9 +141,10 @@ namespace OpenComputerUseDesktop
 
                     LogAgentTest(agentId, "stdio-precheck-ok", "resolved_command=" + exePath);
                     long budget = Math.Max(1500, ProbeBudgetMs - outerSw.ElapsedMilliseconds);
-                    var profileEnv = ReadProfileEnvironment(desc, jsonEntry);
-                    if (desc.IsProfileBound && profileEnv == null)
+                    InstanceEnvRecord profileRecord = ReadProfileEnvironment(desc, content);
+                    if (desc.IsProfileBound && profileRecord == null)
                         return MakeFailure(LocalAgentTestCategory.ProtocolMismatch, I18n.T("agent.profile_mismatch"), outerSw);
+                    Dictionary<string, object> profileEnv = profileRecord != null ? BuildProbeEnvironmentMap(profileRecord) : null;
                     result = ProbeStdio(exePath, probeArgs, desc.Id, budget, cancellationToken, profileEnv);
                 }
 
@@ -353,6 +358,8 @@ namespace OpenComputerUseDesktop
             if (string.IsNullOrEmpty(text)) return "";
             string cleaned = BearerTokenRegex.Replace(text, "Bearer <redacted>");
             cleaned = JsonSecretRegex.Replace(cleaned, "$1<redacted>\"");
+            cleaned = Regex.Replace(cleaned, @"(?:OCU_AG_CREDENTIAL|OCU_INSTANCE_CREDENTIAL)(\s*[=:]\s*)[0-9a-fA-F]{64}", "$1<redacted>");
+            cleaned = Regex.Replace(cleaned, @"gcu-fal\.(?:in1|ag1)\.[A-Za-z0-9._\-]+", "<redacted>");
             cleaned = Regex.Replace(cleaned, @"(?:gcu-fal\.ag1\.)?[a-fA-F0-9]{64}(?:\.[a-fA-F0-9]{64})?", "<redacted>");
             return ShortenText(cleaned, 1200);
         }
@@ -985,7 +992,7 @@ namespace OpenComputerUseDesktop
             }
         }
 
-        private static bool TryReadConfiguredHttpEntry(LocalAgentDescriptor desc, string content, out string actualUrl, out string actualToken)
+        internal static bool TryReadConfiguredHttpEntry(LocalAgentDescriptor desc, string content, out string actualUrl, out string actualToken)
         {
             actualUrl = null;
             actualToken = null;
@@ -1005,31 +1012,38 @@ namespace OpenComputerUseDesktop
                     }
                 }
                 object headersObj;
-                if (entry.TryGetValue("headers", out headersObj))
+                if (entry.TryGetValue("headers", out headersObj) && TryExtractBearerToken(headersObj, out actualToken)) { }
+                object requestOptionsObj;
+                if (actualToken == null && entry.TryGetValue("requestOptions", out requestOptionsObj) && requestOptionsObj is Dictionary<string, object>)
                 {
-                    var headers = headersObj as Dictionary<string, object>;
-                    if (headers != null)
-                    {
-                        foreach (var kv in headers)
-                        {
-                            if (string.Equals(kv.Key, "Authorization", StringComparison.OrdinalIgnoreCase) && kv.Value is string)
-                            {
-                                string auth = ((string)kv.Value).Trim();
-                                if (auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-                                    actualToken = auth.Substring(7).Trim();
-                                else
-                                    actualToken = auth;
-                                break;
-                            }
-                        }
-                    }
+                    var requestOptions = (Dictionary<string, object>)requestOptionsObj;
+                    object nestedHeaders;
+                    if (requestOptions.TryGetValue("headers", out nestedHeaders))
+                        TryExtractBearerToken(nestedHeaders, out actualToken);
                 }
                 return !string.IsNullOrEmpty(actualUrl);
             }
             catch (Exception) { return false; }
         }
 
-        private static string ComputeConfigFingerprintForTransport(LocalAgentDescriptor desc, string content, LocalAgentTransport transport, string url)
+        private static bool TryExtractBearerToken(object headersObj, out string token)
+        {
+            token = null;
+            var headers = headersObj as Dictionary<string, object>;
+            if (headers == null) return false;
+            foreach (var kv in headers)
+            {
+                if (string.Equals(kv.Key, "Authorization", StringComparison.OrdinalIgnoreCase) && kv.Value is string)
+                {
+                    string auth = ((string)kv.Value).Trim();
+                    token = auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? auth.Substring(7).Trim() : auth;
+                    return !string.IsNullOrEmpty(token);
+                }
+            }
+            return false;
+        }
+
+        internal static string ComputeConfigFingerprintForTransport(LocalAgentDescriptor desc, string content, LocalAgentTransport transport, string url)
         {
             string raw;
             if (transport == LocalAgentTransport.LocalHttp)
@@ -1050,13 +1064,143 @@ namespace OpenComputerUseDesktop
                     raw = "stdio\n" + content;
                 if (desc.IsProfileBound)
                 {
-                    var env = ReadProfileEnvironment(desc, ReadServer(desc, content));
+                    InstanceEnvRecord env = ReadProfileEnvironment(desc, content);
                     if (env == null) return "";
-                    raw += "\n" + desc.ProfileFingerprint + "\n" + Sha256Hex((string)env["OCU_AG_CREDENTIAL"]) +
-                        "\n" + (string)env["GEMINI_MCP_COORDINATION_DB"];
+                    raw += "\n" + (env.KindSlug ?? "") + "\n" + (env.Profile ?? "") + "\n" + Sha256Hex(env.Credential ?? "") +
+                        "\n" + (env.CoordinationDb ?? "");
                 }
             }
             return Sha256Hex(raw);
+        }
+
+        internal static InstanceEnvRecord ReadProfileEnvironment(LocalAgentDescriptor desc, string rawContent)
+        {
+            if (desc == null || !desc.IsProfileBound || string.IsNullOrEmpty(rawContent) || !IsHex64(desc.ProfileFingerprint))
+                return null;
+            AgentRegistrySpec spec = GetAgentRegistrySpec(desc.Kind);
+            if (spec != null && spec.StdioBinding == StdioBindingTransport.PrivateSecretFile)
+            {
+                string configuredCommand;
+                string[] cliArgs;
+                if (!TryReadConfiguredStdio(desc, rawContent, out configuredCommand, out cliArgs) || cliArgs == null) return null;
+                string secretPath = null;
+                for (int i = 0; i < cliArgs.Length; i++)
+                {
+                    string a = cliArgs[i];
+                    if (string.Equals(a, "--instance-secret-file", StringComparison.Ordinal))
+                    {
+                        if (i + 1 < cliArgs.Length) secretPath = cliArgs[i + 1];
+                        break;
+                    }
+                    if (a != null && a.StartsWith("--instance-secret-file=", StringComparison.Ordinal))
+                    {
+                        secretPath = a.Substring("--instance-secret-file=".Length);
+                        break;
+                    }
+                }
+                if (string.IsNullOrEmpty(secretPath) || !Path.IsPathRooted(secretPath)) return null;
+                InstanceEnvRecord secretRecord;
+                if (!TryReadInstanceSecretFile(secretPath, "claude-code", desc.ProfileFingerprint, out secretRecord) || secretRecord == null)
+                    return null;
+                try
+                {
+                    if (!string.Equals(Path.GetFullPath(secretRecord.CoordinationDb), Path.GetFullPath(ProfileCoordinationDb()), StringComparison.OrdinalIgnoreCase))
+                        return null;
+                }
+                catch (Exception) { return null; }
+                return secretRecord;
+            }
+
+            Map envMap = null;
+            try
+            {
+                if (desc.IsToml)
+                {
+                    string envBody;
+                    if (!TryExtractTomlSubSection(rawContent, ServerKey, "env", out envBody)) return null;
+                    envMap = new Map();
+                    FillTomlEnvValue(envBody, "OCU_AG_PROFILE", envMap);
+                    FillTomlEnvValue(envBody, "OCU_AG_CREDENTIAL", envMap);
+                    FillTomlEnvValue(envBody, "OCU_AGENT_KIND", envMap);
+                    FillTomlEnvValue(envBody, "OCU_INSTANCE_PROFILE", envMap);
+                    FillTomlEnvValue(envBody, "OCU_INSTANCE_CREDENTIAL", envMap);
+                    FillTomlEnvValue(envBody, "GEMINI_MCP_COORDINATION_DB", envMap);
+                    FillTomlEnvValue(envBody, "GEMINI_MCP_STATE_DIR", envMap);
+                }
+                else
+                {
+                    Map entry = ReadServer(desc, rawContent);
+                    if (entry == null) return null;
+                    string envKey = spec != null && !string.IsNullOrEmpty(spec.StdioEnvKey) ? spec.StdioEnvKey : "env";
+                    object block;
+                    if (!entry.TryGetValue(envKey, out block) || !(block is Dictionary<string, object>)) return null;
+                    envMap = (Map)block;
+                }
+            }
+            catch (Exception) { return null; }
+            return BuildInstanceEnvRecordFromMap(desc, spec, envMap);
+        }
+
+        private static void FillTomlEnvValue(string envBody, string key, Map target)
+        {
+            string raw;
+            if (TryGetTomlValue(envBody, key, out raw))
+            {
+                string value = ParseTomlScalarString(raw);
+                if (value != null) target[key] = value;
+            }
+        }
+
+        private static InstanceEnvRecord BuildInstanceEnvRecordFromMap(LocalAgentDescriptor desc, AgentRegistrySpec spec, Map envMap)
+        {
+            if (envMap == null || desc == null || !IsHex64(desc.ProfileFingerprint)) return null;
+            string kindSlug = spec != null ? spec.KindSlug : (desc.Kind == LocalAgentKind.Antigravity ? "antigravity" : null);
+            if (string.IsNullOrEmpty(kindSlug)) return null;
+            object dbObj, stateObj, fpObj, credObj, kindObj;
+            if (!envMap.TryGetValue("GEMINI_MCP_COORDINATION_DB", out dbObj) || !(dbObj is string) || string.IsNullOrWhiteSpace((string)dbObj))
+                return null;
+            string fullDb, expectedDb;
+            try
+            {
+                fullDb = Path.GetFullPath((string)dbObj);
+                expectedDb = Path.GetFullPath(ProfileCoordinationDb());
+            }
+            catch (Exception) { return null; }
+            if (!string.Equals(fullDb, expectedDb, StringComparison.OrdinalIgnoreCase)) return null;
+
+            string stateDir = Path.GetFullPath(AppPaths.GetUserDataDir());
+            if (envMap.TryGetValue("GEMINI_MCP_STATE_DIR", out stateObj) && stateObj is string && !string.IsNullOrWhiteSpace((string)stateObj))
+            {
+                try { stateDir = Path.GetFullPath((string)stateObj); } catch (Exception) { }
+            }
+
+            if (kindSlug == "antigravity")
+            {
+                envMap.TryGetValue("OCU_AG_PROFILE", out fpObj);
+                envMap.TryGetValue("OCU_AG_CREDENTIAL", out credObj);
+                string agProfile = fpObj as string, agCred = credObj as string;
+                if (!string.Equals(agProfile, desc.ProfileFingerprint, StringComparison.Ordinal) || !IsHex64(agCred)) return null;
+                return new InstanceEnvRecord { KindSlug = "antigravity", Profile = agProfile, Credential = agCred, CoordinationDb = fullDb, StateDir = stateDir, SecretFilePath = null };
+            }
+
+            if (!AgentRegistry.IsSupportedInstanceSlug(kindSlug)) return null;
+            envMap.TryGetValue("OCU_AGENT_KIND", out kindObj);
+            envMap.TryGetValue("OCU_INSTANCE_PROFILE", out fpObj);
+            envMap.TryGetValue("OCU_INSTANCE_CREDENTIAL", out credObj);
+            string inKind = kindObj as string, inProfile = fpObj as string, inCred = credObj as string;
+            if (!string.Equals(inKind, kindSlug, StringComparison.Ordinal) ||
+                !string.Equals(inProfile, desc.ProfileFingerprint, StringComparison.Ordinal) || !IsHex64(inCred))
+                return null;
+            return new InstanceEnvRecord { KindSlug = kindSlug, Profile = inProfile, Credential = inCred, CoordinationDb = fullDb, StateDir = stateDir, SecretFilePath = null };
+        }
+
+        private static Dictionary<string, object> BuildProbeEnvironmentMap(InstanceEnvRecord record)
+        {
+            var map = new Map(StringComparer.OrdinalIgnoreCase);
+            if (record == null) return map;
+            foreach (var pair in record.ToProbeEnvironment())
+                map[pair.Key] = pair.Value;
+            return map;
         }
 
         private static Dictionary<string, Dictionary<string, object>> LoadVerificationRecords()

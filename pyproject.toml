@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "open-computeruse"
-version = "4.5.0"
+version = "4.6.0"
 description = "Computer Use MCP (Windows primary, macOS Beta) with Sidekick capsule/subtitle companion, lean tool profile, local OCR, Playbook replay, CDP browser bridge & OAuth 2.1"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
@@ -50,6 +50,7 @@ capture = [
 vision = [
     "opencv-python-headless==5.1.0.95",
 ]
+streaming = ["sherpa-onnx==2.0.4; sys_platform == 'win32' and platform_machine == 'AMD64'", "numpy>=2"]
 voice = [
     "faster-whisper==1.2.1",
 ]

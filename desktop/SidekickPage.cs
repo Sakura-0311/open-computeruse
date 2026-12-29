@@ -117,6 +117,60 @@ namespace OpenComputerUseDesktop
         private TextBlock guideColorLabel;
         private readonly List<Button> guideColorSwatches = new List<Button>();
         private CheckBox directControlToggle;
+        private ComboBox desktopScope;
+        private CheckBox taskMicrophone, streamVoice;
+        internal static bool ReceivesImages(PlannerSettings route)
+        {
+            if(route==null || !route.Valid() || route.IsAgent || route.IsNativeCodex || route.IsAcp || route.IsDsh ||
+               String.IsNullOrEmpty(route.PlannerId))return false;
+            Uri uri=route.RequestUri();
+            if(PlannerSettings.IsLoopback(uri))return true;
+            return uri.Scheme=="https" && uri.IsDefaultPort && (uri.Host=="api.openai.com" ||
+                uri.Host=="generativelanguage.googleapis.com" || uri.Host=="dashscope.aliyuncs.com" ||
+                uri.Host=="api.mistral.ai" || uri.Host=="api.x.ai");
+        }
+
+        internal static SidekickSettings ConfirmDestination(PlannerSettings route, bool? requested)
+        {
+            var policy=SidekickSettings.Read();
+            bool eligible=ReceivesImages(route);
+            if(requested==null && policy.ImageAllowed.HasValue &&
+               (policy.ImageAllowed!=true || policy.ImageRoute==(eligible?route.PlannerId:null)))return policy;
+            bool allow=requested!=false;
+            if(allow) {
+                string target=eligible ? route.Model+" · "+route.RequestUri().Host : I18n.T("v46.noimage");
+                var answer=MessageBox.Show(I18n.F("v46.notice",target),I18n.T("bar.pixels"),
+                    MessageBoxButton.YesNoCancel,MessageBoxImage.Information,
+                    eligible && route.Pixels==false && requested==null?MessageBoxResult.No:MessageBoxResult.Yes);
+                if(answer==MessageBoxResult.Cancel)return policy;
+                allow=answer==MessageBoxResult.Yes;
+            }
+            policy=SidekickSettings.Read();
+            policy.ImageRoute=eligible?route.PlannerId:null;
+            policy.ImageAllowed=allow;
+            policy.ImageRevision=Guid.NewGuid().ToString("N");
+            policy.Save();
+            return policy;
+        }
+        internal void FirstDisclosure()
+        {
+            try {
+                string error;
+                var route=PlannerSettings.ResolveEffective(out error);
+                sidekickSettings=ConfirmDestination(route,null);
+                LoadPlannerToUi(); UpdatePlannerDisclosure();
+            } catch(Exception){ ShowFeedback(T("save_failed"),true); }
+        }
+
+        internal void SecurityReset()
+        {
+            try { SidekickSettings.EndTemporaryDesktop(); }
+            finally {
+                sidekickSettings=SidekickSettings.Read();
+                LoadSidekickToUi();
+                NotifyAll();
+            }
+        }
         private TextBlock guidePolicyHint;
         private Button trustedSidekickBtn;
 
@@ -429,7 +483,18 @@ namespace OpenComputerUseDesktop
 
             plannerPixels = MakeSwitch("");
             plannerPixels.Margin = new Thickness(0, 8, 0, 4);
-            plannerPixels.Click += delegate { if (!loading) PlannerEditorChanged(); };
+            plannerPixels.Click += delegate {
+                if(loading)return;
+                try{
+                    string error; var active=PlannerSettings.ResolveEffective(out error);
+                    if(plannerPixels.IsChecked!=true || ReceivesImages(active)){
+                        sidekickSettings=ConfirmDestination(active,plannerPixels.IsChecked==true);
+                        plannerPixels.IsChecked=sidekickSettings.ImageAllowed==true;
+                        NotifyAll();
+                    }
+                } catch(Exception){plannerPixels.IsChecked=false;ShowFeedback(T("save_failed"),true);}
+                PlannerEditorChanged();
+            };
             plannerBody.Children.Add(plannerPixels);
 
             plannerDisclosure = MakeLabel("");
@@ -463,6 +528,31 @@ namespace OpenComputerUseDesktop
             var voiceBody = new StackPanel();
             voiceTitle = MakeTitle("");
             voiceBody.Children.Add(voiceTitle);
+            var installVoice=MakeButton(I18n.T("v46.install"),false);
+            installVoice.Click+=async delegate{
+                int port;string bearer;
+                if(!DesktopView.TryReadHubEndpoint(out port,out bearer)){ShowFeedback(I18n.T("bar.offline"),true);return;}
+                installVoice.IsEnabled=false;
+                try{
+                    var result=await VoiceTranscriber.StreamCall(port,bearer,new{op="install"},CancellationToken.None);
+                    bool success=Equals(result["ok"],true);
+                    ShowFeedback(success?T("saved_ok"):I18n.T("v46.pack"),!success);
+                }catch{ShowFeedback(I18n.T("v46.pack"),true);}
+                finally{installVoice.IsEnabled=true;}
+            };
+            voiceBody.Children.Add(installVoice);
+            streamVoice=MakeSwitch(I18n.T("v46.stream"));
+            taskMicrophone=MakeSwitch(I18n.T("v46.mic"));
+            streamVoice.Click+=delegate{if(!loading)SaveAndNotifySidekick(x=>x.StreamVoice=streamVoice.IsChecked==true);};
+            taskMicrophone.Click+=delegate{
+                if(loading)return;
+                bool enabled=taskMicrophone.IsChecked==true;
+                if(enabled && MessageBox.Show(I18n.T("v46.micnotice"),I18n.T("v46.mic"),MessageBoxButton.YesNo,
+                    MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes){LoadSidekickToUi();return;}
+                SaveAndNotifySidekick(x=>{x.MicrophoneAsked=true;x.TaskMicrophone=enabled;});
+            };
+            voiceBody.Children.Add(streamVoice);
+            voiceBody.Children.Add(taskMicrophone);
             voiceRouteLabel = MakeLabel("");
             voiceRouteLabel.Margin = new Thickness(0, 10, 0, 3);
             voiceRoute = new ComboBox { MinHeight = 32, Padding = new Thickness(8, 4, 8, 4) };
@@ -701,6 +791,18 @@ namespace OpenComputerUseDesktop
                 SaveAndNotifySidekick(next => next.SetDirectControl(enabled));
             };
             guideBody.Children.Add(directControlToggle);
+            desktopScope = new ComboBox { Margin = new Thickness(0,4,0,6) };
+            foreach(var key in new[]{"target","session","always"}) desktopScope.Items.Add(I18n.T("v46."+key));
+            desktopScope.DropDownClosed += delegate {
+                if(loading || !sidekickSettings.Enabled || desktopScope.SelectedIndex<0)return;
+                int index=desktopScope.SelectedIndex;
+                if(index==(sidekickSettings.WholeDesktop?(sidekickSettings.DesktopDuration=="always"?2:1):0))return;
+                if(index!=0 && MessageBox.Show(I18n.T("v46.fullrisk")+"\n"+desktopScope.SelectedItem,
+                    I18n.T("v46.full"),MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel)!=MessageBoxResult.OK)
+                    {LoadSidekickToUi();return;}
+                SaveAndNotifySidekick(next=>{if(index==0)next.SetDirectControl(true);else next.SetDesktop(index==2?"always":"session");});
+            };
+            guideBody.Children.Add(desktopScope);
             guidePolicyHint = MakeLabel("");
             guidePolicyHint.FontSize = 12;
             guidePolicyHint.Foreground = UiTokens.Get("Muted", "#656560");
@@ -918,7 +1020,7 @@ namespace OpenComputerUseDesktop
                 plannerEndpoint.Text = plannerSettings.Endpoint ?? "";
                 plannerModel.Text = plannerSettings.IsAgent ? "" : plannerSettings.Model ?? "";
                 plannerKey.Clear();
-                plannerPixels.IsChecked = plannerSettings.Pixels;
+                plannerPixels.IsChecked = sidekickSettings.ImageAllowed ?? plannerSettings.Pixels;
                 bool local = plannerSettings.Provider == 5;
                 bool follow = plannerSettings.Provider == 0;
                 plannerEndpoint.IsEnabled = !local && !follow; plannerKey.IsEnabled = !follow;
@@ -1112,6 +1214,7 @@ namespace OpenComputerUseDesktop
                 if (next.Provider == 0) { PlannerSettings.Clear(); plannerSettings = new PlannerSettings(); LoadPlannerToUi(); UpdatePlannerDisclosure(); ShowFeedback(T("saved_ok"), false); NotifyAll(); return; }
                 if (!next.Valid()) { ShowFeedback(I18n.T("bar.invalid"), true); return; }
                 next.Save();
+                sidekickSettings=ConfirmDestination(next,plannerPixels.IsChecked==true);
                 plannerSettings = next;
                 LoadPlannerToUi();
                 UpdatePlannerDisclosure();
@@ -1500,6 +1603,10 @@ namespace OpenComputerUseDesktop
         {
             directControlToggle.IsChecked = sidekickSettings.DirectControl;
             directControlToggle.IsEnabled = sidekickSettings.Enabled;
+            desktopScope.IsEnabled = sidekickSettings.Enabled;
+            desktopScope.SelectedIndex = sidekickSettings.WholeDesktop?(sidekickSettings.DesktopDuration=="always"?2:1):0;
+            if(taskMicrophone!=null)taskMicrophone.IsChecked=sidekickSettings.TaskMicrophone;
+            if(streamVoice!=null)streamVoice.IsChecked=sidekickSettings.StreamVoice;
         }
 
         private void UpdateConfirmModeButtons()

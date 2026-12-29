@@ -16,7 +16,7 @@ import time
 
 import uvicorn
 
-from . import BRAND_NAME, SERVER_NAME, VERSION
+from . import BRAND_NAME, SERVER_NAME, VERSION, instance_identity
 from .approval import FULL_ACCESS_STOP_HOTKEY_LABEL, STOP_HOTKEY_LABEL, StopHotkey, confirm
 from .capture_worker import wgc_status
 from .core import Controls
@@ -332,10 +332,17 @@ def serve_full_access(settings_path: Path | None) -> int:
                                   activation, default_state_dir())
     state = LocalState(folder, startup_config=settings)
     controls = Controls(state, full_access=activation, enable_update_monitor=True)
-    hotkey = StopHotkey(
-        lambda: record_local_emergency_stop(controls, state),
-        modifiers=0x4000, virtual_key=0x1B, label=FULL_ACCESS_STOP_HOTKEY_LABEL,
-    )
+    from .stop_hotkey_config import resolve_stop_hotkey_kwargs
+    _fa_hk_kw = resolve_stop_hotkey_kwargs(default_user_data_dir(), full_access=True)
+    if _fa_hk_kw is not None:
+        hotkey = StopHotkey(lambda: record_local_emergency_stop(controls, state), **_fa_hk_kw)
+        _fa_hk_label = _fa_hk_kw["label"]
+    else:
+        hotkey = StopHotkey(
+            lambda: record_local_emergency_stop(controls, state),
+            modifiers=0x4000, virtual_key=0x1B, label=FULL_ACCESS_STOP_HOTKEY_LABEL,
+        )
+        _fa_hk_label = FULL_ACCESS_STOP_HOTKEY_LABEL
     endpoint = ENDPOINT.loopback
     hub_local_token = secrets.token_urlsafe(32)
     runtime_path = default_hub_runtime_path()
@@ -348,8 +355,9 @@ def serve_full_access(settings_path: Path | None) -> int:
         # sees controls.hotkey_registered == True, while keeping credential
         # display, listener binding, runtime publication, and serving blocked
         # until both hotkey registration and durable stop wiring succeed.
-        if not require_emergency_hotkey(controls, hotkey, FULL_ACCESS_STOP_HOTKEY_LABEL):
+        if not require_emergency_hotkey(controls, hotkey, _fa_hk_label):
             return EMERGENCY_HOTKEY_UNAVAILABLE_EXIT
+        controls.active_stop_hotkey_label = _fa_hk_label
         controls.expect_emergency_durable("remote_close")
         token_store = FullAccessTokenStore(state_dir=default_user_data_dir(), audit_fn=state.audit)
         app = create_app(
@@ -427,7 +435,22 @@ def _env_hub_port() -> int | None:
         return None
 
 
-def serve_stdio(*, no_bridge: bool = False, hub_port: int | None = None) -> int:
+def serve_stdio(*, no_bridge: bool = False, hub_port: int | None = None, instance_secret_file: str | None = None) -> int:
+    if instance_secret_file:
+        try:
+            payload = instance_identity.load_secret_file(instance_secret_file)
+        except ValueError as exc:
+            print(f"Invalid --instance-secret-file: {exc}", file=sys.stderr)
+            return 2
+        # Inject before LocalState, StopHotkey, Controls or hub-bridge discovery touch state.
+        os.environ.pop("OCU_AG_PROFILE", None)
+        os.environ.pop("OCU_AG_CREDENTIAL", None)
+        os.environ["GEMINI_MCP_STATE_DIR"] = payload["state_dir"]
+        os.environ["GEMINI_MCP_COORDINATION_DB"] = payload["coordination_db"]
+        os.environ["OCU_AGENT_KIND"] = payload["kind"]
+        os.environ["OCU_INSTANCE_PROFILE"] = payload["profile"]
+        os.environ["OCU_INSTANCE_CREDENTIAL"] = payload["credential"]
+        no_bridge = True
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING, force=False)
     if not no_bridge and not _env_truthy("GEMINI_MCP_NO_HUB_BRIDGE"):
         existing = read_hub_runtime()
@@ -452,17 +475,26 @@ def serve_stdio(*, no_bridge: bool = False, hub_port: int | None = None) -> int:
     initialize_policy(policy_path)
     controls = Controls(state, enable_update_monitor=True)
     controls.desktop.local_policy_path = policy_path
+    from .stop_hotkey_config import resolve_stop_hotkey_kwargs
+    _stdio_hk_kw = resolve_stop_hotkey_kwargs(default_user_data_dir()) or resolve_stop_hotkey_kwargs(state.folder)
     hotkey = (
         MacOSEscapeMonitor(lambda: record_local_emergency_stop(controls, state))
         if is_macos()
-        else StopHotkey(lambda: record_local_emergency_stop(controls, state))
+        else (
+            StopHotkey(lambda: record_local_emergency_stop(controls, state), **_stdio_hk_kw)
+            if _stdio_hk_kw is not None
+            else StopHotkey(lambda: record_local_emergency_stop(controls, state))
+        )
     )
     registered = False
     shutdown_confirmed = True
     try:
-        registered = require_emergency_hotkey(controls, hotkey)
+        registered = require_emergency_hotkey(controls, hotkey, _stdio_hk_kw["label"] if _stdio_hk_kw is not None else None)
         if not registered:
             return EMERGENCY_HOTKEY_UNAVAILABLE_EXIT
+        controls.active_stop_hotkey_label = (
+            "Esc (CGEventTap)" if is_macos() else (_stdio_hk_kw["label"] if _stdio_hk_kw is not None else STOP_HOTKEY_LABEL)
+        )
         create_stdio_server(state, controls).run("stdio")
     finally:
         try:
@@ -557,6 +589,7 @@ def main() -> int:
     parser.add_argument("--install-dir", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--restart-exe", help=argparse.SUPPRESS)
     parser.add_argument("--restart-arg", action="append", default=[], help=argparse.SUPPRESS)
+    parser.add_argument("--instance-secret-file", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--control-activity", default="idle", help=argparse.SUPPRESS)
     parser.add_argument("--yes", action="store_true", help="Apply update without interactive prompt.")
     args = parser.parse_args()
@@ -568,6 +601,8 @@ def main() -> int:
     if args.command == "serve" and update_recovery_pending(Path(__file__).resolve().parents[2]):
         print(RECOVERY_MESSAGE, file=sys.stderr)
         return UPDATE_RECOVERY_EXIT
+    if args.instance_secret_file and not args.stdio:
+        parser.error("--instance-secret-file requires --stdio.")
     if args.stdio:
         if (
             args.command != "serve"
@@ -577,7 +612,9 @@ def main() -> int:
             or args.hub_daemon
         ):
             parser.error("--stdio requires standard safe-mode serve without HTTP/full-access flags.")
-        return serve_stdio(no_bridge=args.no_bridge, hub_port=args.hub_port)
+        return serve_stdio(
+            no_bridge=args.no_bridge, hub_port=args.hub_port, instance_secret_file=args.instance_secret_file
+        )
     if args.hub_daemon and (args.command != "serve" or args.access_mode == "full" or args.stop_on_stdin or args.client):
         parser.error("--hub-daemon requires standard safe-mode serve.")
     if args.command == "check-update":
@@ -715,18 +752,25 @@ def main() -> int:
             if not wgc_ok and wgc_err:
                 logging.getLogger(__name__).warning("WGC background capture unavailable: %s", wgc_err)
         controls.warm_ocr()
+        from .stop_hotkey_config import resolve_stop_hotkey_kwargs
+        _srv_hk_kw = resolve_stop_hotkey_kwargs(default_user_data_dir()) or resolve_stop_hotkey_kwargs(state.folder)
         hotkey = (
             MacOSEscapeMonitor(lambda: record_local_emergency_stop(controls, state))
             if is_macos()
-            else StopHotkey(lambda: record_local_emergency_stop(controls, state))
+            else (
+                StopHotkey(lambda: record_local_emergency_stop(controls, state), **_srv_hk_kw)
+                if _srv_hk_kw is not None
+                else StopHotkey(lambda: record_local_emergency_stop(controls, state))
+            )
         )
         registered = False
         shutdown_confirmed = True
         try:
-            registered = require_emergency_hotkey(controls, hotkey)
+            registered = require_emergency_hotkey(controls, hotkey, _srv_hk_kw["label"] if _srv_hk_kw is not None else None)
             if not registered:
                 return EMERGENCY_HOTKEY_UNAVAILABLE_EXIT
-            status = "Esc (CGEventTap)" if is_macos() else STOP_HOTKEY_LABEL
+            status = "Esc (CGEventTap)" if is_macos() else (_srv_hk_kw["label"] if _srv_hk_kw is not None else STOP_HOTKEY_LABEL)
+            controls.active_stop_hotkey_label = status
             app = create_app(state, controls, port=actual_port, hub_local_token=hub_local_token)
             info = build_hub_runtime_info(
                 port=actual_port,

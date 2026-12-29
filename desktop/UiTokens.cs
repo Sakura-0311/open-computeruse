@@ -27,6 +27,29 @@ namespace OpenComputerUseDesktop
             return Raw(fallbackHex);
         }
 
+        public static Brush TryGet(string key)
+        {
+            try
+            {
+                Brush found = Lookup(key);
+                if (found != null) return found;
+                if (!key.StartsWith("Ds", StringComparison.Ordinal))
+                {
+                    found = Lookup("Ds" + key);
+                    if (found != null) return found;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static Color Color(string key, string fallbackHex)
+        {
+            var sb = TryGet(key) as SolidColorBrush;
+            if (sb != null) return sb.Color;
+            return (Color)ColorConverter.ConvertFromString(fallbackHex);
+        }
+
         internal static CornerRadius CardRadius
         {
             get
