@@ -1528,13 +1528,6 @@ class QuotaMonitor:
                 return str(p), f"profile:{matched_key}"
             if (p / ".claude").is_dir() or (p / ".claude.json").is_file():
                 return str(p / ".claude"), f"profile:{matched_key}+.claude"
-        elif kind_l == "opencode":
-            if (p / "opencode.db").is_file():
-                return str(p), f"profile:{matched_key}"
-            if p.name.lower() == "opencode" and p.parent.name.lower() == ".config":
-                data_dir = p.parent.parent / ".local" / "share" / "opencode"
-                if data_dir.is_dir():
-                    return str(data_dir), f"profile:{matched_key}->.local/share/opencode"
         return str(p), f"profile:{matched_key}"
 
     def sync_discovered_instances(
@@ -1659,8 +1652,17 @@ class QuotaMonitor:
 
             profile_homes_by_kind: dict[str, set[str]] = {}
             for mk_k, info_v in discovered.items():
-                if not mk_k.endswith(":default") and info_v.get("home_path_resolved"):
-                    profile_homes_by_kind.setdefault(info_v["kind"], set()).add(_norm_home_path(info_v["home_path_resolved"]))
+                hp_v = info_v.get("home_path_resolved")
+                if not mk_k.endswith(":default") and hp_v:
+                    bucket = profile_homes_by_kind.setdefault(info_v["kind"], set())
+                    bucket.add(_norm_home_path(hp_v))
+                    # OpenCode keeps profile config at .config/opencode while opencode.db lives at
+                    # .local/share/opencode; treat both as owned by this profile for :default dedup
+                    # without rewriting home_path_resolved.
+                    if info_v["kind"] == "opencode":
+                        hp_p = Path(hp_v)
+                        if hp_p.name.lower() == "opencode" and hp_p.parent.name.lower() == ".config":
+                            bucket.add(_norm_home_path(str(hp_p.parent.parent / ".local" / "share" / "opencode")))
             for mk_k in list(discovered.keys()):
                 if mk_k.endswith(":default"):
                     inf = discovered[mk_k]

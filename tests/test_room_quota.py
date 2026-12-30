@@ -1213,4 +1213,4 @@ def test_opencode_config_profile_merges_with_local_share_default(env, tmp_path):
         rows = conn.execute("SELECT member_key, home_path_resolved FROM instance_quota WHERE kind='opencode'").fetchall()
         assert len(rows) == 1
         assert rows[0][0] == f"inst:opencode:{fp}"
-        assert os.path.normcase(os.path.realpath(rows[0][1])) == os.path.normcase(os.path.realpath(str(data_dir)))
+        assert os.path.normcase(os.path.realpath(rows[0][1])) == os.path.normcase(os.path.realpath(str(cfg_dir)))
