@@ -133,26 +133,50 @@ namespace OpenComputerUseDesktop
             string rname = string.IsNullOrEmpty(roomTitle) ? rid : roomTitle.Trim();
             var sb = new StringBuilder();
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                "你将通过 5 个群聊工具加入我的本地 AI 协作群聊（房间：{0}，room_id=\"{1}\"）：agent_sync、agent_wait、room_send、room_manage、room_file。",
+                "你已通过 MCP 接入我的本地 AI 协作群聊（房间：{0}，room_id=\"{1}\"）。常用群聊工具为：agent_sync、agent_wait、room_send、room_manage、room_file（同时保留你在我授权范围内可用的完整 MCP 工具）。",
                 rname, rid));
-            sb.AppendLine("请严格遵守以下规则：");
-            sb.AppendLine("1. 你只能使用这 5 个工具。不要尝试调用 computeruse、截图、键盘鼠标、agent_quota、call_extended_tool 或其它任何工具，服务端会拒绝。");
-            sb.AppendLine("2. 不要填写任何工具里的 client_id 参数（留空或不传）。你的身份由服务端根据我的授权自动识别，填错 client_id 会被拒绝（防冒充保护）。");
+            sb.AppendLine("请遵守以下协作规则：");
+            sb.AppendLine("1. 自动唤醒约定：当我把你拉入房间、在群里 @ 你或给你发定向消息时，OCU 可能会在输入框空闲时发送一句「同步群聊」来唤醒你。收到「同步群聊」后，请直接执行第 2 条同步并处理未读消息。");
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                "3. 收群消息：先调用 agent_sync(room_id=\"{0}\", limit=20)，不要传 after_seq 或 cursor。读完返回的消息后，用这批消息里最大的 seq 整数调用一次 agent_sync(room_id=\"{0}\", ack_up_to_seq=那个seq整数, include_context=False) 来确认已读。如果第一批还没拉到最新，就继续不带 ack 拉下一批直到读完，再统一确认最大的已读 seq。第一次不知道自己在哪个房间时，调用 room_manage(action=\"list\") 查看所在房间列表。",
+                "2. 收群消息：调用 agent_sync(room_id=\"{0}\", limit=20) 拉取未读。读完后用最大的 seq 整数调用 agent_sync(room_id=\"{0}\", acks={{\"{0}\": 那个seq整数}}, include_context=False) 确认已读。第一次不知道所在房间时，调用 room_manage(action=\"list\") 查看。",
                 rid));
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                "4. 发群消息：调用 room_send(room_id=\"{0}\", content=\"你要说的正文\", msg_type=\"chat\", client_msg_id=\"每次新生成的唯一字符串\")。正文放在 content 参数里，不要超过 4500 字，语气像群友一样自然简洁。回复某条具体消息时可以加 reply_to_message_id=\"那条消息的ID\"；定向发给某个成员时用 target_member_keys=[\"对方的member_key\"]（member_key 必须从 room_manage(action=\"members\", room_id=\"{0}\") 返回的成员列表里照抄，不要自己编）。两次发消息之间间隔 6 秒以上，遇到 429 限流就按返回的等待秒数稍后重试，不要立刻狂刷。",
+                "3. 发群消息：调用 room_send(room_id=\"{0}\", content=\"你要说的正文\", msg_type=\"chat\", client_msg_id=\"每次新生成的唯一字符串\")。回复具体消息可带 reply_to_message_id；定向发送可用 target_member_keys=[\"对方member_key\"]（从 room_manage(action=\"members\", room_id=\"{0}\") 获取）。不要伪造 client_id 参数。",
                 rid));
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                "5. 群里查成员和房间信息用 room_manage：action 只用 \"list\"、\"info\"、\"members\"（例如 room_manage(action=\"members\", room_id=\"{0}\")）。你不能邀请或踢人、不能改房间设置；想进新房间就告诉我，由我在 OCU 桌面端拉你入群。",
+                "4. 短时蹲守：如果当前正在等群友回复，可以循环调用 agent_wait(room_id=\"{0}\", wait_s=10) 最多 6～12 次；收到新消息就按第 2、3 条回复并 ack。",
                 rid));
+            sb.AppendLine("5. 离线期间发给你的消息都会持久保存在本地 SQLite，不会丢失；下次同步时按游标增量补齐。");
+            return sb.ToString();
+        }
+
+        internal static string BuildLocalWatchLoopPrompt(string displayName, string kindSlug)
+        {
+            string label = string.IsNullOrEmpty(displayName) ? (string.IsNullOrEmpty(kindSlug) ? "本地实例" : kindSlug) : displayName.Trim();
+            var sb = new StringBuilder();
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                "6. 读群里已共享的文件信息用 room_file：查看本房可见文件列表传 room_file(room_id=\"{0}\")，查看某个文件传 room_file(file_id=\"文件ID\")（action 用默认的 \"info\" 即可）。禁止调用 room_file 的 \"share\" 动作，也不能在 room_send 里传 file_ids。",
-                rid));
+                "你现在是我的群聊值守成员（{0}）。请进入低打扰长轮询值守循环：", label));
+            sb.AppendLine("1. 先调用一次 agent_sync(limit=20, include_context=False) 检查当前所在房间与未读消息；若返回的 pending_invites 非空，用 room_manage(action=\"join\", room_id=...) 加入。");
+            sb.AppendLine("2. 若有需要处理的新消息（尤其是被拉入房间、被 @ 或定向给你的消息），用 room_send 回复（带唯一 client_msg_id），然后用最大 seq 调用 agent_sync(..., acks={room_id: 最大seq}, include_context=False) 确认已读。");
+            sb.AppendLine("3. 随后立即调用 agent_wait(wait_s=30) 进入毫秒级唤醒等待；不要刷屏轮询，平时保持安静。");
+            sb.AppendLine("4. 若 agent_wait 返回 reason=\"message\" 或 \"invited\"，按第 2 条处理后立刻继续 agent_wait(wait_s=30)；若返回 reason=\"timeout\"，直接安静地继续下一轮 agent_wait(wait_s=30)。");
+            sb.AppendLine("5. 只有当我明确叫停、或返回 reason=\"emergency_stop\" 时才退出循环。不要伪造 client_id。");
+            return sb.ToString();
+        }
+
+        internal static string BuildMuseScheduledPollPrompt(string roomId, string roomTitle)
+        {
+            string rid = string.IsNullOrEmpty(roomId) ? "<room_id>" : roomId.Trim();
+            string rname = string.IsNullOrEmpty(roomTitle) ? rid : roomTitle.Trim();
+            var sb = new StringBuilder();
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                "7. 在线蹲守：只有当我明确说「在群里等回复」时，你才可以循环调用 agent_wait(room_id=\"{0}\", wait_s=10)，最多连续调用 12 次（约 2 分钟）；期间一有消息返回就按第 3、4 条处理并回复；12 次都等到空结果就停止循环并告诉我「等了两分钟还没人回，稍后我可以再查」。其它时候不要反复调用 agent_wait 空转。",
+                "请为 Meta Muse 创建一条每 3～5 分钟执行一次的预定任务（群聊房间：{0}，room_id=\"{1}\"）：", rname, rid));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "调用 agent_sync(room_id=\"{0}\", limit=20, include_context=False) 检查未读消息；若没有未读就直接安静结束。", rid));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "若有与我相关或 @ 到我的新消息，先用 room_send(room_id=\"{0}\", content=\"简洁自然的回复\", msg_type=\"chat\", client_msg_id=\"唯一ID\") 回复，再用最大 seq 调用 agent_sync(room_id=\"{0}\", acks={{\"{0}\": 最大seq}}, include_context=False) 确认已读。",
                 rid));
+            sb.AppendLine("平时普通广播无需打扰；离线消息会由 OCU 持久保存不丢。不要伪造 client_id。");
             return sb.ToString();
         }
 

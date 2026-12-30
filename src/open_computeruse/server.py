@@ -391,7 +391,8 @@ class BearerGate:
                  admin_web_mcp_handler=None,
                  remote_principal_active_checker=None,
                  remote_principal_upsert_handler=None,
-                 web_mcp_enabled_checker=None):
+                 web_mcp_enabled_checker=None,
+                 web_wake_worker=None):
         self.app = app
         self.google_app = google_app
         self.oauth = oauth
@@ -411,7 +412,13 @@ class BearerGate:
                   self.trace.session_logging() if self.trace is not None else nullcontext(),
                   full_access.redact_sdk_logs() if full_access is not None else nullcontext()):
                 async with app.router.lifespan_context(app), google_app.router.lifespan_context(google_app):
-                    yield
+                    if web_wake_worker is not None:
+                        web_wake_worker.start()
+                    try:
+                        yield
+                    finally:
+                        if web_wake_worker is not None:
+                            web_wake_worker.stop()
 
         self.lifecycle = Starlette(lifespan=lifespan)
         self.expected = b"Bearer " + token.encode("ascii")
@@ -927,11 +934,11 @@ class BearerGate:
                     await JSONResponse({"ok": False, "error": "unsupported"}, status_code=404, headers=private_headers)(scope, receive, send)
                     return
                 subpath = scope["path"][len("/_hub/admin/web-mcp/"):].strip("/")
-                if subpath in {"settings", "members"} and method == "GET":
+                if subpath in {"settings", "members", "wake-queue"} and method == "GET":
                     st_code, payload = await asyncio.to_thread(self.admin_web_mcp_handler, subpath, "GET", {})
                     await JSONResponse(payload, status_code=st_code, headers=private_headers)(scope, receive, send)
                     return
-                if subpath in {"settings", "revoke"} and method == "POST":
+                if subpath in {"settings", "revoke", "wake-now"} and method == "POST":
                     from .oauth import _OAuthBodyDisconnected
                     try:
                         raw = await self.oauth._read_body(receive, limit=8192) if self.oauth is not None else (await self._buffer_request_body(receive))[0]
@@ -5538,29 +5545,71 @@ def create_app(
 
     def admin_web_mcp(subpath: str, method: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         from .room_bus import get_room_bus
-        from .web_member_profiles import get_web_mcp_members_enabled, set_web_mcp_members_enabled
+        from .web_member_profiles import (
+            get_web_mcp_members_enabled,
+            get_web_member_wake_enabled,
+            set_web_mcp_members_enabled,
+            set_web_member_wake_enabled,
+        )
 
         access_mode = "full" if full_access is not None else "safe"
+        bus = get_room_bus(controls, state)
         if subpath == "settings":
             if method == "GET":
                 return 200, {
                     "ok": True,
                     "web_mcp_members_enabled": get_web_mcp_members_enabled(state),
+                    "web_member_wake_enabled": get_web_member_wake_enabled(state),
+                    "pending_web_wake_count": bus.pending_web_wake_count(),
                     "access_mode": access_mode,
                 }
-            val = body.get("web_mcp_members_enabled", body.get("enabled"))
-            if not isinstance(val, bool):
-                return 400, {"ok": False, "error": "invalid_request", "message": "web_mcp_members_enabled 必须是布尔值。"}
-            saved = set_web_mcp_members_enabled(val, state)
-            state.audit("web_mcp_settings", "L0", "success", 0, detail=f"enabled={int(val)}")
+            has_members = ("web_mcp_members_enabled" in body) or ("enabled" in body)
+            has_wake = "web_member_wake_enabled" in body
+            if not has_members and not has_wake:
+                return 400, {"ok": False, "error": "invalid_request", "message": "缺少可更新的设置字段。"}
+            saved_at = time.time()
+            if has_members:
+                val = body.get("web_mcp_members_enabled", body.get("enabled"))
+                if not isinstance(val, bool):
+                    return 400, {"ok": False, "error": "invalid_request", "message": "web_mcp_members_enabled 必须是布尔值。"}
+                saved = set_web_mcp_members_enabled(val, state)
+                saved_at = float(saved.get("updated_at") or saved_at)
+                state.audit("web_mcp_settings", "L0", "success", 0, detail=f"enabled={int(val)}")
+            if has_wake:
+                wval = body.get("web_member_wake_enabled")
+                if not isinstance(wval, bool):
+                    return 400, {"ok": False, "error": "invalid_request", "message": "web_member_wake_enabled 必须是布尔值。"}
+                wsaved = set_web_member_wake_enabled(wval, state)
+                saved_at = float(wsaved.get("updated_at") or saved_at)
+                state.audit("web_mcp_wake_settings", "L0", "success", 0, detail=f"wake={int(wval)}")
+                if wval and _web_wake_worker is not None:
+                    _web_wake_worker._on_enqueued()
             return 200, {
                 "ok": True,
-                "web_mcp_members_enabled": bool(saved["web_mcp_members_enabled"]),
-                "updated_at": saved["updated_at"],
+                "web_mcp_members_enabled": get_web_mcp_members_enabled(state),
+                "web_member_wake_enabled": get_web_member_wake_enabled(state),
+                "pending_web_wake_count": bus.pending_web_wake_count(),
+                "updated_at": saved_at,
                 "access_mode": access_mode,
             }
 
-        bus = get_room_bus(controls, state)
+        if subpath == "wake-queue":
+            return 200, {
+                "ok": True,
+                "enabled": get_web_member_wake_enabled(state),
+                "pending_web_wake_count": bus.pending_web_wake_count(),
+                "items": bus.list_wake_queue(limit=50),
+                "server_time": time.time(),
+            }
+
+        if subpath == "wake-now":
+            results = _web_wake_worker.process_once() if _web_wake_worker is not None else []
+            return 200, {
+                "ok": True,
+                "enabled": get_web_member_wake_enabled(state),
+                "results": results,
+                "pending_web_wake_count": bus.pending_web_wake_count(),
+            }
         if subpath == "revoke":
             # 4.B: revoke room membership, matrix edges, and pending intents ONLY — never revoke OAuth token.
             revoke_body = {
@@ -5643,6 +5692,10 @@ def create_app(
             }
         return 404, {"ok": False, "error": "not_found"}
 
+    from .room_bus import get_room_bus as _get_boot_room_bus
+    from .web_member_wake import WebWakeWorker as _WebWakeWorker
+    _web_wake_worker = _WebWakeWorker(_get_boot_room_bus(controls, state), state=state, controls=controls)
+
     gate = BearerGate(
         transport, google_transport, state.token() if full_access is None else "", hosts, origins,
         controls.close_desktop_transport,
@@ -5664,6 +5717,7 @@ def create_app(
         remote_principal_active_checker=_remote_principal_active_check,
         remote_principal_upsert_handler=_remote_principal_upsert,
         web_mcp_enabled_checker=_web_mcp_enabled_check,
+        web_wake_worker=_web_wake_worker,
         full_access_tokens=full_access_tokens,
         transport_security=security,
         default_public_mcp_url=resolved_public_url,

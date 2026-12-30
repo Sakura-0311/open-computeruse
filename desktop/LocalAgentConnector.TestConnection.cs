@@ -1065,9 +1065,9 @@ namespace OpenComputerUseDesktop
                 if (desc.IsProfileBound)
                 {
                     InstanceEnvRecord env = ReadProfileEnvironment(desc, content);
-                    if (env == null) return "";
-                    raw += "\n" + (env.KindSlug ?? "") + "\n" + (env.Profile ?? "") + "\n" + Sha256Hex(env.Credential ?? "") +
-                        "\n" + (env.CoordinationDb ?? "");
+                    if (env != null)
+                        raw += "\n" + (env.KindSlug ?? "") + "\n" + (env.Profile ?? "") + "\n" + Sha256Hex(env.Credential ?? "") +
+                            "\n" + (env.CoordinationDb ?? "");
                 }
             }
             return Sha256Hex(raw);
@@ -1292,6 +1292,32 @@ namespace OpenComputerUseDesktop
             }
         }
 
+        private static Dictionary<string, object> FindVerificationRecordWithLegacyFallback(LocalAgentDescriptor desc, out string matchedKey)
+        {
+            matchedKey = null;
+            if (desc == null || string.IsNullOrEmpty(desc.Id)) return null;
+            var records = LoadVerificationRecords();
+            Dictionary<string, object> rec;
+            if (records.TryGetValue(desc.Id, out rec) && rec != null)
+            {
+                matchedKey = desc.Id;
+                return rec;
+            }
+            if (desc.IsDefaultInstance || desc.Kind == LocalAgentKind.Antigravity)
+            {
+                AgentRegistrySpec spec = GetAgentRegistrySpec(desc.Kind);
+                string legacyKey = spec != null ? spec.KindSlug : (desc.Kind == LocalAgentKind.Antigravity ? "antigravity" : null);
+                if (!string.IsNullOrEmpty(legacyKey) &&
+                    !string.Equals(legacyKey, desc.Id, StringComparison.OrdinalIgnoreCase) &&
+                    records.TryGetValue(legacyKey, out rec) && rec != null)
+                {
+                    matchedKey = legacyKey;
+                    return rec;
+                }
+            }
+            return null;
+        }
+
         private static void ApplyPersistedVerification(LocalAgentDescriptor desc, string content, LocalAgentTransport transport)
         {
             if (desc == null) return;
@@ -1303,18 +1329,37 @@ namespace OpenComputerUseDesktop
             if (string.IsNullOrEmpty(fp)) return;
 
             Dictionary<string, object> rec;
-            lock (VerificationLock) { rec = GetRecordSafe(desc.Id); }
+            string matchedKey;
+            lock (VerificationLock) { rec = FindVerificationRecordWithLegacyFallback(desc, out matchedKey); }
             if (rec == null) return;
             object fpObj, trObj;
-            if (!rec.TryGetValue("fingerprint", out fpObj) || fpObj == null || !string.Equals(fpObj.ToString(), fp, StringComparison.Ordinal)) return;
             if (rec.TryGetValue("transport", out trObj) && trObj != null && !string.Equals(trObj.ToString(), transport.ToString(), StringComparison.Ordinal)) return;
+
+            long elapsedMs = ReadLongField(rec, "elapsed_ms");
+            string serverName = rec.ContainsKey("server_name") && rec["server_name"] != null ? rec["server_name"].ToString() : "open-computeruse";
+            string serverVersion = rec.ContainsKey("server_version") && rec["server_version"] != null ? rec["server_version"].ToString() : "";
+            string verifiedAt = rec.ContainsKey("verified_at_utc") && rec["verified_at_utc"] != null ? rec["verified_at_utc"].ToString() : "";
+
+            bool fpMatches = rec.TryGetValue("fingerprint", out fpObj) && fpObj != null && string.Equals(fpObj.ToString(), fp, StringComparison.Ordinal);
+            if (!fpMatches)
+            {
+                // Preserve prior verification metadata while keeping ConfiguredUnverified so the user can re-probe in one click.
+                desc.VerifiedServerName = serverName;
+                desc.VerifiedServerVersion = serverVersion;
+                desc.VerifiedAtUtc = verifiedAt;
+                return;
+            }
 
             desc.VerifiedConnected = true;
             desc.State = LocalAgentConfigState.Connected;
-            desc.VerifiedElapsedMs = ReadLongField(rec, "elapsed_ms");
-            desc.VerifiedServerName = rec.ContainsKey("server_name") && rec["server_name"] != null ? rec["server_name"].ToString() : "open-computeruse";
-            desc.VerifiedServerVersion = rec.ContainsKey("server_version") && rec["server_version"] != null ? rec["server_version"].ToString() : "";
-            desc.VerifiedAtUtc = rec.ContainsKey("verified_at_utc") && rec["verified_at_utc"] != null ? rec["verified_at_utc"].ToString() : "";
+            desc.VerifiedElapsedMs = elapsedMs;
+            desc.VerifiedServerName = serverName;
+            desc.VerifiedServerVersion = serverVersion;
+            desc.VerifiedAtUtc = verifiedAt;
+            if (!string.IsNullOrEmpty(matchedKey) && !string.Equals(matchedKey, desc.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                PersistVerificationRecord(desc.Id, transport, fp, elapsedMs, serverName, serverVersion);
+            }
         }
 
         private static Dictionary<string, object> GetRecordSafe(string agentId)

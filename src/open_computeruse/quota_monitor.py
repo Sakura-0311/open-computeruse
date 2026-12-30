@@ -1278,6 +1278,7 @@ def acquire_lease(
     *,
     lease_s: float = DEFAULT_LEASE_S,
     lock_name: str = LOCK_GLOBAL_COLLECTOR,
+    force_takeover: bool = False,
 ) -> bool:
     """Cross-process single-active collector lease."""
     ts = float(now if now is not None else time.time())
@@ -1292,6 +1293,12 @@ def acquire_lease(
             (lock_name, int(owner_pid), until, ts),
         )
         return cur.rowcount == 1
+    if force_takeover:
+        cur = conn.execute(
+            "UPDATE quota_scheduler_lease SET owner_pid=?, lease_until=?, updated_at=? WHERE lock_name=?",
+            (int(owner_pid), until, ts, lock_name),
+        )
+        return cur.rowcount == 1
     cur_owner = int(row[0])
     cur_until = float(row[1] or 0.0)
     if cur_owner == int(owner_pid) or cur_until <= ts:
@@ -1302,6 +1309,34 @@ def acquire_lease(
         )
         return cur.rowcount == 1
     return False
+
+
+def _pid_is_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            STILL_ACTIVE = 259
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+            if not handle:
+                return False
+            try:
+                exit_code = ctypes.c_ulong(0)
+                if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    return False
+                return int(exit_code.value) == STILL_ACTIVE
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return False
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except OSError:
+        return False
 
 
 def _pool_state_snapshot(conn: sqlite3.Connection, pool_row: sqlite3.Row, now: float) -> dict[str, Any]:
@@ -1493,6 +1528,13 @@ class QuotaMonitor:
                 return str(p), f"profile:{matched_key}"
             if (p / ".claude").is_dir() or (p / ".claude.json").is_file():
                 return str(p / ".claude"), f"profile:{matched_key}+.claude"
+        elif kind_l == "opencode":
+            if (p / "opencode.db").is_file():
+                return str(p), f"profile:{matched_key}"
+            if p.name.lower() == "opencode" and p.parent.name.lower() == ".config":
+                data_dir = p.parent.parent / ".local" / "share" / "opencode"
+                if data_dir.is_dir():
+                    return str(data_dir), f"profile:{matched_key}->.local/share/opencode"
         return str(p), f"profile:{matched_key}"
 
     def sync_discovered_instances(
@@ -1606,6 +1648,34 @@ class QuotaMonitor:
                     except OSError:
                         continue
 
+            # Deduplicate default instances whose normalized home matches a discovered profile instance.
+            def _norm_home_path(raw: str) -> str:
+                if not raw:
+                    return ""
+                try:
+                    return os.path.normcase(os.path.realpath(raw))
+                except OSError:
+                    return os.path.normcase(raw)
+
+            profile_homes_by_kind: dict[str, set[str]] = {}
+            for mk_k, info_v in discovered.items():
+                if not mk_k.endswith(":default") and info_v.get("home_path_resolved"):
+                    profile_homes_by_kind.setdefault(info_v["kind"], set()).add(_norm_home_path(info_v["home_path_resolved"]))
+            for mk_k in list(discovered.keys()):
+                if mk_k.endswith(":default"):
+                    inf = discovered[mk_k]
+                    if _norm_home_path(inf.get("home_path_resolved") or "") in profile_homes_by_kind.get(inf["kind"], set()):
+                        del discovered[mk_k]
+                        conn.execute("DELETE FROM instance_quota WHERE member_key = ?", (mk_k,))
+
+            # Also remove previously persisted :default DB rows whose normalized home now matches a profile instance.
+            if profile_homes_by_kind:
+                for db_mk, db_kind, db_home in conn.execute(
+                    "SELECT member_key, kind, home_path_resolved FROM instance_quota WHERE member_key LIKE 'inst:%:default'"
+                ).fetchall():
+                    if _norm_home_path(str(db_home or "")) in profile_homes_by_kind.get(str(db_kind or ""), set()):
+                        conn.execute("DELETE FROM instance_quota WHERE member_key = ?", (str(db_mk),))
+
             for mk, info in discovered.items():
                 cur = conn.execute(
                     """
@@ -1620,28 +1690,126 @@ class QuotaMonitor:
                 if cur.rowcount == 1:
                     inserted_or_updated += 1
                 elif info["home_path_resolved"]:
-                    u = conn.execute(
-                        """
-                        UPDATE instance_quota
-                        SET home_path_resolved = ?, home_source = ?, updated_at = ?
-                        WHERE member_key = ? AND (home_path_resolved IS NULL OR home_path_resolved = '')
-                        """,
-                        (info["home_path_resolved"], info["home_source"], ts, mk),
-                    )
+                    if info["home_source"].startswith("profile:"):
+                        u = conn.execute(
+                            """
+                            UPDATE instance_quota
+                            SET home_path_resolved = ?, home_source = ?, updated_at = ?
+                            WHERE member_key = ? AND (home_path_resolved IS NULL OR home_path_resolved = '' OR home_path_resolved != ?)
+                            """,
+                            (info["home_path_resolved"], info["home_source"], ts, mk, info["home_path_resolved"]),
+                        )
+                    else:
+                        u = conn.execute(
+                            """
+                            UPDATE instance_quota
+                            SET home_path_resolved = ?, home_source = ?, updated_at = ?
+                            WHERE member_key = ? AND (home_path_resolved IS NULL OR home_path_resolved = '')
+                            """,
+                            (info["home_path_resolved"], info["home_source"], ts, mk),
+                        )
                     inserted_or_updated += int(u.rowcount or 0)
         return inserted_or_updated
 
+    def _hub_runtime_pid(self) -> int | None:
+        try:
+            hr_path = Path(self.bus.db_path).resolve().parent / "hub-runtime.json"
+            if not hr_path.is_file():
+                return None
+            obj = json.loads(hr_path.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(obj, dict):
+                pid_val = int(obj.get("pid") or 0)
+                return pid_val if pid_val > 0 else None
+        except Exception:
+            return None
+        return None
+
+    def _is_active_hub_process(self) -> bool:
+        return self._hub_runtime_pid() == os.getpid()
+
+    def renew_hub_lease_if_owner(self, now: float | None = None, *, lease_s: float = 45.0) -> bool:
+        """Keep the global quota collector lease held continuously by the active HTTP hub."""
+        if not self._is_active_hub_process():
+            return False
+        ts = float(now if now is not None else time.time())
+        try:
+            with self.bus._tx(write=True) as conn:
+                ensure_quota_schema(conn)
+                return acquire_lease(conn, os.getpid(), now=ts, lease_s=lease_s, force_takeover=True)
+        except Exception:
+            return False
+
+    def _prune_orphan_home_pools_tx(self, conn: sqlite3.Connection) -> int:
+        """Re-link historical daily usage and remove dead orphan home_dir_assumed pools."""
+        inst_rows_for_prune = conn.execute(
+            "SELECT kind, pool_key, manual_pool_key, home_path_resolved FROM instance_quota"
+        ).fetchall()
+        referenced_pks: set[str] = set()
+        bound_kinds: set[str] = set()
+        active_pool_by_kind_home: dict[tuple[str, str], str] = {}
+        for ir in inst_rows_for_prune:
+            kind_v = str(ir[0] or "").strip().lower()
+            pk_v = str(ir[1] or "").strip()
+            mpk_v = str(ir[2] or "").strip()
+            home_v = str(ir[3] or "").strip()
+            eff_v = mpk_v or pk_v
+            if pk_v:
+                referenced_pks.add(pk_v)
+                bound_kinds.add(kind_v)
+            if mpk_v:
+                referenced_pks.add(mpk_v)
+                bound_kinds.add(kind_v)
+            if eff_v and home_v:
+                active_pool_by_kind_home[(kind_v, compute_home_key_hash(home_v))] = eff_v
+        if not bound_kinds:
+            return 0
+        orphan_pks = [
+            str(pr[0])
+            for pr in conn.execute(
+                "SELECT pool_key, kind, identity_basis FROM quota_pools"
+            ).fetchall()
+            if str(pr[2] or "") == "home_dir_assumed"
+            and str(pr[1] or "").strip().lower() in bound_kinds
+            and str(pr[0]) not in referenced_pks
+        ]
+        if not orphan_pks:
+            return 0
+        ph = ",".join("?" for _ in orphan_pks)
+        if active_pool_by_kind_home:
+            for (dkind, dhash), target_pk in active_pool_by_kind_home.items():
+                conn.execute(
+                    f"UPDATE quota_daily_usage SET pool_key = ? "
+                    f"WHERE pool_key IN ({ph}) AND lower(kind) = ? AND home_key_hash = ?",
+                    (target_pk, *orphan_pks, dkind, dhash),
+                )
+        conn.execute(f"DELETE FROM quota_windows WHERE pool_key IN ({ph})", tuple(orphan_pks))
+        conn.execute(f"DELETE FROM quota_alerts WHERE pool_key IN ({ph})", tuple(orphan_pks))
+        conn.execute(f"DELETE FROM quota_pools WHERE pool_key IN ({ph})", tuple(orphan_pks))
+        return len(orphan_pks)
+
     def _salt(self) -> bytes:
-        return load_or_create_salt(self._state_dir())
+        # Anchor salt beside interop.db so Safe/Full/Desktop modes sharing one DB
+        # derive identical pool_keys across restarts (tests stay isolated in tmp_path).
+        return load_or_create_salt(Path(self.bus.db_path).resolve().parent)
 
     def tick(self, now: float | None = None, *, collector_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
         """Run periodic lease-guarded watchdog & local collectors (never calls cloud by default)."""
         ts = float(now if now is not None else time.time())
+        hub_pid = self._hub_runtime_pid()
+        is_hub = hub_pid == os.getpid()
         with self.bus._tx(write=True) as conn:
             ensure_quota_schema(conn)
             recompute_all_pools_exhaustion_tx(conn, now=ts)
             released = reset_stale_half_open_tx(conn, now=ts)
-            got_lease = acquire_lease(conn, os.getpid(), now=ts, lease_s=DEFAULT_LEASE_S)
+            if not is_hub and hub_pid is not None and _pid_is_alive(hub_pid):
+                return {"ok": True, "ran": False, "reason": "hub_owns_collector", "half_open_released": released}
+            got_lease = acquire_lease(
+                conn,
+                os.getpid(),
+                now=ts,
+                lease_s=45.0 if is_hub else DEFAULT_LEASE_S,
+                force_takeover=is_hub,
+            )
         if not got_lease:
             return {"ok": True, "ran": False, "reason": "lease_held_by_other", "half_open_released": released}
         if ts - self._last_auto_collect < DEFAULT_COLLECT_INTERVAL_S and collector_overrides is None:
@@ -2045,6 +2213,11 @@ class QuotaMonitor:
                     for mem in grp:
                         errors += 1
                         results.append({"member_key": mem["member_key"], "status": "error", "error": type(exc).__name__})
+            try:
+                with self.bus._tx(write=True) as conn:
+                    self._prune_orphan_home_pools_tx(conn)
+            except Exception:
+                pass
             return {"ok": True, "collected": collected, "errors": errors, "results": results, "cloud_api_enabled": cloud_enabled}
 
     def apply_collect_result(
@@ -2216,6 +2389,7 @@ class QuotaMonitor:
         with self.bus._tx(write=True) as conn:
             ensure_quota_schema(conn)
             recompute_all_pools_exhaustion_tx(conn, now=ts)
+            self._prune_orphan_home_pools_tx(conn)
             remote_mks: set[str] = set()
             if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_members'").fetchone() is not None:
                 remote_mks = {

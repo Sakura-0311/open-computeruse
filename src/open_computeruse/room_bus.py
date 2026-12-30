@@ -46,6 +46,7 @@ _PROC_TO_INSTANCE_KIND: dict[str, str] = {
     "windsurf.exe": "windsurf",
     "trae.exe": "trae",
     "gemini.exe": "gemini-cli",
+    "opencode.exe": "opencode",
 }
 _PROC_CACHE_LOCK = threading.Lock()
 _PROC_CACHE_STATE: tuple[float, frozenset[str]] = (0.0, frozenset())
@@ -434,6 +435,27 @@ CREATE TABLE IF NOT EXISTS room_message_files (
     PRIMARY KEY (message_id, file_id)
 );
 CREATE INDEX IF NOT EXISTS idx_room_msg_files_file ON room_message_files(file_id);
+
+CREATE TABLE IF NOT EXISTS room_wake_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_key TEXT NOT NULL,
+    room_id TEXT NOT NULL,
+    platform TEXT NOT NULL DEFAULT '',
+    member_kind TEXT NOT NULL DEFAULT 'instance',
+    trigger_reason TEXT NOT NULL,
+    message_id TEXT NOT NULL DEFAULT '',
+    message_seq INTEGER NOT NULL DEFAULT 0,
+    trigger_count INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'dispatched', 'completed', 'deferred', 'dropped')),
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    next_attempt_at REAL NOT NULL,
+    dispatched_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_room_wake_queue_pending ON room_wake_queue(status, next_attempt_at);
+CREATE INDEX IF NOT EXISTS idx_room_wake_queue_member ON room_wake_queue(member_key, status);
 """
 
 
@@ -640,7 +662,9 @@ class RoomBus:
         self._room_emergency_latched = False
         self._last_presence_write: dict[str, float] = {}
         self._last_wait_presence_write: dict[str, float] = {}
+        self._last_heartbeat_touch: dict[str, float] = {}
         self._wake_listeners: list[tuple[Callable[..., Any], Callable[..., Any] | None]] = []
+        self._web_wake_listeners: list[Callable[[], Any]] = []
         self._wake_lock = threading.Lock()
         self._wake_hub: Any = None
         self._quota_monitor: Any = None
@@ -1156,6 +1180,24 @@ class RoomBus:
             except Exception:
                 pass
 
+    def add_web_wake_listener(self, on_enqueue: Callable[[], Any]) -> None:
+        with self._wake_lock:
+            if on_enqueue not in self._web_wake_listeners:
+                self._web_wake_listeners.append(on_enqueue)
+
+    def remove_web_wake_listener(self, on_enqueue: Callable[[], Any]) -> None:
+        with self._wake_lock:
+            self._web_wake_listeners = [fn for fn in self._web_wake_listeners if fn is not on_enqueue and fn != on_enqueue]
+
+    def _notify_web_wake_listeners(self) -> None:
+        with self._wake_lock:
+            listeners = list(self._web_wake_listeners)
+        for fn in listeners:
+            try:
+                fn()
+            except Exception:
+                pass
+
     def _close_own_local_conn_if_closed(self) -> None:
         """Close ONLY the calling thread's own thread-local SQLite handle (never another thread's active handle)."""
         if not self._closed:
@@ -1385,6 +1427,22 @@ class RoomBus:
                 continue
             except Exception:
                 continue
+            # Keep the active HTTP hub holding the global quota collector lease continuously
+            # so stale stdio MCP child processes cannot overwrite live quota with old salts/code.
+            if tick % 75 == 0 and not self._closed:
+                try:
+                    self.get_quota_monitor().renew_hub_lease_if_owner(now=self._now())
+                except Exception:
+                    pass
+            # One-shot warm collect shortly after HTTP hub boot so live quota updates immediately.
+            if tick == 15 and not self._closed:
+                try:
+                    qm = self.get_quota_monitor()
+                    if qm._is_active_hub_process():
+                        qm.renew_hub_lease_if_owner(now=self._now())
+                        qm.tick(now=self._now())
+                except Exception:
+                    pass
             # P3-A context summarization runs strictly outside write transactions (60s cadence).
             if tick % 300 == 0 and not self._closed:
                 try:
@@ -2420,11 +2478,371 @@ class RoomBus:
                     return "online"
                 if age <= 900.0:
                     return "idle"
-        if (mkd == "instance" or mk.startswith("inst:")) and mk.startswith("inst:") and self._is_real_app_db():
-            kind = mk[5:].partition(":")[0]
-            if kind and kind in _running_local_instance_kinds():
-                return "online"
+        if (mkd == "instance" or mk.startswith("inst:")) and mk.startswith("inst:"):
+            best_seen = 0.0
+            if presence_row is not None:
+                for col in ("last_seen_at", "last_wait_seen_at"):
+                    try:
+                        val = presence_row[col]
+                        if val is not None:
+                            best_seen = max(best_seen, float(val))
+                    except Exception:
+                        pass
+            try:
+                b_ls = conn.execute(
+                    "SELECT MAX(last_seen_at) AS ls FROM room_identity_bindings WHERE member_key=?",
+                    (mk,),
+                ).fetchone()
+                if b_ls is not None and b_ls["ls"] is not None:
+                    best_seen = max(best_seen, float(b_ls["ls"]))
+            except Exception:
+                pass
+            try:
+                cand_fps = self._candidate_node_fps_for_member(conn, mk, include_predicted=True)
+                if cand_fps:
+                    ph = ",".join("?" for _ in cand_fps)
+                    n_ls = conn.execute(
+                        f"SELECT MAX(last_seen) AS ls FROM interop_nodes WHERE fingerprint IN ({ph})",
+                        tuple(cand_fps),
+                    ).fetchone()
+                    if n_ls is not None and n_ls["ls"] is not None:
+                        best_seen = max(best_seen, float(n_ls["ls"]))
+            except Exception:
+                pass
+            if best_seen > 0.0:
+                age = now - best_seen
+                if age <= 120.0:
+                    return "online"
+                if age <= 300.0:
+                    return "idle"
+            if self._is_real_app_db():
+                kind = mk[5:].partition(":")[0]
+                if kind and kind in _running_local_instance_kinds():
+                    return "online"
         return ps
+
+    def touch_local_caller_heartbeat(
+        self,
+        *,
+        node_fp: str = "",
+        member_key: str = "",
+        transport_kind: str = "",
+        now: float | None = None,
+    ) -> None:
+        """Best-effort real heartbeat update when a local MCP instance invokes any tool."""
+        nf = str(node_fp or "").strip()
+        mk = str(member_key or "").strip()
+        if not nf and not mk:
+            return
+        ts = float(self._now() if now is None else now)
+        cache_key = mk or nf
+        last_w = self._last_heartbeat_touch.get(cache_key, 0.0)
+        if ts - last_w < 10.0:
+            return
+        try:
+            with self._tx() as conn:
+                resolved_mk = mk
+                resolved_kind = ""
+                if not resolved_mk and nf:
+                    row = conn.execute(
+                        "SELECT member_key, member_kind FROM room_identity_bindings WHERE node_fp=? ORDER BY last_seen_at DESC LIMIT 1",
+                        (nf,),
+                    ).fetchone()
+                    if row is not None and row["member_key"]:
+                        resolved_mk = str(row["member_key"])
+                        resolved_kind = str(row["member_kind"] or "")
+                if not resolved_mk and nf:
+                    nrow = conn.execute(
+                        "SELECT auth_scope_summary, ingress_scope FROM interop_nodes WHERE fingerprint=? LIMIT 1",
+                        (nf,),
+                    ).fetchone()
+                    if nrow is not None:
+                        cand_mk, cand_kind = parse_member_identity(
+                            nf,
+                            str(nrow["auth_scope_summary"] or ""),
+                            str(nrow["ingress_scope"] or "local"),
+                        )
+                        if cand_kind != "remote":
+                            resolved_mk = cand_mk
+                            resolved_kind = cand_kind
+                if nf:
+                    conn.execute(
+                        "UPDATE interop_nodes SET last_seen=MAX(COALESCE(last_seen, 0), ?) WHERE fingerprint=?",
+                        (ts, nf),
+                    )
+                if not resolved_mk or resolved_mk.startswith("oc:") or resolved_kind == "remote":
+                    self._last_heartbeat_touch[cache_key] = ts
+                    return
+                if not resolved_kind:
+                    resolved_kind = "instance" if resolved_mk.startswith("inst:") else "credential"
+                if nf:
+                    conn.execute(
+                        "UPDATE room_identity_bindings SET last_seen_at=MAX(COALESCE(last_seen_at, 0), ?) WHERE member_key=? AND node_fp=?",
+                        (ts, resolved_mk, nf),
+                    )
+                ident = Identity(
+                    node_fp=nf,
+                    member_key=resolved_mk,
+                    member_kind=resolved_kind,
+                    transport_kind=str(transport_kind or ""),
+                )
+                self._touch_presence(conn, ident, ts, report_status=None, force=True, via_wait=False)
+                self._last_heartbeat_touch[cache_key] = ts
+                self._last_heartbeat_touch[resolved_mk] = ts
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Persistent wake queue (v4.6.3)
+    # ------------------------------------------------------------------
+    _WAKE_REASON_PRIORITY = {"invited": 1, "mentioned": 2, "targeted": 3}
+
+    def _extract_inline_mentions_tx(self, conn: sqlite3.Connection, room_id: str, text: str) -> list[str]:
+        if not text or "@" not in text:
+            return []
+        rows = conn.execute(
+            "SELECT member_key, alias FROM room_members WHERE room_id=? AND active=1",
+            (room_id,),
+        ).fetchall()
+        candidates = [
+            (str(r["alias"] or "").strip(), str(r["member_key"] or "").strip())
+            for r in rows
+            if str(r["alias"] or "").strip() and str(r["member_key"] or "").strip()
+        ]
+        # Prefer longest alias first so "@Gemini 网页" matches before "@Gemini".
+        candidates.sort(key=lambda pair: len(pair[0]), reverse=True)
+        matched: list[str] = []
+        lower_text = text.lower()
+        for alias, mk in candidates:
+            needle = "@" + alias.lower()
+            start = 0
+            while True:
+                idx = lower_text.find(needle, start)
+                if idx < 0:
+                    break
+                prev_ok = (idx == 0) or (not (lower_text[idx - 1].isalnum() or lower_text[idx - 1] == "_"))
+                end = idx + len(needle)
+                next_ok = (end >= len(lower_text)) or (not (lower_text[end].isalnum() or lower_text[end] == "_"))
+                if prev_ok and next_ok:
+                    if mk not in matched:
+                        matched.append(mk)
+                    break
+                start = idx + 1
+        return matched
+
+    def _lookup_wake_target_meta_tx(self, conn: sqlite3.Connection, room_id: str, member_key: str) -> tuple[str, str]:
+        mk = str(member_key or "").strip()
+        member_kind = "remote" if mk.startswith("oc:") else ("instance" if mk.startswith("inst:") else "credential")
+        platform = ""
+        rm = conn.execute(
+            "SELECT member_kind FROM room_members WHERE room_id=? AND member_key=? LIMIT 1",
+            (room_id, mk),
+        ).fetchone()
+        if rm is not None and rm["member_kind"]:
+            member_kind = str(rm["member_kind"])
+        if member_kind == "remote" or mk.startswith("oc:"):
+            cid = mk[3:] if mk.startswith("oc:") else ""
+            rp = None
+            if cid:
+                rp = conn.execute(
+                    "SELECT platform FROM room_remote_principals WHERE oauth_client_id=? AND status='active' ORDER BY updated_at DESC LIMIT 1",
+                    (cid,),
+                ).fetchone()
+            if rp is None:
+                rp = conn.execute(
+                    "SELECT platform FROM room_remote_principals WHERE principal_key=? AND status='active' ORDER BY updated_at DESC LIMIT 1",
+                    (mk,),
+                ).fetchone()
+            if rp is not None and rp["platform"]:
+                platform = str(rp["platform"]).strip().lower()
+        return member_kind, platform
+
+    def _enqueue_wake_tx(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        member_key: str,
+        room_id: str,
+        trigger_reason: str,
+        message_id: str = "",
+        message_seq: int = 0,
+        now: float | None = None,
+        coalesce_window_s: float = 15.0,
+    ) -> int | None:
+        mk = str(member_key or "").strip()
+        if not mk or mk in ("local_user", SYSTEM_MEMBER_KEY):
+            return None
+        ts = float(self._now() if now is None else now)
+        reason = trigger_reason if trigger_reason in self._WAKE_REASON_PRIORITY else "mentioned"
+        member_kind, platform = self._lookup_wake_target_meta_tx(conn, room_id, mk)
+        # Meta Muse uses its own scheduled poll — keep offline messages/cursor without DOM wake rows.
+        if platform == "meta_muse":
+            return None
+        existing = conn.execute(
+            "SELECT id, trigger_reason, trigger_count, next_attempt_at FROM room_wake_queue "
+            "WHERE member_key=? AND status IN ('pending', 'deferred') ORDER BY id DESC LIMIT 1",
+            (mk,),
+        ).fetchone()
+        if existing is not None:
+            old_prio = self._WAKE_REASON_PRIORITY.get(str(existing["trigger_reason"]), 0)
+            new_prio = self._WAKE_REASON_PRIORITY.get(reason, 0)
+            best_reason = reason if new_prio >= old_prio else str(existing["trigger_reason"])
+            next_at = min(float(existing["next_attempt_at"] or ts), ts)
+            conn.execute(
+                "UPDATE room_wake_queue SET room_id=?, platform=?, member_kind=?, trigger_reason=?, "
+                "message_id=?, message_seq=?, trigger_count=trigger_count+1, status='pending', "
+                "updated_at=?, next_attempt_at=? WHERE id=?",
+                (
+                    room_id, platform, member_kind, best_reason,
+                    str(message_id or ""), int(message_seq or 0), ts, next_at, int(existing["id"]),
+                ),
+            )
+            return int(existing["id"])
+        recent_disp = conn.execute(
+            "SELECT dispatched_at FROM room_wake_queue WHERE member_key=? AND status IN ('dispatched', 'completed') "
+            "AND dispatched_at IS NOT NULL ORDER BY dispatched_at DESC LIMIT 1",
+            (mk,),
+        ).fetchone()
+        next_attempt = ts
+        if recent_disp is not None and recent_disp["dispatched_at"] is not None:
+            disp_at = float(recent_disp["dispatched_at"])
+            if (ts - disp_at) < coalesce_window_s:
+                next_attempt = disp_at + coalesce_window_s
+        cur = conn.execute(
+            "INSERT INTO room_wake_queue ("
+            "member_key, room_id, platform, member_kind, trigger_reason, message_id, message_seq, "
+            "trigger_count, status, attempt_count, last_error, created_at, updated_at, next_attempt_at, dispatched_at"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'pending', 0, '', ?, ?, ?, NULL)",
+            (mk, room_id, platform, member_kind, reason, str(message_id or ""), int(message_seq or 0), ts, ts, next_attempt),
+        )
+        return int(cur.lastrowid)
+
+    def _complete_wake_items_tx(
+        self,
+        conn: sqlite3.Connection,
+        member_key: str,
+        room_id: str | None,
+        now: float,
+    ) -> int:
+        if not member_key:
+            return 0
+        if room_id:
+            cur = conn.execute(
+                "UPDATE room_wake_queue SET status='completed', updated_at=? "
+                "WHERE member_key=? AND room_id=? AND status IN ('pending', 'deferred', 'dispatched')",
+                (now, member_key, room_id),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE room_wake_queue SET status='completed', updated_at=? "
+                "WHERE member_key=? AND status IN ('pending', 'deferred', 'dispatched')",
+                (now, member_key),
+            )
+        return int(cur.rowcount or 0)
+
+    def claim_due_web_wakes(
+        self,
+        *,
+        limit: int = 5,
+        now: float | None = None,
+        stale_dispatch_s: float = 45.0,
+    ) -> list[dict[str, Any]]:
+        ts = float(self._now() if now is None else now)
+        lim = max(1, min(50, int(limit or 5)))
+        with self._tx() as conn:
+            # Recover stuck dispatched items left behind by an unexpected crash/restart.
+            stale_before = ts - max(5.0, float(stale_dispatch_s))
+            conn.execute(
+                "UPDATE room_wake_queue SET status='pending', next_attempt_at=?, updated_at=? "
+                "WHERE status='dispatched' AND dispatched_at IS NOT NULL AND dispatched_at <= ? AND attempt_count < 3",
+                (ts, ts, stale_before),
+            )
+            conn.execute(
+                "UPDATE room_wake_queue SET status='dropped', last_error='max_attempts_exceeded', updated_at=? "
+                "WHERE status='dispatched' AND dispatched_at IS NOT NULL AND dispatched_at <= ? AND attempt_count >= 3",
+                (ts, stale_before),
+            )
+            rows = conn.execute(
+                "SELECT * FROM room_wake_queue "
+                "WHERE status IN ('pending', 'deferred') "
+                "AND platform IN ('gemini_web', 'claude_web') "
+                "AND next_attempt_at <= ? AND attempt_count < 3 "
+                "ORDER BY next_attempt_at ASC, id ASC LIMIT ?",
+                (ts, lim),
+            ).fetchall()
+            claimed: list[dict[str, Any]] = []
+            for r in rows:
+                wid = int(r["id"])
+                conn.execute(
+                    "UPDATE room_wake_queue SET status='dispatched', attempt_count=attempt_count+1, "
+                    "dispatched_at=?, updated_at=? WHERE id=?",
+                    (ts, ts, wid),
+                )
+                d = dict(r)
+                d["status"] = "dispatched"
+                d["attempt_count"] = int(r["attempt_count"] or 0) + 1
+                d["dispatched_at"] = ts
+                d["updated_at"] = ts
+                claimed.append(d)
+            return claimed
+
+    def finish_wake_item(
+        self,
+        wake_id: int,
+        *,
+        outcome: str,
+        error: str = "",
+        retry_after_s: float = 0.0,
+        now: float | None = None,
+    ) -> None:
+        if outcome not in ("completed", "deferred", "dropped", "pending"):
+            raise ValueError(f"Invalid wake outcome: {outcome}")
+        ts = float(self._now() if now is None else now)
+        next_at = ts + max(0.0, float(retry_after_s or 0.0))
+        with self._tx() as conn:
+            if outcome == "deferred":
+                conn.execute(
+                    "UPDATE room_wake_queue SET status='deferred', last_error=?, updated_at=?, next_attempt_at=? WHERE id=?",
+                    (str(error or "")[:200], ts, next_at, int(wake_id)),
+                )
+            else:
+                conn.execute(
+                    "UPDATE room_wake_queue SET status=?, last_error=?, updated_at=? WHERE id=?",
+                    (outcome, str(error or "")[:200], ts, int(wake_id)),
+                )
+
+    def list_wake_queue(
+        self,
+        *,
+        status: str | None = None,
+        member_key: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        lim = max(1, min(200, int(limit or 50)))
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status:
+            clauses.append("status=?")
+            params.append(str(status))
+        if member_key:
+            clauses.append("member_key=?")
+            params.append(str(member_key))
+        where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        params.append(lim)
+        with self._tx(write=False) as conn:
+            rows = conn.execute(
+                f"SELECT * FROM room_wake_queue {where_sql} ORDER BY id DESC LIMIT ?",
+                tuple(params),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def pending_web_wake_count(self) -> int:
+        with self._tx(write=False) as conn:
+            r = conn.execute(
+                "SELECT COUNT(*) AS c FROM room_wake_queue "
+                "WHERE status IN ('pending', 'deferred') AND platform IN ('gemini_web', 'claude_web')"
+            ).fetchone()
+            return int(r["c"] if r is not None else 0)
 
     # ------------------------------------------------------------------
     # Task timeout & retention pruning
@@ -3185,6 +3603,7 @@ class RoomBus:
             }
             if include_context:
                 result["context_bundle"] = context_bundle
+            self._complete_wake_items_tx(conn, me, room_id, now)
             if is_remote:
                 result = sanitize_for_remote(result)
             return result
@@ -3626,10 +4045,14 @@ class RoomBus:
                 for mref in mentions[:20]:
                     try:
                         mmk, _ = self._resolve_member_ref(conn, target_room_id, str(mref))
-                        mentions_list.append(mmk)
+                        if mmk not in mentions_list:
+                            mentions_list.append(mmk)
                     except RoomError:
-                        if str(mref).startswith(("inst:", "cred:", "oc:")):
+                        if str(mref).startswith(("inst:", "cred:", "oc:")) and str(mref) not in mentions_list:
                             mentions_list.append(str(mref))
+            for inline_mk in self._extract_inline_mentions_tx(conn, target_room_id, text):
+                if inline_mk not in mentions_list:
+                    mentions_list.append(inline_mk)
 
             cur = conn.execute(
                 """
@@ -3689,7 +4112,46 @@ class RoomBus:
                 (seq_val, now, now, target_room_id),
             )
             self._bump_wake(conn, target_room_id, now)
-            self._touch_presence(conn, ident, now, force=False) if not is_local_user else None
+            if is_local_user:
+                conn.execute(
+                    "INSERT INTO room_rate_buckets (bucket_key, tokens, window_start, window_count, updated_at) "
+                    "VALUES (?, ?, ?, 1, ?) ON CONFLICT(bucket_key) DO UPDATE SET "
+                    "tokens=MAX(tokens, excluded.tokens), updated_at=excluded.updated_at",
+                    (_LOCAL_USER_UI_BUCKET_PREFIX + target_room_id, float(seq_val), now, now),
+                )
+            else:
+                self._touch_presence(conn, ident, now, force=False)
+                self._complete_wake_items_tx(conn, me, target_room_id, now)
+
+            # v4.6.3 persistent wake queue: targeted & mentioned ONLY (plain broadcasts never wake web members).
+            wake_enqueued = False
+            targeted_woken: set[str] = set()
+            if eff_visibility == "targeted":
+                for tk in canonical_targets:
+                    if tk != me and tk != "local_user":
+                        if self._enqueue_wake_tx(
+                            conn,
+                            member_key=tk,
+                            room_id=target_room_id,
+                            trigger_reason="targeted",
+                            message_id=msg_id,
+                            message_seq=seq_val,
+                            now=now,
+                        ) is not None:
+                            wake_enqueued = True
+                        targeted_woken.add(tk)
+            for mmk in mentions_list:
+                if mmk != me and mmk != "local_user" and mmk not in targeted_woken:
+                    if self._enqueue_wake_tx(
+                        conn,
+                        member_key=mmk,
+                        room_id=target_room_id,
+                        trigger_reason="mentioned",
+                        message_id=msg_id,
+                        message_seq=seq_val,
+                        now=now,
+                    ) is not None:
+                        wake_enqueued = True
 
             if now - self._last_prune_run >= 30.0:
                 self._last_prune_run = now
@@ -3739,6 +4201,8 @@ class RoomBus:
                 out["matrix_blocked_members"] = matrix_blocked_members
             if is_remote_caller:
                 out = sanitize_for_remote(out)
+            if wake_enqueued:
+                self._notify_web_wake_listeners()
             return out
 
     def _idempotent_response(self, conn: sqlite3.Connection, existing: sqlite3.Row, payload_hash: str, effective_targets: list[str]) -> dict[str, Any]:
@@ -4297,6 +4761,19 @@ class RoomBus:
                         self._create_invite_tx(conn, meta["room_id"], me, ident.alias or me, tmk, now)
                         invited_list.append(tmk)
                 self._bump_wake(conn, meta["room_id"], now)
+                invite_wake_enqueued = False
+                for wmk in (direct_added + invited_list + scheduled_list):
+                    if wmk and wmk != me and wmk != "local_user":
+                        if self._enqueue_wake_tx(
+                            conn,
+                            member_key=wmk,
+                            room_id=meta["room_id"],
+                            trigger_reason="invited",
+                            now=now,
+                        ) is not None:
+                            invite_wake_enqueued = True
+                if invite_wake_enqueued:
+                    self._notify_web_wake_listeners()
                 return {
                     "ok": True,
                     "room_id": meta["room_id"],
@@ -4660,7 +5137,12 @@ class RoomBus:
                 last_sender_kind = last_pub["sender_kind"] if last_pub is not None else None
                 ui_row = conn.execute("SELECT tokens FROM room_rate_buckets WHERE bucket_key=?", (_LOCAL_USER_UI_BUCKET_PREFIX + rid,)).fetchone()
                 ui_read = int(ui_row["tokens"]) if ui_row is not None else 0
-                unread_for_user = int(conn.execute("SELECT COUNT(*) AS c FROM room_messages WHERE room_id=? AND seq > ? AND visibility='room' AND revoked_at IS NULL", (rid, ui_read)).fetchone()["c"])
+                unread_for_user = int(conn.execute(
+                    "SELECT COUNT(*) AS c FROM room_messages "
+                    "WHERE room_id=? AND seq > ? AND visibility='room' AND revoked_at IS NULL "
+                    "AND sender_kind NOT IN ('local_user', 'system') AND msg_type != 'system'",
+                    (rid, ui_read),
+                ).fetchone()["c"])
                 members_brief = [
                     {"member_key": r["member_key"], "alias": r["alias"] or r["member_key"], "member_kind": r["member_kind"], "role": r["role"]}
                     for r in conn.execute("SELECT member_key, alias, member_kind, role FROM room_members WHERE room_id=? AND active=1 LIMIT 8", (rid,)).fetchall()

@@ -119,6 +119,88 @@ async function clearLease() {
   scheduleReconnect();
 }
 
+async function _webWakeInject(platform, promptText) {
+  const stopSelectors = [
+    'button[aria-label*="Stop" i]',
+    'button[aria-label*="停止"]',
+    'button[data-testid="stop-button"]'
+  ];
+  for (const sel of stopSelectors) {
+    const btn = document.querySelector(sel);
+    if (btn && btn.offsetParent !== null) return { ok: false, reason: "model_busy" };
+  }
+  const editorSelectors = platform === "claude_web"
+    ? ['div.ProseMirror[contenteditable="true"]', 'fieldset [contenteditable="true"]', 'div[role="textbox"][contenteditable="true"]', 'textarea']
+    : ['rich-textarea .ql-editor[contenteditable="true"]', 'div.ql-editor[contenteditable="true"]', 'div[role="textbox"][contenteditable="true"]', 'textarea'];
+  let editor = null;
+  for (const sel of editorSelectors) {
+    const el = document.querySelector(sel);
+    if (el) { editor = el; break; }
+  }
+  if (!editor) return { ok: false, reason: "editor_not_found" };
+  const readText = (el) => ((el && ("value" in el && typeof el.value === "string" ? el.value : el.innerText || el.textContent)) || "").trim();
+  if (readText(editor).length > 0) return { ok: false, reason: "user_typing" };
+  const active = document.activeElement;
+  if (document.hasFocus() && active && active !== editor) {
+    const tag = (active.tagName || "").toUpperCase();
+    const isEditable = tag === "INPUT" || tag === "TEXTAREA" || active.isContentEditable;
+    if (isEditable && readText(active).length > 0) return { ok: false, reason: "user_focused" };
+  }
+  if (editor.tagName === "TEXTAREA") {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    if (setter) setter.call(editor, promptText);
+    else editor.value = promptText;
+    editor.dispatchEvent(new InputEvent("input", { bubbles: true, data: promptText, inputType: "insertText" }));
+    editor.dispatchEvent(new Event("change", { bubbles: true }));
+  } else {
+    const p = editor.querySelector("p");
+    if (p) p.textContent = promptText;
+    else editor.textContent = promptText;
+    editor.dispatchEvent(new InputEvent("input", { bubbles: true, data: promptText, inputType: "insertText" }));
+  }
+  await new Promise(r => setTimeout(r, 120));
+  const sendSelectors = [
+    'button.send-button:not([disabled])',
+    'button[data-testid="send-button"]:not([disabled])',
+    'button[aria-label*="Send" i]:not([disabled])',
+    'button[aria-label*="发送"]:not([disabled])'
+  ];
+  for (const sel of sendSelectors) {
+    const b = document.querySelector(sel);
+    if (b && !b.disabled && b.getAttribute("aria-disabled") !== "true") {
+      b.click();
+      return { ok: true, sent: true, via: "button" };
+    }
+  }
+  editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+  editor.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+  return { ok: true, sent: true, via: "enter" };
+}
+
+async function wakeWebTab(task) {
+  let result = { ok: false, reason: "no_tab" };
+  try {
+    await requireSite(task.origin);
+    const tabs = await chrome.tabs.query({ url: task.origin + "/*" });
+    if (!tabs || tabs.length === 0) throw new Error("no_tab");
+    const target = tabs.find(t => /\/(app|chat)\b/.test(t.url || "")) || tabs[0];
+    if (!target || target.id == null) throw new Error("no_tab");
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId: target.id },
+      func: _webWakeInject,
+      args: [task.platform || "", task.prompt || "同步群聊"]
+    });
+    result = (res && res.result && typeof res.result === "object")
+      ? res.result
+      : { ok: false, reason: "inject_failed" };
+  } catch (error) {
+    result = { ok: false, reason: (error && error.message) || "wake_failed" };
+  }
+  try {
+    await exchange("wake_reply", { request: task.request, result });
+  } catch { /* The bridge may already be reconnecting. */ }
+}
+
 async function idlePoll() {
   idleTimer = undefined;
   if (!port || lease || manual || reloading || connecting) return;
@@ -127,6 +209,9 @@ async function idlePoll() {
     if (task && task.op === "bind" && task.request) {
       await bindActive(task);
       return;
+    }
+    if (task && task.op === "wake_tab" && task.request && task.origin) {
+      await wakeWebTab(task);
     }
   } catch { /* A reconnect or revoke will reschedule the poll. */ }
   scheduleIdlePoll();

@@ -900,3 +900,317 @@ def test_opencode_time_updated_and_json_model_id_cleanup(tmp_path):
     assert "hy4-flash-free" in models
     assert "openai/gpt-5-mini" in models
     assert len(days) == 2
+
+
+def test_codex_skips_oversized_jsonl_line_and_reads_rate_limits(env, tmp_path):
+    now = time.time()
+    home = tmp_path / "codex_giant"
+    sdir = home / "sessions"
+    sdir.mkdir(parents=True)
+    jfile = sdir / "rollout-giant.jsonl"
+    giant_line = json.dumps({"type": "response_item", "payload": {"blob": "A" * (5 * 1024 * 1024)}}) + "\n"
+    rl_line = json.dumps({
+        "type": "event_msg",
+        "timestamp": now,
+        "payload": {
+            "type": "token_count",
+            "turn_id": "tg1",
+            "rate_limits": {
+                "limit_id": "codex",
+                "plan_type": "plus",
+                "primary": {"used_percent": 44.0, "resets_at": now + 3600, "window_minutes": 300},
+                "secondary": {"used_percent": 54.0, "resets_at": now + 86400 * 5, "window_minutes": 10080},
+            },
+            "info": {"last_token_usage": {"input_tokens": 120, "output_tokens": 30, "total_tokens": 150}},
+        },
+    }) + "\n"
+    jfile.write_text(giant_line + rl_line, encoding="utf-8")
+
+    salt = load_or_create_salt(env["state"].folder)
+    res = CodexJsonlCollector().collect(member_key="inst:codex:giant", home_path=str(home), salt=salt, now=now)
+    assert res["collect_status"] == "ok"
+    wmap = {w["window_key"]: w for w in res["windows"]}
+    assert "codex:primary_300m" in wmap
+    assert "codex:secondary_10080m" in wmap
+    assert wmap["codex:primary_300m"]["remaining_pct"] == pytest.approx(56.0)
+    assert wmap["codex:secondary_10080m"]["remaining_pct"] == pytest.approx(46.0)
+    assert res["cursors"][0]["byte_offset"] == jfile.stat().st_size
+
+
+def test_codex_eof_cursor_recovers_rate_limits_without_double_counting(env, tmp_path):
+    now = time.time()
+    home = tmp_path / "codex_eof"
+    sdir = home / "sessions"
+    sdir.mkdir(parents=True)
+    jfile = sdir / "rollout-eof.jsonl"
+    jfile.write_text(json.dumps({
+        "type": "event_msg",
+        "timestamp": now,
+        "payload": {
+            "type": "token_count",
+            "turn_id": "teof1",
+            "rate_limits": {
+                "limit_id": "codex",
+                "primary": {"used_percent": 25.0, "resets_at": now + 3600, "window_minutes": 300},
+            },
+            "info": {"last_token_usage": {"input_tokens": 200, "output_tokens": 50, "total_tokens": 250}},
+        },
+    }) + "\n", encoding="utf-8")
+
+    salt = load_or_create_salt(env["state"].folder)
+    col = CodexJsonlCollector()
+    res1 = col.collect(member_key="inst:codex:eof", home_path=str(home), salt=salt, now=now)
+    bus: RoomBus = env["bus"]
+    bus.get_quota_monitor().apply_collect_result(res1, now=now)
+
+    # Simulate cursor already at EOF while pool windows were cleared (e.g., salt migration).
+    cur_map = {c["collector_id"]: c for c in res1["cursors"]}
+    with bus._tx(write=True) as conn:
+        conn.execute("DELETE FROM quota_windows WHERE pool_key=?", (res1["pool_key"],))
+    res2 = col.collect(member_key="inst:codex:eof", home_path=str(home), salt=salt, cursors=cur_map, now=now + 5)
+    assert res2["collect_status"] == "ok"
+    assert res2["daily_usage"] == []
+    assert res2["minute_buckets"] == []
+    assert len(res2["windows"]) == 1
+    assert res2["windows"][0]["remaining_pct"] == pytest.approx(75.0)
+    bus.get_quota_monitor().apply_collect_result(res2, now=now + 5)
+    with bus._tx(write=False) as conn:
+        daily = query_daily_usage(conn, days=7, now=now + 5)
+        assert daily["total_tokens"] == 250
+
+
+def test_quota_overview_relinks_orphan_daily_usage(env, tmp_path):
+    now = time.time()
+    home = tmp_path / "codex_relink"
+    home.mkdir(parents=True)
+    bus: RoomBus = env["bus"]
+    qm = bus.get_quota_monitor()
+    from open_computeruse.quota_monitor import compute_home_key_hash, upsert_pool_tx
+
+    active_pk = "qpool_active_codex"
+    orphan_pk = "qpool_orphan_codex"
+    hhash = compute_home_key_hash(str(home))
+    with bus._tx(write=True) as conn:
+        upsert_pool_tx(conn, pool_key=active_pk, kind="codex", identity_basis="home_dir_assumed", now=now)
+        upsert_pool_tx(conn, pool_key=orphan_pk, kind="codex", identity_basis="home_dir_assumed", now=now)
+        conn.execute(
+            """
+            INSERT INTO instance_quota (
+                member_key, kind, profile_fingerprint, pool_key, manual_pool_key,
+                home_path_resolved, home_source, collector_kind, capability,
+                allow_dispatch_spawn, last_collect_at, collect_status, collect_message, updated_at
+            ) VALUES (?, 'codex', '', ?, '', ?, 'default_home', 'codex_local', 'direct_when_observed', 0, ?, 'ok', '', ?)
+            """,
+            ("inst:codex:default", active_pk, str(home), now, now),
+        )
+        conn.execute(
+            """
+            INSERT INTO quota_daily_usage (
+                day, source, home_key_hash, pool_key, member_key, kind, model, granularity,
+                input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+                reasoning_tokens, total_tokens, cost_usd, updated_at
+            ) VALUES ('2026-12-29', 'codex_jsonl', ?, ?, 'inst:codex:default', 'codex', 'gpt-5', 'config_home', 100, 50, 0, 0, 0, 150, NULL, ?)
+            """,
+            (hhash, orphan_pk, now),
+        )
+
+    qm.quota_overview(days=7, now=now)
+    with bus._tx(write=False) as conn:
+        pools = {r[0] for r in conn.execute("SELECT pool_key FROM quota_pools").fetchall()}
+        assert active_pk in pools
+        assert orphan_pk not in pools
+        relinked_pk = conn.execute("SELECT pool_key FROM quota_daily_usage WHERE home_key_hash=?", (hhash,)).fetchone()[0]
+        assert relinked_pk == active_pk
+
+
+def test_codex_midfile_stale_rate_limits_overridden_by_eof_tail(env, tmp_path):
+    now = time.time()
+    home = tmp_path / "codex_eof_override"
+    sdir = home / "sessions"
+    sdir.mkdir(parents=True)
+    jfile = sdir / "rollout-override.jsonl"
+    # First chunk (incremental read stops before EOF because of giant middle line) has old rate_limits.
+    old_line = json.dumps({
+        "type": "event_msg",
+        "timestamp": now - 7200,
+        "payload": {
+            "type": "token_count",
+            "turn_id": "t_old",
+            "rate_limits": {
+                "limit_id": "codex",
+                "primary": {"used_percent": 62.0, "resets_at": now - 3600, "window_minutes": 300},
+                "secondary": {"used_percent": 55.0, "resets_at": now + 86400 * 3, "window_minutes": 10080},
+            },
+            "info": {"last_token_usage": {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120}},
+        },
+    }) + "\n"
+    pad = json.dumps({"type": "response_item", "payload": {"blob": "B" * (5 * 1024 * 1024)}}) + "\n"
+    new_line = json.dumps({
+        "type": "event_msg",
+        "timestamp": now - 60,
+        "payload": {
+            "type": "token_count",
+            "turn_id": "t_new",
+            "rate_limits": {
+                "limit_id": "codex",
+                "primary": {"used_percent": 15.0, "resets_at": now + 14400, "window_minutes": 300},
+                "secondary": {"used_percent": 5.0, "resets_at": now + 86400 * 6, "window_minutes": 10080},
+            },
+            "info": {"last_token_usage": {"input_tokens": 50, "output_tokens": 10, "total_tokens": 60}},
+        },
+    }) + "\n"
+    jfile.write_text(old_line + pad + new_line, encoding="utf-8")
+
+    salt = load_or_create_salt(env["state"].folder)
+    res = CodexJsonlCollector().collect(member_key="inst:codex:ovr", home_path=str(home), salt=salt, now=now)
+    assert res["collect_status"] == "ok"
+    wmap = {w["window_key"]: w for w in res["windows"]}
+    assert wmap["codex:primary_300m"]["remaining_pct"] == pytest.approx(85.0)
+    assert wmap["codex:secondary_10080m"]["remaining_pct"] == pytest.approx(95.0)
+
+
+def test_codex_live_oauth_usage_api_gated_and_fallback(env, tmp_path):
+    now = time.time()
+    home = tmp_path / "codex_oauth"
+    home.mkdir(parents=True)
+    (home / "auth.json").write_text(
+        json.dumps({"auth_mode": "chatgpt", "tokens": {"access_token": "tok-test", "account_id": "acct-1"}}),
+        encoding="utf-8",
+    )
+    sdir = home / "sessions"
+    sdir.mkdir(parents=True)
+    (sdir / "rollout-local.jsonl").write_text(json.dumps({
+        "type": "event_msg",
+        "timestamp": now - 7200,
+        "payload": {
+            "type": "token_count",
+            "turn_id": "tl1",
+            "rate_limits": {
+                "limit_id": "codex",
+                "primary": {"used_percent": 62.0, "resets_at": now - 3600, "window_minutes": 300},
+            },
+        },
+    }) + "\n", encoding="utf-8")
+
+    calls = []
+
+    class _FakeProbe:
+        def __init__(self, resp):
+            self.resp = resp
+
+        def fetch_codex_usage(self, access_token, account_id=None):
+            calls.append((access_token, account_id))
+            return self.resp
+
+    salt = load_or_create_salt(env["state"].folder)
+
+    # Disabled: NEVER invokes probe.
+    res_off = CodexJsonlCollector().collect(
+        member_key="inst:codex:oa", home_path=str(home), salt=salt,
+        cloud_api_enabled=False, cloud_probe=_FakeProbe({"rate_limit": {}}), now=now,
+    )
+    assert calls == []
+    assert res_off["collect_status"] == "stale"
+
+    # Enabled + valid response: live 88% / 98% direct_oauth_api, stale=0.
+    live_payload = {
+        "plan_type": "plus",
+        "rate_limit": {
+            "limit_reached": False,
+            "primary_window": {"used_percent": 12, "limit_window_seconds": 18000, "reset_at": now + 15000},
+            "secondary_window": {"used_percent": 2, "limit_window_seconds": 604800, "reset_at": now + 600000},
+        },
+    }
+    res_on = CodexJsonlCollector().collect(
+        member_key="inst:codex:oa", home_path=str(home), salt=salt,
+        cloud_api_enabled=True, cloud_probe=_FakeProbe(live_payload), now=now,
+    )
+    assert calls == [("tok-test", "acct-1")]
+    assert res_on["collect_status"] == "ok"
+    assert res_on["capability"] == "direct_remaining"
+    wmap = {w["window_key"]: w for w in res_on["windows"]}
+    assert wmap["codex:primary_300m"]["remaining_pct"] == pytest.approx(88.0)
+    assert wmap["codex:primary_300m"]["source"] == "direct_oauth_api"
+    assert wmap["codex:primary_300m"]["stale"] == 0
+    assert wmap["codex:secondary_10080m"]["remaining_pct"] == pytest.approx(98.0)
+
+    # Enabled + HTTP 401: gracefully falls back to local JSONL windows.
+    res_401 = CodexJsonlCollector().collect(
+        member_key="inst:codex:oa", home_path=str(home), salt=salt,
+        cloud_api_enabled=True, cloud_probe=_FakeProbe({"_http_status": 401}), now=now,
+    )
+    assert res_401["collect_status"] == "stale"
+    assert res_401["windows"][0]["source"] == "direct_file"
+
+
+def test_hub_lease_force_takeover_and_renew_blocks_stale_stdio(env):
+    from pathlib import Path
+
+    now = time.time()
+    bus: RoomBus = env["bus"]
+    qm = bus.get_quota_monitor()
+    hr_path = Path(bus.db_path).resolve().parent / "hub-runtime.json"
+    hr_path.write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
+
+    with bus._tx(write=True) as conn:
+        # Simulate stale stdio child currently holding an unexpired lease.
+        assert acquire_lease(conn, 999999, now=now, lease_s=30.0) is True
+        # Normal acquire must respect unexpired lease.
+        assert acquire_lease(conn, os.getpid(), now=now + 5.0, lease_s=30.0) is False
+        # Hub force_takeover immediately reclaims ownership.
+        assert acquire_lease(conn, os.getpid(), now=now + 5.0, lease_s=45.0, force_takeover=True) is True
+        owner = conn.execute("SELECT owner_pid FROM quota_scheduler_lease WHERE lock_name=?", (LOCK_GLOBAL_COLLECTOR,)).fetchone()[0]
+        assert owner == os.getpid()
+
+    # Heartbeat renewal keeps lease alive past 30s so stale PID cannot steal it.
+    assert qm.renew_hub_lease_if_owner(now=now + 20.0, lease_s=45.0) is True
+    with bus._tx(write=True) as conn:
+        assert acquire_lease(conn, 999999, now=now + 60.0, lease_s=30.0) is False
+
+
+def test_opencode_config_profile_merges_with_local_share_default(env, tmp_path):
+    now = time.time()
+    fake_home = tmp_path / "oc_user"
+    cfg_dir = fake_home / ".config" / "opencode"
+    data_dir = fake_home / ".local" / "share" / "opencode"
+    cfg_dir.mkdir(parents=True)
+    data_dir.mkdir(parents=True)
+    fp = "a" * 64
+    bus: RoomBus = env["bus"]
+    qm = bus.get_quota_monitor()
+    prof_dir = qm._state_dir() / "agent-profiles" / "opencode"
+    prof_dir.mkdir(parents=True, exist_ok=True)
+    (prof_dir / f"{fp}.json").write_text(
+        json.dumps({"schema_version": 1, "kind": "opencode", "isolation_root": str(cfg_dir)}),
+        encoding="utf-8",
+    )
+
+    # Pre-seed stale :default row and stale profile row pointing to .config/opencode.
+    with bus._tx(write=True) as conn:
+        conn.execute(
+            """
+            INSERT INTO instance_quota (
+                member_key, kind, profile_fingerprint, pool_key, manual_pool_key,
+                home_path_resolved, home_source, collector_kind, capability,
+                allow_dispatch_spawn, last_collect_at, collect_status, collect_message, updated_at
+            ) VALUES ('inst:opencode:default', 'opencode', '', 'qpool_oc_old', '', ?, 'default_home', 'opencode_local_db', 'consumption_only', 0, ?, 'ok', '', ?)
+            """,
+            (str(data_dir), now, now),
+        )
+        conn.execute(
+            """
+            INSERT INTO instance_quota (
+                member_key, kind, profile_fingerprint, pool_key, manual_pool_key,
+                home_path_resolved, home_source, collector_kind, capability,
+                allow_dispatch_spawn, last_collect_at, collect_status, collect_message, updated_at
+            ) VALUES (?, 'opencode', '', 'qpool_oc_cfg', '', ?, 'profile:isolation_root', 'opencode_local_db', 'consumption_only', 0, ?, 'ok', '', ?)
+            """,
+            (f"inst:opencode:{fp}", str(cfg_dir), now, now),
+        )
+
+    qm.sync_discovered_instances(now=now, include_default_homes=False)
+    with bus._tx(write=False) as conn:
+        rows = conn.execute("SELECT member_key, home_path_resolved FROM instance_quota WHERE kind='opencode'").fetchall()
+        assert len(rows) == 1
+        assert rows[0][0] == f"inst:opencode:{fp}"
+        assert os.path.normcase(os.path.realpath(rows[0][1])) == os.path.normcase(os.path.realpath(str(data_dir)))

@@ -697,6 +697,29 @@ namespace OpenComputerUseDesktop
             copy.Click += CopyAddress;
             authorization.Click += ShowAuthorizationSettings;
             updateButton.Click += HandleUpdateClick;
+            var aboutContactBtn = Find<Button>("AboutContactEmailButton");
+            if (aboutContactBtn != null)
+            {
+                aboutContactBtn.Click += delegate
+                {
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo("mailto:yuluo4106@gmail.com") { UseShellExecute = true });
+                    }
+                    catch
+                    {
+                        try { Clipboard.SetText("yuluo4106@gmail.com"); } catch { }
+                    }
+                };
+            }
+            var aboutContactCopyBtn = Find<Button>("AboutContactCopyButton");
+            if (aboutContactCopyBtn != null)
+            {
+                aboutContactCopyBtn.Click += delegate
+                {
+                    CopyTextWithFlash("yuluo4106@gmail.com", aboutContactCopyBtn, I18n.T("conn.copy"));
+                };
+            }
             pauseResumeSwarmButton.Click += ToggleSwarmPause;
             releaseAllLocksButton.Click += ReleaseAllHubLocks;
             cancelAllDispatchesButton.Click += CancelAllHubDispatches;
@@ -1028,6 +1051,10 @@ namespace OpenComputerUseDesktop
             Find<TextBlock>("AuthorizationLabel").Text = I18n.T("auth.btn.label");
             AutomationProperties.SetName(authorization, I18n.T("auth.btn.name"));
             AutomationProperties.SetName(updateButton, I18n.T("update.name"));
+            var aboutEmailLbl = Find<TextBlock>("AboutContactEmailLabel");
+            if (aboutEmailLbl != null) aboutEmailLbl.Text = I18n.T("about.contact_email_label");
+            var aboutCopyLbl = Find<TextBlock>("AboutContactCopyLabel");
+            if (aboutCopyLbl != null) aboutCopyLbl.Text = I18n.T("conn.copy");
             if (languageSelector != null)
             {
                 if (languagePreferenceFeedback != null)
@@ -6601,8 +6628,10 @@ namespace OpenComputerUseDesktop
                 if (closing || !detectedAgents.Contains(agent)) return;
                 var result = LocalAgentConnector.RenameAgentInstance(agent, name.Text);
                 if (!result.Ok) { ShowLocalAgentFeedback(result.Message, SemanticTone.Error); return; }
+                try { LocalAgentConnector.SaveInstanceBindingSnapshot(detectedAgents); } catch { }
                 ShowLocalAgentFeedback(I18n.F("agent.renamed", agent.DisplayLabel), SemanticTone.Ok);
                 RenderLocalAgentRows();
+                if (unifiedInstancesMounted) RenderUnifiedInstancesPage(true);
             };
             Grid.SetColumn(save, 1);
             editor.Children.Add(name);
@@ -6916,7 +6945,9 @@ namespace OpenComputerUseDesktop
             agentTestOutcomes.Remove(agent.Id);
             LocalAgentConnector.ClearPersistedVerification(agent.Id);
             LocalAgentConnector.RefreshAgentConfigState(agent);
+            try { LocalAgentConnector.SaveInstanceBindingSnapshot(detectedAgents); } catch { }
             RenderLocalAgentRows();
+            if (unifiedInstancesMounted) RenderUnifiedInstancesPage(true);
             ShowLocalAgentFeedback(
                 enable
                     ? I18n.F("agent.enabled_restart_hint", agent.DisplayLabel)
@@ -6971,6 +7002,7 @@ namespace OpenComputerUseDesktop
             agentTestOutcomes.Remove(agent.Id);
             try { RenderLocalAgentRows(); }
             catch (Exception renderEx) { LocalAgentConnector.LogAgentTest(agent.Id, "ui-render-error", renderEx.Message); }
+            try { if (unifiedInstancesMounted) RenderUnifiedInstancesPage(true); } catch { }
             ShowLocalAgentFeedback(I18n.F("agent.testing_detail", agent.DisplayLabel), SemanticTone.Progress);
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -7074,13 +7106,17 @@ namespace OpenComputerUseDesktop
                 cts.Dispose();
                 agentTestingIds[agent.Id] = false;
                 try { LocalAgentConnector.RefreshAgentConfigState(agent); } catch (Exception) { }
+                try { LocalAgentConnector.SaveInstanceBindingSnapshot(detectedAgents); } catch { }
                 try { RenderLocalAgentRows(); }
                 catch (Exception renderEx) { LocalAgentConnector.LogAgentTest(agent.Id, "ui-render-error", renderEx.Message); }
+                try { if (unifiedInstancesMounted) RenderUnifiedInstancesPage(true); } catch { }
             }
         }
 
         private void ShowLocalAgentFeedback(string message, SemanticTone tone)
         {
+            if (unifiedInstancesMounted)
+                ShowUnifiedInstancesPresetStatus(message, tone == SemanticTone.Error);
             if (localAgentFeedback == null)
                 return;
             localAgentFeedback.Text = message ?? "";

@@ -29,6 +29,8 @@ namespace OpenComputerUseDesktop
         private bool settingsSyncingPluginFull;
         private CheckBox settingsWebMcpToggle;
         private bool settingsSyncingWebMcp;
+        private CheckBox settingsWebWakeToggle;
+        private bool settingsSyncingWebWake;
         private TextBlock settingsWhitelistSummaryText;
         private TextBlock settingsAuditPreviewText;
         private TextBlock settingsVersionText;
@@ -441,6 +443,42 @@ namespace OpenComputerUseDesktop
             wmDock.Children.Add(wmLeft);
             stack.Children.Add(wmDock);
 
+            var wakeSep = new Border { Height = 1, Margin = new Thickness(0, 14, 0, 14) };
+            wakeSep.SetResourceReference(Border.BackgroundProperty, "Line");
+            stack.Children.Add(wakeSep);
+
+            // Web AI lightweight tab wake toggle (v4.6.3, default ON)
+            var wkDock = new DockPanel();
+            settingsWebWakeToggle = new CheckBox { VerticalAlignment = VerticalAlignment.Center, Content = null, IsChecked = true };
+            SetDynamicStyle(settingsWebWakeToggle, "DsToggleSwitch");
+            settingsWebWakeToggle.Click += delegate
+            {
+                if (settingsSyncingWebWake) return;
+                HandleUnifiedWebWakeToggle(settingsWebWakeToggle.IsChecked == true);
+            };
+            RegisterUnifiedName("SettingsWebWakeToggle", settingsWebWakeToggle);
+            DockPanel.SetDock(settingsWebWakeToggle, Dock.Right);
+            wkDock.Children.Add(settingsWebWakeToggle);
+
+            var wkLeft = new StackPanel();
+            var wkTitle = new TextBlock { Text = UiStr("webmcp.wake.title", "网页成员轻量唤醒"), FontSize = 13, FontWeight = FontWeights.SemiBold };
+            wkTitle.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            var wkSub = new TextBlock { Text = UiStr("webmcp.wake.toggle", "被拉入、被 @ 或收到定向消息时自动唤醒"), FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0) };
+            wkSub.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            var wkDesc = new TextBlock
+            {
+                Text = UiStr("webmcp.wake.desc", "默认开启。当 Gemini 或 Claude 网页版被拉入房间、被 @ 或收到定向消息时，我会在后台定位对应标签并在输入框空闲时发送「同步群聊」；找不到标签或你正在输入时我会静默跳过，消息留在离线队列不丢，不抢焦点。普通广播不会唤醒网页成员。"),
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 3, 12, 0)
+            };
+            wkDesc.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            wkLeft.Children.Add(wkTitle);
+            wkLeft.Children.Add(wkSub);
+            wkLeft.Children.Add(wkDesc);
+            wkDock.Children.Add(wkLeft);
+            stack.Children.Add(wkDock);
+
             card.Child = stack;
             return card;
         }
@@ -643,11 +681,24 @@ namespace OpenComputerUseDesktop
                 string err;
                 var resp = WebMcpAdminRequest("GET", "settings", null, out st, out err);
                 bool enabled = resp != null && JsonBool(resp, "web_mcp_members_enabled");
+                bool wakeEnabled = true;
+                if (resp != null && resp.ContainsKey("web_member_wake_enabled"))
+                    wakeEnabled = JsonBool(resp, "web_member_wake_enabled");
+                else
+                    wakeEnabled = ReadLocalWebWakeSettingFallback();
                 bool ok = resp != null && st == 200;
                 if (window == null) return;
                 window.Dispatcher.BeginInvoke(new Action(delegate
                 {
-                    if (ok) cachedWebMcpEnabled = enabled;
+                    if (ok)
+                    {
+                        cachedWebMcpEnabled = enabled;
+                        cachedWebWakeEnabled = wakeEnabled;
+                    }
+                    else
+                    {
+                        cachedWebWakeEnabled = wakeEnabled;
+                    }
                     if (settingsWebMcpToggle != null)
                     {
                         settingsSyncingWebMcp = true;
@@ -658,7 +709,90 @@ namespace OpenComputerUseDesktop
                         }
                         finally { settingsSyncingWebMcp = false; }
                     }
+                    if (settingsWebWakeToggle != null)
+                    {
+                        settingsSyncingWebWake = true;
+                        try
+                        {
+                            settingsWebWakeToggle.IsChecked = cachedWebWakeEnabled;
+                            settingsWebWakeToggle.IsEnabled = true;
+                        }
+                        finally { settingsSyncingWebWake = false; }
+                    }
                     RefreshConnectionWebMcpGuideUi();
+                }));
+            });
+        }
+
+        private static string LocalWebMcpSettingsFilePath()
+        {
+            return System.IO.Path.Combine(AppPaths.GetUserDataDir(), "web-mcp-settings.json");
+        }
+
+        private static bool ReadLocalWebWakeSettingFallback()
+        {
+            try
+            {
+                string path = LocalWebMcpSettingsFilePath();
+                if (!File.Exists(path)) return true;
+                var dict = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
+                if (dict != null && dict.ContainsKey("web_member_wake_enabled") && dict["web_member_wake_enabled"] is bool)
+                    return (bool)dict["web_member_wake_enabled"];
+            }
+            catch { }
+            return true;
+        }
+
+        private static void SaveLocalWebWakeSettingFallback(bool enabled)
+        {
+            try
+            {
+                string path = LocalWebMcpSettingsFilePath();
+                string dir = System.IO.Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                var dict = new Dictionary<string, object>();
+                if (File.Exists(path))
+                {
+                    var existing = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
+                    if (existing != null) dict = existing;
+                }
+                dict["web_member_wake_enabled"] = enabled;
+                if (!dict.ContainsKey("web_mcp_members_enabled")) dict["web_mcp_members_enabled"] = false;
+                dict["updated_at"] = (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds;
+                string tmp = path + "." + System.Diagnostics.Process.GetCurrentProcess().Id + ".tmp";
+                File.WriteAllText(tmp, new JavaScriptSerializer().Serialize(dict), new UTF8Encoding(false));
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(tmp, path);
+            }
+            catch { }
+        }
+
+        private void HandleUnifiedWebWakeToggle(bool targetEnabled)
+        {
+            if (settingsWebWakeToggle != null) settingsWebWakeToggle.IsEnabled = false;
+            Task.Run(delegate
+            {
+                int st;
+                string err;
+                var body = new Dictionary<string, object> { { "web_member_wake_enabled", targetEnabled } };
+                var resp = WebMcpAdminRequest("POST", "settings", body, out st, out err);
+                bool ok = resp != null && st == 200 && JsonBool(resp, "ok");
+                bool finalVal = ok ? JsonBool(resp, "web_member_wake_enabled") : targetEnabled;
+                if (!ok) SaveLocalWebWakeSettingFallback(targetEnabled);
+                if (window == null) return;
+                window.Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    cachedWebWakeEnabled = finalVal;
+                    if (settingsWebWakeToggle != null)
+                    {
+                        settingsSyncingWebWake = true;
+                        try
+                        {
+                            settingsWebWakeToggle.IsChecked = finalVal;
+                            settingsWebWakeToggle.IsEnabled = true;
+                        }
+                        finally { settingsSyncingWebWake = false; }
+                    }
                 }));
             });
         }

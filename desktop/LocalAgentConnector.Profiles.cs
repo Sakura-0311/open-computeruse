@@ -1110,5 +1110,163 @@ namespace OpenComputerUseDesktop
             }
             catch (Exception) { return false; }
         }
+
+        // ---------- Persistent instance binding snapshot & auto-recovery ----------
+
+        private const string InstanceBindingsFileName = "instance-bindings.json";
+        private static readonly object InstanceBindingsLock = new object();
+
+        private static string InstanceBindingsFilePath()
+        {
+            return Path.Combine(AppPaths.GetUserDataDir(), InstanceBindingsFileName);
+        }
+
+        internal static Dictionary<string, Dictionary<string, object>> LoadInstanceBindingSnapshot()
+        {
+            var result = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+            string path = InstanceBindingsFilePath();
+            lock (InstanceBindingsLock)
+            {
+                try
+                {
+                    if (!File.Exists(path)) return result;
+                    var root = ParseJsonObject(File.ReadAllText(path, Encoding.UTF8));
+                    if (root == null) return result;
+                    object instObj;
+                    if (!root.TryGetValue("instances", out instObj) || !(instObj is Dictionary<string, object>))
+                        return result;
+                    var instMap = (Dictionary<string, object>)instObj;
+                    foreach (var kv in instMap)
+                    {
+                        var rec = kv.Value as Dictionary<string, object>;
+                        if (rec != null) result[kv.Key] = rec;
+                    }
+                }
+                catch (Exception) { }
+            }
+            return result;
+        }
+
+        internal static void SaveInstanceBindingSnapshot(IEnumerable<LocalAgentDescriptor> agents)
+        {
+            if (agents == null) return;
+            lock (InstanceBindingsLock)
+            {
+                try
+                {
+                    var instances = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+                    string nowUtc = DateTime.UtcNow.ToString("o");
+                    foreach (var a in agents)
+                    {
+                        if (a == null || string.IsNullOrEmpty(a.Id)) continue;
+                        AgentRegistrySpec spec = GetAgentRegistrySpec(a.Kind);
+                        string kindSlug = spec != null ? spec.KindSlug : (a.Kind == LocalAgentKind.Antigravity ? "antigravity" : a.Kind.ToString().ToLowerInvariant());
+                        bool isConfigured = (a.State == LocalAgentConfigState.Connected || a.State == LocalAgentConfigState.ConfiguredUnverified);
+                        instances[a.Id] = new Dictionary<string, object>
+                        {
+                            { "id", a.Id },
+                            { "kind", kindSlug },
+                            { "fingerprint", a.ProfileFingerprint ?? "" },
+                            { "isolation_root", a.ProfileHome ?? "" },
+                            { "config_path", a.ConfigPath ?? "" },
+                            { "alias", a.DisplayName ?? "" },
+                            { "state", a.State.ToString() },
+                            { "transport", a.DetectedTransport.ToString() },
+                            { "bound", a.IsProfileBound },
+                            { "configured", isConfigured },
+                            { "updated_at_utc", nowUtc }
+                        };
+                    }
+                    var payload = new Dictionary<string, object>
+                    {
+                        { "schema_version", 1 },
+                        { "updated_at_utc", nowUtc },
+                        { "instances", instances }
+                    };
+                    string path = InstanceBindingsFilePath();
+                    string dir = Path.GetDirectoryName(path);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    try
+                    {
+                        WritePrivateFile(tmp, Utf8NoBom.GetBytes(new JavaScriptSerializer().Serialize(payload)));
+                        if (File.Exists(path)) ReplaceFileAtomicWithRetry(tmp, path, null);
+                        else File.Move(tmp, path);
+                    }
+                    finally
+                    {
+                        if (File.Exists(tmp)) { try { DeleteFileWithRetry(tmp); } catch { } }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine("SaveInstanceBindingSnapshot failed: " + ex.GetType().Name);
+                }
+            }
+        }
+
+        internal static void ReconcileAndPersistInstanceBindings(List<LocalAgentDescriptor> agents)
+        {
+            if (agents == null || agents.Count == 0) return;
+            try
+            {
+                var prior = LoadInstanceBindingSnapshot();
+                for (int i = 0; i < agents.Count; i++)
+                {
+                    var a = agents[i];
+                    if (a == null || string.IsNullOrEmpty(a.Id)) continue;
+
+                    // Restore saved alias if current display name is still the default name.
+                    Dictionary<string, object> prev;
+                    string savedAlias = null;
+                    if (prior.TryGetValue(a.Id, out prev) && prev != null)
+                    {
+                        object aliasObj;
+                        if (prev.TryGetValue("alias", out aliasObj) && aliasObj is string)
+                        {
+                            string cand = ((string)aliasObj).Trim();
+                            if (cand.Length > 0 && ValidProfileAlias(cand))
+                                savedAlias = cand;
+                        }
+                    }
+
+                    bool isConfigured = (a.State == LocalAgentConfigState.Connected || a.State == LocalAgentConfigState.ConfiguredUnverified);
+                    if (a.Kind != LocalAgentKind.Antigravity && a.IsProfileBound && a.AgentProfile != null &&
+                        AgentRegistry.IsSupportedInstanceSlug(a.AgentProfile.KindSlug) &&
+                        !string.IsNullOrEmpty(a.ProfileFingerprint) && IsHex64(a.ProfileFingerprint))
+                    {
+                        try
+                        {
+                            string storeDir = GenericProfileStoreDir(a.AgentProfile.KindSlug);
+                            string profileFile = Path.Combine(storeDir, a.ProfileFingerprint + ".json");
+                            bool fileExists = File.Exists(profileFile);
+                            if (!fileExists && (isConfigured || !string.IsNullOrEmpty(savedAlias)))
+                            {
+                                string aliasToPersist = !string.IsNullOrEmpty(savedAlias) &&
+                                    !string.Equals(savedAlias, a.AgentProfile.DefaultName, StringComparison.Ordinal)
+                                    ? savedAlias
+                                    : "";
+                                SaveInstanceProfile(a.AgentProfile, aliasToPersist, false);
+                                if (!string.IsNullOrEmpty(aliasToPersist))
+                                    a.DisplayName = aliasToPersist;
+                            }
+                            else if (fileExists && !string.IsNullOrEmpty(savedAlias) &&
+                                string.Equals(a.DisplayName, a.AgentProfile.DefaultName, StringComparison.Ordinal) &&
+                                !string.Equals(savedAlias, a.AgentProfile.DefaultName, StringComparison.Ordinal))
+                            {
+                                SaveInstanceProfile(a.AgentProfile, savedAlias, null);
+                                a.DisplayName = savedAlias;
+                            }
+                        }
+                        catch (Exception) { }
+                    }
+                }
+                SaveInstanceBindingSnapshot(agents);
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("ReconcileAndPersistInstanceBindings failed: " + ex.GetType().Name);
+            }
+        }
     }
 }

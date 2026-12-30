@@ -184,6 +184,37 @@ def web_mcp_settings_path(state: Any = None) -> Path:
     return (app_dir / _SETTINGS_FILENAME).resolve()
 
 
+def _read_web_mcp_settings(state: Any = None) -> dict[str, Any]:
+    try:
+        path = web_mcp_settings_path(state)
+        if path.is_file():
+            raw = path.read_text(encoding="utf-8")
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                return dict(data)
+    except Exception:
+        pass
+    return {}
+
+
+def _write_web_mcp_settings(payload: dict[str, Any], state: Any = None) -> dict[str, Any]:
+    path = web_mcp_settings_path(state)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out = dict(payload)
+    out["updated_at"] = time.time()
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp")
+    try:
+        tmp_path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(str(tmp_path), str(path))
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+    return out
+
+
 def get_web_mcp_members_enabled(state: Any = None) -> bool:
     """Return whether new web AI member approvals/bindings/pulls are enabled.
 
@@ -194,8 +225,7 @@ def get_web_mcp_members_enabled(state: Any = None) -> bool:
     try:
         path = web_mcp_settings_path(state)
         if path.is_file():
-            raw = path.read_text(encoding="utf-8")
-            data = json.loads(raw)
+            data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("web_mcp_members_enabled"), bool):
                 return bool(data["web_mcp_members_enabled"])
             return False
@@ -211,21 +241,43 @@ def get_web_mcp_members_enabled(state: Any = None) -> bool:
 
 
 def set_web_mcp_members_enabled(enabled: bool, state: Any = None) -> dict[str, Any]:
-    """Atomically persist the web MCP experimental toggle."""
-    path = web_mcp_settings_path(state)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "web_mcp_members_enabled": bool(enabled),
-        "updated_at": time.time(),
-    }
-    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp")
+    """Atomically persist the web MCP experimental toggle while preserving wake preference."""
+    existing = _read_web_mcp_settings(state)
+    existing["web_mcp_members_enabled"] = bool(enabled)
+    if not isinstance(existing.get("web_member_wake_enabled"), bool):
+        existing["web_member_wake_enabled"] = True
+    return _write_web_mcp_settings(existing, state)
+
+
+def get_web_member_wake_enabled(state: Any = None) -> bool:
+    """Return whether lightweight web AI tab wake is enabled.
+
+    Defaults to True when missing or unreadable; returns False only when
+    explicitly set to False in ``web-mcp-settings.json`` (or ``state.config``).
+    """
     try:
-        tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(str(tmp_path), str(path))
-    finally:
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
-    return payload
+        path = web_mcp_settings_path(state)
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("web_member_wake_enabled"), bool):
+                return bool(data["web_member_wake_enabled"])
+            return True
+    except Exception:
+        return True
+    try:
+        cfg = getattr(state, "config", None) if state is not None else None
+        if isinstance(cfg, dict) or (cfg is not None and hasattr(cfg, "get")):
+            if isinstance(cfg.get("web_member_wake_enabled"), bool):
+                return bool(cfg["web_member_wake_enabled"])
+    except Exception:
+        return True
+    return True
+
+
+def set_web_member_wake_enabled(enabled: bool, state: Any = None) -> dict[str, Any]:
+    """Atomically persist the web AI lightweight wake toggle while preserving other flags."""
+    existing = _read_web_mcp_settings(state)
+    existing["web_member_wake_enabled"] = bool(enabled)
+    if not isinstance(existing.get("web_mcp_members_enabled"), bool):
+        existing["web_mcp_members_enabled"] = False
+    return _write_web_mcp_settings(existing, state)

@@ -33,7 +33,7 @@ Windows v4.2.1 是针对协同模式与端口诊断的安全与稳定性补丁�
 
 Windows v4.3.0 是针对更新器、多 Agent 安全门禁、急停回执与首次安装 `uv` 引导的热修版：修复桌面端更新器在正常响应路径遇到 `304 Not Modified` 的异常，并与 `updater.py` 对齐 `update-state.json`（补齐 `tag_name`、`release_source`）；将 `hub_lock` 纳入统一蜂群与急停门禁，`hub_task` 的 `claim_next` 与 `update assigned_to` 按单向批准矩阵过滤校验，并在 `require_swarm_gate` 中拦截全局暂停；补齐 `hub_task` 全文本入参敏感信息扫描，将密钥形态检测升级为 NFKC 归一化、剔除全部 `Cf`/`Cc` 不可见字符、循环 URL 解码、Base64/Hex 复扫，覆盖驼峰与中文键名、强密码字符集、数据库 URI、常见厂商前缀及分组六位码；保留 `fp_`、`full-access-`、`local_user` 审计来源与脱敏后的明细，移除急停互通落盘的静默吞错并在失败时降级回执支持重试，同时在 `user_interject` 增加急停拦截；修复 `start-public.py` 代理路径过滤误将 `\r`/`\n` 写成双字符的问题，并改进缺少 `uv` 时的引导，动态读取注册表 `PATH` 与 `WinGet\Links\uv.exe`，提供「复制命令 / 重新检测」按钮。
 
-Windows v4.6.2 新增网页版 AI 经 MCP 接入群聊（Gemini 网页版 / Claude 网页版 / Meta Muse）、品牌图标与精简圆形额度环/叠加头像，以及矩阵默认放行、在线检测与唤醒修复：
+Windows v4.6.3 新增网页版 AI 经 MCP 接入群聊（Gemini 网页版 / Claude 网页版 / Meta Muse）、品牌图标与精简圆形额度环/叠加头像，以及矩阵默认放行、在线检测与唤醒修复：
 - **网页版 AI 经 MCP 接入（`gemini.google.com`、`claude.ai`、Meta Muse）**：我统一了 OAuth 2.1 审批流，修复了反代场景下的 `X-Forwarded-Proto` 与 Chromium CSP3 `form-action` 跨源跳转（改为同源 `<meta http-equiv="refresh">` 桥接），将实验开关 `web-mcp-settings.json` 在安全/完全模式间共享持久化，补齐了完全模式 refresh token 持久化与会话跨刷新稳定，增加了未连入旧网页主体去重归档与最近活跃跟踪，并对齐全部 9 份桌面语言包（各 **2163 键**）。三家网页端按当前策略与本机成员一致开放完整 MCP 工具（含桌面操控与群聊），急停与授权拦截保留。
 - **品牌图标、顶部精简头像栏与滚动流畅度**：我嵌入了 Gemini、Meta Muse 与 Claude 网页版透明品牌图标，将群聊顶部成员条改为「单实例图标 + 圆形剩余额度进度环、多实例叠加显示（`×N`），点开后再看各实例与额度」；用签名差异刷新替代了实例页与连接首页每秒全量清空重建，并补齐了 60fps 顺滑滚轮滚动。
 - **矩阵默认放行、真实在线检测与 `room_wake` 唤醒修复**：我修复了预测指纹查边漏判导致的 `MATRIX_NOT_APPROVED`，拉入房间即原子建立双向 `message` 边并为存量房间补边（`backfill_room_edges_v1`），默认广播模式改为 `deliver_to_approved`（单个手动 `off` 不再拖垮全群广播）；新增 Windows 本机进程存活判定与远程最近活跃心跳，并在群「反重力」完成 `room_wake` 256 ms 唤醒与自动回复实测（L2 默认仍关闭，可通过 `OCU_ROOM_WAKE_L2=1` 按需开启；L3 保持关闭）。
@@ -84,17 +84,17 @@ Windows v3.8.0 重做伴行胶囊框、支持共享规划模型连接及默认�
 
 | Language | Locale | Windows x64 | Guide |
 | --- | --- | --- | --- |
-| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
-| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
-| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
-| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
-| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
-| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
-| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
-| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
-| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
-| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-win64.zip) | — |
-| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.2/Open-Computer-Use-v4.6.2-macOS-Beta.zip) | — |
+| 简体中文 | `zh-CN` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.3/Open-Computer-Use-v4.6.3-win64-zh-CN.zip) | [指南](docs/locales/README.zh-CN.md) |
+| 繁體中文 | `zh-TW` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.3/Open-Computer-Use-v4.6.3-win64-zh-TW.zip) | [指南](docs/locales/README.zh-TW.md) |
+| English | `en-US` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.3/Open-Computer-Use-v4.6.3-win64-en-US.zip) | [指南](docs/locales/README.en-US.md) |
+| 日本語 | `ja-JP` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.3/Open-Computer-Use-v4.6.3-win64-ja-JP.zip) | [指南](docs/locales/README.ja-JP.md) |
+| 한국어 | `ko-KR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.3/Open-Computer-Use-v4.6.3-win64-ko-KR.zip) | [指南](docs/locales/README.ko-KR.md) |
+| Français | `fr-FR` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.3/Open-Computer-Use-v4.6.3-win64-fr-FR.zip) | [指南](docs/locales/README.fr-FR.md) |
+| Deutsch | `de-DE` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.3/Open-Computer-Use-v4.6.3-win64-de-DE.zip) | [指南](docs/locales/README.de-DE.md) |
+| Italiano | `it-IT` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.3/Open-Computer-Use-v4.6.3-win64-it-IT.zip) | [指南](docs/locales/README.it-IT.md) |
+| Русский | `ru-RU` | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.3/Open-Computer-Use-v4.6.3-win64-ru-RU.zip) | [指南](docs/locales/README.ru-RU.md) |
+| 默认版（简体中文内容，供旧版更新器使用） | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.3/Open-Computer-Use-v4.6.3-win64.zip) | — |
+| macOS Beta | — | [⬇ 下载 ZIP](https://github.com/Sakura-0311/open-computeruse/releases/download/v4.6.3/Open-Computer-Use-v4.6.3-macOS-Beta.zip) | — |
 
 **macOS Beta 架构：** macOS ZIP 必须包含同时具备 Apple Silicon（arm64）和 Intel（x86_64）两个 Mach-O 架构的通用 Swift 启动器，目标系统为 macOS 13.0 及以上。任一架构无法用 SDK 交叉构建时，发版打包将失败，不以通用包名称发布单架构文件。Python 后端通过 uv 按本机架构安装；架构及构建校验不等于两种架构均完成实体 Mac 真机验收，也不代表所有功能在两种架构完全一致。
 

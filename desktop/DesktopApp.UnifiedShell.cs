@@ -54,6 +54,11 @@ namespace OpenComputerUseDesktop
         private TextBlock unifiedNavCollapseLabel;
         private readonly Dictionary<string, Button> unifiedNavButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
         private readonly Dictionary<string, TextBlock> unifiedNavLabels = new Dictionary<string, TextBlock>(StringComparer.Ordinal);
+        private Border unifiedGroupChatUnreadBadge;
+        private TextBlock unifiedGroupChatUnreadText;
+        private int unifiedGroupChatUnreadCount;
+        private DateTime lastBackgroundUnreadPollUtc = DateTime.MinValue;
+        private bool backgroundUnreadPollBusy;
 
         private Border unifiedBottomBar;
         private Button unifiedBottomHintBtn;
@@ -361,7 +366,43 @@ namespace OpenComputerUseDesktop
                 };
                 row.Children.Add(icon);
                 row.Children.Add(tb);
-                btn.Content = row;
+                if (string.Equals(routeKey, "GroupChat", StringComparison.Ordinal))
+                {
+                    btn.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                    var dock = new DockPanel { LastChildFill = true };
+                    unifiedGroupChatUnreadText = new TextBlock
+                    {
+                        Text = "",
+                        FontSize = 10.5,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = Brushes.White,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    unifiedGroupChatUnreadBadge = new Border
+                    {
+                        Background = UiTokens.Raw("#EF4444"),
+                        CornerRadius = new CornerRadius(9),
+                        MinWidth = 18,
+                        Height = 18,
+                        Padding = new Thickness(5, 0, 5, 0),
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Visibility = Visibility.Collapsed,
+                        Tag = "nav_unread_badge:GroupChat",
+                        Child = unifiedGroupChatUnreadText
+                    };
+                    RegisterUnifiedName("UnifiedNavGroupChatUnreadBadge", unifiedGroupChatUnreadBadge);
+                    RegisterUnifiedName("UnifiedNavGroupChatUnreadText", unifiedGroupChatUnreadText);
+                    DockPanel.SetDock(unifiedGroupChatUnreadBadge, Dock.Right);
+                    dock.Children.Add(unifiedGroupChatUnreadBadge);
+                    dock.Children.Add(row);
+                    btn.Content = dock;
+                }
+                else
+                {
+                    btn.Content = row;
+                }
 
                 string capRoute = routeKey;
                 btn.Click += delegate { NavigateUnifiedRoute(capRoute, null); };
@@ -644,9 +685,67 @@ namespace OpenComputerUseDesktop
                 entry.Value.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
             foreach (var entry in unifiedNavButtons)
             {
-                entry.Value.HorizontalContentAlignment = collapsed ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+                bool isGroupChatBtn = string.Equals(entry.Key, "GroupChat", StringComparison.Ordinal);
+                entry.Value.HorizontalContentAlignment = collapsed ? HorizontalAlignment.Center : (isGroupChatBtn ? HorizontalAlignment.Stretch : HorizontalAlignment.Left);
                 entry.Value.Padding = collapsed ? new Thickness(0, 7, 0, 7) : new Thickness(11, 7, 11, 7);
             }
+            if (unifiedGroupChatUnreadBadge != null)
+            {
+                unifiedGroupChatUnreadBadge.Padding = collapsed ? new Thickness(3, 0, 3, 0) : new Thickness(5, 0, 5, 0);
+                unifiedGroupChatUnreadBadge.MinWidth = collapsed ? 16 : 18;
+                unifiedGroupChatUnreadBadge.Height = collapsed ? 16 : 18;
+                unifiedGroupChatUnreadBadge.Margin = collapsed ? new Thickness(2, 0, 0, 0) : new Thickness(4, 0, 0, 0);
+                unifiedGroupChatUnreadBadge.Visibility = unifiedGroupChatUnreadCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        internal void UpdateUnifiedGroupChatUnreadBadge(int totalUnread)
+        {
+            unifiedGroupChatUnreadCount = totalUnread < 0 ? 0 : totalUnread;
+            if (unifiedGroupChatUnreadText != null)
+                unifiedGroupChatUnreadText.Text = unifiedGroupChatUnreadCount > 99 ? "99+" : unifiedGroupChatUnreadCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (unifiedGroupChatUnreadBadge != null)
+                unifiedGroupChatUnreadBadge.Visibility = unifiedGroupChatUnreadCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void PollGroupChatUnreadCountBackgroundAsync()
+        {
+            if (backgroundUnreadPollBusy || closing) return;
+            if ((DateTime.UtcNow - lastBackgroundUnreadPollUtc).TotalSeconds < 3.0) return;
+            lastBackgroundUnreadPollUtc = DateTime.UtcNow;
+            backgroundUnreadPollBusy = true;
+            System.Threading.Tasks.Task.Run(delegate
+            {
+                int total = 0;
+                bool ok = false;
+                try
+                {
+                    Dictionary<string, object> resp = null;
+                    ok = PostGroupChatRoute("room/list", new Dictionary<string, object>(), out resp);
+                    if (ok && resp != null)
+                    {
+                        var rooms = GroupChatJsonDictList(resp, "rooms");
+                        for (int i = 0; i < rooms.Count; i++)
+                        {
+                            var r = rooms[i];
+                            if (GroupChatJsonBool(r, "archived", false)) continue;
+                            int u = (int)GroupChatJsonNum(r, "unread_for_user", 0);
+                            if (u > 0) total += u;
+                        }
+                    }
+                }
+                catch { ok = false; }
+                finally { backgroundUnreadPollBusy = false; }
+                if (!ok || window == null) return;
+                try
+                {
+                    window.Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (!closing) UpdateUnifiedGroupChatUnreadBadge(total);
+                    }));
+                }
+                catch { }
+            });
         }
 
         private void NavigateUnifiedRoute(string routeKey, string subTab)
@@ -982,6 +1081,7 @@ namespace OpenComputerUseDesktop
             else if (unifiedRoute == "GroupChat") SyncUnifiedGroupChatHeaderState();
             else if (unifiedRoute == "Instances") RenderUnifiedInstancesPage(false);
             else if (unifiedRoute == "Settings" && unifiedSettingsSubTab == "Overview") RefreshUnifiedSettingsOverview();
+            if (unifiedRoute != "GroupChat") PollGroupChatUnreadCountBackgroundAsync();
             RefreshUnifiedTrayStatus();
         }
 

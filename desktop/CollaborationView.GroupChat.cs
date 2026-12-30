@@ -1513,6 +1513,20 @@ namespace OpenComputerUseDesktop
                 roomSuppressEvents = false;
             }
             UpdateGroupChatEmptyAndContentVisibility();
+            int navUnreadTotal = 0;
+            for (int ui = 0; ui < roomAllRooms.Count; ui++)
+            {
+                var ur = roomAllRooms[ui];
+                if (GroupChatJsonBool(ur, "archived", false)) continue;
+                string urid = GroupChatJsonStr(ur, "room_id", "");
+                if (string.Equals(unifiedRoute, "GroupChat", StringComparison.Ordinal) &&
+                    !string.IsNullOrEmpty(selectedRid) &&
+                    string.Equals(urid, selectedRid, StringComparison.Ordinal))
+                    continue;
+                int uu = (int)GroupChatJsonNum(ur, "unread_for_user", 0);
+                if (uu > 0) navUnreadTotal += uu;
+            }
+            UpdateUnifiedGroupChatUnreadBadge(navUnreadTotal);
         }
 
         private static List<Dictionary<string, object>> GroupChatJsonListLoose(Dictionary<string, object> d, string key)
@@ -2363,6 +2377,25 @@ namespace OpenComputerUseDesktop
         // 品牌图标提取（品牌头像 + 同类型数字角标；不用字母头像，不落盘）
         // ==================================================================
 
+        private static ImageSource LoadEmbeddedBrandPng(string key)
+        {
+            try
+            {
+                string resName = "OpenComputerUseDesktop.assets." + key + ".png";
+                using (var rs = Assembly.GetExecutingAssembly().GetManifestResourceStream(resName))
+                {
+                    if (rs != null)
+                    {
+                        var frame = BitmapFrame.Create(rs, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                        frame.Freeze();
+                        return frame;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
         private static ImageSource GetAgentBrandIcon(string kind)
         {
             string key = string.IsNullOrEmpty(kind) ? "ocu" : kind.Trim().ToLowerInvariant();
@@ -2375,22 +2408,14 @@ namespace OpenComputerUseDesktop
             }
 
             ImageSource result = null;
-            try
+            bool preferEmbedded = (key == "gemini" || key == "claude-web" || key == "muse" || key == "codex");
+            if (preferEmbedded)
             {
-                string resName = "OpenComputerUseDesktop.assets." + key + ".png";
-                using (var rs = Assembly.GetExecutingAssembly().GetManifestResourceStream(resName))
-                {
-                    if (rs != null)
-                    {
-                        var frame = BitmapFrame.Create(rs, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-                        frame.Freeze();
-                        result = frame;
-                    }
-                }
+                result = LoadEmbeddedBrandPng(key);
             }
-            catch { }
 
-            if (result == null)
+            // For local desktop apps/IDEs, prefer the real installed official app icon (.ico / .exe).
+            if (result == null && key != "ocu")
             {
                 try
                 {
@@ -2405,9 +2430,15 @@ namespace OpenComputerUseDesktop
                 catch { }
             }
 
+            // Fallback to the app's own dedicated embedded PNG (never the OCU green icon).
+            if (result == null && !preferEmbedded && key != "ocu")
+            {
+                result = LoadEmbeddedBrandPng(key);
+            }
+
             if (result == null)
             {
-                // 回退 OCU 自身图标（应用图标，非字母头像）。
+                // 仅 "ocu" 或真正未知的占位类型回退 OCU 自身图标。
                 try
                 {
                     lock (roomBrandIconLock)
@@ -2474,6 +2505,19 @@ namespace OpenComputerUseDesktop
         {
             try
             {
+                if (exePath.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
+                {
+                    using (var ico = new System.Drawing.Icon(exePath, 64, 64))
+                    using (var bmp = ico.ToBitmap())
+                    using (var ms = new MemoryStream())
+                    {
+                        bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                        ms.Position = 0;
+                        BitmapFrame frame = BitmapFrame.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                        frame.Freeze();
+                        return frame;
+                    }
+                }
                 using (var icon = System.Drawing.Icon.ExtractAssociatedIcon(exePath))
                 {
                     if (icon == null) return null;
@@ -2489,6 +2533,82 @@ namespace OpenComputerUseDesktop
                 }
             }
             catch { return null; }
+        }
+
+        private static bool startMenuCacheLoaded;
+        private static readonly object startMenuCacheLock = new object();
+        private static List<KeyValuePair<string, string[]>> startMenuShortcutsCache = new List<KeyValuePair<string, string[]>>();
+
+        private static void EnsureStartMenuShortcutsLoaded()
+        {
+            lock (startMenuCacheLock)
+            {
+                if (startMenuCacheLoaded) return;
+                startMenuCacheLoaded = true;
+                try
+                {
+                    Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+                    if (shellType == null) return;
+                    object shell = Activator.CreateInstance(shellType);
+                    string[] roots = new string[]
+                    {
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Windows", "Start Menu", "Programs"),
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Microsoft", "Windows", "Start Menu", "Programs")
+                    };
+                    for (int r = 0; r < roots.Length; r++)
+                    {
+                        if (!Directory.Exists(roots[r])) continue;
+                        string[] lnks;
+                        try { lnks = Directory.GetFiles(roots[r], "*.lnk", SearchOption.AllDirectories); }
+                        catch { continue; }
+                        for (int i = 0; i < lnks.Length; i++)
+                        {
+                            try
+                            {
+                                string baseName = Path.GetFileNameWithoutExtension(lnks[i]).ToLowerInvariant();
+                                object sc = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnks[i] });
+                                if (sc == null) continue;
+                                string iconLoc = Convert.ToString(sc.GetType().InvokeMember("IconLocation", BindingFlags.GetProperty, null, sc, null)) ?? "";
+                                string target = Convert.ToString(sc.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, sc, null)) ?? "";
+                                int comma = iconLoc.LastIndexOf(',');
+                                if (comma > 0) iconLoc = iconLoc.Substring(0, comma);
+                                iconLoc = iconLoc.Trim();
+                                startMenuShortcutsCache.Add(new KeyValuePair<string, string[]>(baseName, new string[] { iconLoc, target }));
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private static void AddStartMenuIconCandidates(string[] exactNames, Action<string> add)
+        {
+            EnsureStartMenuShortcutsLoaded();
+            lock (startMenuCacheLock)
+            {
+                for (int e = 0; e < exactNames.Length; e++)
+                {
+                    string want = exactNames[e].ToLowerInvariant();
+                    for (int i = 0; i < startMenuShortcutsCache.Count; i++)
+                    {
+                        var kv = startMenuShortcutsCache[i];
+                        if (string.Equals(kv.Key, want, StringComparison.Ordinal))
+                        {
+                            string iconPath = kv.Value[0];
+                            string targetPath = kv.Value[1];
+                            if (!string.IsNullOrEmpty(iconPath) && (iconPath.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) || iconPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
+                                add(iconPath);
+                            if (!string.IsNullOrEmpty(targetPath) && targetPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                                targetPath.IndexOf("powershell.exe", StringComparison.OrdinalIgnoreCase) < 0 &&
+                                targetPath.IndexOf("wscript.exe", StringComparison.OrdinalIgnoreCase) < 0 &&
+                                targetPath.IndexOf("chrome_proxy.exe", StringComparison.OrdinalIgnoreCase) < 0)
+                                add(targetPath);
+                        }
+                    }
+                }
+            }
         }
 
         private static List<string> CollectGroupChatBrandExeCandidates(string kind)
@@ -2511,23 +2631,92 @@ namespace OpenComputerUseDesktop
                 add(Path.Combine(localApp, "Programs", "antigravity", "Antigravity.exe"));
                 add(Path.Combine(localApp, "Programs", "Antigravity IDE", "Antigravity IDE.exe"));
                 add(Path.Combine(localApp, "Programs", "Antigravity", "Antigravity.exe"));
+                AddStartMenuIconCandidates(new string[] { "antigravity", "antigravity ide" }, add);
             }
             else if (kind == "claude-code" || kind == "claude")
             {
                 add(Path.Combine(home, ".local", "bin", "claude.exe"));
                 add(Path.Combine(localApp, "Programs", "claude", "Claude.exe"));
+                AddStartMenuIconCandidates(new string[] { "claude" }, add);
             }
             else if (kind == "codex")
             {
-                string codexPkg = Path.Combine(roaming, "npm", "node_modules", "@openai", "codex");
-                FindFirstGroupChatExe(codexPkg, "codex.exe", 7, 180, list);
-                add(Path.Combine(home, ".local", "bin", "codex.exe"));
+                // Prefer the official Codex/ChatGPT app icon over the bare CLI codex.exe generic icon.
+                AddStartMenuIconCandidates(new string[] { "codex" }, add);
                 add(Path.Combine(localApp, "Programs", "codex", "Codex.exe"));
+                try
+                {
+                    string patchedRoot = Path.Combine(home, ".codex", "zh-cn-patched");
+                    if (Directory.Exists(patchedRoot))
+                    {
+                        foreach (string ico in Directory.GetFiles(patchedRoot, "chatgpt-app*.ico", SearchOption.AllDirectories))
+                            add(ico);
+                    }
+                }
+                catch { }
+                cmdNames = new string[0];
             }
             else if (kind == "cursor")
             {
                 add(Path.Combine(localApp, "Programs", "cursor", "Cursor.exe"));
                 add("D:\\cursor\\Cursor.exe");
+                AddStartMenuIconCandidates(new string[] { "cursor" }, add);
+            }
+            else if (kind == "trae")
+            {
+                AddStartMenuIconCandidates(new string[] { "trae" }, add);
+                add(Path.Combine(localApp, "Programs", "Trae", "Trae.exe"));
+                add("E:\\Trae\\Trae.exe");
+                cmdNames = new string[0];
+            }
+            else if (kind == "trae-cn")
+            {
+                AddStartMenuIconCandidates(new string[] { "trae cn", "traecode cn" }, add);
+                add(Path.Combine(localApp, "Programs", "Trae CN", "Trae CN.exe"));
+                add("E:\\Trae CN\\Trae CN.exe");
+                cmdNames = new string[0];
+            }
+            else if (kind == "qoder")
+            {
+                AddStartMenuIconCandidates(new string[] { "qoder" }, add);
+                add(Path.Combine(localApp, "Qoder", "Qoder Launcher", "Qoder Launcher.exe"));
+                cmdNames = new string[0];
+            }
+            else if (kind == "qoder-cn")
+            {
+                AddStartMenuIconCandidates(new string[] { "qoder cn" }, add);
+                add(Path.Combine(localApp, "Qoder CN", "Qoder CN Launcher", "Qoder CN Launcher.exe"));
+                cmdNames = new string[0];
+            }
+            else if (kind == "opencode")
+            {
+                AddStartMenuIconCandidates(new string[] { "opencode" }, add);
+                add(Path.Combine(localApp, "Programs", "@opencode-aidesktop", "OpenCode.exe"));
+                cmdNames = new string[0];
+            }
+            else if (kind == "workbuddy")
+            {
+                AddStartMenuIconCandidates(new string[] { "workbuddy" }, add);
+                add(Path.Combine(localApp, "Programs", "WorkBuddy", "WorkBuddy.exe"));
+                cmdNames = new string[0];
+            }
+            else if (kind == "codebuddy")
+            {
+                AddStartMenuIconCandidates(new string[] { "codebuddy" }, add);
+                add(Path.Combine(localApp, "Programs", "CodeBuddy", "CodeBuddy.exe"));
+                cmdNames = new string[0];
+            }
+            else if (kind == "dsh")
+            {
+                AddStartMenuIconCandidates(new string[] { "deepseek harness", "deepseek-harness-desktop" }, add);
+                add(Path.Combine(localApp, "Programs", "Deepseek-Harness-Desktop", "Deepseek-Harness-Desktop.exe"));
+                cmdNames = new string[0];
+            }
+            else if (kind == "windsurf")
+            {
+                AddStartMenuIconCandidates(new string[] { "windsurf" }, add);
+                add(Path.Combine(localApp, "Programs", "Windsurf", "Windsurf.exe"));
+                cmdNames = new string[0];
             }
 
             foreach (string cmd in cmdNames)

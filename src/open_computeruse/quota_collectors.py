@@ -84,6 +84,24 @@ def _lru_add(seen: list[str], key: str, limit: int = DEDUP_LRU_LIMIT) -> bool:
     return True
 
 
+def _advance_past_oversized_line(fh: Any, start_offset: int, size: int, block_size: int = 1024 * 1024) -> int | None:
+    """Stream forward from ``start_offset`` until the byte right after the next newline.
+
+    Returns ``None`` if EOF is reached without finding a newline (partial line still being written).
+    """
+    pos = start_offset
+    fh.seek(pos)
+    while pos < size:
+        block = fh.read(min(block_size, size - pos))
+        if not block:
+            break
+        nl = block.find(b"\n")
+        if nl >= 0:
+            return pos + nl + 1
+        pos += len(block)
+    return None
+
+
 def _read_jsonl_incremental(
     path: Path,
     cursor_state: dict[str, Any] | None,
@@ -111,22 +129,39 @@ def _read_jsonl_incremental(
     new_offset = prev_offset
     if size > prev_offset:
         with path.open("rb") as fh:
-            fh.seek(prev_offset)
-            chunk = fh.read(max_bytes)
-        last_nl = chunk.rfind(b"\n")
-        if last_nl >= 0:
-            complete = chunk[: last_nl + 1]
-            new_offset = prev_offset + len(complete)
-            for raw_line in complete.splitlines():
-                line = raw_line.strip()
-                if not line:
+            read_from = prev_offset
+            # Loop cleanly past single oversized JSONL lines (> max_bytes, e.g. base64 screenshots)
+            # instead of freezing the cursor forever.
+            for _ in range(8):
+                if read_from >= size:
+                    break
+                fh.seek(read_from)
+                chunk = fh.read(max_bytes)
+                if not chunk:
+                    break
+                last_nl = chunk.rfind(b"\n")
+                if last_nl >= 0:
+                    complete = chunk[: last_nl + 1]
+                    new_offset = read_from + len(complete)
+                    for raw_line in complete.splitlines():
+                        line = raw_line.strip()
+                        if not line:
+                            continue
+                        try:
+                            obj = json.loads(line.decode("utf-8", errors="replace"))
+                            if isinstance(obj, dict):
+                                events.append(obj)
+                        except ValueError:
+                            continue
+                    break
+                if len(chunk) == max_bytes and (read_from + len(chunk)) < size:
+                    skipped_to = _advance_past_oversized_line(fh, read_from + len(chunk), size)
+                    if skipped_to is None:
+                        break
+                    new_offset = skipped_to
+                    read_from = skipped_to
                     continue
-                try:
-                    obj = json.loads(line.decode("utf-8", errors="replace"))
-                    if isinstance(obj, dict):
-                        events.append(obj)
-                except ValueError:
-                    continue
+                break
 
     meta["seen_ids"] = seen_ids
     new_cursor = {
@@ -137,6 +172,126 @@ def _read_jsonl_incremental(
         "meta": meta,
     }
     return events, new_cursor, truncated
+
+
+def _extract_codex_rate_limits_from_event(
+    ev: dict[str, Any],
+    file_mtime: float,
+    ts: float,
+    windows_by_key: dict[str, dict[str, Any]],
+) -> tuple[bool, float]:
+    """Extract Codex rate_limits windows from one event_msg/token_count event."""
+    if ev.get("type") != "event_msg":
+        return False, 0.0
+    payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+    if payload.get("type") != "token_count":
+        return False, 0.0
+    rl = payload.get("rate_limits")
+    if not isinstance(rl, dict):
+        return False, 0.0
+    obs_ts = _parse_ts(ev.get("timestamp"), file_mtime)
+    limit_id = str(rl.get("limit_id") or "codex")
+    reached = bool(rl.get("rate_limit_reached_type"))
+    found = False
+    for slot_name in ("primary", "secondary"):
+        bucket = rl.get(slot_name)
+        if not isinstance(bucket, dict):
+            continue
+        if bucket.get("used_percent") is None:
+            continue
+        found = True
+        used_pct = float(bucket["used_percent"])
+        rem_pct = _clamp_pct(100.0 - used_pct)
+        win_mins = int(bucket.get("window_minutes") or (300 if slot_name == "primary" else 10080))
+        if bucket.get("resets_at") is not None:
+            resets_at = _parse_ts(bucket.get("resets_at"), ts)
+        elif bucket.get("resets_in_seconds") is not None:
+            resets_at = obs_ts + float(bucket["resets_in_seconds"])
+        else:
+            resets_at = None
+        wkey = f"{limit_id}:{slot_name}_{win_mins}m"
+        prev_w = windows_by_key.get(wkey)
+        if prev_w is None or obs_ts >= prev_w["observed_at"]:
+            expired = resets_at is not None and resets_at <= ts
+            stale = 1 if (expired or (ts - obs_ts > CODEX_STALE_SECONDS)) else 0
+            windows_by_key[wkey] = {
+                "window_key": wkey,
+                "remaining_pct": rem_pct,
+                "resets_at": resets_at,
+                "reset_window_minutes": win_mins,
+                "is_estimated": 0,
+                "estimate_basis": "",
+                "source": "direct_file",
+                "confidence": "high",
+                "observed_at": obs_ts,
+                "sampled_at": ts,
+                "stale": stale,
+                "exhausted": 1 if (rem_pct <= 0.0 or (slot_name == "primary" and reached)) else 0,
+                "meta": {"limit_id": limit_id, "slot": slot_name, "plan_type": rl.get("plan_type")},
+            }
+    return found, (obs_ts if found else 0.0)
+
+
+def _scan_codex_latest_rate_limits(
+    files: list[Path],
+    ts: float,
+    *,
+    max_files: int = 8,
+    max_tail_bytes: int = 8 * 1024 * 1024,
+    chunk_bytes: int = 256 * 1024,
+) -> tuple[dict[str, dict[str, Any]], float]:
+    """Read-only reverse tail scan for latest Codex rate_limits (zero token double-counting)."""
+    windows_by_key: dict[str, dict[str, Any]] = {}
+    newest_obs = 0.0
+    needle = b'"rate_limits"'
+    for path in files[:max_files]:
+        try:
+            st = path.stat()
+            size = int(st.st_size)
+            file_mtime = float(st.st_mtime)
+        except OSError:
+            continue
+        if size <= 0:
+            continue
+        scanned = 0
+        pos = size
+        carry = b""
+        found_in_file = False
+        try:
+            with path.open("rb") as fh:
+                while pos > 0 and scanned < max_tail_bytes and not found_in_file:
+                    read_len = min(chunk_bytes, pos, max_tail_bytes - scanned)
+                    pos -= read_len
+                    scanned += read_len
+                    fh.seek(pos)
+                    buf = fh.read(read_len) + carry
+                    lines = buf.split(b"\n")
+                    if pos > 0:
+                        carry = lines[0]
+                        candidates = lines[1:]
+                    else:
+                        carry = b""
+                        candidates = lines
+                    for raw_line in reversed(candidates):
+                        line = raw_line.strip()
+                        if not line or needle not in line:
+                            continue
+                        try:
+                            ev = json.loads(line.decode("utf-8", errors="replace"))
+                        except ValueError:
+                            continue
+                        if not isinstance(ev, dict):
+                            continue
+                        ok, obs_ts = _extract_codex_rate_limits_from_event(ev, file_mtime, ts, windows_by_key)
+                        if ok:
+                            newest_obs = max(newest_obs, obs_ts)
+                            found_in_file = True
+                            break
+        except OSError:
+            continue
+        if found_in_file:
+            break
+    return windows_by_key, newest_obs
 
 
 def _merge_usage(acc: dict[tuple[str, str], dict[str, int]], day: str, model: str, *, inp: int, out: int, cache_r: int = 0, cache_w: int = 0, reasoning: int = 0, total: int = 0) -> None:
@@ -184,9 +339,47 @@ class CloudUsageProbe:
         except urllib.error.HTTPError as exc:
             return {"_http_status": int(exc.code)}
 
+    def fetch_codex_usage(self, access_token: str, account_id: str | None = None) -> dict[str, Any]:
+        if not self.enabled:
+            raise RuntimeError("cloud_api_disabled")
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/json",
+            "User-Agent": "codex-cli",
+        }
+        if account_id:
+            headers["ChatGPT-Account-Id"] = str(account_id).strip()
+        req = urllib.request.Request(
+            "https://chatgpt.com/backend-api/wham/usage",
+            headers=headers,
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                return json.loads(resp.read(65536).decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            return {"_http_status": int(exc.code)}
+        except Exception as exc:
+            return {"_error": type(exc).__name__}
+
 
 class CodexJsonlCollector:
     """Collect Codex rate limits and incremental daily token usage from local jsonl."""
+
+    def _read_auth_tokens(self, home_path: str) -> tuple[str | None, str | None]:
+        auth_path = Path(home_path) / "auth.json"
+        if not auth_path.is_file():
+            return None, None
+        try:
+            obj = json.loads(auth_path.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            return None, None
+        if not isinstance(obj, dict):
+            return None, None
+        tokens = obj.get("tokens") if isinstance(obj.get("tokens"), dict) else {}
+        access_token = str(tokens.get("access_token") or "").strip() or None
+        account_id = str(tokens.get("account_id") or "").strip() or None
+        return access_token, account_id
 
     def collect(
         self,
@@ -198,6 +391,8 @@ class CodexJsonlCollector:
         budget_tokens: int | None = None,
         prior_recent_5h_tokens: int | None = None,
         suppress_5h_estimate: bool = False,
+        cloud_api_enabled: bool = False,
+        cloud_probe: CloudUsageProbe | None = None,
         now: float | None = None,
     ) -> dict[str, Any]:
         ts = float(now if now is not None else time.time())
@@ -250,45 +445,10 @@ class CodexJsonlCollector:
                     current_model = str(payload["model"])
 
                 # Rate limits extraction (direct remaining %).
-                rl = payload.get("rate_limits")
-                if isinstance(rl, dict):
-                    limit_id = str(rl.get("limit_id") or "codex")
-                    reached = bool(rl.get("rate_limit_reached_type"))
-                    for slot_name in ("primary", "secondary"):
-                        bucket = rl.get(slot_name)
-                        if not isinstance(bucket, dict):
-                            continue
-                        if bucket.get("used_percent") is None:
-                            continue
-                        saw_rate_limits = True
-                        used_pct = float(bucket["used_percent"])
-                        rem_pct = _clamp_pct(100.0 - used_pct)
-                        win_mins = int(bucket.get("window_minutes") or (300 if slot_name == "primary" else 10080))
-                        if bucket.get("resets_at") is not None:
-                            resets_at = _parse_ts(bucket.get("resets_at"), ts)
-                        elif bucket.get("resets_in_seconds") is not None:
-                            resets_at = obs_ts + float(bucket["resets_in_seconds"])
-                        else:
-                            resets_at = None
-                        wkey = f"{limit_id}:{slot_name}_{win_mins}m"
-                        prev_w = windows_by_key.get(wkey)
-                        if prev_w is None or obs_ts >= prev_w["observed_at"]:
-                            stale = 1 if (ts - obs_ts > CODEX_STALE_SECONDS) else 0
-                            windows_by_key[wkey] = {
-                                "window_key": wkey,
-                                "remaining_pct": rem_pct,
-                                "resets_at": resets_at,
-                                "reset_window_minutes": win_mins,
-                                "is_estimated": 0,
-                                "estimate_basis": "",
-                                "source": "direct_file",
-                                "confidence": "high",
-                                "observed_at": obs_ts,
-                                "sampled_at": ts,
-                                "stale": stale,
-                                "exhausted": 1 if (rem_pct <= 0.0 or (slot_name == "primary" and reached)) else 0,
-                                "meta": {"limit_id": limit_id, "slot": slot_name},
-                            }
+                found_rl, rl_obs = _extract_codex_rate_limits_from_event(ev, file_mtime, ts, windows_by_key)
+                if found_rl:
+                    saw_rate_limits = True
+                    newest_obs = max(newest_obs, rl_obs)
 
                 # Incremental token usage with dedup LRU.
                 info = payload.get("info") if isinstance(payload.get("info"), dict) else {}
@@ -321,6 +481,68 @@ class CodexJsonlCollector:
             cur["meta"]["seen_ids"] = seen_ids
             cur["meta"]["minute_buckets"] = cur_buckets
             new_cursors.append(cur)
+
+        # Always merge read-only EOF tail scan so mid-file historical chunks never shadow
+        # the newest rate_limits snapshot in local JSONL sessions (zero token double-counting).
+        if files:
+            tail_windows, tail_obs = _scan_codex_latest_rate_limits(files, ts)
+            if tail_windows:
+                for wkey, wdata in tail_windows.items():
+                    prev_w = windows_by_key.get(wkey)
+                    if prev_w is None or float(wdata.get("observed_at") or 0.0) >= float(prev_w.get("observed_at") or 0.0):
+                        windows_by_key[wkey] = wdata
+                saw_rate_limits = True
+                newest_obs = max(newest_obs, tail_obs)
+
+        # Optional live OAuth usage API (strictly gated by cloud_api_enabled, OFF by default).
+        saw_live_oauth = False
+        if cloud_api_enabled:
+            access_token, account_id = self._read_auth_tokens(home_path)
+            if access_token:
+                probe = cloud_probe if cloud_probe is not None else CloudUsageProbe(enabled=True)
+                data = probe.fetch_codex_usage(access_token, account_id)
+                rl = data.get("rate_limit") if isinstance(data, dict) else None
+                if isinstance(rl, dict):
+                    live_windows: dict[str, dict[str, Any]] = {}
+                    reached = bool(rl.get("limit_reached"))
+                    plan_type = data.get("plan_type")
+                    for field_name, slot_name, default_mins in (
+                        ("primary_window", "primary", 300),
+                        ("secondary_window", "secondary", 10080),
+                    ):
+                        bucket = rl.get(field_name)
+                        if not isinstance(bucket, dict) or bucket.get("used_percent") is None:
+                            continue
+                        rem_pct = _clamp_pct(100.0 - float(bucket["used_percent"]))
+                        win_s = bucket.get("limit_window_seconds")
+                        win_mins = max(1, int(round(float(win_s) / 60.0))) if win_s else default_mins
+                        if bucket.get("reset_at") is not None:
+                            resets_at = float(bucket["reset_at"])
+                        elif bucket.get("reset_after_seconds") is not None:
+                            resets_at = ts + float(bucket["reset_after_seconds"])
+                        else:
+                            resets_at = None
+                        wkey = f"codex:{slot_name}_{win_mins}m"
+                        live_windows[wkey] = {
+                            "window_key": wkey,
+                            "remaining_pct": rem_pct,
+                            "resets_at": resets_at,
+                            "reset_window_minutes": win_mins,
+                            "is_estimated": 0,
+                            "estimate_basis": "",
+                            "source": "direct_oauth_api",
+                            "confidence": "high",
+                            "observed_at": ts,
+                            "sampled_at": ts,
+                            "stale": 0,
+                            "exhausted": 1 if (rem_pct <= 0.0 or (slot_name == "primary" and reached)) else 0,
+                            "meta": {"limit_id": "codex", "slot": slot_name, "plan_type": plan_type},
+                        }
+                    if live_windows:
+                        windows_by_key = live_windows
+                        saw_live_oauth = True
+                        saw_rate_limits = True
+                        newest_obs = ts
 
         effective_recent_5h = (
             max(0, int(prior_recent_5h_tokens)) + delta_recent_5h_tokens
@@ -362,7 +584,12 @@ class CodexJsonlCollector:
             for (day, model), vals in usage_acc.items()
         ]
 
-        if not files:
+        capability = "direct_when_observed"
+        if saw_live_oauth:
+            status = "ok"
+            msg = "已通过 Codex 实时额度接口直读。"
+            capability = "direct_remaining"
+        elif not files:
             status = "pending_observation"
             msg = "未发现 Codex 会话 jsonl。"
         elif saw_rate_limits and newest_obs and (ts - newest_obs > CODEX_STALE_SECONDS):
@@ -395,7 +622,7 @@ class CodexJsonlCollector:
             "home_source": "profile_home",
             "identity_basis": "home_dir_assumed",
             "collector_kind": "codex_local",
-            "capability": "direct_when_observed",
+            "capability": capability,
             "collect_status": status,
             "collect_message": msg,
             "windows": windows,
@@ -1354,7 +1581,10 @@ def collect_instance_quota(
             member_key=mk, home_path=home_path, salt=salt,
             cursors=cursors, budget_tokens=budget_tokens,
             prior_recent_5h_tokens=prior_recent_5h_tokens,
-            suppress_5h_estimate=suppress_5h_estimate, now=now,
+            suppress_5h_estimate=suppress_5h_estimate,
+            cloud_api_enabled=cloud_api_enabled,
+            cloud_probe=overrides.get("codex_cloud_probe"),
+            now=now,
         )
     if kind in ("claude-code", "claude"):
         return ClaudeLocalCollector().collect(

@@ -27,6 +27,72 @@ namespace OpenComputerUseDesktop
         private DateTime webMcpMembersLastFetchUtc = DateTime.MinValue;
         private bool webMcpShowRevokedSection;
         private string lastInstancesRenderSig;
+        private static readonly object runningAgentKindsLock = new object();
+        private static DateTime runningAgentKindsCacheUtc = DateTime.MinValue;
+        private static HashSet<string> runningAgentKindsCache = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private static HashSet<string> GetRunningLocalAgentKindsSnapshot()
+        {
+            lock (runningAgentKindsLock)
+            {
+                if ((DateTime.UtcNow - runningAgentKindsCacheUtc).TotalSeconds < 2.5)
+                    return runningAgentKindsCache;
+                var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    var procs = System.Diagnostics.Process.GetProcesses();
+                    for (int i = 0; i < procs.Length; i++)
+                    {
+                        var p = procs[i];
+                        try
+                        {
+                            string n = (p.ProcessName ?? "").Trim().ToLowerInvariant();
+                            if (n.Length == 0 ||
+                                n.IndexOf("updateservice", StringComparison.Ordinal) >= 0 ||
+                                n.IndexOf("crashpad", StringComparison.Ordinal) >= 0 ||
+                                n.IndexOf("sandbox", StringComparison.Ordinal) >= 0)
+                                continue;
+                            if (n == "codex" || n == "codex-app") found.Add("codex");
+                            else if (n == "antigravity") found.Add("antigravity");
+                            else if (n == "claude") found.Add("claude-code");
+                            else if (n == "cursor") found.Add("cursor");
+                            else if (n == "trae") found.Add("trae");
+                            else if (n == "trae cn") found.Add("trae-cn");
+                            else if (n == "qoder" || n == "qoder launcher") found.Add("qoder");
+                            else if (n == "qoder cn" || n == "qoder cn launcher") found.Add("qoder-cn");
+                            else if (n == "opencode" || n == "opencode-cli") found.Add("opencode");
+                            else if (n == "workbuddy") found.Add("workbuddy");
+                            else if (n == "codebuddy") found.Add("codebuddy");
+                            else if (n == "deepseek harness" || n == "deepseek-harness-desktop" || n == "dsh") found.Add("dsh");
+                            else if (n == "windsurf") found.Add("windsurf");
+                            else if (n == "gemini") found.Add("gemini-cli");
+                        }
+                        catch { }
+                        finally
+                        {
+                            try { p.Dispose(); } catch { }
+                        }
+                    }
+                }
+                catch { }
+                runningAgentKindsCache = found;
+                runningAgentKindsCacheUtc = DateTime.UtcNow;
+                return found;
+            }
+        }
+
+        private bool IsLocalInstanceAlive(LocalAgentDescriptor agent, string slug)
+        {
+            if (agent == null) return false;
+            if (agent.IsRunning) return true;
+            if (IsInstanceAliveInInteropSnapshot(agent, slug)) return true;
+            if ((agent.IsDefaultInstance || !agent.IsProfileBound) && !string.IsNullOrEmpty(slug))
+            {
+                if (GetRunningLocalAgentKindsSnapshot().Contains(slug))
+                    return true;
+            }
+            return false;
+        }
 
         private void MountUnifiedInstancesView()
         {
@@ -385,10 +451,20 @@ namespace OpenComputerUseDesktop
             {
                 var a = agents[i];
                 if (a == null) continue;
+                string aSlug = ResolveAgentKindSlugForHome(a);
+                bool aTesting = !string.IsNullOrEmpty(a.Id) && agentTestingIds != null && agentTestingIds.ContainsKey(a.Id) && agentTestingIds[a.Id];
+                LocalAgentOpResult aOut = null;
+                bool hasOut = !string.IsNullOrEmpty(a.Id) && agentTestOutcomes != null && agentTestOutcomes.TryGetValue(a.Id, out aOut) && aOut != null;
                 sb.Append(a.Id ?? "").Append(':')
                   .Append(a.DisplayName ?? "").Append(':')
-                  .Append(a.IsRunning ? '1' : '0').Append(':')
-                  .Append(ResolveAgentKindSlugForHome(a)).Append(';');
+                  .Append(IsLocalInstanceAlive(a, aSlug) ? '1' : '0').Append(':')
+                  .Append((int)a.State).Append(':')
+                  .Append(a.VerifiedConnected ? '1' : '0').Append(':')
+                  .Append(a.IsProfileBound ? '1' : '0').Append(':')
+                  .Append((int)a.DetectedTransport).Append(':')
+                  .Append(aTesting ? '1' : '0').Append(':')
+                  .Append(hasOut ? (aOut.Ok ? "OK" : ("ER" + (aOut.Message ?? "").GetHashCode())) : "-").Append(':')
+                  .Append(aSlug).Append(';');
             }
             sb.Append('|');
             var qList = quotaInstancesList;
@@ -450,8 +526,9 @@ namespace OpenComputerUseDesktop
             for (int i = 0; i < agents.Count; i++)
             {
                 if (agents[i] == null) continue;
-                if (agents[i].IsRunning) onlineCount++;
-                kinds.Add(ResolveAgentKindSlugForHome(agents[i]));
+                string kSlug = ResolveAgentKindSlugForHome(agents[i]);
+                if (IsLocalInstanceAlive(agents[i], kSlug)) onlineCount++;
+                kinds.Add(kSlug);
             }
 
             if (unifiedInstancesSummaryText != null)
@@ -605,9 +682,10 @@ namespace OpenComputerUseDesktop
 
             // Header: brand icon + display label + account tail + online pill
             var hdr = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 8) };
+            bool isAlive = IsLocalInstanceAlive(agent, slug);
             TextBlock onlineTb;
-            var onlinePill = NewPillBadge(agent.IsRunning ? UiStr("inst.online", "在线") : UiStr("inst.offline", "离线"), out onlineTb);
-            if (agent.IsRunning)
+            var onlinePill = NewPillBadge(isAlive ? UiStr("inst.online", "在线") : UiStr("inst.offline", "离线"), out onlineTb);
+            if (isAlive)
                 SetBadgeTone(onlinePill, onlineTb, "StatusOkBg", "StatusOkBorder", "StatusOkInk");
             DockPanel.SetDock(onlinePill, Dock.Right);
             hdr.Children.Add(onlinePill);
@@ -636,6 +714,78 @@ namespace OpenComputerUseDesktop
             hdr.Children.Add(leftHdr);
             stack.Children.Add(hdr);
 
+            // MCP Connection status row
+            bool testing = !string.IsNullOrEmpty(agent.Id) && agentTestingIds != null && agentTestingIds.ContainsKey(agent.Id) && agentTestingIds[agent.Id];
+            bool isDsh = agent.Kind == LocalAgentKind.Dsh;
+            bool isConfigured = (agent.State == LocalAgentConfigState.Connected || agent.State == LocalAgentConfigState.ConfiguredUnverified);
+            string connDotKey = "Faint";
+            string connFgKey = "Muted";
+            string connText;
+            if (isDsh)
+            {
+                connDotKey = "StatusInfo";
+                connFgKey = "StatusInfoInk";
+                connText = UiStr("inst.conn_dsh_builtin", "内置桥接");
+            }
+            else if (testing)
+            {
+                connDotKey = "StatusWarn";
+                connFgKey = "StatusWarnInk";
+                connText = UiStr("inst.conn_testing", "正在检测连接...");
+            }
+            else if (agent.State == LocalAgentConfigState.Connected)
+            {
+                connDotKey = "StatusOk";
+                connFgKey = "StatusOkInk";
+                string tr = agent.DetectedTransport == LocalAgentTransport.LocalHttp ? "HTTP" : "Stdio";
+                connText = UiStr("inst.conn_connected", "已连接") + " · " + tr;
+                if (agent.VerifiedElapsedMs > 0)
+                    connText += " · " + (agent.VerifiedElapsedMs / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + "s";
+            }
+            else if (agent.State == LocalAgentConfigState.ConfiguredUnverified)
+            {
+                connDotKey = "StatusInfo";
+                connFgKey = "StatusInfoInk";
+                string tr = agent.DetectedTransport == LocalAgentTransport.LocalHttp ? "HTTP" : "Stdio";
+                connText = UiStr("inst.conn_configured", "已配置（待检测）") + " · " + tr;
+            }
+            else if (agent.State == LocalAgentConfigState.ConfigError)
+            {
+                connDotKey = "StatusDanger";
+                connFgKey = "StatusDangerInk";
+                connText = UiStr("inst.conn_error", "配置异常");
+            }
+            else
+            {
+                connText = UiStr("inst.conn_disconnected", "未连接");
+            }
+            var connRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+            var connDot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 1, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+            connDot.SetResourceReference(Shape.FillProperty, connDotKey);
+            var connTb = new TextBlock { Text = connText, FontSize = 11, FontWeight = FontWeights.Medium, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 236 };
+            connTb.SetResourceReference(TextBlock.ForegroundProperty, connFgKey);
+            connRow.Children.Add(connDot);
+            connRow.Children.Add(connTb);
+            stack.Children.Add(connRow);
+
+            LocalAgentOpResult lastOutcome = null;
+            if (!isDsh && !testing && !string.IsNullOrEmpty(agent.Id) && agentTestOutcomes != null && agentTestOutcomes.TryGetValue(agent.Id, out lastOutcome) && lastOutcome != null)
+            {
+                string outcomeMsg = lastOutcome.Ok
+                    ? UiFmt("inst.test_ok_short_fmt", "检测通过 ({0}s)", ((lastOutcome.ElapsedMs > 0 ? lastOutcome.ElapsedMs : 0) / 1000.0).ToString("0.0", CultureInfo.InvariantCulture))
+                    : (LocalAgentConnector.CategoryLabel(lastOutcome.Category) + ": " + (lastOutcome.Message ?? ""));
+                var outTb = new TextBlock
+                {
+                    Text = outcomeMsg,
+                    ToolTip = lastOutcome.Message ?? outcomeMsg,
+                    FontSize = 10.5,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(0, 0, 0, 4)
+                };
+                outTb.SetResourceReference(TextBlock.ForegroundProperty, lastOutcome.Ok ? "StatusOkInk" : "StatusDangerInk");
+                stack.Children.Add(outTb);
+            }
+
             // HOME path & Pool info
             string homePath = agent.ProfileHome ?? agent.UserDataDir ?? agent.ConfigPath ?? "";
             if (string.IsNullOrEmpty(homePath)) homePath = UiStr("inst.home_default", "默认目录");
@@ -652,9 +802,14 @@ namespace OpenComputerUseDesktop
 
             Dictionary<string, object> qInst, qPool;
             ResolveInstanceQuotaRecord(agent, slug, out qInst, out qPool);
-            string poolName = qPool != null
-                ? GroupChatJsonStr(qPool, "label", GroupChatJsonStr(qPool, "pool_short", UiStr("inst.pool_unbound", "未归池")))
-                : UiStr("inst.pool_unbound", "未归池");
+            bool hasLocalCollector = (slug == "antigravity" || slug == "codex" || slug == "claude-code" || slug == "opencode");
+            string poolName;
+            if (qPool != null)
+                poolName = GroupChatJsonStr(qPool, "label", GroupChatJsonStr(qPool, "pool_short", UiStr("inst.pool_unbound", "未归池")));
+            else if (!hasLocalCollector)
+                poolName = UiStr("inst.pool_no_collector", "本地直连（不采集额度）");
+            else
+                poolName = UiStr("inst.pool_unbound", "未归池");
             var poolTb = new TextBlock
             {
                 Text = UiStr("inst.pool_prefix", "账户池：") + poolName,
@@ -680,37 +835,125 @@ namespace OpenComputerUseDesktop
             quotaBox.Child = qStack;
             stack.Children.Add(quotaBox);
 
-            // Action buttons: 绑定 / 改名 / 移除
+            // Action buttons: 连接/断开(或绑定目录) / 检测连接 / 改名
             var actions = new UniformGrid { Columns = 3 };
             LocalAgentDescriptor capAgent = agent;
-            var bindBtn = new Button { Content = UiStr("inst.btn_bind", "绑定"), FontSize = 11.5, MinHeight = 28, Padding = new Thickness(4, 2, 4, 2), Margin = new Thickness(0, 0, 6, 0) };
-            SetDynamicStyle(bindBtn, "DsButtonBase");
-            bindBtn.Click += delegate
+            var primaryBtn = new Button { FontSize = 11.5, MinHeight = 28, Padding = new Thickness(4, 2, 4, 2), Margin = new Thickness(0, 0, 6, 0) };
+            if (!agent.IsProfileBound)
             {
-                try { HandleBindInstanceDirectory(capAgent); } catch { }
-                RenderUnifiedInstancesPage();
-            };
+                primaryBtn.Content = UiStr("inst.btn_bind_dir", "绑定目录");
+                SetDynamicStyle(primaryBtn, "DsButtonBase");
+                primaryBtn.Click += delegate
+                {
+                    try { HandleBindInstanceDirectory(capAgent); } catch { }
+                    RenderUnifiedInstancesPage(true);
+                };
+            }
+            else if (isDsh)
+            {
+                primaryBtn.Content = UiStr("inst.conn_dsh_builtin", "内置桥接");
+                SetDynamicStyle(primaryBtn, "DsButtonBase");
+                primaryBtn.IsEnabled = false;
+            }
+            else if (isConfigured)
+            {
+                primaryBtn.Content = UiStr("inst.btn_disconnect", "断开");
+                SetDynamicStyle(primaryBtn, "DsButtonBase");
+                primaryBtn.IsEnabled = !testing && !closing;
+                primaryBtn.Click += delegate { HandleAgentToggle(capAgent, false); };
+            }
+            else
+            {
+                primaryBtn.Content = UiStr("inst.btn_connect", "连接");
+                SetDynamicStyle(primaryBtn, "DsPrimaryButton");
+                primaryBtn.IsEnabled = !testing && !closing;
+                primaryBtn.Click += delegate { HandleAgentToggle(capAgent, true); };
+            }
 
-            var renameBtn = new Button { Content = UiStr("inst.btn_rename", "改名"), FontSize = 11.5, MinHeight = 28, Padding = new Thickness(4, 2, 4, 2), Margin = new Thickness(0, 0, 6, 0) };
+            var testConnBtn = new Button
+            {
+                Content = testing ? UiStr("inst.conn_testing", "检测中...") : UiStr("inst.btn_test_conn", "检测连接"),
+                FontSize = 11.5,
+                MinHeight = 28,
+                Padding = new Thickness(4, 2, 4, 2),
+                Margin = new Thickness(0, 0, 6, 0),
+                IsEnabled = !isDsh && agent.IsProfileBound && !testing && !closing && isConfigured,
+                Tag = "inst_test_conn:" + (agent.Id ?? slug)
+            };
+            SetDynamicStyle(testConnBtn, isConfigured ? "DsSoftButton" : "DsButtonBase");
+            testConnBtn.Click += delegate { HandleAgentTestConnection(capAgent); };
+
+            var renameBtn = new Button { Content = UiStr("inst.btn_rename", "改名"), FontSize = 11.5, MinHeight = 28, Padding = new Thickness(4, 2, 4, 2) };
             SetDynamicStyle(renameBtn, "DsButtonBase");
             renameBtn.Click += delegate { OpenUnifiedRenameInstanceDialog(capAgent); };
 
-            var removeBtn = new Button { Content = UiStr("inst.btn_remove", "移除"), FontSize = 11.5, MinHeight = 28, Padding = new Thickness(4, 2, 4, 2) };
-            SetDynamicStyle(removeBtn, "DsButtonBase");
-            removeBtn.IsEnabled = !agent.IsDefaultInstance && !agent.IsRunning && agent.IsProfileBound;
-            removeBtn.Click += delegate
-            {
-                try { HandleRemoveInstanceRecord(capAgent); } catch { }
-                RenderUnifiedInstancesPage();
-            };
-
-            actions.Children.Add(bindBtn);
+            actions.Children.Add(primaryBtn);
+            actions.Children.Add(testConnBtn);
             actions.Children.Add(renameBtn);
-            actions.Children.Add(removeBtn);
             stack.Children.Add(actions);
+
+            bool canRemove = !agent.IsDefaultInstance && !isAlive && agent.IsProfileBound && !isDsh;
+            string capWatchLabel = displayName;
+            string capWatchSlug = slug;
+            var watchBtn = new Button
+            {
+                Content = UiStr("inst.btn_watch_prompt", "值守提示词"),
+                FontSize = 11.5,
+                MinHeight = 26,
+                Padding = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(0, 6, canRemove ? 6 : 0, 0),
+                Tag = "inst_watch_prompt:" + (agent.Id ?? slug)
+            };
+            SetDynamicStyle(watchBtn, "DsSoftButton");
+            watchBtn.Click += delegate
+            {
+                string prompt = WebMcpGuideContent.BuildLocalWatchLoopPrompt(capWatchLabel, capWatchSlug);
+                CopyTextWithFlash(prompt, watchBtn, UiStr("inst.watch_prompt_copied", "已复制值守提示词"));
+                ShowUnifiedInstancesPresetStatus(UiStr("inst.watch_prompt_copied", "已复制值守提示词"), false);
+            };
+            if (canRemove)
+            {
+                var subRow = new UniformGrid { Columns = 2 };
+                subRow.Children.Add(watchBtn);
+                var removeBtn = new Button { Content = UiStr("inst.btn_remove", "移除"), FontSize = 11.5, MinHeight = 26, Padding = new Thickness(4, 2, 4, 2), Margin = new Thickness(0, 6, 0, 0) };
+                SetDynamicStyle(removeBtn, "DsButtonBase");
+                removeBtn.Click += delegate
+                {
+                    try { HandleRemoveInstanceRecord(capAgent); } catch { }
+                    RenderUnifiedInstancesPage(true);
+                };
+                subRow.Children.Add(removeBtn);
+                stack.Children.Add(subRow);
+            }
+            else
+            {
+                stack.Children.Add(watchBtn);
+            }
 
             card.Child = stack;
             return card;
+        }
+
+        private bool IsInstanceAliveInInteropSnapshot(LocalAgentDescriptor agent, string slug)
+        {
+            if (agent == null || lastInteropSnapshot == null) return false;
+            var arr = JsonArray(lastInteropSnapshot, "nodes");
+            if (arr == null) return false;
+            string fp = (agent.ProfileFingerprint ?? "").Trim();
+            for (int i = 0; i < arr.Length; i++)
+            {
+                var n = arr.GetValue(i) as Dictionary<string, object>;
+                if (n == null) continue;
+                string status = (JsonString(n, "status") ?? "").Trim().ToLowerInvariant();
+                if (status != "online" && status != "busy" && status != "idle") continue;
+                string scope = (JsonString(n, "auth_scope_summary") ?? "").ToLowerInvariant();
+                string nfp = (JsonString(n, "fingerprint") ?? "").ToLowerInvariant();
+                if (!string.IsNullOrEmpty(fp) && (scope.IndexOf(fp.ToLowerInvariant(), StringComparison.Ordinal) >= 0 || nfp.IndexOf(fp.ToLowerInvariant(), StringComparison.Ordinal) >= 0))
+                    return true;
+                if (string.IsNullOrEmpty(fp) && !string.IsNullOrEmpty(slug) && scope.IndexOf(slug.ToLowerInvariant(), StringComparison.Ordinal) >= 0)
+                    return true;
+            }
+            return false;
         }
 
         private void OpenUnifiedRenameInstanceDialog(LocalAgentDescriptor agent)
@@ -737,8 +980,9 @@ namespace OpenComputerUseDesktop
                 if (!string.IsNullOrEmpty(next))
                 {
                     try { LocalAgentConnector.RenameAgentInstance(agent, next); } catch { }
+                    try { LocalAgentConnector.SaveInstanceBindingSnapshot(detectedAgents); } catch { }
                     try { RefreshLocalAgents(false); } catch { }
-                    RenderUnifiedInstancesPage();
+                    RenderUnifiedInstancesPage(true);
                 }
                 dlg.Close();
             };
@@ -778,9 +1022,12 @@ namespace OpenComputerUseDesktop
                 }
             }
 
-            // 2. Exact resolved home path match.
+            // 2. Exact resolved home path match (including standard CLI sub-directory conventions).
             if (!string.IsNullOrEmpty(agentHome))
             {
+                string subClaude = NormalizeQuotaHomePath(System.IO.Path.Combine(agentHome, ".claude"));
+                string subCodex = NormalizeQuotaHomePath(System.IO.Path.Combine(agentHome, ".codex"));
+                string subOpenCode = NormalizeQuotaHomePath(System.IO.Path.Combine(agentHome, ".local", "share", "opencode"));
                 for (int i = 0; i < quotaInstancesList.Count; i++)
                 {
                     var inst = quotaInstancesList[i];
@@ -788,14 +1035,29 @@ namespace OpenComputerUseDesktop
                     string ik = GroupChatJsonStr(inst, "kind", "");
                     if (!QuotaKindMatches(ik, slug)) continue;
                     string ih = NormalizeQuotaHomePath(GroupChatJsonStr(inst, "home_path_resolved", ""));
-                    if (!string.IsNullOrEmpty(ih) && string.Equals(ih, agentHome, StringComparison.Ordinal))
+                    if (string.IsNullOrEmpty(ih)) continue;
+                    if (string.Equals(ih, agentHome, StringComparison.Ordinal) ||
+                        (slug == "claude-code" && string.Equals(ih, subClaude, StringComparison.Ordinal)) ||
+                        (slug == "codex" && string.Equals(ih, subCodex, StringComparison.Ordinal)) ||
+                        (slug == "opencode" && string.Equals(ih, subOpenCode, StringComparison.Ordinal)))
                         return inst;
                 }
             }
 
-            // 3. Never fall back across accounts when this agent has a distinct fingerprint
-            // or when multiple agents/records exist for the same kind.
-            if (!string.IsNullOrEmpty(fp))
+            // 3. Default instance fallback (matches inst:<slug>:default or unique record for same kind).
+            if (agent.IsDefaultInstance)
+            {
+                string defaultKey = "inst:" + slug + ":default";
+                for (int i = 0; i < quotaInstancesList.Count; i++)
+                {
+                    var inst = quotaInstancesList[i];
+                    if (inst == null) continue;
+                    if (string.Equals(GroupChatJsonStr(inst, "member_key", ""), defaultKey, StringComparison.OrdinalIgnoreCase))
+                        return inst;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(fp) && !agent.IsDefaultInstance)
                 return null;
 
             int sameKindAgents = 0;
@@ -1176,7 +1438,9 @@ namespace OpenComputerUseDesktop
                 MessageBox.Show(window, UiStr("webmcp.inst.prompt_need_room", "请先把这个网页成员拉入一个群聊房间，再复制上岗提示词。"), UiStr("webmcp.group.prompt_window_title", "上岗提示词"), MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
-            string promptText = WebMcpGuideContent.BuildOnboardingPrompt(roomId, roomTitle);
+            string promptText = string.Equals(member.Platform, WebMcpGuideContent.PlatformMetaMuse, StringComparison.OrdinalIgnoreCase)
+                ? WebMcpGuideContent.BuildMuseScheduledPollPrompt(roomId, roomTitle)
+                : WebMcpGuideContent.BuildOnboardingPrompt(roomId, roomTitle);
             var dlg = new Window { Owner = window, Title = UiStr("webmcp.group.prompt_window_title", "上岗提示词"), Width = 560, Height = 430, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = UiTokens.Get("Canvas", "#0B1D16") };
             var sp = new DockPanel { Margin = new Thickness(16), LastChildFill = true };
             var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };

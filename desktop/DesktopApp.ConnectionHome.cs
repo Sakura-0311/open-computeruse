@@ -90,6 +90,7 @@ namespace OpenComputerUseDesktop
 
         // Web MCP Guide Card state & controls
         private bool cachedWebMcpEnabled;
+        private bool cachedWebWakeEnabled = true;
         private bool cachedWebMcpAllowInterop;
         private bool cachedWebMcpRemoteAllowed = true;
         private string cachedWebMcpRemoteReason = "";

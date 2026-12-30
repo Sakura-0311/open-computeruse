@@ -27,6 +27,7 @@ _FIELDS = {
     "reply": {"request", "result"},
     "revoke": set(),
     "bind_reply": {"request", "code"},
+    "wake_reply": {"request", "result"},
     "document_lost": {"tab", "origin"},
     "document_ready": {"tab", "origin", "document"},
 }
@@ -178,6 +179,7 @@ class PrivateTabBridge:
         self.changed = threading.Condition(self.leases.lock)
         self.bind_request = None
         self.bind_error = None
+        self.wake_request = None
         self.pending = None
         self.snapshot_id = None
         self.snapshot_lease = None
@@ -223,6 +225,12 @@ class PrivateTabBridge:
                 self.bind_error = code
                 self.changed.notify_all()
                 return {}
+            if kind == "wake_reply":
+                wreq = self.wake_request
+                if wreq is not None and wreq["id"] == message["request"]:
+                    wreq["result"] = message["result"]
+                    self.changed.notify_all()
+                return {}
             if kind in {"document_lost", "document_ready"}:
                 updated = self.leases.document_changed(
                     connection, message["tab"], message["origin"], message.get("document"),
@@ -240,6 +248,12 @@ class PrivateTabBridge:
                         pending["sent"] = True
                         return {"request": pending["id"], "op": "bind",
                                 "pairing": pending["pairing"], "origin": pending["origin"]}
+                    wpending = self.wake_request
+                    if wpending and not wpending["sent"]:
+                        wpending["sent"] = True
+                        return {"request": wpending["id"], "op": "wake_tab",
+                                "origin": wpending["origin"], "platform": wpending["platform"],
+                                "prompt": wpending["prompt"]}
                     return {"revoked": True}
                 if request and request["lease"] == lease and not request["sent"]:
                     request["sent"] = True
@@ -289,6 +303,38 @@ class PrivateTabBridge:
                 lease = self.leases.lease
                 if lease and lease.token == token and lease.connection is None:
                     self.leases.revoke(transport=transport, task=task)
+                self.changed.notify_all()
+
+    def request_web_wake(self, origin, platform, prompt, timeout=2.5):
+        """Send a non-focus-stealing background wake_tab command to the connected extension."""
+        with self.changed:
+            if self.leases.stopped:
+                return {"ok": False, "reason": "emergency_stop"}
+            if self.wake_request is not None:
+                return {"ok": False, "reason": "wake_busy"}
+            if self.leases.lease is not None or self.bind_request is not None:
+                return {"ok": False, "reason": "extension_busy"}
+            req = {
+                "id": secrets.token_hex(12),
+                "origin": str(origin or ""),
+                "platform": str(platform or ""),
+                "prompt": str(prompt or "同步群聊"),
+                "sent": False,
+            }
+            self.wake_request = req
+            self.changed.notify_all()
+            end = time.monotonic() + max(0.2, float(timeout or 2.5))
+            try:
+                while True:
+                    if "result" in req and isinstance(req["result"], dict):
+                        return dict(req["result"])
+                    remaining = end - time.monotonic()
+                    if remaining <= 0:
+                        return {"ok": False, "reason": "extension_wake_timeout"}
+                    self.changed.wait(min(remaining, 0.05))
+            finally:
+                if self.wake_request is req:
+                    self.wake_request = None
                 self.changed.notify_all()
 
     def extension_closed(self):

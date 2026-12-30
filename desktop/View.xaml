@@ -2129,6 +2129,26 @@
                         AutomationProperties.Name="control">
                     <TextBlock x:Name="UpdateLabel" Text="" FontSize="12" VerticalAlignment="Center"/>
                 </Button>
+                    <Border Height="1" Background="{DynamicResource Line}" Margin="0,14,0,12"/>
+                    <DockPanel LastChildFill="True">
+                        <Button x:Name="AboutContactCopyButton" Style="{StaticResource PlainButton}" DockPanel.Dock="Right"
+                            MinHeight="28" Padding="10,3,10,3" VerticalAlignment="Center"
+                            Background="{DynamicResource Paper}" BorderBrush="{DynamicResource LineStrong}"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                            AutomationProperties.Name="yuluo4106@gmail.com">
+                            <TextBlock x:Name="AboutContactCopyLabel" Text="" FontSize="12" VerticalAlignment="Center"/>
+                        </Button>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                            <TextBlock x:Name="AboutContactEmailLabel" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,0,0,2"/>
+                            <Button x:Name="AboutContactEmailButton" Background="Transparent" BorderThickness="0"
+                                Padding="0" HorizontalAlignment="Left" Cursor="Hand"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                AutomationProperties.Name="yuluo4106@gmail.com">
+                                <TextBlock Text="yuluo4106@gmail.com" FontSize="13.5" FontWeight="SemiBold"
+                                    Foreground="{DynamicResource Accent}"/>
+                            </Button>
+                        </StackPanel>
+                    </DockPanel>
                     </StackPanel>
                     </Border>
                     </StackPanel>

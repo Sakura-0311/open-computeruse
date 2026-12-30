@@ -183,6 +183,13 @@ def make_room_remote_tool_guard(
             restricted = False
 
         if not restricted:
+            if not is_web_member and fp:
+                hb_fn = getattr(bus_inst, "touch_local_caller_heartbeat", None)
+                if callable(hb_fn):
+                    try:
+                        hb_fn(node_fp=fp)
+                    except Exception:
+                        pass
             if method == "tools/list":
                 res = await call_next(ctx)
                 names_to_hide = set(folded_ref) if folded_ref else set()
